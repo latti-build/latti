@@ -1,0 +1,18 @@
+-- The differential test and the benchmark are kept out of the repository's own
+-- project: they need the reference implementation, which lives in a sibling
+-- checkout of the cabal repository.
+--
+--     <parent>/cabal-parsing   (this repository)
+--     <parent>/cabal-fields    (a checkout of haskell/cabal)
+--
+-- Run from this directory:
+--
+--     cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+--     cabal run differential -- ../../cabal-fields    # the cabal repo's own corpus
+--     cabal run differential -- --fuzz 200000         # random bytes
+--     cabal run differential -- --fuzz-lines 500000   # random lines
+--     cabal run bench -- ../../cabal-fields           # benchmark
+packages:
+  .
+  ../cabal-parsing
+  ../../cabal-fields/Cabal-fields

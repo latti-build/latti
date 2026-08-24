@@ -1,0 +1,91 @@
+cabal-version:   3.6
+name:            cabal-parsing
+version:         0.1.0.0
+synopsis:        A flatparse-style reimplementation of Cabal-fields
+description:
+    A drop-in reimplementation of the @Cabal-fields@ package — the lexer and
+    parser for the @.cabal@ / @cabal.project@ file format, up to fields and
+    sections — on top of @flatparse@-style parser combinators instead of Alex
+    and Parsec.
+
+    The combinators are vendored, not depended on: @Cabal-fields@ is a
+    candidate GHC boot package, and boot packages may only depend on boot
+    packages. Only @base@ and @bytestring@ are needed at the parsing layer.
+
+    The grammar is unchanged; see @GRAMMAR.md@.
+
+-- Six modules (Field, Internal, Position, Pretty, Source, Warning) and
+-- GRAMMAR.md are taken verbatim from Cabal-fields, so this package carries
+-- the Cabal project's licence and copyright alongside its own.
+--
+-- Distribution.Fields.FlatParse is a narrowed transcription of flatparse
+-- (© 2021 András Kovács), which is MIT; hence the compound licence and the
+-- second licence file.
+license:         BSD-3-Clause AND MIT
+license-files:
+    LICENSE
+    LICENSE.flatparse
+
+copyright:
+    2003-2025, Cabal Development Team; 2021, András Kovács; 2026, Andrea Bedini
+author:          Andrea Bedini
+maintainer:      andrea@bedini.au
+build-type:      Simple
+extra-doc-files:
+    CHANGELOG.md
+    GRAMMAR.md
+    README.md
+
+common warnings
+    ghc-options: -Wall -Widentities -Wcompat -Wincomplete-uni-patterns
+
+library
+    import:           warnings
+    ghc-options:      -O2
+    hs-source-dirs:   src
+    default-language: Haskell2010
+    exposed-modules:
+        Distribution.Fields.Field
+        Distribution.Fields.Lexer
+        Distribution.Fields.LexerMonad
+        Distribution.Fields.Parser
+        Distribution.Fields.Position
+        Distribution.Fields.Pretty
+        Distribution.Fields.Source
+        Distribution.Fields.Warning
+    other-modules:
+        Distribution.Fields.FlatParse
+        Distribution.Fields.Internal
+        Distribution.Fields.LineMap
+    build-depends:
+        , array      >=0.5    && <0.6
+        , base       >=4.17   && <5
+        , binary     >=0.8.1  && <0.9
+        , bytestring >=0.11   && <0.13
+        , containers >=0.6    && <0.9
+        , deepseq    >=1.4.3  && <1.7
+        , filepath   >=1.4    && <1.6
+        , pretty     >=1.1.1  && <1.2
+        , text       >=2.0.2  && <2.2
+
+executable cabal-parsing
+    import:           warnings
+    hs-source-dirs:   app
+    default-language: GHC2021
+    main-is:          Main.hs
+    ghc-options:      -rtsopts -threaded "-with-rtsopts=-N"
+    build-depends:
+        , base
+        , bytestring
+        , cabal-parsing
+
+test-suite spec
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    default-language: Haskell2010
+    main-is:          Spec.hs
+    build-depends:
+        , base
+        , bytestring
+        , cabal-parsing

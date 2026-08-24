@@ -1,0 +1,3 @@
+-- The repository's packages, in one project.
+packages:
+  cabal-parsing

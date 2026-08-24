@@ -1,0 +1,20 @@
+# Revision history for cabal-parsing
+
+## 0.1.0.0
+
+* A reimplementation of `Cabal-fields` 3.17.0.0 on top of `flatparse`-style
+  parser combinators, in place of Alex and Parsec. Single pass, no token stream;
+  the lexer mode lives in the parser's `Int` state and positions are resolved
+  from byte offsets at the end.
+* No dependency on `flatparse`: the slice of it that the lexer and parser use is
+  vendored as the internal module `Distribution.Fields.FlatParse`, so the
+  parsing layer needs only `base` and `bytestring` and the package stays
+  eligible to be a GHC boot package. That module is a narrowed transcription of
+  `flatparse-0.5.4.4` (© 2021 András Kovács, MIT), hence the second licence
+  file.
+* Verified against the reference implementation on all 199,633 `.cabal` files in
+  the Hackage index, on the cabal repository's 1327 `.cabal`/`.project` files,
+  and on 750k fuzzed inputs: identical fields and identical warnings in every
+  case. See `differential/`.
+* `ParseError` is a local type rather than Parsec's; see README.md for the full
+  list of API differences.

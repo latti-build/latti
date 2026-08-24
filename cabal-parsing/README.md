@@ -1,0 +1,168 @@
+# cabal-parsing
+
+A reimplementation of [`Cabal-fields`][cabal-fields] — the lexer and parser for
+the `.cabal` / `cabal.project` file format, up to fields and sections — on top of
+[`flatparse`][flatparse]-style parser combinators instead of Alex and Parsec.
+
+The combinators are *vendored*, not depended on: `Cabal-fields` is a candidate
+GHC boot package, and boot packages may only depend on boot packages. See
+[Vendored, not depended on](#vendored-not-depended-on).
+
+The grammar is unchanged. `GRAMMAR.md` (copied from `Cabal-fields`) is the
+specification both implementations follow.
+
+```haskell
+readFields  :: ByteString -> Either ParseError [Field Position]
+readFields' :: ByteString -> Either ParseError ([Field Position], [LexWarning])
+```
+
+## What changed
+
+`Cabal-fields` parses in two passes: an Alex lexer produces located tokens, and a
+Parsec parser consumes them through a lazy, co-inductive stream — a design forced
+by the fact that the *parser* has to drive the *lexer's* mode when it reaches a
+field value.
+
+Here there is one pass. `Distribution.Fields.Lexer` is a set of `flatparse`
+parsers over the raw bytes, and `Distribution.Fields.Parser` calls them directly,
+so no token stream is ever materialised. Three things follow:
+
+* **The lexer mode is `flatparse`'s `Int` state.** The parser switches it exactly
+  where the original called `setStartCode`. Because that state is threaded
+  functionally, it is restored on backtracking for free — which is the property
+  the original got by hiding its lexer state inside Parsec's input stream.
+
+* **Positions are computed once, at the end.** Tokens carry raw byte offsets, and
+  `Distribution.Fields.LineMap` resolves them to `Position`s in one pass. Nothing
+  about positions has to be threaded through, or backtracked with, the parser.
+
+* **Commitment is explicit.** `flatparse`'s `<|>` always backtracks, where Parsec
+  refuses to backtrack an alternative that consumed input. Every point where the
+  original relied on that is marked with an explicit `expect` (a `flatparse`
+  `cut`). Without them this parser would be *more permissive* than
+  `Cabal-fields`: an unterminated `{` in a field value, for instance, would
+  quietly re-parse as literal field text.
+
+Warnings needed a little more care. They cannot live in the `Int` state, so the
+list itself sits in an `STRef`, which backtracking cannot roll back — but the
+*count* of live warnings is packed into the `Int` state alongside the mode, so a
+warning recorded by a branch that later fails is still retracted. This matters
+more than it sounds: `Cabal-fields` never reports a warning from a token it
+lexed but did not consume (the end-of-file lookahead, most often), and
+accumulating them unconditionally reports strictly more than the original does.
+
+## API differences
+
+| | `Cabal-fields` | here |
+|---|---|---|
+| `ParseError` | Parsec's `Text.Parsec.Error.ParseError` | a local record: position, what was expected, what was found |
+| `Distribution.Fields.LexerMonad` | the `Lex` state monad plus the warning types | the warning types only (`LexWarning`, `LexWarningType`, `toPWarnings`) |
+| `Distribution.Fields.Lexer` | Alex-generated; `lexToken :: Lex LToken` | `flatparse` parsers; `lexToken :: P s e LToken`, tokens carry byte offsets |
+| `ltest` | takes an Alex start code | takes one of the exported mode constants; there is no code `0`, since the byte-order mark is stripped rather than lexed |
+
+Code that only rendered a `ParseError` with `show` needs no change. Code that
+took it apart with `Text.Parsec.Error` does. Everything else —
+`Distribution.Fields.Field`, `.Position`, `.Pretty`, `.Source`, `.Warning`, and
+the `readFields` / `readFields'` entry points — is unchanged, and
+`Distribution.Fields.LexerMonad` still exports what `Cabal-syntax` and
+`cabal-install` import from it.
+
+Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
+them; the rest of the dependency set is unchanged.
+
+## Vendored, not depended on
+
+`Cabal-fields` is a candidate GHC boot package, and a boot package may only
+depend on other boot packages — so it cannot depend on `flatparse`, however
+small `flatparse` is.
+
+`Distribution.Fields.FlatParse` is therefore an internal module carrying just
+the slice of `flatparse` that the lexer and the parser use: the
+`FlatParse.Stateful` parser specialised to `ST`, and the two dozen combinators
+imported from it. It is a narrowed transcription of `flatparse-0.5.4.4` (© 2021
+András Kovács, MIT — see `LICENSE.flatparse`), and the semantics of every
+export are meant to be exactly those of the like-named `flatparse` export, down
+to the details the two callers rely on:
+
+* `<|>` backtracks the position *and* the `Int` state on failure, never on error;
+* `lookahead` rewinds the position but *keeps* the `Int` state;
+* `Pos` counts backwards from the end of the input, and its `Ord` is reversed.
+
+Two things in the original are deliberately not reproduced. There is no
+`ParserT` abstracted over the state token — only the `ST` instantiation is
+needed, so the parser is defined directly over `State#` — and nothing
+`unsafeCoerce#`s a failed result to re-tag it; the failure and error cases are
+rebuilt explicitly, which costs nothing after inlining.
+
+It is about 400 lines including the Haddocks, and it is not exposed: the module
+is `other-modules`, so it is an implementation detail rather than a second
+public parser-combinator API inside Cabal. Swapping it back for the real
+`flatparse` is a one-line change in each of the two importing modules.
+
+The whole parsing layer therefore needs only `base` and `bytestring`. Measured
+against the same code built on real `flatparse`, the vendored version parses the
+200-file benchmark corpus in the same time (3.08 ms vs 3.03 ms, within the
+noise) and allocates marginally less (102.60 MB vs 102.89 MB).
+
+## Is it the same parser?
+
+`differential/` runs both implementations side by side and compares the parsed
+fields and the warning lists exactly (via `Show`, which is derived and identical
+on both sides). It needs a checkout of the cabal repository next to this one:
+
+```
+<parent>/cabal-parsing   (this package)
+<parent>/cabal-fields    (a checkout of haskell/cabal)
+```
+
+```console
+$ cd differential
+
+# Every version of every package ever published to Hackage.
+$ cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+checked 199633 entries, 0 disagreements
+
+# Every .cabal/.project in the cabal repository, including its ParserTests
+# directories of deliberately broken and warning-provoking files.
+$ cabal run differential -- ../../cabal-fields
+checking 1327 files
+
+same: 1327
+
+# Random bytes over an alphabet chosen to hit the lexical corners.
+$ cabal run differential -- --fuzz 200000
+fuzzed 200000 inputs, 0 disagreements
+
+# Random line-structured inputs, to reach the grammar and not just the lexer.
+$ cabal run differential -- --fuzz-lines 500000
+  accepted: 50566
+  accepted+warnings: 36108
+  rejected: 413326
+fuzzed 500000 inputs, 0 disagreements
+```
+
+The `--tar` corpus is the strongest of these: 199,633 real `.cabal` files,
+spanning every quirk two decades of Hackage has accumulated. The byte fuzzer
+covers what real files do not — braces, quoted strings and their escapes, both
+halves of a UTF-8 non-breaking space, tabs, all three line terminators, and a
+control byte no rule accepts — and about 80% of its inputs are rejected by both
+implementations, so it exercises the error paths too.
+
+`test/spec` is a smaller golden suite that runs without the reference installed;
+its expectations were generated from `Cabal-fields` by `differential/gen/Gen.hs`.
+
+## Is it faster?
+
+On the 200 largest `.cabal` files in the cabal repository (375 KB), building the
+full `[Field Position]`:
+
+```
+Cabal-fields (alex + parsec)   7.4 ms
+cabal-parsing (vendored fp)    3.9 ms
+```
+
+About 1.9× faster, and roughly 40% less allocation. Reproduce with
+`cd differential && cabal run bench -- ../../cabal-fields`.
+
+[cabal-fields]: https://github.com/haskell/cabal/tree/master/Cabal-fields
+[flatparse]: https://hackage.haskell.org/package/flatparse

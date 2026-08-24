@@ -1,0 +1,287 @@
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE PackageImports #-}
+
+-- | Run both the reference @Cabal-fields@ parser and the @flatparse@
+-- reimplementation over a corpus of files and report every disagreement.
+--
+-- The two packages expose the same module names with distinct types, so the
+-- comparison goes through 'show': the @Show@ instances are derived and
+-- identical on both sides, which makes a string comparison exact.
+module Main (main) where
+
+import Control.Exception (SomeException, evaluate, try)
+import Control.Monad (forM, unless, when)
+import Data.Bits (shiftL, shiftR, xor, (.&.))
+import Data.Word (Word64, Word8)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as B8
+import qualified Data.ByteString.Lazy as BL
+import Data.List (isSuffixOf, sort)
+import System.Directory (doesDirectoryExist, listDirectory)
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.FilePath ((</>))
+
+import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
+import qualified "cabal-parsing" Distribution.Fields.Parser as New
+
+data Outcome = Outcome
+  { outFields :: Maybe String -- ^ Nothing on a parse error
+  , outWarnings :: Maybe String
+  }
+  deriving (Eq)
+
+runRef :: B.ByteString -> IO (Either String Outcome)
+runRef bs = guarded $ case Ref.readFields' bs of
+  Left _ -> Outcome Nothing Nothing
+  Right (fs, ws) -> Outcome (Just (show fs)) (Just (show (sort' ws)))
+  where
+    sort' = map show
+
+runNew :: B.ByteString -> IO (Either String Outcome)
+runNew bs = guarded $ case New.readFields' bs of
+  Left _ -> Outcome Nothing Nothing
+  Right (fs, ws) -> Outcome (Just (show fs)) (Just (show (map show ws)))
+
+guarded :: Outcome -> IO (Either String Outcome)
+guarded o =
+  try (evaluate (length (show (outFields o)) + length (show (outWarnings o))) >> pure o) >>= \case
+    Left e -> pure (Left (show (e :: SomeException)))
+    Right v -> pure (Right v)
+
+data Verdict = Same | DiffFields | DiffWarnings | DiffAccept | Crash String
+
+check :: B.ByteString -> IO Verdict
+check bs = do
+  r <- runRef bs
+  n <- runNew bs
+  pure $ case (r, n) of
+    (Left e, _) -> Crash ("reference: " ++ e)
+    (_, Left e) -> Crash ("flatparse: " ++ e)
+    (Right ro, Right no)
+      | (outFields ro == Nothing) /= (outFields no == Nothing) -> DiffAccept
+      | outFields ro /= outFields no -> DiffFields
+      | outWarnings ro /= outWarnings no -> DiffWarnings
+      | otherwise -> Same
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    ["--tar", f] -> tarball f
+    ["--fuzz", n] -> fuzz randomInput (read n)
+    ["--fuzz-lines", n] -> fuzz randomLines (read n)
+    roots -> corpus roots
+
+corpus :: [FilePath] -> IO ()
+corpus roots = do
+  when (null roots) $ putStrLn "usage: differential (DIR-OR-FILE... | --tar FILE | --fuzz N | --fuzz-lines N)" >> exitFailure
+  files <- concat <$> mapM collect roots
+  putStrLn ("checking " ++ show (length files) ++ " files")
+  results <- forM files $ \f -> do
+    bs <- B.readFile f
+    v <- check bs
+    case v of
+      Same -> pure ()
+      DiffFields -> report "FIELDS DIFFER" f bs
+      DiffWarnings -> report "WARNINGS DIFFER" f bs
+      DiffAccept -> report "ACCEPT/REJECT DIFFERS" f bs
+      Crash e -> putStrLn ("CRASH " ++ f ++ ": " ++ e)
+    pure (tag v)
+  let bad = length (filter (/= "same") results)
+  putStrLn ""
+  mapM_ (\k -> putStrLn (k ++ ": " ++ show (length (filter (== k) results)))) (uniq (sort results))
+  unless (bad == 0) exitFailure
+  where
+    uniq = foldr (\x acc -> if take 1 acc == [x] then acc else x : acc) []
+
+tag :: Verdict -> String
+tag = \case
+  Same -> "same"
+  DiffFields -> "fields differ"
+  DiffWarnings -> "warnings differ"
+  DiffAccept -> "accept/reject differs"
+  Crash _ -> "crash"
+
+-- | Compare over every @.cabal@ entry of a tar archive — in particular
+-- @~/.cache/cabal/packages/hackage.haskell.org/01-index.tar@, which holds every
+-- version of every package ever published to Hackage.
+tarball :: FilePath -> IO ()
+tarball path = do
+  entries <- tarEntries <$> BL.readFile path
+  (n, bad) <- go 0 (0 :: Int) [e | e <- entries, ".cabal" `isSuffixOf` fst e]
+  putStrLn ""
+  putStrLn ("checked " ++ show n ++ " entries, " ++ show bad ++ " disagreements")
+  unless (bad == 0) exitFailure
+  where
+    go !n !bad [] = pure (n :: Int, bad)
+    go !n !bad ((name, bs) : rest) = do
+      v <- check bs
+      bad' <- case v of
+        Same -> pure bad
+        _ -> do
+          report (tag v) name bs
+          pure (bad + 1)
+      when (n `mod` 20000 == 0 && n > 0) $
+        putStrLn ("  ... " ++ show n ++ " entries, " ++ show bad' ++ " disagreements")
+      go (n + 1) bad' rest
+
+-- | A minimal streaming tar reader: enough of the format for the Hackage index
+-- (ustar, with the @prefix@ field for long paths). Avoids a dependency, and
+-- avoids unpacking a gigabyte to disk.
+tarEntries :: BL.ByteString -> [(FilePath, B.ByteString)]
+tarEntries = go
+  where
+    go bl
+      | BL.length header < 512 = []
+      | B.all (== 0) hdr = []
+      | otherwise = (name, BL.toStrict body) : go rest
+      where
+        (header, afterHeader) = BL.splitAt 512 bl
+        hdr = BL.toStrict header
+        field off len = B8.unpack (B8.takeWhile (/= '\0') (B.take len (B.drop off hdr)))
+        name = case field 345 155 of
+          "" -> field 0 100
+          prefix -> prefix ++ "/" ++ field 0 100
+        size = foldl (\acc c -> acc * 8 + fromEnum c - fromEnum '0') 0 (takeWhile (`elem` ['0' .. '7']) (field 124 12))
+        padded = fromIntegral ((size + 511) `div` 512 * 512)
+        (body, _) = BL.splitAt (fromIntegral size) afterHeader
+        rest = BL.drop padded afterHeader
+
+-- | Random byte strings over an alphabet chosen to hit every interesting
+-- lexical corner: layout, braces, comments, quoted strings and their escapes,
+-- both halves of a UTF-8 non-breaking space, tabs, all three line terminators,
+-- and a control byte no rule accepts.
+fuzzAlphabet :: [Word8]
+fuzzAlphabet =
+  map (fromIntegral . fromEnum) " \t\n\r{}:-\"\\a.(),>=1"
+    ++ [0xC2, 0xA0, 0x7F]
+
+fuzz :: (Word64 -> (B.ByteString, Word64)) -> Int -> IO ()
+fuzz gen rounds = do
+  results <- go 1 0x2545F4914F6CDD1D []
+  let bad = filter ((/= "same") . snd) results
+      covs = map fst results
+  putStrLn ""
+  mapM_ (\k -> putStrLn ("  " ++ k ++ ": " ++ show (length (filter (== k) covs)))) (uniq (sort covs))
+  putStrLn ("fuzzed " ++ show rounds ++ " inputs, " ++ show (length bad) ++ " disagreements")
+  unless (null bad) exitFailure
+  where
+    uniq = foldr (\x a -> if take 1 a == [x] then a else x : a) []
+    go i seed acc
+      | i > rounds = pure acc
+      | otherwise = do
+          let (bs, seed') = gen seed
+          v <- check bs
+          case v of
+            Same -> pure ()
+            _ -> do
+              putStrLn (tag v ++ " on input " ++ show (B.unpack bs))
+              report (tag v) ("<fuzz #" ++ show i ++ ">") bs
+          o <- runNew bs
+          let cov = case o of
+                Right no | outFields no == Nothing -> "rejected"
+                         | outWarnings no /= Just "[]" -> "accepted+warnings"
+                         | otherwise -> "accepted"
+                Left _ -> "crash"
+          go (i + 1) seed' ((cov, tag v) : acc)
+
+randomInput :: Word64 -> (B.ByteString, Word64)
+randomInput seed0 =
+  let (n, seed1) = next seed0
+      len = fromIntegral (n `mod` 121)
+      (ws, seed2) = pick len seed1 []
+   in (B.pack ws, seed2)
+  where
+    pick 0 s acc = (acc, s)
+    pick k s acc =
+      let (w, s') = next s
+       in pick (k - 1 :: Int) s' (fuzzAlphabet !! fromIntegral (w `mod` fromIntegral (length fuzzAlphabet)) : acc)
+
+-- | Line-oriented inputs, to reach the parts of the /grammar/ that a soup of
+-- random bytes almost never does: sections with arguments, nested layout,
+-- brace bodies, continuation lines, and the interaction between them.
+lineTemplates :: [String]
+lineTemplates =
+  [ ""
+  , "  "
+  , "\t"
+  , "\xc2\xa0 "
+  , "-- comment"
+  , "  -- comment"
+  , "name: value"
+  , "  name: value"
+  , "    name: value"
+  , "name:"
+  , "  continuation"
+  , "    continuation"
+  , "library"
+  , "  library"
+  , "executable foo"
+  , "if os(windows)"
+  , "else"
+  , "{"
+  , "}"
+  , "  {"
+  , "  }"
+  , "library { exposed-modules: Foo }"
+  , "name: { braced }"
+  , "flag \"quoted arg\" {"
+  , "build-depends: base >= 4.7 && < 5,"
+  , "  , containers"
+  , "x: a { b } c"
+  , "s \"q\\\"q\" arg"
+  , "{\xc2\xa0 x: y"
+  , "}\xc2\xa0 name: value"
+  , "\xc2\xa0{ a: b }"
+  , "  }\xc2\xa0\t s"
+  , "\xc2\xa0\xc2\xa0deep: \xc2\xa0value"
+  ]
+
+randomLines :: Word64 -> (B.ByteString, Word64)
+randomLines seed0 =
+  let (n, seed1) = next seed0
+      count = fromIntegral (n `mod` 25) :: Int
+   in go count seed1 []
+  where
+    go 0 s acc = (B8.pack (concat (reverse acc)), s)
+    go k s acc =
+      let (i, s1) = next s
+          (j, s2) = next s1
+          line = lineTemplates !! fromIntegral (i `mod` fromIntegral (length lineTemplates))
+          term = ["\n", "\r\n", "\r", ""] !! fromIntegral (j `mod` 4)
+       in go (k - 1) s2 ((line ++ term) : acc)
+
+-- xorshift64*
+next :: Word64 -> (Word64, Word64)
+next s0 =
+  let s1 = s0 `xor` (s0 `shiftR` 12)
+      s2 = s1 `xor` (s1 `shiftL` 25)
+      s3 = s2 `xor` (s2 `shiftR` 27)
+   in (s3 * 0x2545F4914F6CDD1D .&. maxBound, s3)
+
+report :: String -> FilePath -> B.ByteString -> IO ()
+report what f bs = do
+  putStrLn (what ++ ": " ++ f)
+  Right r <- runRef bs
+  Right n <- runNew bs
+  putStrLn ("  ref fields: " ++ trunc (show (outFields r)))
+  putStrLn ("  new fields: " ++ trunc (show (outFields n)))
+  when (outWarnings r /= outWarnings n) $ do
+    putStrLn ("  ref warns : " ++ trunc (show (outWarnings r)))
+    putStrLn ("  new warns : " ++ trunc (show (outWarnings n)))
+  where
+    trunc s = if length s > 400 then take 400 s ++ "..." else s
+
+collect :: FilePath -> IO [FilePath]
+collect p = do
+  isDir <- doesDirectoryExist p
+  if not isDir
+    then pure [p | wanted p]
+    else do
+      entries <- listDirectory p
+      concat <$> mapM (collect . (p </>)) (filter (not . skip) entries)
+  where
+    skip e = e `elem` ["dist-newstyle", ".git", ".jj", "dist"]
+    wanted f = any (`isSuffixOf` f) [".cabal", ".project", ".cabal.in", ".project.local"]
