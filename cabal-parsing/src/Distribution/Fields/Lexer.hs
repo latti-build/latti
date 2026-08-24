@@ -63,12 +63,11 @@ module Distribution.Fields.Lexer
   , lexToken
 
     -- * Lexer modes
-  , bol_section
-  , in_section
-  , bol_field_layout
-  , in_field_layout
-  , bol_field_braces
-  , in_field_braces
+  , Mode (..)
+
+    -- * Resolving offsets
+  , lineMapOf
+  , positionOf
 
     -- * Small combinators shared with the parser
   , peeking
@@ -79,16 +78,15 @@ module Distribution.Fields.Lexer
 
 import Control.Monad (when)
 import Control.Monad.ST (runST)
-import Data.Bits (complement, shiftR, (.&.), (.|.))
+import Data.Bits (bit, complement, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
-import Data.STRef (STRef, modifySTRef')
-import Data.Word (Word8)
 import Data.Foldable (traverse_)
-import Data.STRef (newSTRef, readSTRef)
+import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef)
+import Data.Word (Word8)
 import Distribution.Fields.FlatParse
 import Distribution.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
-import Distribution.Fields.LineMap (ColumnFix (..), mkLineMap, offsetToPosition)
+import Distribution.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
 import Distribution.Fields.Position (Position)
 
 -------------------------------------------------------------------------------
@@ -160,25 +158,34 @@ data Event
     EColumnFix !Pos !Pos !Int
   deriving (Eq, Show)
 
--- | The parser monad: @flatparse@'s stateful parser.
+-- | The parser monad: the stateful parser of
+-- "Distribution.Fields.FlatParse".
 --
--- The 'Int' state carries two things: the current lexer mode (an Alex start
--- code, in the original) in the low three bits, and the number of warnings
--- recorded so far in the rest. See 'addWarning'.
+-- The 'Int' state carries two things: the current lexer 'Mode' (an Alex start
+-- code, in the original) in the low 'modeBits' bits, and the number of
+-- warnings recorded so far in the rest. See 'addWarning'.
 type P s e = ParserST s (Env s) e
 
--- | The state a parse starts in: 'bol_section', no warnings.
+-- | How many low bits of the 'Int' state hold the lexer 'Mode'.
+modeBits :: Int
+modeBits = 3
+
+-- | Mask selecting those bits.
+modeMask :: Int
+modeMask = bit modeBits - 1
+
+-- | The state a parse starts in: 'BolSection', no warnings.
 initialState :: Int
-initialState = bol_section
+initialState = fromEnum BolSection
 
 -- | The current lexer mode.
-getMode :: P s e Int
-getMode = fmap (.&. 7) get
+getMode :: P s e Mode
+getMode = fmap (toMode . (.&. modeMask)) get
 {-# INLINE getMode #-}
 
 -- | Switch the lexer mode, leaving the warning count alone.
-setMode :: Int -> P s e ()
-setMode m = modify (\st -> (st .&. complement 7) .|. m)
+setMode :: Mode -> P s e ()
+setMode m = modify (\st -> (st .&. complement modeMask) .|. fromEnum m)
 {-# INLINE setMode #-}
 
 -- | Record a warning at a given offset.
@@ -206,11 +213,12 @@ record :: Event -> P s e ()
 record e = do
   Env ref <- ask
   st <- get
-  let count = st `shiftR` 3
+  let count = st `shiftR` modeBits
   liftST $ modifySTRef' ref $ \(len, es) ->
-    let es' = if len > count then drop (len - count) es else es
-     in (count + 1, e : es')
-  put (st + 8)
+    let !count' = count + 1
+        !es' = if len > count then drop (len - count) es else es
+     in (count', e : es')
+  put (st + bit modeBits)
 
 -- | The events a finished parse actually recorded, oldest first: the 'STRef'
 -- may still hold entries from a branch that was later abandoned, and the final
@@ -218,55 +226,123 @@ record e = do
 eventsOf :: Int -> Events -> [Event]
 eventsOf finalState (len, es) = reverse (drop (len - count) es)
   where
-    count = finalState `shiftR` 3
+    count = finalState `shiftR` modeBits
+
+-------------------------------------------------------------------------------
+-- Resolving offsets
+--
+-- A 'Pos' counts backwards from the end of the input; everything downstream
+-- counts forwards from the start. These three are the only places that
+-- conversion happens.
+-------------------------------------------------------------------------------
+
+-- | The offset from the start of an input of the given length.
+offsetOf :: Int -> Pos -> Int
+offsetOf len (Pos p) = len - p
+{-# INLINE offsetOf #-}
+
+-- | Index the lines of an input, applying the column corrections that a parse
+-- over it recorded.
+lineMapOf :: B.ByteString -> [Event] -> LineMap
+lineMapOf input events =
+  mkLineMap input [ColumnFix (off a) (off b) n | EColumnFix a b n <- events]
+  where
+    off = offsetOf (B.length input)
+
+-- | Resolve a 'Pos' in an input of the given length to a source position.
+positionOf :: LineMap -> Int -> Pos -> Position
+positionOf lm len p = offsetToPosition lm (offsetOf len p)
+{-# INLINE positionOf #-}
 
 -------------------------------------------------------------------------------
 -- Lexer modes
 -------------------------------------------------------------------------------
 
--- | Start of a line, section context.
-bol_section :: Int
-bol_section = 1
+-- | Which lexing rules are in force. One constructor per Alex start code in
+-- the original, in the same order; the value lives in the low 'modeBits' bits
+-- of the parser's 'Int' state.
+data Mode
+  = -- | start of a line, section context
+    BolSection
+  | -- | mid-line, section context
+    InSection
+  | -- | start of a line, inside a layout-style field value
+    BolFieldLayout
+  | -- | mid-line, inside a layout-style field value
+    InFieldLayout
+  | -- | start of a line, inside a brace-delimited field value
+    BolFieldBraces
+  | -- | mid-line, inside a brace-delimited field value
+    InFieldBraces
+  deriving (Bounded, Enum, Eq, Show)
 
--- | Mid-line, section context.
-in_section :: Int
-in_section = 2
+-- | The mode a masked state word denotes. Only 'setMode' and 'initialState'
+-- ever write those bits, so the argument is always in range; the two unused
+-- bit patterns fall through to the last mode so that this stays total.
+toMode :: Int -> Mode
+toMode n
+  | n < fromEnum (maxBound :: Mode) = toEnum n
+  | otherwise = maxBound
+{-# INLINE toMode #-}
 
--- | Start of a line, inside a layout-style field value.
-bol_field_layout :: Int
-bol_field_layout = 3
+-------------------------------------------------------------------------------
+-- Bytes
+--
+-- Every byte the grammar names, so that no rule below is written as a bare
+-- number. Alex is told @%encoding "latin1"@, which makes every byte its own
+-- character, so the lexer works in 'Word8' throughout and never decodes.
+-------------------------------------------------------------------------------
 
--- | Mid-line, inside a layout-style field value.
-in_field_layout :: Int
-in_field_layout = 4
+tab, lf, cr, space, del :: Word8
+tab = 0x09
+lf = 0x0A
+cr = 0x0D
+space = 0x20
+del = 0x7F
 
--- | Start of a line, inside a brace-delimited field value.
-bol_field_braces :: Int
-bol_field_braces = 5
+quote, lparen, rparen, hyphen, dot, colon :: Word8
+quote = 0x22
+lparen = 0x28
+rparen = 0x29
+hyphen = 0x2D
+dot = 0x2E
+colon = 0x3A
 
--- | Mid-line, inside a brace-delimited field value.
-in_field_braces :: Int
-in_field_braces = 6
+lbracket, backslash, rbracket, lbrace, rbrace :: Word8
+lbracket = 0x5B
+backslash = 0x5C
+rbracket = 0x5D
+lbrace = 0x7B
+rbrace = 0x7D
+
+-- | The two bytes of a UTF-8 non-breaking space, U+00A0.
+nbspLead, nbspTrail :: Word8
+nbspLead = 0xC2
+nbspTrail = 0xA0
 
 -------------------------------------------------------------------------------
 -- Character classes
 --
--- Transcribed from the @$@-macros at the top of Lexer.x. Alex is told
--- @%encoding "latin1"@, which makes every byte its own character, so these are
--- predicates on bytes.
+-- Transcribed from the @$@-macros at the top of Lexer.x.
 -------------------------------------------------------------------------------
 
 -- | @$spacetab@
 isSpaceTab :: Word8 -> Bool
-isSpaceTab w = w == 0x20 || w == 0x09
+isSpaceTab w = w == space || w == tab
 {-# INLINE isSpaceTab #-}
 
 -- | @$printable@ = all bytes except @$ctlchar = [\\x0-\\x1f \\x7f]@.
 isPrintable :: Word8 -> Bool
-isPrintable w = w >= 0x20 && w /= 0x7F
+isPrintable w = w >= space && w /= del
 {-# INLINE isPrintable #-}
 
--- | @$symbol'@
+-- | @$symbol'@, spelled out byte by byte.
+--
+-- This one stays a @case@ on literals where the rest of the module uses the
+-- names above: it is an eighteen-way membership test on the hot path of
+-- 'isNameCore', and only the @case@ form compiles to a switch — a chain of
+-- @w == name@ comparisons would run all eighteen for every letter of every
+-- name. Each byte is commented with the character it stands for.
 isSymbol' :: Word8 -> Bool
 isSymbol' w = case w of
   0x21 -> True -- !
@@ -275,6 +351,7 @@ isSymbol' w = case w of
   0x25 -> True -- %
   0x26 -> True -- &
   0x2A -> True -- *
+  0x2B -> True -- +
   0x2C -> True -- ,
   0x2F -> True -- /
   0x3C -> True -- <
@@ -291,12 +368,12 @@ isSymbol' w = case w of
 
 -- | @$symbol = [$symbol' \\- \\.]@
 isSymbol :: Word8 -> Bool
-isSymbol w = w == 0x2D || w == 0x2E || isSymbol' w
+isSymbol w = w == hyphen || w == dot || isSymbol' w
 {-# INLINE isSymbol #-}
 
 -- | @$paren@
 isParen :: Word8 -> Bool
-isParen w = w == 0x28 || w == 0x29 || w == 0x5B || w == 0x5D
+isParen w = w == lparen || w == rparen || w == lbracket || w == rbracket
 {-# INLINE isParen #-}
 
 -- | @$namecore@: printable, minus space, @:@, @\"@, braces, parens and
@@ -304,43 +381,43 @@ isParen w = w == 0x28 || w == 0x29 || w == 0x5B || w == 0x5D
 isNameCore :: Word8 -> Bool
 isNameCore w =
   isPrintable w
-    && w /= 0x20
-    && w /= 0x3A
-    && w /= 0x22
-    && w /= 0x7B
-    && w /= 0x7D
+    && w /= space
+    && w /= colon
+    && w /= quote
+    && w /= lbrace
+    && w /= rbrace
     && not (isParen w)
     && not (isSymbol' w)
 {-# INLINE isNameCore #-}
 
 -- | @$instr@: what may appear unescaped inside a quoted string.
 isInStr :: Word8 -> Bool
-isInStr w = isPrintable w && w /= 0x22
+isInStr w = isPrintable w && w /= quote
 {-# INLINE isInStr #-}
 
 -- | @$comment@
 isComment :: Word8 -> Bool
-isComment w = isPrintable w || w == 0x09
+isComment w = isPrintable w || w == tab
 {-# INLINE isComment #-}
 
 -- | @$field_layout'@ — first byte of a layout-style field line.
 isFieldLayout1 :: Word8 -> Bool
-isFieldLayout1 w = isPrintable w && w /= 0x20
+isFieldLayout1 w = isPrintable w && w /= space
 {-# INLINE isFieldLayout1 #-}
 
 -- | @$field_layout@ — subsequent bytes of a layout-style field line.
 isFieldLayout :: Word8 -> Bool
-isFieldLayout w = isPrintable w || w == 0x09
+isFieldLayout w = isPrintable w || w == tab
 {-# INLINE isFieldLayout #-}
 
 -- | @$field_braces'@ — first byte of a braces-style field line.
 isFieldBraces1 :: Word8 -> Bool
-isFieldBraces1 w = isPrintable w && w /= 0x20 && w /= 0x7B && w /= 0x7D
+isFieldBraces1 w = isPrintable w && w /= space && w /= lbrace && w /= rbrace
 {-# INLINE isFieldBraces1 #-}
 
 -- | @$field_braces@ — subsequent bytes of a braces-style field line.
 isFieldBraces :: Word8 -> Bool
-isFieldBraces w = (isPrintable w || w == 0x09) && w /= 0x7B && w /= 0x7D
+isFieldBraces w = (isPrintable w || w == tab) && w /= lbrace && w /= rbrace
 {-# INLINE isFieldBraces #-}
 
 -------------------------------------------------------------------------------
@@ -366,11 +443,6 @@ runLength f = do
   pure (a - b)
 {-# INLINE runLength #-}
 
--- | Did the parser succeed? Consumes its input if so.
-optionBool :: P s e a -> P s e Bool
-optionBool p = (True <$ p) <|> pure False
-{-# INLINE optionBool #-}
-
 -- | Run a parser, then undo everything it did.
 --
 -- @flatparse@'s 'lookahead' rewinds the input position but keeps the 'Int'
@@ -384,17 +456,13 @@ peeking p = do
   pure x
 {-# INLINE peeking #-}
 
--- | Would the parser succeed here? Consumes nothing.
-peekBool :: P s e a -> P s e Bool
-peekBool p = (True <$ lookahead p) <|> pure False
-{-# INLINE peekBool #-}
-
 -- | @nl = \\n | \\r\\n | \\r@
 newline :: P s e ()
-newline = withAnyWord8 $ \case
-  0x0A -> pure ()
-  0x0D -> optional_ (word8 0x0A)
-  _ -> failed
+newline = withAnyWord8 $ \w ->
+  if
+    | w == lf -> pure ()
+    | w == cr -> optional_ (word8 lf)
+    | otherwise -> failed
 {-# INLINE newline #-}
 
 -- | @$spacetab*@
@@ -409,7 +477,7 @@ skipCommentBody = skipWhileByte isComment
 
 -- | @\"--\"@
 dashDash :: P s e ()
-dashDash = word8 0x2D >> word8 0x2D
+dashDash = word8 hyphen >> word8 hyphen
 {-# INLINE dashDash #-}
 
 -- | Consume @(@$spacetab@ | nbsp)*@, reporting its length in bytes, how many
@@ -420,11 +488,11 @@ dashDash = word8 0x2D >> word8 0x2D
 leadingWhitespace :: P s e (Int, Int, Bool)
 leadingWhitespace = go 0 0 False
   where
-    go !n !nbsp !tab =
-      (word8 0x20 >> go (n + 1) nbsp tab)
-        <|> (word8 0x09 >> go (n + 1) nbsp True)
-        <|> (word8 0xC2 >> word8 0xA0 >> go (n + 2) (nbsp + 1) tab)
-        <|> pure (n, nbsp, tab)
+    go !n !nbsp !hasTab =
+      (word8 space >> go (n + 1) nbsp hasTab)
+        <|> (word8 tab >> go (n + 1) nbsp True)
+        <|> (word8 nbspLead >> word8 nbspTrail >> go (n + 2) (nbsp + 1) hasTab)
+        <|> pure (n, nbsp, hasTab)
 
 -------------------------------------------------------------------------------
 -- The lexer proper
@@ -435,12 +503,12 @@ leadingWhitespace = go 0 0 False
 lexToken :: P s e LToken
 lexToken =
   getMode >>= \case
-    1 -> lexBolSection
-    2 -> lexInSection
-    3 -> lexBolFieldLayout
-    4 -> lexInFieldLayout
-    5 -> lexBolFieldBraces
-    _ -> lexInFieldBraces
+    BolSection -> lexBolSection
+    InSection -> lexInSection
+    BolFieldLayout -> lexBolFieldLayout
+    InFieldLayout -> lexInFieldLayout
+    BolFieldBraces -> lexBolFieldBraces
+    InFieldBraces -> lexInFieldBraces
 
 -- | Start of a line in section context.
 --
@@ -461,24 +529,16 @@ lexToken =
 lexBolSection :: P s e LToken
 lexBolSection = loop
   where
+    -- Note: a brace is reported at the /start of the line/, not at the brace,
+    -- because Alex's token position is the start of the match. Note also that
+    -- neither brace leaves this mode.
     loop = do
       start <- getPos
       skipSpaceTab
-      isCmt <- optionBool dashDash
-      if isCmt
-        then skipCommentBody >> loop
-        else do
-          -- Note: a brace here is reported at the /start of the line/, not at
-          -- the brace, because Alex's token position is the start of the match.
-          -- Note also that neither brace leaves this mode.
-          isOpen <- optionBool (word8 0x7B)
-          if isOpen
-            then pure (L start OpenBrace)
-            else do
-              isClose <- optionBool (word8 0x7D)
-              if isClose
-                then pure (L start CloseBrace)
-                else setPos start >> indentOrBlank start in_section loop
+      branch dashDash (skipCommentBody >> loop) $
+        branch (word8 lbrace) (pure (L start OpenBrace)) $
+          branch (word8 rbrace) (pure (L start CloseBrace)) $
+            setPos start >> indentOrBlank start InSection loop
 
 -- | Start of a line inside a layout-style field value. As 'lexBolSection'
 -- without the brace rules.
@@ -488,10 +548,8 @@ lexBolFieldLayout = loop
     loop = do
       start <- getPos
       skipSpaceTab
-      isCmt <- optionBool dashDash
-      if isCmt
-        then skipCommentBody >> loop
-        else setPos start >> indentOrBlank start in_field_layout loop
+      branch dashDash (skipCommentBody >> loop) $
+        setPos start >> indentOrBlank start InFieldLayout loop
 
 -- | The shared tail of the two @bol@ modes that emit indentation: either this
 -- line is blank (rule 1) and we go round again, or its leading whitespace is
@@ -499,35 +557,33 @@ lexBolFieldLayout = loop
 indentOrBlank
   :: Pos
   -- ^ start of the line
-  -> Int
+  -> Mode
   -- ^ mode to switch to once the indent is consumed
   -> P s e LToken
   -- ^ what to do with the next line, if this one is blank
   -> P s e LToken
 indentOrBlank start mode continue = do
-  (len, nbsp, tab) <- leadingWhitespace
+  (len, nbsp, hasTab) <- leadingWhitespace
   runEnd <- getPos
-  isBlank <- peekBool newline
-  if isBlank
-    then do
-      -- checkWhitespace: a blank line is not indentation, so no tab warning,
-      -- and no column correction either — the position moves to the next line.
-      when (nbsp > 0) $ addWarning LexWarningNBSP start
-      newline
-      continue
-    else do
-      -- checkLeadingWhitespace: tab first, then NBSP, both at the line start,
-      -- and both even when this turns out to be the end of the input.
-      when tab $ addWarning LexWarningTab start
-      when (nbsp > 0) $ do
-        addWarning LexWarningNBSP start
-        addColumnFix start runEnd nbsp
-      atEof <- peekBool eof
-      if atEof
-        then pure (L start EOF)
-        else do
+  branch
+    newline
+    ( do
+        -- checkWhitespace: a blank line is not indentation, so no tab warning,
+        -- and no column correction either — the position moves to the next line.
+        when (nbsp > 0) $ addWarning LexWarningNBSP start
+        continue
+    )
+    ( do
+        -- checkLeadingWhitespace: tab first, then NBSP, both at the line start,
+        -- and both even when this turns out to be the end of the input.
+        when hasTab $ addWarning LexWarningTab start
+        when (nbsp > 0) $ do
+          addWarning LexWarningNBSP start
+          addColumnFix start runEnd nbsp
+        branch eof (pure (L start EOF)) $ do
           setMode mode
           pure (L start (Indent (len - nbsp)))
+    )
 
 -- | Mid-line in section context.
 --
@@ -557,15 +613,13 @@ lexInSection = loop
       peekByte >>= \case
         Nothing -> pure (L start EOF)
         Just w
-          | w == 0x2D -> do
-              isCmt <- optionBool dashDash
-              if isCmt then skipCommentBody >> loop else nameOrOp start
-          | w == 0x0A || w == 0x0D ->
-              newline >> setMode bol_section >> lexBolSection
-          | w == 0x3A -> skip 1 >> pure (L start Colon)
-          | w == 0x7B -> skip 1 >> pure (L start OpenBrace)
-          | w == 0x7D -> skip 1 >> pure (L start CloseBrace)
-          | w == 0x22 -> lexString start <|> lexicalError start
+          | w == hyphen -> branch dashDash (skipCommentBody >> loop) (nameOrOp start)
+          | w == lf || w == cr ->
+              newline >> setMode BolSection >> lexBolSection
+          | w == colon -> skip 1 >> pure (L start Colon)
+          | w == lbrace -> skip 1 >> pure (L start OpenBrace)
+          | w == rbrace -> skip 1 >> pure (L start CloseBrace)
+          | w == quote -> lexString start <|> lexicalError start
           | isParen w -> do
               bs <- byteStringOf (skip 1)
               pure (L start (TokOther bs))
@@ -596,7 +650,7 @@ lexInSection = loop
 -- backtrack over each ambiguous backslash would be exponential.
 lexString :: forall s e. Pos -> P s e LToken
 lexString start = do
-  word8 0x22
+  word8 quote
   contentStart <- getPos
   end <- spine Nothing
   bs <- unsafeSpanToByteString (Span contentStart (back end 1))
@@ -614,13 +668,13 @@ lexString start = do
       peekByte >>= \case
         Nothing -> stop fallback
         Just w
-          | w == 0x22 -> skip 1 >> getPos -- the closing quote
-          | w == 0x5C ->
+          | w == quote -> skip 1 >> getPos -- the closing quote
+          | w == backslash ->
               lookahead (skip 1 >> peekByte) >>= \case
                 Just w2
                   | isPrintable w2 -> do
                       let fallback'
-                            | w2 == 0x22 = Just (fwd here 2)
+                            | w2 == quote = Just (fwd here 2)
                             | otherwise = fallback
                       skip 2
                       spine fallback'
@@ -642,8 +696,8 @@ lexInFieldLayout = do
   peekByte >>= \case
     Nothing -> pure (L start EOF)
     Just w
-      | w == 0x0A || w == 0x0D ->
-          newline >> setMode bol_field_layout >> lexBolFieldLayout
+      | w == lf || w == cr ->
+          newline >> setMode BolFieldLayout >> lexBolFieldLayout
       | isFieldLayout1 w -> do
           bs <- byteStringOf (skip 1 >> skipWhileByte isFieldLayout)
           pure (L start (TokFieldLine bs))
@@ -663,22 +717,20 @@ lexBolFieldBraces = loop
     loop = do
       start <- getPos
       skipSpaceTab
-      isCmt <- optionBool dashDash
-      if isCmt
-        then skipCommentBody >> loop
-        else do
-          setPos start
-          (_, nbsp, _) <- leadingWhitespace
-          isBlank <- peekBool newline
-          if isBlank
-            then do
+      branch dashDash (skipCommentBody >> loop) $ do
+        setPos start
+        (_, nbsp, _) <- leadingWhitespace
+        branch
+          newline
+          ( do
               when (nbsp > 0) $ addWarning LexWarningNBSP start
-              newline
               loop
-            else do
+          )
+          ( do
               setPos start
-              setMode in_field_braces
+              setMode InFieldBraces
               lexInFieldBraces
+          )
 
 -- | Mid-line inside a brace-delimited field value.
 lexInFieldBraces :: P s e LToken
@@ -688,10 +740,10 @@ lexInFieldBraces = do
   peekByte >>= \case
     Nothing -> pure (L start EOF)
     Just w
-      | w == 0x7B -> skip 1 >> pure (L start OpenBrace)
-      | w == 0x7D -> skip 1 >> pure (L start CloseBrace)
-      | w == 0x0A || w == 0x0D ->
-          newline >> setMode bol_field_braces >> lexBolFieldBraces
+      | w == lbrace -> skip 1 >> pure (L start OpenBrace)
+      | w == rbrace -> skip 1 >> pure (L start CloseBrace)
+      | w == lf || w == cr ->
+          newline >> setMode BolFieldBraces >> lexBolFieldBraces
       | isFieldBraces1 w -> do
           bs <- byteStringOf (skip 1 >> skipWhileByte isFieldBraces)
           pure (L start (TokFieldLine bs))
@@ -712,17 +764,17 @@ lexicalError start = do
 -- | Lex a 'String' from a given start mode and print the warnings followed by
 -- every token, as the original's @ltest@ does.
 --
--- The mode is one of the constants above ('bol_section' and friends) rather
--- than a raw Alex start code; there is no equivalent of Alex's code @0@,
--- because the byte-order mark is stripped before parsing rather than lexed.
+-- The mode is a 'Mode' rather than a raw Alex start code; there is no
+-- equivalent of Alex's code @0@, because the byte-order mark is stripped
+-- before parsing rather than lexed.
 --
--- >>> ltest bol_section "foo: bar"
+-- >>> ltest BolSection "foo: bar"
 -- L (Position 1 1) (Indent 0)
 -- L (Position 1 1) (TokSym "foo")
 -- L (Position 1 4) Colon
 -- L (Position 1 6) (TokSym "bar")
 -- L (Position 1 9) EOF
-ltest :: Int -> String -> IO ()
+ltest :: Mode -> String -> IO ()
 ltest mode s = do
   let (warnings, tokens) = lexAll mode (B8.pack s)
   traverse_ print warnings
@@ -730,23 +782,22 @@ ltest mode s = do
 
 -- | Run the lexer over a whole input from a given start mode, resolving offsets
 -- to positions. Exposed for 'ltest' and for testing the lexer on its own.
-lexAll :: Int -> B.ByteString -> ([LexWarning], [(Position, Token)])
+lexAll :: Mode -> B.ByteString -> ([LexWarning], [(Position, Token)])
 lexAll mode input = runST $ do
   ref <- newSTRef (0, [])
-  result <- runParserST (go id) (Env ref) mode input
+  result <- runParserST (go id) (Env ref) (fromEnum mode) input
   raw <- readSTRef ref
   pure $ case result of
     OK toks finalState _ -> (map toWarning warnings', map toTok toks)
       where
         events = eventsOf finalState raw
         warnings' = [(ty, p) | EWarning ty p <- events]
-        lm = mkLineMap input [ColumnFix (off a) (off b) n | EColumnFix a b n <- events]
-        toWarning (ty, p) = LexWarning ty (offsetToPosition lm (off p))
-        toTok (L p t) = (offsetToPosition lm (off p), t)
+        lm = lineMapOf input events
+        toWarning (ty, p) = LexWarning ty (positionOf lm len p)
+        toTok (L p t) = (positionOf lm len p, t)
     _ -> ([], [])
   where
     len = B.length input
-    off (Pos p) = len - p
 
     go :: ([LToken] -> [LToken]) -> P s () [LToken]
     go acc = do

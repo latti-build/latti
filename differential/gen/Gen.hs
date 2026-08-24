@@ -4,11 +4,31 @@ module Main (main) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
+import Data.Char (intToDigit, toUpper)
 import Data.List (intercalate)
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
 
 cases :: [(String, String)]
-cases =
+cases = handWritten ++ byteCases
+
+-- | One case per byte value, with the byte sitting between two name
+-- characters at the start of a line in section context.
+--
+-- That is the position where every character class in the lexer is
+-- discriminating: whether the byte is @$namecore@, @$symbol@, @$paren@, a
+-- quote, a brace, a colon or a line terminator each gives a different parse.
+-- A hand-written list will always miss one — @\+@ went missing from
+-- @$symbol'@ for exactly that reason — so the whole alphabet is enumerated.
+byteCases :: [(String, String)]
+byteCases =
+  [ ("byte " ++ hex w ++ " between name characters", ['a', toEnum w, 'b'] ++ "\n  c: 1\n")
+  | w <- [0 .. 255]
+  ]
+  where
+    hex w = "0x" ++ map toUpper [intToDigit (w `div` 16), intToDigit (w `mod` 16)]
+
+handWritten :: [(String, String)]
+handWritten =
   [ ("simple field", "name: my-package\n")
   , ("field, no trailing newline", "name: my-package")
   , ("invalid utf8 payload", "foo: \223")

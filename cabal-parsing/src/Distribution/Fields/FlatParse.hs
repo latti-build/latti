@@ -56,6 +56,7 @@ module Distribution.Fields.FlatParse
 
     -- * Combinators
   , (<|>)
+  , branch
   , lookahead
   , optional
   , optional_
@@ -260,6 +261,21 @@ ParserST f <|> ParserST g = ParserST $ \fp !r eob s n st -> case f fp r eob s n 
   OK# st' a s' n' -> OK# st' a s' n'
   Err# st' e -> Err# st' e
 {-# INLINE (<|>) #-}
+
+-- | @branch p t f@ runs @p@ and continues with @t@ if it succeeded, or with
+-- @f@ — back at the position and 'Int' state @p@ started from — if it failed.
+-- An error is propagated.
+--
+-- The same thing as testing @p@ and branching on the result, but without the
+-- intermediate 'Bool', and without giving an enclosing '<|>' anything to
+-- backtrack into once the branch is taken.
+branch :: ParserST s r e a -> ParserST s r e b -> ParserST s r e b -> ParserST s r e b
+branch (ParserST p) (ParserST t) (ParserST f) = ParserST $ \fp !r eob s n st ->
+  case p fp r eob s n st of
+    OK# st' _ s' n' -> t fp r eob s' n' st'
+    Fail# st' -> f fp r eob s n st'
+    Err# st' e -> Err# st' e
+{-# INLINE branch #-}
 
 -- | Run a parser and then rewind the input position. The 'Int' state and any
 -- 'ST' effects are /not/ undone.

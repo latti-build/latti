@@ -14,7 +14,13 @@
   file.
 * Verified against the reference implementation on all 199,633 `.cabal` files in
   the Hackage index, on the cabal repository's 1327 `.cabal`/`.project` files,
-  and on 750k fuzzed inputs: identical fields and identical warnings in every
-  case. See `differential/`.
+  and on 700k fuzzed inputs: identical fields and identical warnings in every
+  case. See `differential/`. The golden suite additionally pins one case per
+  byte value, which is what caught `\+` missing from the transcription of
+  Alex's `$symbol'` character class — a divergence none of the corpora reached.
 * `ParseError` is a local type rather than Parsec's; see README.md for the full
   list of API differences.
+* `Distribution.Fields.Lexer` is not exposed. `Cabal-fields` exposes it, but
+  nothing outside that package imports it, and exposing it here would mean
+  exposing the parser monad and its internals along with it. The exposed
+  modules are exactly the seven that `Cabal-syntax` and `cabal-install` import.

@@ -153,9 +153,14 @@ tarEntries = go
 -- lexical corner: layout, braces, comments, quoted strings and their escapes,
 -- both halves of a UTF-8 non-breaking space, tabs, all three line terminators,
 -- and a control byte no rule accepts.
+--
+-- The alphabet is a sample, not a cover: it exists to find bad /combinations/
+-- of characters, and widening it dilutes the structural ones. Whether a single
+-- byte is classified correctly at all is pinned exhaustively, byte by byte, by
+-- the golden suite instead — see @byteCases@ in @gen/Gen.hs@.
 fuzzAlphabet :: [Word8]
 fuzzAlphabet =
-  map (fromIntegral . fromEnum) " \t\n\r{}:-\"\\a.(),>=1"
+  map (fromIntegral . fromEnum) " \t\n\r{}:-\"\\a.(),>=1+*!|"
     ++ [0xC2, 0xA0, 0x7F]
 
 fuzz :: (Word64 -> (B.ByteString, Word64)) -> Int -> IO ()

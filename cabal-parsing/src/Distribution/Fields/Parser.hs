@@ -67,7 +67,7 @@ import Distribution.Fields.FlatParse
 import Distribution.Fields.Field
 import Distribution.Fields.Lexer
 import Distribution.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
-import Distribution.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
+import Distribution.Fields.LineMap (LineMap)
 import Distribution.Fields.Position (Position (..), positionCol, showPos)
 
 -- $setup
@@ -113,7 +113,7 @@ toParseError lm len (PErr pos expecting found) =
 describeInput :: B.ByteString -> String
 describeInput rest
   | B.null rest = "end of file"
-  | otherwise = show (B8.unpack (B.take 20 (B8.takeWhile (/= '\n') rest)))
+  | otherwise = show (B8.unpack (B8.takeWhile (/= '\n') (B.take 20 rest)))
 
 -------------------------------------------------------------------------------
 -- Parser plumbing
@@ -186,12 +186,36 @@ indentOfAtLeast ilevel = do
 
 -- | Run a parser with the lexer in a different mode, restoring 'in_section'
 -- afterwards. The parser uses this — and only this — to read field values.
-inLexerMode :: Int -> Parser s a -> Parser s a
+inLexerMode :: Mode -> Parser s a -> Parser s a
 inLexerMode mode p = do
   setMode mode
   x <- p
-  setMode in_section
+  setMode InSection
   pure x
+
+-- | The body of a field written in brace style, shared by the layout and the
+-- inline cases: @'{' content '}'@, with the lexer in brace mode for the
+-- content.
+--
+-- > fieldBraces ::= '{' content '}'
+fieldBraces :: Name Pos -> Parser s (Field Pos)
+fieldBraces name = do
+  openBrace
+  ls <- inLexerMode InFieldBraces (many fieldContent)
+  closeBrace
+  pure (Field name ls)
+
+-- | The tail of a brace-style element list, after the opening brace: the
+-- elements, then the closing brace. The optional indentation token is the one
+-- the lexer emits for the line the closing brace sits on.
+--
+-- > bracedElements ::= elements '\n'? '}'
+bracedElements :: Parser s [Field Pos]
+bracedElements = do
+  elems <- elements 0
+  optional_ tokIndent
+  closeBrace
+  pure elems
 
 -------------------------------------------------------------------------------
 -- Cabal file grammar
@@ -295,9 +319,7 @@ elementInNonLayoutContext name =
     <|> ( do
             args <- many sectionArg
             expect "\"{\"" openBrace
-            elems <- elements 0
-            optional_ tokIndent
-            closeBrace
+            elems <- bracedElements
             pure (Section name args elems)
         )
 
@@ -306,14 +328,9 @@ elementInNonLayoutContext name =
 -- > fieldLayoutOrBraces ::= '\n'? '{' content '}'
 -- >                       | line? ('\n' line)*
 fieldLayoutOrBraces :: Int -> Name Pos -> Parser s (Field Pos)
-fieldLayoutOrBraces ilevel name = braces <|> fieldLayout
+fieldLayoutOrBraces ilevel name = fieldBraces name <|> fieldLayout
   where
-    braces = do
-      openBrace
-      ls <- inLexerMode in_field_braces (many fieldContent)
-      closeBrace
-      pure (Field name ls)
-    fieldLayout = inLexerMode in_field_layout $ do
+    fieldLayout = inLexerMode InFieldLayout $ do
       l <- optional fieldContent
       ls <- many (indentOfAtLeast ilevel >> expect "field content" fieldContent)
       pure $ case l of
@@ -326,13 +343,7 @@ fieldLayoutOrBraces ilevel name = braces <|> fieldLayout
 -- >                         | elements
 sectionLayoutOrBraces :: Int -> Parser s [Field Pos]
 sectionLayoutOrBraces ilevel =
-  ( do
-      openBrace
-      elems <- elements 0
-      optional_ tokIndent
-      closeBrace
-      pure elems
-  )
+  (openBrace >> bracedElements)
     <|> elements ilevel
 
 -- | The body of a field, using either inline style or braces.
@@ -341,14 +352,9 @@ sectionLayoutOrBraces ilevel =
 -- >                       | content
 fieldInlineOrBraces :: Name Pos -> Parser s (Field Pos)
 fieldInlineOrBraces name =
-  ( do
-      openBrace
-      ls <- inLexerMode in_field_braces (many fieldContent)
-      closeBrace
-      pure (Field name ls)
-  )
+  fieldBraces name
     <|> ( do
-            ls <- inLexerMode in_field_braces (withOption fieldContent (\l -> pure [l]) (pure []))
+            ls <- inLexerMode InFieldBraces (withOption fieldContent (\l -> pure [l]) (pure []))
             pure (Field name ls)
         )
 
@@ -418,7 +424,6 @@ readFields' input0 = runST run
     hasBom = "\xef\xbb\xbf" `B.isPrefixOf` input0
     input = if hasBom then B.drop 3 input0 else input0
     len = B.length input
-    offset (Pos p) = len - p
 
     run :: forall s. ST s (Either ParseError ([Field Position], [LexWarning]))
     run = do
@@ -429,25 +434,17 @@ readFields' input0 = runST run
         -- An error abandons the parse, so nothing is known about which runs of
         -- whitespace were indentation; the error position may be a column out
         -- on a line indented with non-breaking spaces.
-        Err e -> Left (toParseError (mkLineMap input []) len e)
+        Err e -> Left (toParseError (lineMapOf input []) len e)
         Fail -> Left (ParseError (Position 1 1) "a cabal file" (describeInput input))
         OK fields finalState _ -> Right (fields', warnings)
           where
             events = eventsOf finalState raw
-            lm =
-              mkLineMap
-                input
-                [ColumnFix (offset a) (offset b) n | EColumnFix a b n <- events]
+            lm = lineMapOf input events
             fields' = map (fmap (positionOf lm len)) fields
             warnings =
               [LexWarning LexWarningBOM (Position 1 1) | hasBom]
                 ++ [LexWarning ty (positionOf lm len p) | EWarning ty p <- events]
                 ++ checkIndentation fields' []
-
--- | Resolve a raw offset (which @flatparse@ counts backwards from the end of
--- the input) to a source position.
-positionOf :: LineMap -> Int -> Pos -> Position
-positionOf lm len (Pos p) = offsetToPosition lm (len - p)
 
 -- | Check (recursively) that all fields inside a block are indented the same.
 --

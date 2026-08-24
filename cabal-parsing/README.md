@@ -57,8 +57,7 @@ accumulating them unconditionally reports strictly more than the original does.
 |---|---|---|
 | `ParseError` | Parsec's `Text.Parsec.Error.ParseError` | a local record: position, what was expected, what was found |
 | `Distribution.Fields.LexerMonad` | the `Lex` state monad plus the warning types | the warning types only (`LexWarning`, `LexWarningType`, `toPWarnings`) |
-| `Distribution.Fields.Lexer` | Alex-generated; `lexToken :: Lex LToken` | `flatparse` parsers; `lexToken :: P s e LToken`, tokens carry byte offsets |
-| `ltest` | takes an Alex start code | takes one of the exported mode constants; there is no code `0`, since the byte-order mark is stripped rather than lexed |
+| `Distribution.Fields.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
 
 Code that only rendered a `ParseError` with `show` needs no change. Code that
 took it apart with `Text.Parsec.Error` does. Everything else —
@@ -66,6 +65,17 @@ took it apart with `Text.Parsec.Error` does. Everything else —
 the `readFields` / `readFields'` entry points — is unchanged, and
 `Distribution.Fields.LexerMonad` still exports what `Cabal-syntax` and
 `cabal-install` import from it.
+
+`Distribution.Fields.Lexer` is the one module that goes away. `Cabal-fields`
+exposes it, but nothing outside that package imports it — within the cabal
+tree, only `Cabal-fields`' own `Distribution.Fields.Parser` does. Exposing it
+here would mean exposing a good deal more than the reference does, because
+there is no separate lexer pass to hide behind: `lexToken :: P s e LToken`
+cannot be named without also exposing the parser monad, its reader
+environment, the event log the warnings accumulate in, and the mode type. The
+exposed modules are therefore exactly the seven that `Cabal-syntax` and
+`cabal-install` import — enough to parse a cabal file and read the result, and
+nothing else.
 
 Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
 them; the rest of the dependency set is unchanged.
@@ -94,15 +104,18 @@ needed, so the parser is defined directly over `State#` — and nothing
 `unsafeCoerce#`s a failed result to re-tag it; the failure and error cases are
 rebuilt explicitly, which costs nothing after inlining.
 
-It is about 400 lines including the Haddocks, and it is not exposed: the module
+It is under 500 lines including the Haddocks, and it is not exposed: the module
 is `other-modules`, so it is an implementation detail rather than a second
 public parser-combinator API inside Cabal. Swapping it back for the real
 `flatparse` is a one-line change in each of the two importing modules.
 
-The whole parsing layer therefore needs only `base` and `bytestring`. Measured
-against the same code built on real `flatparse`, the vendored version parses the
-200-file benchmark corpus in the same time (3.08 ms vs 3.03 ms, within the
-noise) and allocates marginally less (102.60 MB vs 102.89 MB).
+The whole parsing layer therefore needs only `base` and `bytestring`. Building
+the identical source against real `flatparse` instead — the one-line swap in
+each module, plus the dependency — parses the benchmark corpus in the same
+time, to within the measurement noise on this machine, and allocates 0.3%
+*more* (102.98 MB against 102.69 MB over 100 runs of the 200-file corpus).
+Allocation is deterministic, so that figure is exact; the vendored module is
+not paying for itself in speed, but it is not costing anything either.
 
 ## Is it the same parser?
 
@@ -148,8 +161,20 @@ halves of a UTF-8 non-breaking space, tabs, all three line terminators, and a
 control byte no rule accepts — and about 80% of its inputs are rejected by both
 implementations, so it exercises the error paths too.
 
-`test/spec` is a smaller golden suite that runs without the reference installed;
-its expectations were generated from `Cabal-fields` by `differential/gen/Gen.hs`.
+`test/Spec.hs` is a golden suite that runs without the reference installed; its
+expectations were generated from `Cabal-fields` by `differential/gen/Gen.hs`.
+Two thirds of it is a hand-written list of awkward inputs; the rest is one case
+per byte value, each putting that byte between two name characters at the start
+of a line in section context.
+
+Those 256 cases exist because none of the corpora above caught a real bug:
+`\+` was missing from the transcription of Alex's `$symbol'` class, so `foo+`
+lexed as one name here and as `foo` followed by the operator `+` in the
+reference — different parses for `a+b`, and this parser *accepting* files like
+`x+y: 1` that `Cabal-fields` rejects. No `.cabal` file on Hackage puts a `+` in
+a field or section name, and the fuzzer's alphabet did not include one, so
+199,633 files and 700k fuzzed inputs all agreed. A character class is a set,
+and the only honest way to test a set is to enumerate it.
 
 ## Is it faster?
 

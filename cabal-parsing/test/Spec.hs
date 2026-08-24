@@ -191,4 +191,1028 @@ cases =
     Case "operators as arguments"
       (B.pack [105,102,32,33,102,108,97,103,40,120,41,32,124,124,32,97,114,99,104,40,105,51,56,54,41,10,32,32,121,58,32,49,10])
       (Just ("[Section (Name (Position 1 1) \"if\") [SecArgOther (Position 1 4) \"!\",SecArgName (Position 1 5) \"flag\",SecArgOther (Position 1 9) \"(\",SecArgName (Position 1 10) \"x\",SecArgOther (Position 1 11) \")\",SecArgOther (Position 1 13) \"||\",SecArgName (Position 1 16) \"arch\",SecArgOther (Position 1 20) \"(\",SecArgName (Position 1 21) \"i386\",SecArgOther (Position 1 25) \")\"] [Field (Name (Position 2 3) \"y\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x00 between name characters"
+      (B.pack [97,0,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x01 between name characters"
+      (B.pack [97,1,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x02 between name characters"
+      (B.pack [97,2,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x03 between name characters"
+      (B.pack [97,3,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x04 between name characters"
+      (B.pack [97,4,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x05 between name characters"
+      (B.pack [97,5,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x06 between name characters"
+      (B.pack [97,6,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x07 between name characters"
+      (B.pack [97,7,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x08 between name characters"
+      (B.pack [97,8,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x09 between name characters"
+      (B.pack [97,9,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x0A between name characters"
+      (B.pack [97,10,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [] [],Section (Name (Position 2 1) \"b\") [] [Field (Name (Position 3 3) \"c\") [FieldLine (Position 3 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x0B between name characters"
+      (B.pack [97,11,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x0C between name characters"
+      (B.pack [97,12,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x0D between name characters"
+      (B.pack [97,13,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [] [],Section (Name (Position 2 1) \"b\") [] [Field (Name (Position 3 3) \"c\") [FieldLine (Position 3 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x0E between name characters"
+      (B.pack [97,14,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x0F between name characters"
+      (B.pack [97,15,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x10 between name characters"
+      (B.pack [97,16,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x11 between name characters"
+      (B.pack [97,17,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x12 between name characters"
+      (B.pack [97,18,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x13 between name characters"
+      (B.pack [97,19,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x14 between name characters"
+      (B.pack [97,20,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x15 between name characters"
+      (B.pack [97,21,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x16 between name characters"
+      (B.pack [97,22,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x17 between name characters"
+      (B.pack [97,23,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x18 between name characters"
+      (B.pack [97,24,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x19 between name characters"
+      (B.pack [97,25,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1A between name characters"
+      (B.pack [97,26,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1B between name characters"
+      (B.pack [97,27,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1C between name characters"
+      (B.pack [97,28,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1D between name characters"
+      (B.pack [97,29,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1E between name characters"
+      (B.pack [97,30,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x1F between name characters"
+      (B.pack [97,31,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x20 between name characters"
+      (B.pack [97,32,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x21 between name characters"
+      (B.pack [97,33,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"!\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x22 between name characters"
+      (B.pack [97,34,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x23 between name characters"
+      (B.pack [97,35,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"#\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x24 between name characters"
+      (B.pack [97,36,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"$\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x25 between name characters"
+      (B.pack [97,37,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"%\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x26 between name characters"
+      (B.pack [97,38,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"&\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x27 between name characters"
+      (B.pack [97,39,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a'b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x28 between name characters"
+      (B.pack [97,40,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"(\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x29 between name characters"
+      (B.pack [97,41,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \")\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2A between name characters"
+      (B.pack [97,42,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"*\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2B between name characters"
+      (B.pack [97,43,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"+\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2C between name characters"
+      (B.pack [97,44,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \",\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2D between name characters"
+      (B.pack [97,45,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a-b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2E between name characters"
+      (B.pack [97,46,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a.b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x2F between name characters"
+      (B.pack [97,47,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"/\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x30 between name characters"
+      (B.pack [97,48,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a0b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x31 between name characters"
+      (B.pack [97,49,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a1b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x32 between name characters"
+      (B.pack [97,50,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a2b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x33 between name characters"
+      (B.pack [97,51,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a3b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x34 between name characters"
+      (B.pack [97,52,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a4b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x35 between name characters"
+      (B.pack [97,53,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a5b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x36 between name characters"
+      (B.pack [97,54,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a6b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x37 between name characters"
+      (B.pack [97,55,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a7b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x38 between name characters"
+      (B.pack [97,56,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a8b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x39 between name characters"
+      (B.pack [97,57,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a9b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x3A between name characters"
+      (B.pack [97,58,98,10,32,32,99,58,32,49,10])
+      (Just ("[Field (Name (Position 1 1) \"a\") [FieldLine (Position 1 3) \"b\",FieldLine (Position 2 3) \"c: 1\"]]",[]))
+  ,
+    Case "byte 0x3B between name characters"
+      (B.pack [97,59,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a;b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x3C between name characters"
+      (B.pack [97,60,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"<\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x3D between name characters"
+      (B.pack [97,61,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"=\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x3E between name characters"
+      (B.pack [97,62,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \">\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x3F between name characters"
+      (B.pack [97,63,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"?\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x40 between name characters"
+      (B.pack [97,64,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"@\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x41 between name characters"
+      (B.pack [97,65,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aab\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x42 between name characters"
+      (B.pack [97,66,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"abb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x43 between name characters"
+      (B.pack [97,67,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"acb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x44 between name characters"
+      (B.pack [97,68,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"adb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x45 between name characters"
+      (B.pack [97,69,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aeb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x46 between name characters"
+      (B.pack [97,70,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"afb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x47 between name characters"
+      (B.pack [97,71,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"agb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x48 between name characters"
+      (B.pack [97,72,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ahb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x49 between name characters"
+      (B.pack [97,73,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aib\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4A between name characters"
+      (B.pack [97,74,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ajb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4B between name characters"
+      (B.pack [97,75,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"akb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4C between name characters"
+      (B.pack [97,76,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"alb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4D between name characters"
+      (B.pack [97,77,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"amb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4E between name characters"
+      (B.pack [97,78,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"anb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x4F between name characters"
+      (B.pack [97,79,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aob\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x50 between name characters"
+      (B.pack [97,80,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"apb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x51 between name characters"
+      (B.pack [97,81,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aqb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x52 between name characters"
+      (B.pack [97,82,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"arb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x53 between name characters"
+      (B.pack [97,83,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"asb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x54 between name characters"
+      (B.pack [97,84,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"atb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x55 between name characters"
+      (B.pack [97,85,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aub\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x56 between name characters"
+      (B.pack [97,86,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"avb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x57 between name characters"
+      (B.pack [97,87,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"awb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x58 between name characters"
+      (B.pack [97,88,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"axb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x59 between name characters"
+      (B.pack [97,89,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ayb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5A between name characters"
+      (B.pack [97,90,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"azb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5B between name characters"
+      (B.pack [97,91,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"[\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5C between name characters"
+      (B.pack [97,92,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"\\\\\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5D between name characters"
+      (B.pack [97,93,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"]\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5E between name characters"
+      (B.pack [97,94,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"^\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x5F between name characters"
+      (B.pack [97,95,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a_b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x60 between name characters"
+      (B.pack [97,96,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a`b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x61 between name characters"
+      (B.pack [97,97,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aab\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x62 between name characters"
+      (B.pack [97,98,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"abb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x63 between name characters"
+      (B.pack [97,99,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"acb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x64 between name characters"
+      (B.pack [97,100,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"adb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x65 between name characters"
+      (B.pack [97,101,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aeb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x66 between name characters"
+      (B.pack [97,102,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"afb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x67 between name characters"
+      (B.pack [97,103,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"agb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x68 between name characters"
+      (B.pack [97,104,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ahb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x69 between name characters"
+      (B.pack [97,105,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aib\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6A between name characters"
+      (B.pack [97,106,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ajb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6B between name characters"
+      (B.pack [97,107,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"akb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6C between name characters"
+      (B.pack [97,108,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"alb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6D between name characters"
+      (B.pack [97,109,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"amb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6E between name characters"
+      (B.pack [97,110,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"anb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x6F between name characters"
+      (B.pack [97,111,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aob\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x70 between name characters"
+      (B.pack [97,112,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"apb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x71 between name characters"
+      (B.pack [97,113,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aqb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x72 between name characters"
+      (B.pack [97,114,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"arb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x73 between name characters"
+      (B.pack [97,115,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"asb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x74 between name characters"
+      (B.pack [97,116,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"atb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x75 between name characters"
+      (B.pack [97,117,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"aub\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x76 between name characters"
+      (B.pack [97,118,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"avb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x77 between name characters"
+      (B.pack [97,119,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"awb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x78 between name characters"
+      (B.pack [97,120,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"axb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x79 between name characters"
+      (B.pack [97,121,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"ayb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x7A between name characters"
+      (B.pack [97,122,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"azb\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x7B between name characters"
+      (B.pack [97,123,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x7C between name characters"
+      (B.pack [97,124,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"|\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x7D between name characters"
+      (B.pack [97,125,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x7E between name characters"
+      (B.pack [97,126,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\") [SecArgOther (Position 1 2) \"~\",SecArgName (Position 1 3) \"b\"] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x7F between name characters"
+      (B.pack [97,127,98,10,32,32,99,58,32,49,10])
+      Nothing
+  ,
+    Case "byte 0x80 between name characters"
+      (B.pack [97,128,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\128b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x81 between name characters"
+      (B.pack [97,129,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\129b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x82 between name characters"
+      (B.pack [97,130,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\130b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x83 between name characters"
+      (B.pack [97,131,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\131b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x84 between name characters"
+      (B.pack [97,132,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\132b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x85 between name characters"
+      (B.pack [97,133,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\133b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x86 between name characters"
+      (B.pack [97,134,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\134b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x87 between name characters"
+      (B.pack [97,135,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\135b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x88 between name characters"
+      (B.pack [97,136,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\136b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x89 between name characters"
+      (B.pack [97,137,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\137b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8A between name characters"
+      (B.pack [97,138,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\138b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8B between name characters"
+      (B.pack [97,139,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\139b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8C between name characters"
+      (B.pack [97,140,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\140b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8D between name characters"
+      (B.pack [97,141,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\141b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8E between name characters"
+      (B.pack [97,142,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\142b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x8F between name characters"
+      (B.pack [97,143,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\143b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x90 between name characters"
+      (B.pack [97,144,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\144b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x91 between name characters"
+      (B.pack [97,145,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\145b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x92 between name characters"
+      (B.pack [97,146,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\146b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x93 between name characters"
+      (B.pack [97,147,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\147b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x94 between name characters"
+      (B.pack [97,148,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\148b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x95 between name characters"
+      (B.pack [97,149,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\149b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x96 between name characters"
+      (B.pack [97,150,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\150b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x97 between name characters"
+      (B.pack [97,151,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\151b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x98 between name characters"
+      (B.pack [97,152,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\152b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x99 between name characters"
+      (B.pack [97,153,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\153b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9A between name characters"
+      (B.pack [97,154,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\154b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9B between name characters"
+      (B.pack [97,155,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\155b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9C between name characters"
+      (B.pack [97,156,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\156b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9D between name characters"
+      (B.pack [97,157,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\157b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9E between name characters"
+      (B.pack [97,158,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\158b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0x9F between name characters"
+      (B.pack [97,159,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\159b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA0 between name characters"
+      (B.pack [97,160,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\160b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA1 between name characters"
+      (B.pack [97,161,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\161b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA2 between name characters"
+      (B.pack [97,162,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\162b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA3 between name characters"
+      (B.pack [97,163,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\163b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA4 between name characters"
+      (B.pack [97,164,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\164b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA5 between name characters"
+      (B.pack [97,165,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\165b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA6 between name characters"
+      (B.pack [97,166,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\166b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA7 between name characters"
+      (B.pack [97,167,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\167b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA8 between name characters"
+      (B.pack [97,168,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\168b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xA9 between name characters"
+      (B.pack [97,169,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\169b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAA between name characters"
+      (B.pack [97,170,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\170b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAB between name characters"
+      (B.pack [97,171,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\171b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAC between name characters"
+      (B.pack [97,172,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\172b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAD between name characters"
+      (B.pack [97,173,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\173b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAE between name characters"
+      (B.pack [97,174,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\174b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xAF between name characters"
+      (B.pack [97,175,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\175b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB0 between name characters"
+      (B.pack [97,176,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\176b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB1 between name characters"
+      (B.pack [97,177,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\177b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB2 between name characters"
+      (B.pack [97,178,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\178b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB3 between name characters"
+      (B.pack [97,179,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\179b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB4 between name characters"
+      (B.pack [97,180,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\180b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB5 between name characters"
+      (B.pack [97,181,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\181b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB6 between name characters"
+      (B.pack [97,182,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\182b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB7 between name characters"
+      (B.pack [97,183,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\183b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB8 between name characters"
+      (B.pack [97,184,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\184b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xB9 between name characters"
+      (B.pack [97,185,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\185b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBA between name characters"
+      (B.pack [97,186,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\186b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBB between name characters"
+      (B.pack [97,187,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\187b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBC between name characters"
+      (B.pack [97,188,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\188b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBD between name characters"
+      (B.pack [97,189,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\189b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBE between name characters"
+      (B.pack [97,190,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\190b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xBF between name characters"
+      (B.pack [97,191,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\191b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC0 between name characters"
+      (B.pack [97,192,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\224b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC1 between name characters"
+      (B.pack [97,193,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\225b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC2 between name characters"
+      (B.pack [97,194,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\226b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC3 between name characters"
+      (B.pack [97,195,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\227b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC4 between name characters"
+      (B.pack [97,196,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\228b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC5 between name characters"
+      (B.pack [97,197,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\229b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC6 between name characters"
+      (B.pack [97,198,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\230b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC7 between name characters"
+      (B.pack [97,199,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\231b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC8 between name characters"
+      (B.pack [97,200,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\232b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xC9 between name characters"
+      (B.pack [97,201,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\233b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCA between name characters"
+      (B.pack [97,202,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\234b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCB between name characters"
+      (B.pack [97,203,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\235b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCC between name characters"
+      (B.pack [97,204,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\236b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCD between name characters"
+      (B.pack [97,205,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\237b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCE between name characters"
+      (B.pack [97,206,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\238b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xCF between name characters"
+      (B.pack [97,207,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\239b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD0 between name characters"
+      (B.pack [97,208,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\240b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD1 between name characters"
+      (B.pack [97,209,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\241b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD2 between name characters"
+      (B.pack [97,210,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\242b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD3 between name characters"
+      (B.pack [97,211,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\243b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD4 between name characters"
+      (B.pack [97,212,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\244b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD5 between name characters"
+      (B.pack [97,213,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\245b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD6 between name characters"
+      (B.pack [97,214,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\246b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD7 between name characters"
+      (B.pack [97,215,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\215b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD8 between name characters"
+      (B.pack [97,216,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\248b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xD9 between name characters"
+      (B.pack [97,217,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\249b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDA between name characters"
+      (B.pack [97,218,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\250b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDB between name characters"
+      (B.pack [97,219,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\251b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDC between name characters"
+      (B.pack [97,220,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\252b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDD between name characters"
+      (B.pack [97,221,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\253b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDE between name characters"
+      (B.pack [97,222,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\254b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xDF between name characters"
+      (B.pack [97,223,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\223b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE0 between name characters"
+      (B.pack [97,224,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\224b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE1 between name characters"
+      (B.pack [97,225,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\225b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE2 between name characters"
+      (B.pack [97,226,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\226b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE3 between name characters"
+      (B.pack [97,227,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\227b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE4 between name characters"
+      (B.pack [97,228,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\228b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE5 between name characters"
+      (B.pack [97,229,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\229b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE6 between name characters"
+      (B.pack [97,230,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\230b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE7 between name characters"
+      (B.pack [97,231,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\231b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE8 between name characters"
+      (B.pack [97,232,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\232b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xE9 between name characters"
+      (B.pack [97,233,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\233b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xEA between name characters"
+      (B.pack [97,234,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\234b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xEB between name characters"
+      (B.pack [97,235,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\235b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xEC between name characters"
+      (B.pack [97,236,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\236b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xED between name characters"
+      (B.pack [97,237,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\237b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xEE between name characters"
+      (B.pack [97,238,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\238b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xEF between name characters"
+      (B.pack [97,239,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\239b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF0 between name characters"
+      (B.pack [97,240,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\240b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF1 between name characters"
+      (B.pack [97,241,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\241b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF2 between name characters"
+      (B.pack [97,242,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\242b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF3 between name characters"
+      (B.pack [97,243,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\243b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF4 between name characters"
+      (B.pack [97,244,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\244b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF5 between name characters"
+      (B.pack [97,245,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\245b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF6 between name characters"
+      (B.pack [97,246,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\246b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF7 between name characters"
+      (B.pack [97,247,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\247b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF8 between name characters"
+      (B.pack [97,248,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\248b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xF9 between name characters"
+      (B.pack [97,249,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\249b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFA between name characters"
+      (B.pack [97,250,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\250b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFB between name characters"
+      (B.pack [97,251,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\251b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFC between name characters"
+      (B.pack [97,252,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\252b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFD between name characters"
+      (B.pack [97,253,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\253b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFE between name characters"
+      (B.pack [97,254,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\254b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
+  ,
+    Case "byte 0xFF between name characters"
+      (B.pack [97,255,98,10,32,32,99,58,32,49,10])
+      (Just ("[Section (Name (Position 1 1) \"a\\255b\") [] [Field (Name (Position 2 3) \"c\") [FieldLine (Position 2 6) \"1\"]]]",[]))
   ]
