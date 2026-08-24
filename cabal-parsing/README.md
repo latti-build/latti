@@ -164,5 +164,14 @@ cabal-parsing (vendored fp)    3.9 ms
 About 1.9× faster, and roughly 40% less allocation. Reproduce with
 `cd differential && cabal run bench -- ../../cabal-fields`.
 
+## Above the field layer
+
+The sibling package `cabal-parsing-description` builds a full
+`GenericPackageDescription` parser on top of this one, using `Cabal-syntax`'s
+`FieldGrammar` unchanged and reimplementing everything between the fields and
+the finished description. It parses all 199,633 Hackage
+`.cabal` files to a description identical to `Cabal-syntax`'s own parser, with
+identical warnings and errors. See [its README](../cabal-parsing-description/README.md).
+
 [cabal-fields]: https://github.com/haskell/cabal/tree/master/Cabal-fields
 [flatparse]: https://hackage.haskell.org/package/flatparse

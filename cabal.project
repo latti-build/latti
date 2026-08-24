@@ -1,3 +1,17 @@
--- The repository's packages, in one project.
+-- Both packages of this repository, in one project.
+--
+-- cabal-parsing-description needs Cabal-syntax 3.17, which is not on Hackage
+-- yet; it, and the Cabal-fields it depends on, come from a sibling checkout of
+-- the cabal repository:
+--
+--     <parent>/cabal-parsing   (this repository)
+--     <parent>/cabal-fields    (a checkout of haskell/cabal)
+--
+-- cabal solves a project as a whole, so that checkout is needed to build
+-- anything here -- cabal-parsing included, even though on its own it needs
+-- nothing outside GHC's boot libraries.
 packages:
   cabal-parsing
+  cabal-parsing-description
+  ../cabal-fields/Cabal-syntax
+  ../cabal-fields/Cabal-fields

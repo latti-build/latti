@@ -1,0 +1,74 @@
+cabal-version: 3.6
+name:          cabal-parsing-description
+version:       0.1.0.0
+synopsis:      GenericPackageDescription on top of the flatparse field parser
+description:
+    Everything between @[Field Position]@ and a @GenericPackageDescription@:
+    old-syntax desugaring, section classification, conditional trees, common
+    stanzas, and the post-parse checks.
+
+    The field grammars themselves come from @Cabal-syntax@ and are used
+    unchanged; this package only reimplements the plumbing around them.
+
+license:       BSD-3-Clause
+license-file:  LICENSE
+author:        Andrea Bedini
+maintainer:    andrea@bedini.au
+build-type:    Simple
+extra-doc-files: README.md
+
+common warnings
+    ghc-options: -Wall -Widentities -Wcompat -Wincomplete-uni-patterns
+
+library
+    import:           warnings
+    hs-source-dirs:   src
+    default-language: Haskell2010
+    exposed-modules:
+        Distribution.PackageDescription.Flat
+    other-modules:
+        Distribution.PackageDescription.Flat.Condition
+        Distribution.PackageDescription.Flat.Convert
+        Distribution.PackageDescription.Flat.OldSyntax
+        Distribution.PackageDescription.Flat.Sections
+    build-depends:
+        , base          >=4.17 && <5
+        , bytestring    >=0.11 && <0.13
+        , Cabal-syntax  >=3.17 && <3.18
+        , cabal-parsing
+        , containers    >=0.6  && <0.9
+        , deepseq       >=1.4  && <1.7
+        , transformers  >=0.5  && <0.7
+
+-- Compares this parser against Cabal-syntax's own, which is the whole point of
+-- the exercise. Needs the sibling cabal checkout; see cabal.project.
+executable gpd-differential
+    import:           warnings
+    hs-source-dirs:   test
+    default-language: Haskell2010
+    main-is:          Diff.hs
+    ghc-options:      -rtsopts
+    build-depends:
+        , base
+        , bytestring
+        , Cabal-syntax
+        , cabal-parsing-description
+        , deepseq
+        , directory
+        , filepath
+
+benchmark gpd-bench
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    default-language: Haskell2010
+    main-is:          Bench.hs
+    ghc-options:      -rtsopts -O2
+    build-depends:
+        , base
+        , bytestring
+        , Cabal-syntax
+        , cabal-parsing-description
+        , criterion
+        , deepseq
+        , directory
+        , filepath

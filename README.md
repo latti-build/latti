@@ -1,7 +1,7 @@
 # cabal-parsing
 
-A reimplementation of the `.cabal` / `cabal.project` field parser, checked
-against the original file by file.
+A reimplementation of cabal's file parsers, from the `.cabal` byte stream up
+to a `GenericPackageDescription`, checked against the originals file by file.
 
 ### [`cabal-parsing/`](cabal-parsing/README.md)
 
@@ -9,6 +9,12 @@ The field layer: the lexer and parser for the `.cabal` / `cabal.project`
 format, up to fields and sections. A reimplementation of
 [`Cabal-fields`][cabal-fields] on vendored `flatparse`-style combinators in
 place of Alex and Parsec. Needs nothing outside GHC's boot libraries.
+
+### [`cabal-parsing-description/`](cabal-parsing-description/README.md)
+
+Everything between `[Field Position]` and a `GenericPackageDescription`. Uses
+`Cabal-syntax`'s `FieldGrammar` unchanged and reimplements the plumbing around
+it.
 
 ### [`differential/`](differential/)
 
@@ -21,6 +27,18 @@ Each package is verified against the implementation it replaces on all 199,633
 to reproduce it.
 
 ## Building
+
+`Cabal-syntax` 3.17 is not on Hackage yet, so it and the `Cabal-fields` it
+depends on come from a sibling checkout of the cabal repository:
+
+```
+<parent>/cabal-parsing   (this repository)
+<parent>/cabal-fields    (a checkout of haskell/cabal)
+```
+
+cabal solves a project as a whole, so that checkout is needed to build anything
+here -- `cabal-parsing` included, even though on its own it needs nothing
+outside GHC's boot libraries.
 
 ```console
 $ cabal build all
