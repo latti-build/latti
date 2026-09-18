@@ -1,0 +1,564 @@
+# Lattice design
+
+Lattice is a build system for Haskell, intended to replace cabal and stack for
+the typical developer workflow. The command-line tool is `latti`. Both names
+are working titles.
+
+This document records what has been decided and why. It is the authoritative
+statement of what Lattice is. `CLAUDE.md` covers how to work in this
+repository. Items are grouped as **decided**, **proposed** (recommended in
+discussion, not yet confirmed) and **open**. Dates mark when a decision was
+made. Decisions are not reopened without a reason recorded here.
+
+Inspirations, in order of how much they have shaped the design so far: Buck2,
+uv, cargo. The theory follows *Build Systems à la Carte* (Mokhov, Mitchell,
+Peyton Jones; ICFP 2018 and JFP 2020).
+
+## 1. Scope
+
+**Decided (2026-09-18).**
+
+- Lattice builds cabal packages, meaning packages described by a `.cabal`
+  file, **without using the Cabal library**. "The Cabal library" means the
+  `Cabal` build library and the `Setup.hs` interface. See §7 for the
+  two places Cabal code is still involved.
+- Lattice builds stack projects. Lower priority than cabal packages.
+- Lattice fetches packages from Hackage and snapshots from Stackage.
+- Lattice is a **build system, not a package manager**. There is no
+  `latti install`, just as there is no `uv install`. Running a tool from
+  Hackage without installing it is in scope (§13).
+- **Developer experience first.** Good defaults; when the user's intent is
+  ambiguous, guess the most plausible reading rather than demand a flag.
+- **Fast incremental builds** are a primary optimisation target.
+- **Windows is a tier-1 target from day one.** In practice: Lattice's own code
+  never relies on Unix-only features or semantics (§14).
+- Lattice is not a drop-in replacement for cabal or stack, but supports
+  largely the same features and the same day-to-day workflow.
+
+## 2. Package model
+
+**Decided.**
+
+- The `.cabal` file is the package manifest. No new manifest format.
+- Every component kind is supported as a build target: library, sublibraries
+  (with visibility), executables, test suites (`exitcode-stdio-1.0`),
+  benchmarks. `foreign-library` is deferred but not designed out.
+- `hsc2hs`, C sources, `extra-libraries`, `pkgconfig-depends`, CPP,
+  Template Haskell, and `build-tool-depends` (alex, happy, c2hs, …) are
+  supported. Build tools are built from Hackage into the store like any
+  other dependency and put on the PATH of the build that needs them.
+- `mixins` for renaming and hiding are supported.
+- **Backpack signatures are supported in the design**, implementation
+  deferred. The one thing this requires now: the identity of a build target
+  and of a store entry is a *unit*, meaning a component together with its
+  instantiation, never a bare package or component. See §9.
+- hpack (`package.yaml`) is read natively when stack support arrives, since
+  most stack projects have no `.cabal` file checked in.
+
+**Rationale.** Nearly every `.cabal` feature is in use on Hackage. The
+exceptions worth cutting are the `detailed-0.9` test interface, which is
+dead in practice, and (initially) foreign libraries.
+
+## 3. Build types
+
+**Decided (2026-09-18).**
+
+| build-type | how Lattice builds it |
+|---|---|
+| `Simple` (or omitted) | natively: Lattice drives the compiler itself (§10) |
+| `Configure`, `Custom`, `Hooks` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the documented `Setup` command-line interface (configure, build, copy, register) |
+
+- Setup mode is intended for packages built into the store. A local
+  workspace package may use it, with a warning naming the package and the
+  build type, because it loses per-module builds, the worker and the watch
+  loop.
+- Cabal itself is an ordinary store dependency recorded in the lock. Default
+  to the version shipped with the GHC in use; honour `setup-depends`.
+- Lattice passes the component id and dependency unit ids into `Setup
+  configure`, so unit identity and store keys remain Lattice's.
+- A native Hooks path (a Lattice-generated shim compiled against
+  `Cabal-hooks`, speaking a protocol of our design) is a possible later
+  optimisation, not a prerequisite.
+
+**Rationale.** Over the latest version of every package in the Hackage index
+(local copy dated 2026-06-25):
+
+| build-type | packages |
+|---|---|
+| Simple or omitted | 18,558 |
+| Custom | 633 |
+| Configure | 57 |
+| Hooks | 0 |
+| Make | 1 |
+
+Configure is rare but sits under `network`, `streamly`, `unix-time`,
+`resolv` and several boot libraries. Custom is mostly `cabal-doctest`
+(harmless) but also configure-time code generation (`gi-*`, `ghc-paths`,
+`entropy`), so "treat Custom as Simple" is unsound in general. The Hooks
+protocol exchanges Cabal's own types, so a build tool cannot speak it without
+Cabal on its side. Setup mode covers all three with one mechanism, keeps
+Cabal out of Lattice's own dependency tree, and costs nothing for store
+packages, which are built once per configuration.
+
+**To verify.** That a `build-type: Hooks` package can be built through a
+`Setup.hs` calling the setup-hooks entry point (Cabal ≥ 3.14 is believed to
+keep this for backward compatibility).
+
+## 4. Project model
+
+**Decided (2026-09-18).**
+
+- A project is a set of packages of three kinds: **local** (a path),
+  **remote** (git, URL, tarball) and **by name only** (resolved from a
+  package source). A solver fills in everything else from the project's
+  package sources (§5). Configuration is therefore not purely
+  constraint-based.
+- A project need not contain a package. A project file listing only named
+  packages is valid, and `latti run ghci` inside it sees those packages.
+- **The project file is `cabal.project`, taken as a starting point only.**
+  Lattice does not try to respect cabal-install's intent for the file. It
+  reads the fields below with the semantics given here and nothing else;
+  other fields are reported as unsupported. A native format may replace it
+  later. To be revisited.
+- **Fields read now: `packages:` and `with-compiler:`.**
+  - `with-compiler:` selects the toolchain (§10).
+  - `packages:` lists the project's packages, which are built and are the
+    top-level targets. Each entry is a path or a URL; the scheme says where
+    the package comes from. This one field replaces cabal's `packages`,
+    `extra-packages` and `source-repository-package`.
+    - a path to a directory holding a `.cabal` file (local);
+    - `hackage:NAME`, a package by name from the index (replaces
+      `extra-packages`);
+    - a git URL (replaces `source-repository-package`);
+    - a URL to a source tarball.
+- **`dependencies:`** (experimental, name and semantics decided 2026-09-18,
+  replacing an earlier `optional-packages:` redefinition). The project is
+  treated as a virtual package and this field lists its direct
+  dependencies. Entries use the same syntax as `packages:`. Each entry is
+  resolved, locked, built and placed in the project environment that
+  `latti run` exposes, so `latti run ghci` in a project with no packages
+  sees them. Entries are project-level, so they sit above snapshots and the
+  index in the source order (§5) and **shadow** same-named packages: a fork
+  of `text` listed here replaces the ecosystem's `text` for the whole
+  project. This covers cargo's `[patch]` and uv's project dependencies with
+  one field. Entries are dependencies, not targets: their libraries and
+  executables are built into the environment like any dependency's, their
+  test suites and benchmarks are never built (§6), and they do not match
+  target patterns. Cabal's `optional-packages` field is not read.
+- **Fields to add later:** `constraints:`, `allow-newer:`, `allow-older:`.
+- No project file and a single `.cabal` file in the directory means a
+  one-package project.
+
+**Proposed.**
+
+- Entry syntax for `packages:` and `dependencies:`, borrowed from uv
+  and pip: `git+https://HOST/REPO@REF#subdirectory=PATH`, with `@REF`
+  optional (default branch) and the fragment optional (repository root);
+  `hackage:NAME@VERSION` to pin a by-name package to a version;
+  `https://…/NAME-VERSION.tar.gz` for a tarball. Globs in paths, as cabal
+  allows, are undecided.
+- Snapshots are sets of packages, not dependencies, so they do not belong
+  in `dependencies:`. Naming a snapshot as a package source needs its own
+  field, to be designed when snapshot support arrives.
+- Fields not read are an error naming the field, not a warning. Until the
+  field set stabilises, failing loudly is safer than a silently different
+  build.
+
+**Dropped from earlier drafts.** Reading `import`, `repository` stanzas,
+`tests`, `benchmarks`, per-package `flags` and `ghc-options`,
+`cabal.project.freeze` and `cabal.project.local`, and the special reading of
+a Stackage `cabal.config` import. Any of these may return as the field set
+grows, with semantics decided then.
+
+## 5. Dependency resolution and the lock file
+
+**Decided.**
+
+- **`latti.lock`** exists, is generated automatically, and is meant to be
+  committed. It records every resolved unit with version, Hackage revision,
+  flag assignment and source hash, plus the toolchain fingerprint and the
+  index state or snapshot the plan came from. It is a serialisation of the
+  configured target graph (§8).
+- Hackage support means the incremental `01-index.tar` fetch, metadata
+  revisions, preferred and deprecated versions, tarball hash verification,
+  and `index-state` for reproducibility. Full hackage-security verification
+  is intended, priority to be decided.
+- **A Stackage snapshot is a source of packages, not a source of
+  constraints** (decided 2026-09-18). Packages come from an ordered list of
+  *package sources*: the project's `packages:` entries, then its
+  `dependencies:` entries in order (§4), then any snapshots, then the
+  Hackage index. A name resolves to candidates from the first source that
+  has it, so a project package **shadows** a snapshot package of the same
+  name, and a snapshot package shadows the index. This
+  is stack's model and cargo's `[patch]`, and uv's first-match index
+  strategy. Rationale: replacing a package makes sense (a fork of `text`
+  over the snapshot's `text`); replacing a constraint does not, since
+  constraints intersect, and a snapshot-as-constraints model turns every
+  override into an unsatisfiable conflict. A snapshot in its native form
+  also carries flags, hidden packages and Hackage revision pins, which a
+  `cabal.config` constraint list loses.
+- With only a snapshot and no index as source, resolution is trivial and
+  the solver is a check (stack's behaviour). With the index below the
+  snapshot, the snapshot's version is tried first and the solver may reach
+  into the index when constraints force it (the "snapshot as preference"
+  behaviour, obtained from source ordering rather than a separate mode).
+- Lattice has its own solver. The modular solver lives in cabal-install and
+  was never available.
+- **The solver is PubGrub** (decided 2026-09-18), extended for automatic
+  flags and conditional dependencies. uv's implementation over multiple
+  indexes is the closest reference. Automatic flags are modelled as
+  decision variables (a flag as a pseudo-package with two versions whose
+  dependencies are the branch's dependencies). PubGrub's incompatibility
+  explanations become the text of `latti why` and of resolution errors.
+
+**Proposed.**
+
+- Staging: snapshot-only resolution first, so builds run before the solver
+  exists. Under the source model this is the degenerate case with no index
+  source, so nothing is thrown away when the solver lands.
+- Lock shape: lock versions, revisions and hashes universally; record
+  per-environment flag assignments alongside, since conditional dependencies
+  can fork on OS, architecture and compiler. Needs a look at how often real
+  packages do so. uv's forking of the resolution on disjoint environment
+  markers is the reference technique if a universal lock is chosen.
+- The lock records, for each unit, which package source it came from.
+- `--locked` (fail if the lock would change), `latti update` (refresh the
+  index), `latti upgrade` (move locked versions).
+
+## 6. Tests and benchmarks
+
+**Decided (2026-09-18).**
+
+- Test and benchmark dependencies of local packages are **always resolved
+  and locked**. Never "when tests are enabled". A test suite with
+  unsatisfiable bounds blocks locking the whole project, with an error
+  naming the component and the bound. The escape hatch is
+  `buildable: False` on that stanza.
+- There is **no optional stanza concept**. Every component of every local
+  package is a node of the target graph. `buildable: False` removes a node.
+- `latti build` builds every target of the workspace packages, including
+  test and benchmark executables, without running them. `latti test` builds
+  and runs. Narrowing flags and target patterns exist for building less.
+- Dependencies' own test suites and benchmarks are never resolved or built.
+- A test-only dependency may influence a shared dependency's flag choice.
+  Accepted: there is one plan per project and it is deterministic. Building
+  two flag configurations of one package in one plan (cabal's qualified
+  goals) is not done until there is a demonstrated need.
+
+**Rationale.** Cabal's per-package "try to enable tests, back off silently"
+yields plans that change with whether tests were requested and the notorious
+"tests were not enabled by the solver" messages. Cargo locks
+dev-dependencies unconditionally after learning this the hard way. uv
+resolves and installs the dev group by default. Building tests on
+`latti build` costs incremental time when a library interface changes, but
+surfaces test compile errors when they are introduced, and editors typecheck
+every component continuously anyway.
+
+## 7. Where Cabal code is still involved
+
+**Decided.** Two places, both quarantined.
+
+1. `cabal-parsing-description` depends on **`Cabal-syntax`** for the field
+   grammars and the `GenericPackageDescription` type. This is the only
+   package that does. Keep it that way; do not spread the dependency, and
+   do not reimplement the value layer unless this is revisited.
+2. The **`Cabal` library appears as source in the store**, as a dependency
+   of Setup executables (§3) and possibly of future Hooks shims. Lattice
+   never links it.
+
+## 8. Target graph and build graph
+
+**Decided (2026-09-18).** Lattice adopts Buck2's distinction.
+
+**Target graph.** Always statically known. Nodes are *configured units*: a
+component of a package with its flag assignment, its Backpack instantiation,
+the toolchain, the target platform and the build profile. Edges are
+`build-depends`, `build-tool-depends` and `pkgconfig-depends` after
+resolution. It is computed from `.cabal` files, the project file, the lock
+and the toolchain description, with no compiler run. Conditional trees
+(`os()`, `arch()`, `impl()`, flags) are resolved when the graph is
+configured; they play the role Buck2 gives to configurations and platforms.
+A unit's list of modules is static (`exposed-modules`, `other-modules`,
+`hs-source-dirs`).
+
+**Build graph.** Analysis of one configured unit yields its actions: extract
+the module graph, compile each module, link, write the package database
+entry. Exactly one step is dynamic: the module graph, whose result decides
+which compile actions exist. It is Buck2's *dynamic output*.
+
+**Discipline.** Dynamism is confined inside a unit. A module compile may
+depend on other modules of the same unit and on finished outputs of units the
+target graph already names. It can never discover a new unit or a new edge
+between units. Consequences: a missing `build-depends` is a static error
+reported before compilation; unit cycles cannot appear at build time; the
+target graph is scheduled topologically while a unit's interior is scheduled
+by suspension.
+
+**What the static target graph enables.**
+
+- Query commands with no compiler run: `latti tree`, `latti why pkg`, a
+  dry-run plan, target-pattern resolution, the flags an editor needs.
+  Buck2's separate queries over target and action graphs map to a
+  target-level `tree` and an action-level `plan`.
+- Target patterns (`pkg:test:foo`, or `foo` meaning any executable so named)
+  resolve by lookup.
+- Buck2's execution-platform versus target-platform split covers
+  cross-compilation and Lattice's GHC-side helpers (§10): the dependency
+  plugin, the persistent worker, Setup executables and `alex` run on the
+  execution platform; libraries build for the target platform.
+- Setup mode is a unit whose analysis yields one opaque action.
+
+**Decided.** A target is a *configured* component: the same component under
+two flag assignments is two nodes.
+
+**Proposed.** Keep an *unconfigured* target graph as a first stage, answering
+"what packages are in this workspace" without solving, for `latti add` and
+`latti new`.
+
+**Later.** If the dependency plugin is given a finder that answers from
+`exposed-modules` in the target graph instead of from interface files on
+disk, module-graph extraction moves into static analysis and the whole
+workspace plans in one pass before anything compiles.
+
+## 9. Store
+
+**Decided (2026-09-18).** Lattice does not copy cabal's store.
+
+- **Cache key is the action**, not the unit: compile this module with these
+  interfaces, these flags and this toolchain fingerprint. The digest of the
+  action names the output. A "built package" is a view assembled from cached
+  actions, never a stored thing. (Go and Bazel/Buck2, not cabal or uv.)
+- **The store is global and holds local packages too.** Switching branches
+  costs nothing; jj workspaces of one repository share every compiled
+  module; CI clones hit whatever is cached. **There is no per-project build
+  directory** and no equivalent of `dist-newstyle`.
+- The per-project state is a small *environment*: a GHC package database
+  whose entries point into the store, plus final binaries. `latti run` puts
+  it on the PATH. Libraries need neither copies nor links; executables and
+  build tools are hard-linked (works on NTFS on the same volume; no
+  symlinks anywhere).
+- **Garbage collection is automatic by age** (Go's model), with an explicit
+  `latti cache clean`. Lock files of recently used projects act as implicit
+  roots.
+- Toolchain fingerprint, flags, profile and target platform are inputs to
+  the action digest, not directory layers.
+- A Setup-mode package is one coarse action whose output is a whole
+  installed package.
+- Constructive traces (§11) make a shared remote cache a later addition, not
+  a redesign.
+
+**Rationale.** cargo caches sources globally but rebuilds every dependency
+per project. uv and pnpm keep a global content-addressed store and hard-link
+into per-project environments. Go caches every compile action, including the
+user's own packages, invisibly, and trims by age. Cabal's store is global and
+hashed but coarse (one entry per package configuration), never collected,
+and local packages live in a throwaway directory. Stack shares only within a
+snapshot.
+
+## 10. Compilation
+
+**Decided (2026-09-18).**
+
+- **Per-module compilation from day one.** The build node is a module,
+  hashed on its source, the interfaces of its imports and its flags. Early
+  cutoff works at module granularity.
+- **Lattice never calls `ghc --make`** (decided 2026-09-18). `--make` hides
+  the dependency graph inside GHC, so the build system cannot see, cache or
+  schedule it. Every compile is a single-module request, to the worker or
+  to one-shot `ghc -c`. Consequences: interface directories of dependencies
+  are passed explicitly; `.hs-boot` files are compiled as their own nodes
+  (the module graph reports boot dependencies); Template Haskell in one-shot
+  mode needs object code or bytecode of imported home modules, which the
+  worker keeps loaded. `latti repl` is exempt, since an interactive session
+  is not a build. Haddock driving GHC internally is not the build either.
+- **Module graph extraction is done by GHC**, through a frontend plugin that
+  runs GHC's own downsweep and emits the graph as JSON (per-module sources,
+  imports, package dependencies, CPP options, preprocessor). Lattice never
+  parses imports itself. Preprocessing (CPP, unlit, custom preprocessors) is
+  therefore handled correctly. Reference: the out-of-tree packaging of GHC
+  MR !11994 in the sibling `ghc-make-deps` checkout.
+- **A persistent GHC worker** avoids per-module startup cost. Reference:
+  MercuryTechnologies/ghc-persistent-worker, whose frontend plugin turns GHC
+  into a server reading requests on stdin and answering on stdout, keeping
+  loaded libraries and bytecode warm. **Lattice owns the worker pool and
+  speaks the plugin's stdin/stdout protocol directly**, skipping that
+  project's Unix-socket orchestrator and its client. Fallback is single-shot
+  GHC with identical arguments. Template Haskell heavy code gains most.
+- **GHC-side helpers are a core mechanism.** The dependency plugin, the
+  worker plugin, Setup executables and Hooks shims are all Haskell packages
+  that Lattice builds against the project's GHC into the store on first use,
+  and runs on the execution platform. One implementation, one name.
+- **Ordering.** GHC's finder classifies an import as home or external by
+  locating an interface file, so a unit's module graph is extracted after
+  its dependencies are built. See §8 "Later" for how to lift this.
+
+**Toolchain abstraction (decided in direction, GHC-only in implementation).**
+Multiple compilers are wanted, and Cabal's approach is rejected: one large
+hard-coded module per compiler flavour; compiler conflated with target (the
+JavaScript backend became a separate flavour); `impl()` names baked into
+every `.cabal` file. Instead, a *toolchain* is a compiler plus a target
+platform, described declaratively: how to query version and capabilities,
+how to compile one module, how to link, output file extensions, package
+database shape. GHC native, GHC→JavaScript and GHC→wasm are one compiler
+with three targets. Per-module compilation shrinks the protocol to "compile
+one module" and "link". `impl()` evaluation reads its flavour name from the
+toolchain description. Realistic second compiler: MicroHs.
+
+**Toolchain provisioning (decided).** Left to ghcup at the start; Lattice
+may manage GHC later. Lattice still records the GHC version and an
+installation fingerprint in the lock, and a pinned version resolves through
+ghcup's lookup on a fresh machine.
+
+## 11. Build-system primitives
+
+**Decided (2026-09-18).** The primitives follow *Build Systems à la Carte*.
+In the paper's table Lattice is **cloud Shake**:
+
+- **Tasks are monadic, but bounded.** Applicative over units (the target
+  graph); monadic within a unit, with the only dynamic dependency being one
+  fetch of the module graph (§8).
+- **Rebuilder: constructive traces.** Verifying traces give early cutoff (a
+  comment change alters the source hash but not the interface hash);
+  constructive traces add the content-addressed cache of outputs keyed by
+  input hashes, which is the store of §9. Deep constructive traces (Buck,
+  Nix) are rejected because they trade early cutoff away.
+- **Scheduler: suspending.** Monadic tasks rule out topological; suspending
+  fits an in-process build with a thread per task and wastes no work on
+  abandoned partial runs.
+
+**Consequences, decided.**
+
+- Keys are a closed, typed sum, serialisable and stable across runs: module
+  interface, module object, unit library, resolved plan, downloaded tarball,
+  index state, toolchain fingerprint, the `.cabal` file itself.
+- Values hash. Interfaces hash by GHC's own ABI hash stored in the `.hi`
+  file, so early cutoff agrees with GHC's recompilation logic. Objects hash
+  by content.
+- Multi-output tasks: one GHC invocation writes `.hi`, `.o` and their
+  dynamic twins; handled with the `multi` partition construction.
+- Self-tracking: the `.cabal` file, project file and toolchain are input
+  keys; the task producing a unit's build tasks fetches and parses the
+  `.cabal` file (the monadic self-tracking variant).
+- Everything is a key, including resolution: the solver's output is a value
+  and `latti.lock` is that value on disk; downloading a tarball is a task;
+  the index state is an input.
+- The module graph is recorded as a value the build depends on, never as
+  ambient state, so adding an import is visible immediately.
+- Traces persist on disk, shared with the output store, so a fresh clone
+  starts warm.
+
+**Open.** Whether the unit of an action is one module or one module in all
+its ways. The on-disk format of the trace database (likely a single embedded
+database rather than a journal).
+
+**Later.** Cross-process or cross-machine task execution (an orchestrator
+and builder protocol), which constructive traces make an addition rather
+than a redesign.
+
+## 12. Build profiles
+
+**Proposed.** Profiles rather than a dozen independent flags: dev and
+release, with profiling, `-split-sections`, static and dynamic as profile
+attributes. Dependencies build at `-O1` in both profiles.
+
+**Open.** Whether the dev profile builds local packages at `-O0`. It is the
+largest single win for incremental build time and the largest departure
+from cabal's default. Leaning yes.
+
+## 13. Command surface
+
+**Decided.**
+
+- **`latti run` is modelled on `uv run`, not `cabal run`.** It builds
+  whatever the command needs, then executes an arbitrary command with
+  workspace executables and build tools on the PATH and a GHC package
+  environment pointing at the project's dependencies. `latti run my-exe`,
+  `latti run ghci`, `latti run runghc Foo.hs` all work with no special
+  cases. A workspace executable wins over a PATH command of the same name.
+  `--with pkg` adds an ad hoc dependency.
+- Script header blocks (`cabal run script.hs` style) are **parked**; `latti
+  run runghc Foo.hs` inside a project covers most cases. Revisit later.
+- `latti build` and `latti test` as in §6.
+
+**Proposed (not yet reviewed as a whole).** `bench`, `repl` (multiple home
+units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
+`clean` (workspace environment only, never the store), `doc` (`--open`),
+`new` and `init` (minimal templates), `add` and `remove` (edit
+`build-depends` preserving formatting, feasible because the field parser
+keeps positions), `update`, `lock`, `upgrade`, `tree`, `why`, `plan`,
+`sdist`, `tool run` (the `uvx` analogue),
+`--watch` on `build` and `test`, `--offline`, `--locked`,
+`--message-format json`, shell completions. Editor integration via a
+hie-bios cradle or generated `hie.yaml`. Cargo-like output: one line per
+package, errors rendered once.
+
+## 14. Windows rules
+
+**Decided (2026-09-18).** Windows is tier 1. Rules for Lattice's own code,
+plus a Windows CI job from the first commit:
+
+- No symlinks in the store; hard links or copies.
+- Short, shallow, hashed store paths (the 260-character limit is real).
+- Always pass compiler arguments through response files.
+- Spawn processes directly, never through a shell. Append `.exe` on lookup.
+- Expect open files to be undeletable and unrenamable; retry on access
+  errors (antivirus makes this worse).
+- Wrap atomic replace once; use the wrapper everywhere.
+- Enable virtual terminal sequences before printing colour.
+- Assume a case-insensitive filesystem when mapping module names to paths.
+- No dependency on the `unix` package in Lattice itself.
+- Worker communication over stdio pipes, not Unix sockets (§10).
+
+## 15. Non-goals
+
+**Decided.**
+
+- `latti install`.
+- The `detailed-0.9` test-suite interface.
+- Docker and nix integration in the stack sense. Do not fight nix (respect
+  an externally provided GHC, support `--offline`); do not embed it.
+- Compatibility with `dist-newstyle` or cabal's store layout. Stronger:
+  there is no per-project build directory at all (§9).
+- A new package manifest format (§2).
+- A template marketplace for `latti new`.
+
+**Deferred, not cut.** `foreign-library`; native Hooks; cross-compilation
+and non-native backends (the toolchain abstraction keeps them possible);
+Backpack implementation; toolchain provisioning; hpack; a native project
+file; remote cache and remote execution.
+
+**Deprioritised entirely (decided 2026-09-18).** Publishing to Hackage.
+When it does arrive, it is also the place where developers are told about
+compatibility problems with Cabal, such as an `other-modules` list that
+cabal would reject. Lattice does not warn about Cabal compatibility at build
+time. Consequence, accepted: a package authored with Lattice may be
+unbuildable by cabal until the author publishes or runs that check, which
+matters in teams where some members use cabal.
+
+## 16. Open questions
+
+1. Dev profile at `-O0` for local packages (§12).
+2. Universal lock versus per-environment flag assignments (§5).
+3. Snapshot-only resolution first, solver second (§5).
+4. Verify Hooks-via-Setup (§3).
+5. Unit of a compile action: one module, or one module in all ways (§11).
+6. Trace database format (§11).
+7. Priority of full hackage-security verification (§5).
+8. Review of the proposed command surface (§13).
+
+## References
+
+- *Build Systems à la Carte* (ICFP 2018) and *Build Systems à la Carte:
+  Theory and Practice* (JFP 2020); reference implementation
+  `snowleopard/build`. Sibling checkout `../build-systems-a-la-carte`.
+- Buck2 documentation on target graph, analysis, action graph and dynamic
+  outputs.
+- MercuryTechnologies/ghc-persistent-worker.
+- GHC MR !11994 (module dependency graph as JSON) as an out-of-tree frontend
+  plugin. Sibling checkout `../ghc-make-deps`; experiments in `../ghc-deps`.
+- Well-Typed, *An introduction to Cabal Hooks for package authors* (2025);
+  Haskell Foundation tech proposal 060, *Replacing the Cabal Custom build
+  type*.
+- uv (cache and `uv run` semantics), cargo (lock file, dev-dependencies,
+  resolver v2 lesson), Go (build cache and trimming), pnpm (content-
+  addressed store with hard links).

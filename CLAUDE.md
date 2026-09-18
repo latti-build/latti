@@ -5,52 +5,61 @@ for the typical developer workflow. The command-line application is `latti`.
 Both names are working titles.
 
 Lattice is not a drop-in replacement for either tool, but it will support
-largely the same features and the same day-to-day workflow. It takes its
-inspiration from `uv` and `cargo`, and from other ecosystems' package managers
-more generally.
+largely the same features and the same day-to-day workflow. Its inspirations,
+in order of influence so far, are Buck2, `uv` and `cargo`. The build-system
+theory follows *Build Systems à la Carte*.
 
 ## Where the project is
 
-**Brainstorming.** The first and hardest task is deciding which features
-Lattice offers and, just as importantly, which it does *not*. No `latti` code
-exists yet. What the repository holds today is the parsing layer that any
-implementation will need (see [Repository layout](#repository-layout)).
+**Design.** The features Lattice offers, and those it deliberately does not,
+are being decided. No `latti` code exists yet. What the repository holds today
+is the parsing layer that any implementation will need (see [Repository
+layout](#repository-layout)).
+
+**`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
+any design discussion. It marks each item as decided, proposed or open, and
+lists the non-goals with their reasons. Keep this file for how to work in the
+repository; keep `DESIGN.md` for what Lattice is.
 
 Rules for this phase:
 
 - Treat design questions as the deliverable. Answer them, argue for a
   recommendation, and stop. Do not start implementing `latti` until asked.
-- When proposing a feature, say what cabal and stack do today, what `cargo` or
-  `uv` do, and what Lattice should do and why. Prefer one recommendation to a
-  survey of options.
+- When proposing a feature, say what cabal and stack do today, what Buck2,
+  `cargo` or `uv` do, and what Lattice should do and why. Prefer one
+  recommendation to a survey of options.
+- Do not relitigate items marked decided in `DESIGN.md`. If new evidence
+  contradicts one, say so once, with the evidence, and let the user decide.
 - Feature cuts are decisions too. When something is deliberately left out,
-  record that with the reason, so the question is not reopened by accident.
-- Record agreed decisions in `DESIGN.md` at the repository root (create it
-  when the first decision is written down). Keep this file for how to work in
-  the repository; keep `DESIGN.md` for what Lattice is.
+  record it in `DESIGN.md` with the reason, so the question is not reopened
+  by accident.
+- When a decision is made in conversation, update `DESIGN.md` in the same
+  session, with the date. Move items between decided, proposed and open
+  rather than duplicating them.
+- Avoid inheriting cabal's implementation choices by reflex. When a design
+  question comes up (store layout, project file, optional stanzas, …), ask
+  what Buck2, `uv`, `cargo` and Go do before assuming cabal's answer.
 
-## Decisions already made
+## Decisions to keep in mind while working here
 
-These are settled. Do not relitigate them; build on them.
+The full list, with rationale, is in `DESIGN.md`. The ones that shape work in
+this repository:
 
-- Lattice builds cabal packages (`.cabal` files) **without using the Cabal
-  library**. The parsers in this repository exist for that reason.
-- Lattice builds stack projects too, but this has **lower priority** than
-  cabal packages.
-- Lattice fetches packages from **Hackage**.
-- Lattice fetches snapshots from **Stackage**.
-- Lattice is a **build system, not a package manager**. There is no
-  `latti install`, just as there is no `uv install`.
-- **Developer experience first.** Good defaults; when something is ambiguous,
-  guess what the user most plausibly means rather than demanding a flag.
-- **Fast incremental builds** are a primary optimisation target.
-
-Note on `Cabal-syntax`: "not using the Cabal library" means the `Cabal` build
-library and `Setup.hs`. `cabal-parsing-description` depends on `Cabal-syntax`
-for the field grammars and the `GenericPackageDescription` type, and that is
-the only place `Cabal-syntax` is used. Keep it that way for now (decided
-2026-09-18). Do not spread the dependency to other packages, and do not
-reimplement the value layer unless the decision is revisited.
+- Lattice builds `.cabal` packages **without using the Cabal library**,
+  meaning the `Cabal` build library and `Setup.hs`. The parsers here exist for
+  that reason.
+- **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
+  for the field grammars and the `GenericPackageDescription` type (decided
+  2026-09-18). Do not spread that dependency, and do not reimplement the value
+  layer unless the decision is revisited.
+- The **`Cabal` library may appear as source in the store**, as a dependency
+  of Setup executables for Configure, Custom and Hooks packages. Lattice never
+  links it.
+- **Windows is tier 1 from day one.** Lattice's own code never relies on
+  Unix-only features or semantics. `DESIGN.md` §14 lists the concrete rules.
+- **Per-module compilation, a global action-keyed store, no per-project build
+  directory.** These are decided; designs that assume a `dist-newstyle`
+  equivalent are wrong.
 
 ## Repository layout
 
@@ -67,10 +76,22 @@ implementation.
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
 
+## Sibling checkouts
+
+Several directories next to this repository are reference material or build
+inputs. Paths are relative to the parent of this repository.
+
+| directory | what it is |
+|---|---|
+| `cabal-fields/` | A checkout of `haskell/cabal`. Supplies `Cabal-syntax` 3.17 and `Cabal-fields`, needed to build anything here (see below). |
+| `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. This is how Lattice will obtain module graphs. |
+| `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
+| `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
+
 ## Building and testing
 
-`Cabal-syntax` 3.17 is not on Hackage, so it and `Cabal-fields` come from a
-sibling checkout of `haskell/cabal`. The layout is fixed:
+`Cabal-syntax` 3.17 is not on Hackage, so it and `Cabal-fields` come from the
+sibling `cabal-fields` checkout. The layout is fixed:
 
 ```
 <parent>/latti          (this repository)
