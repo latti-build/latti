@@ -1,0 +1,182 @@
+# Lattice implementation plan
+
+What has to be built, in what order, and what already exists. `DESIGN.md`
+says what Lattice is; this file says how we get there. Milestones are
+ordered by what each one proves, not by the final layering of the code.
+Dated 2026-09-18; update as milestones land or the order changes.
+
+## 1. Inventory
+
+Existing pieces, all sibling checkouts of this repository unless noted.
+
+| piece | where | state | gap for Lattice |
+|---|---|---|---|
+| `.cabal` → `GenericPackageDescription` | this repository | done; identical to Cabal on all 199,633 Hackage files | none |
+| PubGrub solver | `../pubgrub-hs` | proof of concept; solves real Hackage packages; shorter failure proofs than cabal on 17 of 17 harvested failures; less memory than cabal on every measured problem | flags applied at their defaults, not searched; no `build-tool-depends` or `setup-depends`; no public sublibraries; one source, not an ordered list |
+| Hackage index reader | inside `pubgrub-hs` | reads the cached `01-index.tar`; every release parsed once into a CBOR derived index | reads through `hackage-security`; should become its own package over `haskell-tuf` |
+| TUF client | `../haskell-tuf` | four packages (`tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`), 251 tests, one scenario per attack in the specification | never run against real Hackage; interoperability with python-tuf metadata untested |
+| module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12` | a driver that builds it against the project GHC and invokes it |
+| build-system primitives | `../build-systems-a-la-carte` | the `build` reference library; an experimental framework with Shake-like and Buck2-like systems and a cross-process orchestrator | nothing production-shaped |
+| persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
+| `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
+| embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
+
+## 2. Pieces to build
+
+Numbered for reference; the order here is not the build order (see §3).
+
+1. **Build engine.** The à la carte core (`DESIGN.md` §11): typed keys,
+   monadic tasks bounded per unit, suspending parallel scheduler,
+   constructive-trace rebuilder, content-addressed output store,
+   multi-output actions, self-tracking, persistent traces, cancellation and
+   error propagation.
+2. **Toolchain layer.** GHC discovery and fingerprinting via `ghc --info`;
+   one-shot compile and link invocations through response files; package
+   database writing; the mechanism that builds a GHC-side helper against
+   the project GHC into the store (the plugin and the worker are the first
+   two). Designed for more than one compiler, implemented for GHC
+   (`DESIGN.md` §10).
+3. **Module graph driver.** Invoke the plugin for one unit, parse its JSON,
+   emit compile actions. This is the one dynamic output (`DESIGN.md` §8).
+4. **Worker pool.** Client for the worker plugin's stdin/stdout protocol,
+   pool sizing, one worker pool per toolchain, one-shot fallback.
+5. **Package sources.** Local paths; git; tarball URLs; the Hackage index
+   over `haskell-tuf`; later Stackage snapshots in their native form.
+   Tarball fetching and hashing. The ordered source list with shadowing
+   (`DESIGN.md` §5).
+6. **Solver integration.** `pubgrub-hs` from proof of concept to solver:
+   flags as decision variables, `build-tool-depends` and `setup-depends`,
+   sublibraries, ordered sources. Output is the configured target graph.
+   Lock file read and write; `--locked`.
+7. **Project and target graph.** Read `packages:` and `with-compiler:`;
+   parse entry schemes; resolve conditionals into configured units; compute
+   edges; target patterns.
+8. **Setup mode.** Compile `Setup.hs` against Cabal from the store; drive
+   configure, build, copy, register with our component and unit ids.
+9. **Environment and `latti run`.** Per-project package database pointing
+   into the store, hard-linked binaries, GHC environment file, PATH
+   assembly.
+10. **CLI.** `build`, `test`, `run`, `tree`, `why`, `plan`; output
+    rendering; `--message-format json`.
+11. **Repository layout and CI.** Several packages in this repository (the
+    engine, the toolchain layer, sources, the CLI; the solver stays in its
+    own repository until its interface settles). Windows CI from the first
+    commit that has code.
+
+## 3. Milestones
+
+Each milestone names what it proves and when it is done.
+
+### M0. Engine spike
+
+**Proves** the primitives on real GHC output: dynamic output, early cutoff,
+the content-addressed store, persistence of traces.
+
+**Scope.** Compile a multi-module Haskell program with no package
+dependencies beyond GHC's boot libraries, per module, through the engine.
+The module graph comes from the plugin (piece 3, minimal); compiles are
+one-shot `ghc -c` through response files (piece 2, minimal); outputs land in
+a global store (piece 1). No `.cabal` reading, no linking beyond one
+executable, no worker.
+
+**Shape.** Start from `Build.System.cloudShake` in the reference library and
+make each part real: a `Key` GADT indexed by value type; `Task` in the
+paper's form over `Monad`; a `Store` interface with a content-addressed file
+area beside it; a suspending scheduler on threads and STM; constructive
+traces that survive the process; values that are digests, with bytes in the
+store and materialisation a separate cheap step.
+
+**Questions it must answer.**
+
+- How a file-valued key behaves: fetch returns a digest; the store holds
+  the bytes; materialisation is separate.
+- Whether the ABI hash in a `.hi` file gives early cutoff in practice:
+  change a comment and nothing downstream runs; change a type and exactly
+  the importers run.
+- What multi-output looks like when GHC writes `.hi` and `.o` together, and
+  whether "one module in all ways" is one action or several (`DESIGN.md`
+  §16, item 5).
+- What the trace database must store and how fast it must be, before
+  choosing WiredTiger, SQLite or a plain log. Start with an in-memory map
+  serialised on exit; decide after measuring (`DESIGN.md` §16, item 6).
+- Whether the module graph fits as one key whose value is the graph, or
+  needs special treatment.
+- How cancellation and error reporting flow through suspension.
+
+**Done when** the spike builds `cabal-parsing` module by module, twice from
+two clones sharing one store, and the second build compiles nothing. Both
+runs on Linux and Windows.
+
+### M1. One local package
+
+**Proves** the target graph and the native build of a `Simple` package.
+
+**Scope.** A project with one `.cabal` package whose dependencies are all
+GHC boot libraries. Configured units from the description with conditionals
+resolved (piece 7); library compiled and its package database entry written
+into the environment (pieces 2, 9); executable linked; test suite built and
+run (`DESIGN.md` §6). `latti build`, `latti test`, `latti run EXE`.
+
+**Done when** `cabal-parsing` builds and its golden suite passes under
+`latti`, with no `cabal` involved.
+
+### M2. Dependencies from a snapshot
+
+**Proves** package sources, the store for dependencies, the environment,
+and `latti run` as `uv run`, without a solver.
+
+**Scope.** `packages:` with paths and `hackage:NAME`; the Hackage index as a
+source; a snapshot as the resolution (the degenerate case of `DESIGN.md`
+§5); tarball fetch and hash; store packages built with the same engine;
+`latti run ghci` seeing the environment. Setup mode is not yet needed if
+the chosen test project avoids Configure and Custom dependencies.
+
+**Done when** `cabal-parsing-description` builds under `latti` against a
+snapshot, with `Cabal-syntax` coming from a source rather than a sibling
+checkout.
+
+### M3. Solver and lock
+
+**Proves** resolution, `latti.lock`, and explanations.
+
+**Scope.** `pubgrub-hs` integrated with flag search, build-tool and setup
+dependencies, sublibraries and ordered sources (piece 6). `latti.lock`
+written and honoured; `--locked`; `latti why` and resolution errors from
+PubGrub's proofs. `constraints:`, `allow-newer:`, `allow-older:` join the
+project file.
+
+**Done when** a project with a real dependency conflict gets a readable
+proof, and a locked project builds identically on a second machine.
+
+### M4. Worker, Setup mode, TUF
+
+**Proves** the remaining infrastructure.
+
+**Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
+heavy package; Setup mode (piece 8) verified on `network` (Configure) and a
+`cabal-doctest` package (Custom), and the Hooks-via-Setup claim checked;
+Hackage index through `haskell-tuf` against the real repository.
+
+**Done when** `network` builds through Setup mode, the worker beats one-shot
+on the chosen package, and the index updates through TUF.
+
+### Across all milestones
+
+- Windows CI runs on every change once code exists; a Windows failure blocks
+  a milestone.
+- The CLI grows with each milestone rather than as a milestone of its own.
+- `DESIGN.md` is updated when a milestone changes a decision or answers an
+  open question.
+
+## 4. Decisions the plan forces
+
+- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 9). Pieces
+  6 and 7 need names, versions, ranges, dependencies and conditional trees.
+  `pubgrub-hs` already uses `Cabal-syntax`'s types for all of these. Either
+  those types become Lattice's model, or `cabal-parsing-description`
+  converts at its boundary and nothing above it sees them. Needed before
+  M1 starts piece 7.
+- **Trace store backend** and **action granularity per module** are
+  answered by M0 rather than decided up front.
+- **Repository layout** is fixed at the start of M0, since the engine is the
+  first new package.

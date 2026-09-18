@@ -19,7 +19,10 @@ layout](#repository-layout)).
 **`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
 any design discussion. It marks each item as decided, proposed or open, and
 lists the non-goals with their reasons. Keep this file for how to work in the
-repository; keep `DESIGN.md` for what Lattice is.
+repository; keep `DESIGN.md` for what Lattice is. **`PLAN.md`** is the
+implementation plan: the inventory of existing pieces, what has to be built,
+and the milestones in order. Update it when a milestone lands or the order
+changes.
 
 Rules for this phase:
 

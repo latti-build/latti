@@ -261,7 +261,9 @@ every component continuously anyway.
 1. `cabal-parsing-description` depends on **`Cabal-syntax`** for the field
    grammars and the `GenericPackageDescription` type. This is the only
    package that does. Keep it that way; do not spread the dependency, and
-   do not reimplement the value layer unless this is revisited.
+   do not reimplement the value layer unless this is revisited. Whether
+   `Cabal-syntax`'s *types* may serve as Lattice's package model above this
+   package is open (§16, item 9).
 2. The **`Cabal` library appears as source in the store**, as a dependency
    of Setup executables (§3) and possibly of future Hooks shims. Lattice
    never links it.
@@ -545,6 +547,17 @@ matters in teams where some members use cabal.
 6. Trace database format (§11).
 7. Priority of full hackage-security verification (§5).
 8. Review of the proposed command surface (§13).
+9. **`Cabal-syntax` as the package model.** §7 confines `Cabal-syntax` to
+   `cabal-parsing-description`, but the target graph, the solver and the
+   lock all need a package-description model: names, versions, ranges,
+   dependencies, flags, conditional trees. Two options. (a) `Cabal-syntax`'s
+   *types* become Lattice's model and the quarantine is restated as "types
+   yes, Cabal logic no". (b) `cabal-parsing-description` converts to
+   Lattice's own types at its boundary and nothing above it imports
+   `Cabal-syntax`. Fact bearing on it: `pubgrub-hs` already uses
+   `Cabal-syntax` types throughout (package names, versions, ranges, flags,
+   descriptions, conditional trees), so (b) means converting there too.
+   Must be settled before the target graph is built (`PLAN.md` M1).
 
 ## References
 
