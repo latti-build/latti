@@ -1,0 +1,150 @@
+cabal-version: 3.6
+name:          latti
+version:       0.1.0.0
+synopsis:      Prototype Lattice build tool, built on cabal-install's planner and builder
+description:
+    A command-line build tool around cabal-install's @ProjectPlanning@ and
+    @ProjectBuilding@, with the rest of cabal-install cut away: a small
+    command line, a reader for a subset of @cabal.project@, and this
+    repository's own @.cabal@ parser. See README.md.
+
+    This is a prototype. It links the Cabal library, which Lattice proper
+    will not; see DESIGN.md.
+
+license:       BSD-3-Clause
+license-file:  LICENSE
+copyright:     2003-2025, Cabal Development Team (cabal-install); 2026, Andrea Bedini
+author:        Cabal Development Team, Andrea Bedini
+maintainer:    andrea@bedini.au
+build-type:    Simple
+extra-doc-files: README.md
+
+common warnings
+    ghc-options: -Wall -Widentities -Wcompat -Wincomplete-uni-patterns
+
+library
+    import:           warnings
+    hs-source-dirs:   src
+    default-language: Haskell2010
+    default-extensions: TypeOperators
+    autogen-modules:  Paths_latti
+    other-modules:    Paths_latti
+    exposed-modules:
+        Latti.Directories
+        Latti.Orchestration
+        Latti.Targets
+        Latti.Update
+        Latti.ProjectFile
+        Distribution.Client.Dependency
+        Distribution.Client.Dependency.Types
+        Distribution.Client.DistDirLayout
+        Distribution.Client.Errors
+        Distribution.Client.Errors.Parser
+        Distribution.Client.FetchUtils
+        Distribution.Client.FileMonitor
+        Distribution.Client.GZipUtils
+        Distribution.Client.Glob
+        Distribution.Client.GlobalFlags
+        Distribution.Client.HashValue
+        Distribution.Client.HttpUtils
+        Distribution.Client.InLibrary
+        Distribution.Client.IndexUtils
+        Distribution.Client.IndexUtils.ActiveRepos
+        Distribution.Client.IndexUtils.IndexState
+        Distribution.Client.IndexUtils.Timestamp
+        Distribution.Client.InstallPlan
+        Distribution.Client.JobControl
+        Distribution.Client.PackageHash
+        Distribution.Client.ProjectBuilding
+        Distribution.Client.ProjectBuilding.PackageFileMonitor
+        Distribution.Client.ProjectBuilding.Types
+        Distribution.Client.ProjectBuilding.UnpackedPackage
+        Distribution.Client.ProjectConfig
+        Distribution.Client.ProjectConfig.Types
+        Distribution.Client.ProjectPlanOutput
+        Distribution.Client.ProjectPlanning
+        Distribution.Client.ProjectPlanning.SetupPolicy
+        Distribution.Client.ProjectPlanning.Types
+        Distribution.Client.RebuildMonad
+        Distribution.Client.Security.DNS
+        Distribution.Client.Security.HTTP
+        Distribution.Client.SetupCompat
+        Distribution.Client.SetupWrapper
+        Distribution.Client.SolverInstallPlan
+        Distribution.Client.SourceFiles
+        Distribution.Client.SrcDist
+        Distribution.Client.Store
+        Distribution.Client.Tar
+        Distribution.Client.UserConstraint
+        Distribution.Client.Types
+        Distribution.Client.Types.AllowNewer
+        Distribution.Client.Types.BuildResults
+        Distribution.Client.Types.ConfiguredId
+        Distribution.Client.Types.ConfiguredPackage
+        Distribution.Client.Types.Credentials
+        Distribution.Client.Types.PackageLocation
+        Distribution.Client.Types.PackageSpecifier
+        Distribution.Client.Types.ReadyPackage
+        Distribution.Client.Types.Repo
+        Distribution.Client.Types.RepoName
+        Distribution.Client.Types.SourcePackageDb
+        Distribution.Client.Types.SourceRepo
+        Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy
+        Distribution.Client.Utils
+        Distribution.Client.Utils.Json
+        Distribution.Client.Version
+    build-depends:
+      , base >=4.17 && <5
+      , Cabal ^>=3.18
+      , Cabal-syntax ^>=3.18
+      , cabal-parsing
+      , cabal-parsing-description
+      , cabal-install-solver ^>=3.18
+      , async      >= 2.0      && < 2.3
+      , array      >= 0.4      && < 0.6
+      , base16-bytestring >= 1.0 && < 1.1
+      , binary     >= 0.7.3    && < 0.9
+      , bytestring >= 0.10.6.0 && < 0.13
+      , containers >= 0.5.6.2  && < 0.9
+      , cryptohash-sha256 >= 0.11 && < 0.12
+      , directory  >= 1.3.7.0  && < 1.4
+      , filepath   >= 1.4.0.0  && < 1.6
+      , HTTP       >= 4000.1.5 && < 4000.6
+      , mtl        >= 2.0      && < 2.4
+      , network-uri >= 2.6.2.0 && < 2.7
+      , pretty     >= 1.1      && < 1.2
+      , process    >= 1.6.15.0 && < 1.7
+      , random     >= 1.2      && < 1.4
+      , stm        >= 2.0      && < 2.6
+      , tar        >= 0.7      && < 0.8
+      , time       >= 1.5.0.1  && < 1.17
+      , zlib       >= 0.6      && < 0.8
+      , hackage-security >= 0.6.2.0 && < 0.7
+      , safe-exceptions >= 0.1.7.0 && < 0.2
+      , semaphore-compat >= 2.0.0 && < 2.1
+    if os(windows)
+      build-depends: Win32
+
+executable latti
+    import:           warnings
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    default-language: GHC2021
+    ghc-options:      -threaded -rtsopts
+    build-depends:
+      , base
+      , Cabal
+      , Cabal-syntax
+      , latti
+
+-- The project-file reader, case by case.
+test-suite projectfile
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          ProjectFile.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , latti

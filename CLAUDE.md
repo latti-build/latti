@@ -12,9 +12,11 @@ theory follows *Build Systems à la Carte*.
 ## Where the project is
 
 **Design.** The features Lattice offers, and those it deliberately does not,
-are being decided. No `latti` code exists yet. What the repository holds today
-is the parsing layer that any implementation will need (see [Repository
-layout](#repository-layout)).
+are being decided. What the repository holds today is the parsing layer that
+any implementation will need, and `latti/`, a prototype built on
+cabal-install's planner and builder (see [Repository layout](#repository-layout)).
+The prototype is a working base to replace piece by piece; it is not the
+design, and it knowingly breaks several decided items (`DESIGN.md` §17).
 
 **`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
 any design discussion. It marks each item as decided, proposed or open, and
@@ -54,7 +56,8 @@ this repository:
 - **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
   for the field grammars and the `GenericPackageDescription` type (decided
   2026-09-18). Do not spread that dependency, and do not reimplement the value
-  layer unless the decision is revisited.
+  layer unless the decision is revisited. The `latti/` prototype is the one
+  documented exception (`DESIGN.md` §17); it does not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
   of Setup executables for Configure, Custom and Hooks packages. Lattice never
   links it.
@@ -66,15 +69,17 @@ this repository:
 
 ## Repository layout
 
-Three Haskell packages. The first two form one cabal project (`cabal.project`
-at the root); the third has its own project because it needs the reference
-implementation.
+Four Haskell packages. The first two form one cabal project (`cabal.project`
+at the root); the other two have their own projects, `differential/` because
+it needs the reference implementation and `latti/` because it links the Cabal
+library.
 
 | directory | what it is |
 |---|---|
 | `cabal-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
 | `differential/` | Runs `cabal-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
+| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Links `Cabal` and `cabal-install-solver`. Module names follow cabal-install so upstream diffs stay easy. |
 
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
@@ -116,6 +121,12 @@ cabal run differential -- ../../cabal-fields
 cabal run differential -- --fuzz 200000
 cabal run differential -- --fuzz-lines 500000
 cabal run bench -- ../../cabal-fields
+
+# the latti prototype (its own project)
+cd latti
+cabal build all
+cabal test all
+LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
 
 # GenericPackageDescription differential test
 cd cabal-parsing-description

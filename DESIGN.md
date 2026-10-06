@@ -559,6 +559,24 @@ matters in teams where some members use cabal.
    descriptions, conditional trees), so (b) means converting there too.
    Must be settled before the target graph is built (`PLAN.md` M1).
 
+## 17. The `latti/` prototype
+
+**Decided (2026-10-07).** The repository holds a prototype `latti`, built
+from cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of
+cabal-install cut away. It is a temporary exception to this document, not a
+change to it. It knowingly departs from §1 and §7 (it links `Cabal` and
+`cabal-install-solver`), §9 (local packages build into a per-project
+`dist-latti/`, and the store is cabal's unit-level store, kept under latti's
+own cache root) and §10 (it builds through the `Setup` interface, so `ghc
+--make` runs per component). The decisions above stand. The prototype is a
+base to replace piece by piece as the milestones in `PLAN.md` land.
+
+Where the prototype follows this document: it reads the §4 subset of
+`cabal.project` and rejects everything else; local test suites and benchmarks
+are always enabled (§6); and every `.cabal` file goes through
+`cabal-parsing-description`. `latti/README.md` lists every difference from
+cabal-install.
+
 ## References
 
 - *Build Systems à la Carte* (ICFP 2018) and *Build Systems à la Carte:

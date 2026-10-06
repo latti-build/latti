@@ -22,7 +22,13 @@ Runs this repository's field parser and `Cabal-fields` side by side over a
 corpus and reports every disagreement. Kept in its own project, because it
 needs the reference implementation.
 
-Each package is verified against the implementation it replaces on all 199,633
+### [`latti/`](latti/README.md)
+
+A prototype `latti` (`build`, `test`, `update`) built on cabal-install's
+planner and builder, with the rest of cabal-install cut away. It links the
+Cabal library, so it has its own project.
+
+The parsing packages are each verified against the implementation they replace on all 199,633
 `.cabal` files in the Hackage index; see its README for what that means and how
 to reproduce it.
 
