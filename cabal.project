@@ -13,5 +13,4 @@
 packages:
   cabal-parsing
   cabal-parsing-description
-  ../cabal-fields/Cabal-syntax
-  ../cabal-fields/Cabal-fields
+  latti
