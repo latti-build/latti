@@ -204,7 +204,7 @@ buildAndRegisterUnpackedPackage
                     Cabal.configCommonFlags
                     configureFlags
                     configureArgs
-                    (InLibraryArgs $ InLibraryConfigureArgs pkgshared rpkg ipiTVar)
+                    (InLibraryConfigureArgs pkgshared rpkg ipiTVar)
 
         -- Build phase
         delegate $
@@ -215,7 +215,7 @@ buildAndRegisterUnpackedPackage
                         Cabal.buildCommonFlags
                         (return . buildFlags)
                         buildArgs
-                        (InLibraryArgs $ InLibraryPostConfigureArgs SBuildPhase mbLBI)
+                        (InLibraryPostConfigureArgs SBuildPhase mbLBI)
 
         -- Haddock phase
         whenHaddock $
@@ -227,7 +227,7 @@ buildAndRegisterUnpackedPackage
                             Cabal.haddockCommonFlags
                             (return . haddockFlags)
                             haddockArgs
-                            (InLibraryArgs $ InLibraryPostConfigureArgs SHaddockPhase mbLBI)
+                            (InLibraryPostConfigureArgs SHaddockPhase mbLBI)
 
         -- Install phase
         let getIpkg = do
@@ -244,7 +244,7 @@ buildAndRegisterUnpackedPackage
                             Cabal.copyCommonFlags
                             (return . copyFlags destdir)
                             copyArgs
-                            (InLibraryArgs $ InLibraryPostConfigureArgs SCopyPhase mbLBI)
+                            (InLibraryPostConfigureArgs SCopyPhase mbLBI)
                 , runRegister = \pkgDBStack registerOpts ->
                     annotateFailure mlogFile InstallFailed $ do
                         -- We register ourselves, rather than via Setup.hs.
@@ -272,7 +272,7 @@ buildAndRegisterUnpackedPackage
                 Cabal.testCommonFlags
                 (return . testFlags)
                 testArgs
-                (InLibraryArgs $ InLibraryPostConfigureArgs STestPhase mbLBI)
+                (InLibraryPostConfigureArgs STestPhase mbLBI)
 
         -- Bench phase
         whenBench
@@ -284,7 +284,7 @@ buildAndRegisterUnpackedPackage
                 Cabal.benchmarkCommonFlags
                 (return . benchFlags)
                 benchArgs
-                (InLibraryArgs $ InLibraryPostConfigureArgs SBenchPhase mbLBI)
+                (InLibraryPostConfigureArgs SBenchPhase mbLBI)
 
         return ()
       where
@@ -378,14 +378,14 @@ buildAndRegisterUnpackedPackage
                 cacheLock
 
         setup ::
-            (HasCallStack, RightFlagsForPhase flags setupSpec) =>
+            HasCallStack =>
             CommandUI flags ->
             (flags -> Cabal.CommonSetupFlags) ->
             (Version -> IO flags) ->
             (Version -> [String]) ->
-            SetupRunnerArgs setupSpec ->
-            IO (SetupRunnerRes setupSpec)
-        setup cmd getCommonFlags flags args wrapperArgs =
+            InLibraryArgs flags ->
+            IO (InLibraryPhaseRes flags)
+        setup cmd getCommonFlags flags args libArgs =
             withLogging $ \mLogFileHandle ->
                 setupWrapper
                     (setVerbosityHandles mLogFileHandle verbosity)
@@ -396,12 +396,12 @@ buildAndRegisterUnpackedPackage
                                 distDirLayout
                                 plan
                         }
-                    (Just (elabPkgDescription pkg))
+                    (elabPkgDescription pkg)
                     cmd
                     getCommonFlags
                     flags
                     args
-                    wrapperArgs
+                    libArgs
 
         generateInstalledPackageInfo :: InLibraryLBI -> IO InstalledPackageInfo
         generateInstalledPackageInfo mbLBI =
@@ -421,7 +421,7 @@ buildAndRegisterUnpackedPackage
                         Cabal.registerCommonFlags
                         (return . registerFlags)
                         (const [])
-                        (InLibraryArgs $ InLibraryPostConfigureArgs SRegisterPhase mbLBI)
+                        (InLibraryPostConfigureArgs SRegisterPhase mbLBI)
 
         withLogging :: (Maybe Handle -> IO r) -> IO r
         withLogging action =

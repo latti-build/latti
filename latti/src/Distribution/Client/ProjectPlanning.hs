@@ -3732,15 +3732,7 @@ setupHsScriptOptions
     builddir
     cacheLock =
         SetupScriptOptions
-            { useCabalVersion = thisVersion cfgSetupScriptCliVersion
-            , useCabalSpecVersion =
-                if PD.buildType cfgPkgDescription == PD.Hooks
-                    then -- NB: we don't want to commit to a Cabal version here:
-                    --   - all that should matter for Hooks build-type is the
-                    --     version of Cabal-hooks, not of Cabal,
-                    --   - if we commit to a Cabal version, the logic in
-                        Nothing
-                    else Just cfgSetupScriptCliVersion
+            { useCabalLibVersion = cfgSetupScriptCliVersion
             , useCompiler = pkgConfigCompiler
             , usePlatform = pkgConfigPlatform
             , usePackageDB = elabPackageDBStack shared elab

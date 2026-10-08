@@ -1,12 +1,8 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE RankNTypes #-}
-{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies #-}
-{-# OPTIONS_GHC -Wno-redundant-constraints #-}
 {- FOURMOLU_DISABLE -}
 
 -----------------------------------------------------------------------------
@@ -19,29 +15,22 @@
 -- Stability   :  alpha
 -- Portability :  portable
 --
--- An interface to building and installing Cabal packages.
--- If the @Built-Type@ field is specified as something other than
--- 'Custom', and the current version of Cabal is acceptable, this performs
--- setup actions directly.  Otherwise it builds the setup script and
--- runs it with the given arguments.
+-- Runs one phase of a package's build through Cabal's Setup interface:
+-- directly in the Cabal library latti links, when the package is Simple or
+-- Configure and the planner chose that Cabal version for it, and otherwise
+-- through a Setup executable compiled against the chosen Cabal.
 module Distribution.Client.SetupWrapper
-  ( SetupRunnerArgs(..)
-  , SPostConfigurePhase(..)
-  , InLibraryArgs(..)
-  , SetupRunnerRes
-  , InLibraryLBI(..)
-  , RightFlagsForPhase
+  ( SetupScriptOptions (..)
   , setupWrapper
-  , SetupScriptOptions (..)
-  , externalSetupMethod
+  , InLibraryArgs(..)
+  , SPostConfigurePhase(..)
+  , InLibraryLBI(..)
+  , InLibraryPhaseRes
   ) where
-
 
 import Distribution.Pretty (prettyShow)
 
-
 import qualified Distribution.Backpack as Backpack
-import Distribution.CabalSpecVersion (cabalSpecMinimumLibraryVersion)
 import Distribution.Package
   ( ComponentId
   , PackageId
@@ -52,10 +41,8 @@ import Distribution.Package
   )
 import Distribution.PackageDescription
   ( BuildType (..)
-  , GenericPackageDescription (packageDescription)
   , PackageDescription (..)
   , buildType
-  , specVersion
   )
 import qualified Distribution.Simple as Simple
 import Distribution.Simple.Build.Macros
@@ -67,9 +54,6 @@ import Distribution.Simple.BuildPaths
 import Distribution.Simple.Compiler
 import Distribution.Simple.Configure
   hiding ( getInstalledPackages )
-import Distribution.Simple.PackageDescription
-  ( readGenericPackageDescription
-  )
 import Distribution.Simple.PreProcess
   ( ppUnlit
   , runSimplePreProcessor
@@ -86,11 +70,7 @@ import qualified Distribution.Simple.Program.Strip as Strip
 import Distribution.Types.ModuleRenaming (defaultRenaming)
 import Distribution.Version
   ( Version
-  , VersionRange
-  , intersectVersionRanges
   , mkVersion
-  , orLaterVersion
-  , withinRange
   )
 
 import Latti.Directories
@@ -124,20 +104,17 @@ import Distribution.Simple.Utils
   , die'
   , dieWithException
   , info
-  , infoNoWrap
   , installExecutableFile
   , maybeExit
   , rawSystemProc
   , rewriteFileEx
   , rewriteFileLBS
-  , tryFindPackageDesc
   )
 
-import Distribution.Compat.Stack
 import Distribution.ReadE
 import Distribution.Simple.Setup
 import Distribution.Compat.Process (proc)
-import Distribution.System (Platform (..), buildPlatform)
+import Distribution.System (Platform, buildPlatform)
 import Distribution.Utils.NubList
   ( toNubListR
   )
@@ -151,13 +128,10 @@ import Distribution.Client.ProjectPlanning.Types
 import Control.Concurrent.MVar (MVar, withMVar)
 import Control.Concurrent.STM (TVar, readTVarIO)
 import qualified Data.ByteString.Lazy as BS
-import Data.List (find)
-import Data.Traversable (for)
-import Data.Kind (Type, Constraint)
+import Data.Kind (Type)
 import qualified Data.Map.Lazy as Map
 import System.Directory (doesFileExist)
 import System.FilePath ((<.>), (</>))
-import Data.Functor ((<&>))
 import System.IO (Handle, hPutStr)
 import System.Process (StdStream (..))
 import qualified System.Process as Process
@@ -165,50 +139,23 @@ import Control.Monad (when, unless)
 
 --------------------------------------------------------------------------------
 
-data AllowInLibrary
-  = AllowInLibrary
-  | Don'tAllowInLibrary
-  deriving Eq
-
-data SetupKind
-  = InLibrary
-  | GeneralSetup
-
--- | If we end up using the in-library method, we use the v'InLibraryLBI'
--- constructor. If not, we use the 'NotInLibraryNoLBI' constructor.
---
--- NB: we don't know ahead of time whether we can use the in-library method;
--- e.g. for a package with Hooks build-type, it depends on whether the Cabal
--- version used by the package matches with the Cabal version that cabal-install
--- was built against.
-data InLibraryLBI
-  = InLibraryLBI LocalBuildInfo
-  | NotInLibraryNoLBI
-
+-- | The phases after configure, each with the type of its flags.
 data SPostConfigurePhase (flags :: Type) where
   SBuildPhase    :: SPostConfigurePhase BuildFlags
   SHaddockPhase  :: SPostConfigurePhase HaddockFlags
-  SReplPhase     :: SPostConfigurePhase ReplFlags
   SCopyPhase     :: SPostConfigurePhase CopyFlags
   SRegisterPhase :: SPostConfigurePhase RegisterFlags
   STestPhase     :: SPostConfigurePhase TestFlags
   SBenchPhase    :: SPostConfigurePhase BenchmarkFlags
 
-data SetupWrapperSpec
-  = TryInLibrary Type
-  | UseGeneralSetup
+-- | What the configure phase produced: the 'LocalBuildInfo' when it ran
+-- in-library, nothing when it ran through a Setup executable. The later
+-- phases get it back, and when they run in-library they need it.
+data InLibraryLBI
+  = InLibraryLBI LocalBuildInfo
+  | NotInLibraryNoLBI
 
-type family RightFlagsForPhase (flags :: Type) (setupSpec :: SetupWrapperSpec) :: Constraint where
-  RightFlagsForPhase flags UseGeneralSetup = ()
-  RightFlagsForPhase flags (TryInLibrary flags') = flags ~ flags'
-
-data SetupRunnerArgs (spec :: SetupWrapperSpec) where
-  NotInLibrary
-    :: SetupRunnerArgs UseGeneralSetup
-  InLibraryArgs
-    :: InLibraryArgs flags
-    -> SetupRunnerArgs (TryInLibrary flags)
-
+-- | What a phase needs beyond its flags, should it run in-library.
 data InLibraryArgs (flags :: Type) where
   InLibraryConfigureArgs
     :: ElaboratedSharedConfig
@@ -220,45 +167,21 @@ data InLibraryArgs (flags :: Type) where
     -> InLibraryLBI
     -> InLibraryArgs flags
 
-type family SetupRunnerRes (spec :: SetupWrapperSpec) where
-  SetupRunnerRes UseGeneralSetup = ()
-  SetupRunnerRes (TryInLibrary phase) = InLibraryPhaseRes phase
-
+-- | What a phase returns. A phase run through a Setup executable returns
+-- the empty value of the same type.
 type family InLibraryPhaseRes flags where
   InLibraryPhaseRes ConfigFlags  = InLibraryLBI
   InLibraryPhaseRes BuildFlags   = [MonitorFilePath]
   InLibraryPhaseRes HaddockFlags = [MonitorFilePath]
-  InLibraryPhaseRes ReplFlags    = [MonitorFilePath]
   InLibraryPhaseRes _            = ()
 
--- | @Setup@ encapsulates the outcome of configuring a setup method to build a
--- particular package.
-data Setup kind = Setup
-  { setupMethod :: SetupMethod kind
-  , setupScriptOptions :: SetupScriptOptions
-  , setupVersion :: Version
-  , setupBuildType :: BuildType
-  , setupPackage :: PackageDescription
-  }
-
-data ASetup = forall kind. ASetup ( Setup kind )
-
--- | @SetupMethod@ represents one of the methods used to run Cabal commands.
-data SetupMethod (kind :: SetupKind) where
-  -- | Directly use Cabal library functions, bypassing the Setup
+-- | How a package's Setup phases run.
+data SetupMethod
+  = LibraryMethod
+  -- ^ Directly use Cabal library functions, bypassing the Setup
   -- mechanism entirely.
-    LibraryMethod :: SetupMethod InLibrary
-  -- | run Cabal commands through a custom \"Setup\" executable
-    ExternalMethod :: FilePath -> SetupMethod GeneralSetup
-
--- TODO: The 'setupWrapper' and 'SetupScriptOptions' should be split into two
--- parts: one that has no policy and just does as it's told with all the
--- explicit options, and an optional initial part that applies certain
--- policies (like if we should add the Cabal lib as a dep, and if so which
--- version). This could be structured as an action that returns a fully
--- elaborated 'SetupScriptOptions' containing no remaining policy choices.
---
--- See also the discussion at https://github.com/haskell/cabal/pull/3094
+  | ExternalMethod FilePath
+  -- ^ Run Cabal commands through this Setup executable.
 
 -- | @SetupScriptOptions@ are options used to configure and run 'Setup', as
 -- opposed to options given to the Cabal command at runtime.
@@ -270,24 +193,12 @@ data SetupMethod (kind :: SetupKind) where
 -- always exclusive (they come from the solver), and the setup cache is
 -- always shared between parallel builds.
 data SetupScriptOptions = SetupScriptOptions
-  { useCabalVersion :: VersionRange
-  -- ^ The version of the Cabal library to use. A suitable version of the
-  -- Cabal library must be installed (or for some build-types be the one
-  -- cabal-install was built with).
-  --
-  -- The version found also determines the version of the Cabal specification
-  -- that we us for talking to the Setup.hs, unless overridden by
-  -- 'useCabalSpecVersion'.
-  , useCabalSpecVersion :: Maybe Version
-  -- ^ This is the version of the Cabal specification that we believe that
-  -- this package uses. This affects the semantics and in particular the
-  -- Setup command line interface.
-  --
-  -- This is similar to 'useCabalVersion' but instead of probing the system
-  -- for a version of the /Cabal library/ you just say exactly which version
-  -- of the /spec/ we will use. Using this also avoids adding the Cabal
-  -- library as an additional dependency, so add it to 'useDependencies'
-  -- if needed.
+  { useCabalLibVersion :: Version
+  -- ^ The version of the Cabal library the package's Setup is compiled
+  -- against, as the planner decided it ('packageSetupScriptSpecVersion'):
+  -- the Cabal among the setup dependencies when there is one, else the
+  -- one latti links. It also fixes the Setup command-line interface, so a
+  -- package whose version differs from latti's cannot run in-library.
   , useCompiler :: Compiler
   , usePlatform :: Platform
   , usePackageDB :: PackageDBStackCWD
@@ -306,10 +217,8 @@ data SetupScriptOptions = SetupScriptOptions
   -- * 'Nothing' means \"unset the environment variable\".
   , useDependencies :: [(ComponentId, PackageId)]
   -- ^ The dependencies to use when building Setup.hs, and the only ones:
-  -- other packages in the environment are hidden. A suitable version of
-  -- the @Cabal@ library (see 'useCabalVersion') is added for a Hooks
-  -- package, which needs it to compile its @main@, unless the list already
-  -- contains one.
+  -- other packages in the environment are hidden. For a Hooks package the
+  -- planner includes the Cabal library its @main@ needs.
   , useVersionMacros :: Bool
   -- ^ Should we build the Setup.hs with CPP version macros available?
   -- We turn this on when we have a setup stanza in .cabal that declares
@@ -341,293 +250,164 @@ workingDir options
   where
     fp = getSymbolicPath (useWorkingDir options)
 
--- | A @SetupRunner@ implements a 'SetupMethod'.
-type SetupRunner kind =
-  Verbosity
-  -> SetupScriptOptions
-  -> BuildType
-  -> [String]
-  -> SetupRunnerArgs kind
-  -> IO (SetupRunnerRes kind)
-
--- | Prepare to build a package by configuring a 'SetupMethod'. The returned
--- 'Setup' object identifies the method. The 'SetupScriptOptions' may be changed
--- during the configuration process; the final values are given by
--- 'setupScriptOptions'.
-getSetup
-  :: Verbosity
-  -> SetupScriptOptions
-  -> Maybe PackageDescription
-  -> AllowInLibrary
-  -> IO ASetup
-getSetup verbosity options mpkg allowInLibrary = do
-  pkg <- maybe getPkg return mpkg
-  let options' =
-        options
-          { useCabalVersion =
-              intersectVersionRanges
-                (useCabalVersion options)
-                (orLaterVersion (mkVersion (cabalSpecMinimumLibraryVersion (specVersion pkg))))
-          }
-      -- We retain Configure only for the main library and executable components.
-      -- For other components, we rewrite the buildType to Simple to skip the
-      -- configure step.  This is because the configure step is not supported for
-      -- other components.  Configure can only impact MainLib and Exe through
-      -- .buildinfo files.
-      buildType' = case (buildType pkg, isMainLibOrExeComponent options) of
-        (Configure, False) -> Simple
-        (bt, _) -> bt
-  withSetupMethod verbosity options' pkg buildType' allowInLibrary $
-    \ (version, method, options'') ->
-        ASetup $ Setup
-          { setupMethod = method
-          , setupScriptOptions = options''
-          , setupVersion = version
-          , setupBuildType = buildType'
-          , setupPackage = pkg
-          }
-  where
-    mbWorkDir = Just (useWorkingDir options)
-    getPkg =
-      (tryFindPackageDesc verbosity mbWorkDir >>= readGenericPackageDescription verbosity mbWorkDir . relativeSymbolicPath)
-        <&> packageDescription
-
--- | Decide if we're going to be able to do a direct internal call to the
--- entry point in the Cabal library or if we're going to have to compile
--- and execute an external Setup.hs script.
-withSetupMethod
+-- | Run one Setup phase of a package: decide how the package's Setup runs,
+-- produce the phase's flags for the Cabal version in use, and run it.
+setupWrapper
   :: Verbosity
   -> SetupScriptOptions
   -> PackageDescription
-  -> BuildType
-  -> AllowInLibrary
-  -> ( forall kind. (Version, SetupMethod kind, SetupScriptOptions ) -> r )
-  -> IO r
-withSetupMethod verbosity options pkg buildType' allowInLibrary with
-  -- latti runs only Simple and Configure packages in-library. Custom and
-  -- Hooks packages always get an external Setup executable: cabal-install's
-  -- in-library Hooks support needs the separate hooks-exe protocol, which
-  -- latti does not carry.
-  | buildType' == Custom
-      || buildType' == Hooks
-      || maybe False (cabalVersion /=) (useCabalSpecVersion options)
-      || not (cabalVersion `withinRange` useCabalVersion options)
-      || allowInLibrary == Don'tAllowInLibrary =
-      withExternalSetupMethod
-  | otherwise = do
-      debug verbosity $ "Using in-library setup method with build-type " ++ show buildType'
-      return $ with (cabalVersion, LibraryMethod, options)
-  where
-    withExternalSetupMethod = do
-      debug verbosity $ "Using external setup method with build-type " ++ show buildType'
-      with <$> compileExternalExe verbosity options pkg buildType'
-
-runSetupMethod :: WithCallStack (SetupMethod GeneralSetup -> SetupRunner UseGeneralSetup)
-runSetupMethod (ExternalMethod path) = externalSetupMethod path
-
--- | Run a configured 'Setup' with specific arguments.
-runSetup
-  :: Verbosity
-  -> Setup GeneralSetup
-  -> [String]
-  -- ^ command-line arguments
-  -> SetupRunnerArgs UseGeneralSetup
-  -> IO (SetupRunnerRes UseGeneralSetup)
-runSetup verbosity setup args0 setupArgs = do
-  let method = setupMethod setup
-      options = setupScriptOptions setup
-      bt = setupBuildType setup
-      args = verbosityHack (setupVersion setup) args0
-  when (verbosityLevel verbosity >= Deafening {- avoid test if not debug -} && args /= args0) $
-    infoNoWrap (verbosity { verbosityFlags = verbose }) $
-      "Applied verbosity hack:\n"
-        ++ "  Before: "
-        ++ show args0
-        ++ "\n"
-        ++ "  After:  "
-        ++ show args
-        ++ "\n"
-  runSetupMethod method verbosity options bt args setupArgs
-
--- | This is a horrible hack to make sure passing fancy verbosity
--- flags (e.g., @-v'info +callstack'@) doesn't break horribly on
--- old Setup.  We can't do it in 'filterConfigureFlags' because
--- verbosity applies to ALL commands.
-verbosityHack :: Version -> [String] -> [String]
-verbosityHack ver args0
-  | ver >= mkVersion [2, 1] = args0
-  | otherwise = go args0
-  where
-    go (('-' : 'v' : rest) : args)
-      | Just rest' <- munch rest = ("-v" ++ rest') : go args
-    go (('-' : '-' : 'v' : 'e' : 'r' : 'b' : 'o' : 's' : 'e' : '=' : rest) : args)
-      | Just rest' <- munch rest = ("--verbose=" ++ rest') : go args
-    go ("--verbose" : rest : args)
-      | Just rest' <- munch rest = "--verbose" : rest' : go args
-    go rest@("--" : _) = rest
-    go (arg : args) = arg : go args
-    go [] = []
-
-    munch rest =
-      case runReadE flagToVerbosity rest of
-        Right v
-          | ver < mkVersion [2, 0]
-          , verboseHasFlags v ->
-              -- We could preserve the prefix, but since we're assuming
-              -- it's Cabal's verbosity flag, we can assume that
-              -- any format is OK
-              Just (showForCabal (verboseNoFlags v))
-          | ver < mkVersion [2, 1]
-          , isVerboseTimestamp v ->
-              -- +timestamp wasn't yet available in Cabal-2.0.0
-              Just (showForCabal (verboseNoTimestamp v))
-        _ -> Nothing
-
--- | Run a command through a configured 'Setup'.
-runSetupCommand
-  :: Verbosity
-  -> Setup GeneralSetup
-  -> CommandUI flags
-  -- ^ command definition
-  -> (flags -> CommonSetupFlags)
-  -> flags
-  -- ^ command flags
-  -> [String]
-  -- ^ extra command-line arguments
-  -> SetupRunnerArgs UseGeneralSetup
-  -> IO (SetupRunnerRes UseGeneralSetup)
-runSetupCommand verbosity setup cmd getCommonFlags flags extraArgs setupArgs =
-  -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
-  -- be passed before the individual command (e.g. 'configure' or 'build').
-  let common = getCommonFlags flags
-      globalFlags = mempty { globalWorkingDir = setupWorkingDir common }
-      args = commandShowOptions (globalCommand []) globalFlags
-          ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
-  in runSetup verbosity setup args setupArgs
-
--- | Configure a 'Setup' and run a command in one step. The command flags
--- may depend on the Cabal library version in use.
-setupWrapper
-  :: forall setupSpec flags
-  .  RightFlagsForPhase flags setupSpec
-  => Verbosity
-  -> SetupScriptOptions
-  -> Maybe PackageDescription
   -> CommandUI flags
   -> (flags -> CommonSetupFlags)
   -> (Version -> IO flags)
   -- ^ produce command flags given the Cabal library version
   -> (Version -> [String])
-  -> SetupRunnerArgs setupSpec
-  -> IO (SetupRunnerRes setupSpec)
-setupWrapper verbosity options mpkg cmd getCommonFlags getFlags getExtraArgs wrapperArgs = do
-  let allowInLibrary = case wrapperArgs of
-        InLibraryArgs {} -> AllowInLibrary
-        NotInLibrary -> Don'tAllowInLibrary
-  ASetup (setup :: Setup kind) <- getSetup verbosity options mpkg allowInLibrary
-  let version = setupVersion setup
+  -- ^ extra command-line arguments, likewise
+  -> InLibraryArgs flags
+  -> IO (InLibraryPhaseRes flags)
+setupWrapper verbosity options pkg cmd getCommonFlags getFlags getExtraArgs libArgs = do
+  -- We retain Configure only for the main library and executable components.
+  -- For other components, we rewrite the buildType to Simple to skip the
+  -- configure step.  This is because the configure step is not supported for
+  -- other components.  Configure can only impact MainLib and Exe through
+  -- .buildinfo files.
+  let bt = case (buildType pkg, isMainLibOrExeComponent options) of
+        (Configure, False) -> Simple
+        (bt', _) -> bt'
+      version = useCabalLibVersion options
+  method <- setupMethod verbosity options pkg bt
   flags <- getFlags version
-  let
-    verbHandles = verbosityHandles verbosity
-    extraArgs = getExtraArgs version
-    notInLibraryMethod :: kind ~ GeneralSetup => IO (SetupRunnerRes setupSpec)
-    notInLibraryMethod = do
-      runSetupCommand verbosity setup cmd getCommonFlags flags extraArgs NotInLibrary
-      return $ case wrapperArgs of
-       NotInLibrary -> ()
-       InLibraryArgs libArgs ->
-         case libArgs of
-           InLibraryConfigureArgs {} -> NotInLibraryNoLBI
-           InLibraryPostConfigureArgs sPhase _ ->
-             case sPhase of
-               SBuildPhase    -> []
-               SHaddockPhase  -> []
-               SReplPhase     -> []
-               SCopyPhase     -> ()
-               SRegisterPhase -> ()
-               STestPhase     -> ()
-               SBenchPhase    -> ()
-  case setupMethod setup of
+  let extraArgs = getExtraArgs version
+  case method of
+    ExternalMethod path -> do
+      runExternalSetup verbosity options path cmd getCommonFlags flags extraArgs
+      return $ case libArgs of
+        InLibraryConfigureArgs {} -> NotInLibraryNoLBI
+        InLibraryPostConfigureArgs sPhase _ ->
+          case sPhase of
+            SBuildPhase    -> []
+            SHaddockPhase  -> []
+            SCopyPhase     -> ()
+            SRegisterPhase -> ()
+            STestPhase     -> ()
+            SBenchPhase    -> ()
     LibraryMethod ->
-      case wrapperArgs of
-        InLibraryArgs libArgs ->
-          case libArgs of
-            InLibraryConfigureArgs elabSharedConfig elabReadyPkg ipiTVar -> do
-              -- Start from the pre-configured compiler ProgramDb, augmented
-              -- with all builtin programs (restored as unconfigured).
-              -- This ensures:
-              --   (a) configureAllKnownPrograms inside configureFinal skips
-              --       compiler programs (already configured at project level),
-              --   (b) builtin preprocessors like alex and happy are present as
-              --       unconfigured programs, so configureFinal's
-              --       configureAllKnownPrograms can find them using the
-              --       per-package search path (respecting extra-prog-path).
-              -- See (1) in Note [Constructing the ProgramDb].
+      runInLibrary verbosity options bt flags extraArgs libArgs
 
-              -- Apply per-package user-supplied program args/paths.
-              -- See (2)(a) in Note [Constructing the ProgramDb]
-              baseProgDb <-
-                -- Use 'mkProgramDb' to pass user-supplied per-package
-                -- program options (--PROG-options=...).
-                mkProgramDb verbHandles flags
-                  (restoreProgramDb builtinPrograms $
-                    pkgConfigCompilerProgs elabSharedConfig)
-              setupProgDb <-
-                prependProgramSearchPath verbosity
-                  (useExtraPathEnv options)
-                  (useExtraEnvOverrides options)
-                  baseProgDb
-              -- Read the project InstalledPackageIndex to avoid needing to query
-              -- @ghc-pkg@ to obtain it.
-              -- in Distribution.Client.ProjectBuilding.
-              ipi <- readTVarIO ipiTVar
-              lbi0 <-
-                InLibrary.configure
-                  (InLibrary.libraryConfigureInputsFromElabPackage
-                     verbHandles
-                     (setupBuildType setup)
-                     setupProgDb
-                     elabSharedConfig
-                     elabReadyPkg
-                     ipi
-                     extraArgs
-                  )
-                  flags
-              let progs0 = LBI.withPrograms lbi0
-              -- See (2)(b) in Note [Constructing the ProgramDb]
-              progs1 <- updatePathProgDb verbosity progs0
-              let
-                  lbi =
-                    lbi0
-                      { LBI.withPrograms = progs1
-                      }
-                  mbWorkDir = Just (useWorkingDir options)
-                  distPref = useDistPref options
-              -- Write the LocalBuildInfo to disk. This is needed, for instance, if we
-              -- skip re-configuring; we retrieve the LocalBuildInfo stored on disk from
-              -- the previous invocation of 'configure' and pass it to 'build'.
-              writePersistBuildConfig mbWorkDir distPref lbi
-              return (InLibraryLBI lbi)
-            InLibraryPostConfigureArgs sPhase mbLBI ->
-              case mbLBI of
-                NotInLibraryNoLBI ->
-                  error "internal error: in-library post-conf but no LBI"
-                  -- To avoid running into the above error, we must ensure that
-                  -- when we skip re-configuring, we retrieve the cached
-                  -- LocalBuildInfo (see "whenReconfigure"
-                  --   in Distribution.Client.ProjectBuilding.UnpackedPackage).
-                InLibraryLBI lbi ->
-                  case sPhase of
-                    SBuildPhase    -> InLibrary.build    verbHandles flags lbi extraArgs
-                    SHaddockPhase  -> InLibrary.haddock  verbHandles flags lbi extraArgs
-                    SReplPhase     -> InLibrary.repl     verbHandles flags lbi extraArgs
-                    SCopyPhase     -> InLibrary.copy     verbHandles flags lbi extraArgs
-                    STestPhase     -> InLibrary.test     verbHandles flags lbi extraArgs
-                    SBenchPhase    -> InLibrary.bench    verbHandles flags lbi extraArgs
-                    SRegisterPhase -> InLibrary.register             flags lbi extraArgs
-        NotInLibrary ->
-          error "internal error: NotInLibrary argument but getSetup chose InLibrary"
-    ExternalMethod {} -> notInLibraryMethod
+-- | Decide if we're going to be able to do a direct internal call to the
+-- entry point in the Cabal library or if we're going to have to compile
+-- and execute an external Setup.hs script.
+--
+-- latti runs only Simple and Configure packages in-library, and only when
+-- the planner chose the Cabal version latti links for them. Custom and
+-- Hooks packages always get an external Setup executable: cabal-install's
+-- in-library Hooks support needs the separate hooks-exe protocol, which
+-- latti does not carry.
+setupMethod
+  :: Verbosity
+  -> SetupScriptOptions
+  -> PackageDescription
+  -> BuildType
+  -> IO SetupMethod
+setupMethod verbosity options pkg bt
+  | bt == Custom
+      || bt == Hooks
+      || useCabalLibVersion options /= cabalVersion = do
+      debug verbosity $ "Using external setup method with build-type " ++ show bt
+      ExternalMethod <$> compileExternalExe verbosity options pkg bt
+  | otherwise = do
+      debug verbosity $ "Using in-library setup method with build-type " ++ show bt
+      return LibraryMethod
+
+-- ------------------------------------------------------------
+
+-- * In-library method
+
+-- ------------------------------------------------------------
+
+runInLibrary
+  :: Verbosity
+  -> SetupScriptOptions
+  -> BuildType
+  -> flags
+  -> [String]
+  -> InLibraryArgs flags
+  -> IO (InLibraryPhaseRes flags)
+runInLibrary verbosity options bt flags extraArgs libArgs =
+  case libArgs of
+    InLibraryConfigureArgs elabSharedConfig elabReadyPkg ipiTVar -> do
+      -- Start from the pre-configured compiler ProgramDb, augmented
+      -- with all builtin programs (restored as unconfigured).
+      -- This ensures:
+      --   (a) configureAllKnownPrograms inside configureFinal skips
+      --       compiler programs (already configured at project level),
+      --   (b) builtin preprocessors like alex and happy are present as
+      --       unconfigured programs, so configureFinal's
+      --       configureAllKnownPrograms can find them using the
+      --       per-package search path (respecting extra-prog-path).
+      -- See (1) in Note [Constructing the ProgramDb].
+
+      -- Apply per-package user-supplied program args/paths.
+      -- See (2)(a) in Note [Constructing the ProgramDb]
+      baseProgDb <-
+        -- Use 'mkProgramDb' to pass user-supplied per-package
+        -- program options (--PROG-options=...).
+        mkProgramDb verbHandles flags
+          (restoreProgramDb builtinPrograms $
+            pkgConfigCompilerProgs elabSharedConfig)
+      setupProgDb <-
+        prependProgramSearchPath verbosity
+          (useExtraPathEnv options)
+          (useExtraEnvOverrides options)
+          baseProgDb
+      -- Read the project InstalledPackageIndex to avoid needing to query
+      -- @ghc-pkg@ to obtain it.
+      -- in Distribution.Client.ProjectBuilding.
+      ipi <- readTVarIO ipiTVar
+      lbi0 <-
+        InLibrary.configure
+          (InLibrary.libraryConfigureInputsFromElabPackage
+             verbHandles
+             bt
+             setupProgDb
+             elabSharedConfig
+             elabReadyPkg
+             ipi
+             extraArgs
+          )
+          flags
+      let progs0 = LBI.withPrograms lbi0
+      -- See (2)(b) in Note [Constructing the ProgramDb]
+      progs1 <- updatePathProgDb verbosity progs0
+      let
+          lbi =
+            lbi0
+              { LBI.withPrograms = progs1
+              }
+          mbWorkDir = Just (useWorkingDir options)
+          distPref = useDistPref options
+      -- Write the LocalBuildInfo to disk. This is needed, for instance, if we
+      -- skip re-configuring; we retrieve the LocalBuildInfo stored on disk from
+      -- the previous invocation of 'configure' and pass it to 'build'.
+      writePersistBuildConfig mbWorkDir distPref lbi
+      return (InLibraryLBI lbi)
+    InLibraryPostConfigureArgs sPhase mbLBI ->
+      case mbLBI of
+        NotInLibraryNoLBI ->
+          error "internal error: in-library post-conf but no LBI"
+          -- To avoid running into the above error, we must ensure that
+          -- when we skip re-configuring, we retrieve the cached
+          -- LocalBuildInfo (see "whenReconfigure"
+          --   in Distribution.Client.ProjectBuilding.UnpackedPackage).
+        InLibraryLBI lbi ->
+          case sPhase of
+            SBuildPhase    -> InLibrary.build    verbHandles flags lbi extraArgs
+            SHaddockPhase  -> InLibrary.haddock  verbHandles flags lbi extraArgs
+            SCopyPhase     -> InLibrary.copy     verbHandles flags lbi extraArgs
+            STestPhase     -> InLibrary.test     verbHandles flags lbi extraArgs
+            SBenchPhase    -> InLibrary.bench    verbHandles flags lbi extraArgs
+            SRegisterPhase -> InLibrary.register             flags lbi extraArgs
+  where
+    verbHandles = verbosityHandles verbosity
 
 {- Note [Constructing the ProgramDb]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -669,12 +449,33 @@ things:
 
 -- ------------------------------------------------------------
 
--- * 'invoke' function
+-- * External method
 
 -- ------------------------------------------------------------
 
-invoke :: Verbosity -> FilePath -> [String] -> SetupScriptOptions -> IO ()
-invoke verbosity path args options = do
+-- | Run a command through a Setup executable.
+--
+-- NB: cabal-install has a Windows-only workaround here for @setup clean@,
+-- which would otherwise delete its own executable. latti never runs
+-- @clean@ through Setup, so there is nothing to work around.
+runExternalSetup
+  :: Verbosity
+  -> SetupScriptOptions
+  -> FilePath
+  -> CommandUI flags
+  -> (flags -> CommonSetupFlags)
+  -> flags
+  -> [String]
+  -> IO ()
+runExternalSetup verbosity options path cmd getCommonFlags flags extraArgs = do
+  -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
+  -- be passed before the individual command (e.g. 'configure' or 'build').
+  let globalFlags = mempty { globalWorkingDir = setupWorkingDir (getCommonFlags flags) }
+      args =
+        verbosityHack (useCabalLibVersion options) $
+          commandShowOptions (globalCommand []) globalFlags
+            ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
+
   info verbosity $ unwords (path : args)
   case useLoggingHandle options of
     Nothing -> return ()
@@ -705,107 +506,71 @@ invoke verbosity path args options = do
           }
   maybeExit $ rawSystemProc verbosity cp
 
--- ------------------------------------------------------------
+-- | This is a horrible hack to make sure passing fancy verbosity
+-- flags (e.g., @-v'info +callstack'@) doesn't break horribly on
+-- old Setup.  We can't do it in 'filterConfigureFlags' because
+-- verbosity applies to ALL commands.
+verbosityHack :: Version -> [String] -> [String]
+verbosityHack ver args0
+  | ver >= mkVersion [2, 1] = args0
+  | otherwise = go args0
+  where
+    go (('-' : 'v' : rest) : args)
+      | Just rest' <- munch rest = ("-v" ++ rest') : go args
+    go (('-' : '-' : 'v' : 'e' : 'r' : 'b' : 'o' : 's' : 'e' : '=' : rest) : args)
+      | Just rest' <- munch rest = ("--verbose=" ++ rest') : go args
+    go ("--verbose" : rest : args)
+      | Just rest' <- munch rest = "--verbose" : rest' : go args
+    go rest@("--" : _) = rest
+    go (arg : args) = arg : go args
+    go [] = []
 
--- * External SetupMethod
+    munch rest =
+      case runReadE flagToVerbosity rest of
+        Right v
+          | ver < mkVersion [2, 0]
+          , verboseHasFlags v ->
+              -- We could preserve the prefix, but since we're assuming
+              -- it's Cabal's verbosity flag, we can assume that
+              -- any format is OK
+              Just (showForCabal (verboseNoFlags v))
+          | ver < mkVersion [2, 1]
+          , isVerboseTimestamp v ->
+              -- +timestamp wasn't yet available in Cabal-2.0.0
+              Just (showForCabal (verboseNoTimestamp v))
+        _ -> Nothing
 
--- ------------------------------------------------------------
-
--- NB: cabal-install has a Windows-only workaround here for @setup clean@,
--- which would otherwise delete its own executable. latti never runs
--- @clean@ through Setup, so there is nothing to work around.
-externalSetupMethod :: WithCallStack (FilePath -> SetupRunner UseGeneralSetup)
-externalSetupMethod path verbosity options _ args NotInLibrary =
-  invoke
-    verbosity
-    path
-    args
-    options
-
-useCachedSetupExecutable :: BuildType -> Bool
-useCachedSetupExecutable bt =
-  bt == Simple || bt == Configure
-
+-- | The Setup executable for a package: compiled from the package's own
+-- Setup.hs for Custom, from a generated Setup.hs that imports the package's
+-- SetupHooks.hs for Hooks, and for the other build types taken from the
+-- shared cache of generic Setup executables.
 compileExternalExe
   :: Verbosity
   -> SetupScriptOptions
   -> PackageDescription
   -> BuildType
-  -> IO (Version, SetupMethod GeneralSetup, SetupScriptOptions)
+  -> IO FilePath
 compileExternalExe verbosity options pkg bt = do
   createDirectoryIfMissingVerbose verbosity True $ i (setupDir options)
-  cabalLibVersion <- cabalLibVersionToUse verbosity options bt
-  debug verbosity $ "Using Cabal library version " ++ prettyShow cabalLibVersion
+  debug verbosity $ "Using Cabal library version " ++ prettyShow version
+  updateSetupScript verbosity options version bt
+  -- 'compileSetupScript' recompiles when this file is newer than the
+  -- executable.
+  writeFile (i (setupVersionFile options)) (show version ++ "\n")
   exePath <-
-    if useCachedSetupExecutable bt
-      then
-        getCachedSetupExecutable
-          verbosity
-          platform
-          (package pkg)
-          bt
-          options
-          cabalLibVersion
-      else
-        compileSetupScript
-          verbosity
-          platform
-          (package pkg)
-          bt
-          options
-          False
-
+    if bt == Simple || bt == Configure
+      then getCachedSetupExecutable verbosity (package pkg) bt options
+      else compileSetupScript verbosity (package pkg) bt options False
   -- Since useWorkingDir can change the relative path, the path argument must
   -- be turned into an absolute path. On some systems, runProcess' will take
   -- path as relative to the new working directory instead of the current
   -- working directory.
-  exePath' <- tryCanonicalizePath exePath
-
-  return (cabalLibVersion, ExternalMethod exePath', options)
+  tryCanonicalizePath exePath
   where
-    mbWorkDir = Just (useWorkingDir options)
+    version = useCabalLibVersion options
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
-    i = interpretSymbolicPath mbWorkDir
-    platform = usePlatform options
-
--- | Extract the Cabal library version from 'SetupScriptOptions' if it is
--- already determined: either by the solver via 'useDependencies', or directly
--- via 'useCabalSpecVersion' (used for build-type: Custom packages whose
--- setup-depends does not include a transitive Cabal dependency).
-cabalLibFromOptions
-  :: SetupScriptOptions
-  -> Maybe Version
-cabalLibFromOptions options =
-  case find (isCabalPkgId . snd) (useDependencies options) of
-    Just (_, pkgId) -> Just (pkgVersion pkgId)
-    Nothing -> useCabalSpecVersion options
-
--- | The version of Cabal the Setup script is compiled against.
--- 'cabalLibFromOptions' always finds one: the planner
--- gives every package but a Hooks package a 'useCabalSpecVersion', and adds
--- a Cabal dependency to the setup dependencies of every Hooks package
--- ('addCabalDepForHooks'). cabal-install's fallback, which searched the
--- installed package index for a Cabal library, is not needed and was removed.
-cabalLibVersionToUse
-  :: Verbosity
-  -> SetupScriptOptions
-  -> BuildType
-  -> IO Version
-cabalLibVersionToUse verbosity options bt =
-  case cabalLibFromOptions options of
-    Just version -> do
-      updateSetupScript verbosity options version bt
-      writeSetupVersionFile version
-      return version
-    Nothing ->
-      error "cabalLibVersionToUse: the planner gave the Setup script no Cabal dependency"
-  where
-    writeSetupVersionFile :: Version -> IO ()
-    writeSetupVersionFile version =
-      writeFile
-        (interpretSymbolicPath (Just (useWorkingDir options)) (setupVersionFile options))
-        (show version ++ "\n")
+    i = interpretSymbolicPath (Just (useWorkingDir options))
 
 -- | Update a Setup.hs script, creating it if necessary.
 updateSetupScript :: Verbosity -> SetupScriptOptions -> Version -> BuildType -> IO ()
@@ -857,54 +622,28 @@ buildTypeScript bt cabalLibVersion = "{-# LANGUAGE NoImplicitPrelude #-}\n" <> c
     -> error "buildTypeScript Hooks with Cabal < 3.13"
   Custom -> error "buildTypeScript Custom"
 
--- | Path to the setup exe cache directory and path to the cached setup
--- executable.
-cachedSetupDirAndProg
-  :: Platform
-  -> BuildType
-  -> SetupScriptOptions
-  -> Version
-  -> IO (FilePath, FilePath)
-cachedSetupDirAndProg platform bt options' cabalLibVersion = do
-  setupCacheDir <- defaultSetupExeCacheDir
-  let cachedSetupProgFile =
-        setupCacheDir
-          </> ( "setup-"
-                  ++ buildTypeString
-                  ++ "-"
-                  ++ cabalVersionString
-                  ++ "-"
-                  ++ platformString
-                  ++ "-"
-                  ++ compilerVersionString
-              )
-          <.> exeExtension buildPlatform
-  return (setupCacheDir, cachedSetupProgFile)
-  where
-    buildTypeString = show bt
-    cabalVersionString = "Cabal-" ++ prettyShow cabalLibVersion
-    compilerVersionString = prettyShow (compilerId (useCompiler options'))
-    platformString = prettyShow platform
-
 -- | Look up the executable in the cache; update the cache if the executable
 -- is not found.
 getCachedSetupExecutable
   :: Verbosity
-  -> Platform
   -> PackageIdentifier
   -> BuildType
   -> SetupScriptOptions
-  -> Version
   -> IO FilePath
-getCachedSetupExecutable
-  verbosity
-  platform
-  pkgId
-  bt
-  options'
-  cabalLibVersion = do
-    (setupCacheDir, cachedSetupProgFile) <-
-      cachedSetupDirAndProg platform bt options' cabalLibVersion
+getCachedSetupExecutable verbosity pkgId bt options = do
+    setupCacheDir <- defaultSetupExeCacheDir
+    let cachedSetupProgFile =
+          setupCacheDir
+            </> ( "setup-"
+                    ++ show bt
+                    ++ "-Cabal-"
+                    ++ prettyShow (useCabalLibVersion options)
+                    ++ "-"
+                    ++ prettyShow platform
+                    ++ "-"
+                    ++ prettyShow (compilerId (useCompiler options))
+                )
+            <.> exeExtension buildPlatform
     cachedSetupExists <- doesFileExist cachedSetupProgFile
     if cachedSetupExists
       then
@@ -919,23 +658,16 @@ getCachedSetupExecutable
               "Found cached setup executable: " ++ cachedSetupProgFile
           else do
             debug verbosity "Setup executable not found in the cache."
-            src <-
-              compileSetupScript
-                verbosity
-                platform
-                pkgId
-                bt
-                options'
-                True
+            src <- compileSetupScript verbosity pkgId bt options True
             createDirectoryIfMissingVerbose verbosity True setupCacheDir
             installExecutableFile verbosity src cachedSetupProgFile
             -- Add the relevant PATH overrides for the package to the
             -- program database.
             setupProgDb
               <- prependProgramSearchPath verbosity
-                    (useExtraPathEnv options')
-                    (useExtraEnvOverrides options')
-                    (useProgramDb options')
+                    (useExtraPathEnv options)
+                    (useExtraEnvOverrides options)
+                    (useProgramDb options)
                    >>= configureAllKnownPrograms verbosity
             Strip.stripExe
               verbosity
@@ -944,22 +676,8 @@ getCachedSetupExecutable
               cachedSetupProgFile
     return cachedSetupProgFile
     where
-      criticalSection' = withMVar (setupCacheLock options') . const
-
--- | If the Setup.hs is out of date wrt the executable then recompile it.
--- Currently this is GHC only. It should really be generalised.
-compileSetupScript
-  :: Verbosity
-  -> Platform
-  -> PackageIdentifier
-  -> BuildType
-  -> SetupScriptOptions
-  -> Bool
-  -> IO FilePath
-compileSetupScript verbosity platform pkgId bt opts forceCompile =
-  compileSetupX "Setup"
-    [setupHs opts] (setupProgFile opts)
-    verbosity platform pkgId bt opts forceCompile
+      platform = usePlatform options
+      criticalSection' = withMVar (setupCacheLock options) . const
 
 setupDir :: SetupScriptOptions -> SymbolicPath Pkg (Dir setup)
 setupDir opts = useDistPref opts Cabal.Path.</> makeRelativePathEx "setup"
@@ -970,48 +688,28 @@ setupHs opts = setupDir opts Cabal.Path.</> makeRelativePathEx ( "setup" <.> "hs
 setupHooks opts = setupDir opts Cabal.Path.</> makeRelativePathEx ( "SetupHooks" <.> "hs" )
 setupProgFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ( "setup" <.> exeExtension buildPlatform )
 
-compileSetupX
-  :: String
-  -> [SymbolicPath Pkg File] -- input files
-  -> SymbolicPath Pkg File   -- output file
-  -> Verbosity
-  -> Platform
+-- | Compile the Setup.hs of the setup directory into the Setup executable,
+-- when it or the Cabal version is newer than the executable, or when told
+-- to. Currently this is GHC only. It should really be generalised.
+compileSetupScript
+  :: Verbosity
   -> PackageIdentifier
   -> BuildType
   -> SetupScriptOptions
   -> Bool
   -> IO FilePath
-compileSetupX
-  what
-  inPaths outPath
-  verbosity
-  platform
-  pkgId
-  bt
-  options'
-  forceCompile = do
-    setupXHsNewer <-
-      or <$> for inPaths (\ inPath -> i inPath `moreRecentFile` i outPath)
-    cabalVersionNewer <- i (setupVersionFile options') `moreRecentFile` i outPath
-    let outOfDate = setupXHsNewer || cabalVersionNewer
-    when (outOfDate || forceCompile) $ do
-      debug verbosity $ what ++ " executable needs to be updated, compiling..."
-      let compiler = useCompiler options'
-          progdb = useProgramDb options'
-      pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options'))
-      let program = ghcProgram
-          extraOpts = ["-threaded"]
-          -- The setup dependencies are exclusive: only the given ones can
-          -- be used. The planner adds the Cabal library a Hooks package
-          -- needs for @main = defaultMainWithSetupHooks setupHooks@
-          -- ('addCabalDepForHooks'), so nothing is added here.
-          selectedDeps = useDependencies options'
-          addRenaming (ipid, _) =
+compileSetupScript verbosity pkgId bt options forceCompile = do
+    setupHsNewer <- i (setupHs options) `moreRecentFile` i outPath
+    cabalVersionNewer <- i (setupVersionFile options) `moreRecentFile` i outPath
+    when (setupHsNewer || cabalVersionNewer || forceCompile) $ do
+      debug verbosity "Setup executable needs to be updated, compiling..."
+      pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options))
+      let addRenaming (ipid, _) =
             -- Assert 'DefUnitId' invariant
             ( Backpack.DefiniteUnitId (unsafeMkDefUnitId (newSimpleUnitId ipid))
             , defaultRenaming
             )
-          cppMacrosFile = setupDir options' Cabal.Path.</> makeRelativePathEx "setup_macros.h"
+          cppMacrosFile = setupDir options Cabal.Path.</> makeRelativePathEx "setup_macros.h"
           ghcOptions =
             mempty
               { -- Respect -v0, but don't crank up verbosity on GHC if
@@ -1019,10 +717,10 @@ compileSetupX
                 -- --ghc-option=-v instead!
                 ghcOptVerbosity = Flag $ min (verbosityLevel verbosity) Normal
               , ghcOptMode = Flag GhcModeMake
-              , ghcOptInputFiles = toNubListR inPaths
+              , ghcOptInputFiles = toNubListR [setupHs options]
               , ghcOptOutputFile = Flag outPath
-              , ghcOptObjDir = Flag (setupDir options')
-              , ghcOptHiDir = Flag (setupDir options')
+              , ghcOptObjDir = Flag (setupDir options)
+              , ghcOptHiDir = Flag (setupDir options)
               , ghcOptSourcePathClear = Flag True
               , ghcOptSourcePath = case bt of
                   Custom -> toNubListR [sameDirectory]
@@ -1031,28 +729,30 @@ compileSetupX
               , ghcOptPackageDBs = pkgDbs
               , ghcOptHideAllPackages = Flag True
               , ghcOptCabal = Flag True
-              , ghcOptPackages = toNubListR $ map addRenaming selectedDeps
+              -- The setup dependencies are exclusive: only the given ones
+              -- can be used.
+              , ghcOptPackages = toNubListR $ map addRenaming deps
               -- With 'useVersionMacros', use a version CPP macros .h file.
               , ghcOptCppIncludes =
                   toNubListR
                     [ cppMacrosFile
-                    | useVersionMacros options'
+                    | useVersionMacros options
                     ]
-              , ghcOptExtra = extraOpts
+              , ghcOptExtra = ["-threaded"]
               , ghcOptExtensions = toNubListR $
                   [ Simple.DisableExtension Simple.ImplicitPrelude
-                  | not $ bt == Custom || any (isBasePkgId . snd) selectedDeps
+                  | not $ bt == Custom || any (isBasePkgId . snd) deps
                   ]
                   -- Pass -WNoImplicitPrelude to avoid depending on base
                   -- when compiling a simple Setup.hs file.
               , ghcOptExtensionMap = Map.fromList . Simple.compilerExtensions $ compiler
               }
-      let ghcCmdLine = renderGhcOptions compiler platform ghcOptions
-      when (useVersionMacros options') $
+          ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
+      when (useVersionMacros options) $
         rewriteFileEx verbosity (i cppMacrosFile) $
-          generatePackageVersionMacros (pkgVersion pkgId) (map snd selectedDeps)
-      case useLoggingHandle options' of
-        Nothing -> runDbProgramCwd verbosity mbWorkDir program progdb ghcCmdLine
+          generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
+      case useLoggingHandle options of
+        Nothing -> runDbProgramCwd verbosity mbWorkDir ghcProgram progdb ghcCmdLine
         -- If build logging is enabled, redirect compiler output to
         -- the log file.
         Just logHandle -> do
@@ -1060,17 +760,20 @@ compileSetupX
             getDbProgramOutputCwd
               verbosity
               mbWorkDir
-              program
+              ghcProgram
               progdb
               ghcCmdLine
           hPutStr logHandle output
     return $ i outPath
   where
-    mbWorkDir = Just (useWorkingDir options')
+    outPath = setupProgFile options
+    compiler = useCompiler options
+    progdb = useProgramDb options
+    deps = useDependencies options
+    mbWorkDir = Just (useWorkingDir options)
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
     i = interpretSymbolicPath mbWorkDir
 
-isCabalPkgId, isBasePkgId :: PackageIdentifier -> Bool
-isCabalPkgId (PackageIdentifier pname _) = pname == mkPackageName "Cabal"
+isBasePkgId :: PackageIdentifier -> Bool
 isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"

@@ -140,7 +140,7 @@ and `test/`.
 | `ProjectConfig.Types` | fields for removed features dropped |
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone |
-| `SetupWrapper`, `InLibrary` | Hooks never in-library; no `hooks-exe` |
+| `SetupWrapper`, `InLibrary` | one entry point, `setupWrapper`, for the phases latti runs, always on a plan node; the Cabal version of a Setup is the planner's choice, never searched for; Hooks never in-library; no `hooks-exe` |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, unchanged |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
 | `Tar` | `createTarGzFile` and `extractTarGzFile` from `Compat.Tar`, for `tar` 0.7 only |
