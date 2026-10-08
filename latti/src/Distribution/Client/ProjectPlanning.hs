@@ -322,15 +322,15 @@ sanityCheckElaboratedPackage ::
     a
 sanityCheckElaboratedPackage
     elab
-    ElaboratedPackage{..} =
+    ElaboratedPackage{} =
         -- we should only have enabled stanzas that actually can be built
         -- (according to the solver)
-        assert (pkgStanzasEnabled `optStanzaSetIsSubset` elabStanzasAvailable elab)
+        assert (elabStanzasEnabled elab `optStanzaSetIsSubset` elabStanzasAvailable elab)
             -- the stanzas that the user explicitly requested should be
             -- enabled (by the previous test, they are also available)
             . assert
                 ( optStanzaKeysFilteredByValue (fromMaybe False) (elabStanzasRequested elab)
-                    `optStanzaSetIsSubset` pkgStanzasEnabled
+                    `optStanzaSetIsSubset` elabStanzasEnabled elab
                 )
 
 -- $readingTheProjectConfiguration
@@ -2493,11 +2493,7 @@ elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
                                                 (lc_includes lc ++ lc_sig_includes lc)
                                             )
                                     }
-                        , elabConfigureTargets = []
-                        , elabBuildTargets = []
-                        , elabTestTargets = []
-                        , elabBenchTargets = []
-                        , elabHaddockTargets = []
+                        , elabTargets = noTargets
                         }
 
             -- 6. Construct the updated local maps
@@ -2638,11 +2634,18 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
         , elabConfiguration = cfg
         , elabBuildStyle = pelabBuildStyle pelab
         , elabPkgOrComp = ElabPackage pkg
-        , elabConfigureTargets = []
-        , elabBuildTargets = []
-        , elabTestTargets = []
-        , elabBenchTargets = []
-        , elabHaddockTargets = []
+        , -- NB: This is not the final setting of the enabled stanzas.
+          -- See [Sticky enabled testsuites]; we may enable some extra
+          -- stanzas opportunistically when it is cheap to do so.
+          --
+          -- However, we start off by enabling everything that was
+          -- requested, so that we can maintain an invariant that
+          -- the enabled stanzas are a superset of cfgStanzasRequested
+          elabTargets =
+            noTargets
+                { targetsStanzasEnabled =
+                    optStanzaKeysFilteredByValue (fromMaybe False) (cfgStanzasRequested cfg)
+                }
         }
   where
     src = pelabSolved pelab
@@ -2712,16 +2715,6 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
                 [c | ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent c} <- comps]
                     ++ toList setupComp
             ]
-
-    -- NB: This is not the final setting of 'pkgStanzasEnabled'.
-    -- See [Sticky enabled testsuites]; we may enable some extra
-    -- stanzas opportunistically when it is cheap to do so.
-    --
-    -- However, we start off by enabling everything that was
-    -- requested, so that we can maintain an invariant that
-    -- pkgStanzasEnabled is a superset of cfgStanzasRequested
-    pkgStanzasEnabled =
-        optStanzaKeysFilteredByValue (fromMaybe False) (cfgStanzasRequested cfg)
 
 -- TODO: Drop matchPlanPkg/matchElabPkg in favor of mkCCMapping
 
@@ -3349,7 +3342,6 @@ pkgHasEphemeralBuildTargets :: ElaboratedConfiguredPackage -> Bool
 pkgHasEphemeralBuildTargets elab =
     (not . null) (elabTestTargets elab)
         || (not . null) (elabBenchTargets elab)
-        || (not . null) (elabHaddockTargets elab)
         || (not . null)
             [ () | ComponentTarget _ subtarget <- elabBuildTargets elab, subtarget /= WholeComponent
             ]
@@ -3371,13 +3363,11 @@ elabBuildTargetWholeComponents elab =
 ------------------------------------------------------------------------------
 
 -- | How 'pruneInstallPlanToTargets' should interpret the per-package
--- 'ComponentTarget's: as build, test or haddock targets.
+-- 'ComponentTarget's: as build, test or benchmark targets.
 data TargetAction
-    = TargetActionConfigure
-    | TargetActionBuild
+    = TargetActionBuild
     | TargetActionTest
     | TargetActionBench
-    | TargetActionHaddock
 
 -- | Given a set of per-package\/per-component targets, take the subset of the
 -- install plan needed to build those targets. Also, update the package config
@@ -3443,30 +3433,12 @@ setRootTargets targetAction perPkgTargetsMap =
     -- dependencies. Those comes in the second pass once we know the rev deps.
     --
     setElabBuildTargets elab =
-        case ( Map.lookup (installedUnitId elab) perPkgTargetsMap
-             , targetAction
-             ) of
-            (Nothing, _) -> elab
-            (Just tgts, TargetActionConfigure) -> elab{elabConfigureTargets = tgts}
-            (Just tgts, TargetActionBuild) -> elab{elabBuildTargets = tgts}
-            (Just tgts, TargetActionTest) -> elab{elabTestTargets = tgts}
-            (Just tgts, TargetActionBench) -> elab{elabBenchTargets = tgts}
-            (Just tgts, TargetActionHaddock) ->
-                foldr
-                    setElabHaddockTargets
-                    ( onConfiguration
-                        (\cfg -> cfg{cfgBuildHaddocks = True})
-                        elab{elabHaddockTargets = tgts}
-                    )
-                    tgts
-
-    setElabHaddockTargets tgt
-        | isTestComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockTestSuites = True})
-        | isBenchComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockBenchmarks = True})
-        | isForeignLibComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockForeignLibs = True})
-        | isExeComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockExecutables = True})
-        | isSubLibComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockInternal = True})
-        | otherwise = id
+        case Map.lookup (installedUnitId elab) perPkgTargetsMap of
+            Nothing -> elab
+            Just tgts -> flip onTargets elab $ \targets -> case targetAction of
+                TargetActionBuild -> targets{targetsBuild = tgts}
+                TargetActionTest -> targets{targetsTest = tgts}
+                TargetActionBench -> targets{targetsBench = tgts}
 
 -- | Assuming we have previously set the root build targets (i.e. the user
 -- targets but not rev deps yet), the first pruning pass does two things:
@@ -3502,11 +3474,9 @@ pruneInstallPlanPass1 pkgs = pruned_packages
     is_root (PrunedPackage elab _) =
         if not $
             and
-                [ null (elabConfigureTargets elab)
-                , null (elabBuildTargets elab)
+                [ null (elabBuildTargets elab)
                 , null (elabTestTargets elab)
                 , null (elabBenchTargets elab)
-                , null (elabHaddockTargets elab)
                 ]
             then Just (installedUnitId elab)
             else Nothing
@@ -3537,16 +3507,14 @@ pruneInstallPlanPass1 pkgs = pruned_packages
     -- See [Sticky enabled testsuites]
     addOptionalStanzas :: ElaboratedConfiguredPackage -> ElaboratedConfiguredPackage
     addOptionalStanzas elab@ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage pkg} =
-        elab
-            { elabPkgOrComp = ElabPackage (pkg{pkgStanzasEnabled = stanzas})
-            }
+        onTargets (\targets -> targets{targetsStanzasEnabled = stanzas}) elab
       where
         stanzas :: OptionalStanzaSet
         -- By default, we enabled all stanzas requested by the user,
-        -- as per elabStanzasRequested, done in
-        -- 'elaborateSolverToPackage'
+        -- as per cfgStanzasRequested, done in
+        -- 'elaborateWholePackage'
         stanzas =
-            pkgStanzasEnabled pkg
+            elabStanzasEnabled elab
                 -- optionalStanzasRequiredByTargets has to be done at
                 -- prune-time because it depends on 'elabTestTargets'
                 -- et al, which is done by 'setRootTargets' at the
@@ -3568,13 +3536,13 @@ pruneInstallPlanPass1 pkgs = pruned_packages
     pruneOptionalDependencies :: ElaboratedConfiguredPackage -> [UnitId]
     pruneOptionalDependencies elab@ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent _} =
         InstallPlan.depends elab -- no pruning
-    pruneOptionalDependencies ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage pkg} =
+    pruneOptionalDependencies elab@ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage pkg} =
         (fold . CD.filterDeps keepNeeded) (pkgOrderDependencies pkg)
       where
         keepNeeded (CD.ComponentTest _) _ = TestStanzas `optStanzaSetMember` stanzas
         keepNeeded (CD.ComponentBench _) _ = BenchStanzas `optStanzaSetMember` stanzas
         keepNeeded _ _ = True
-        stanzas = pkgStanzasEnabled pkg
+        stanzas = elabStanzasEnabled elab
 
     optionalStanzasRequiredByTargets ::
         ElaboratedConfiguredPackage ->
@@ -3586,7 +3554,6 @@ pruneInstallPlanPass1 pkgs = pruned_packages
                 elabBuildTargets pkg
                     ++ elabTestTargets pkg
                     ++ elabBenchTargets pkg
-                    ++ elabHaddockTargets pkg
             , stanza <-
                 toList
                     $ componentOptionalStanza
@@ -3667,27 +3634,25 @@ pruneInstallPlanPass2 pkgs =
   where
     setStanzasDepsAndTargets elab =
         elab
-            { elabBuildTargets =
-                ordNub $
-                    elabBuildTargets elab
-                        ++ libTargetsRequiredForRevDeps
-                        ++ exeTargetsRequiredForRevDeps
+            { elabTargets =
+                (elabTargets elab)
+                    { targetsBuild =
+                        ordNub $
+                            elabBuildTargets elab
+                                ++ libTargetsRequiredForRevDeps
+                                ++ exeTargetsRequiredForRevDeps
+                    , targetsStanzasEnabled = stanzas
+                    }
             , elabPkgOrComp =
                 case elabPkgOrComp elab of
                     ElabPackage pkg ->
-                        let stanzas =
-                                pkgStanzasEnabled pkg
-                                    <> optionalStanzasWithDepsAvailable availablePkgs elab pkg
-
-                            keepNeeded :: CD.Component -> a -> Bool
+                        let keepNeeded :: CD.Component -> a -> Bool
                             keepNeeded (CD.ComponentTest _) _ = TestStanzas `optStanzaSetMember` stanzas
                             keepNeeded (CD.ComponentBench _) _ = BenchStanzas `optStanzaSetMember` stanzas
                             keepNeeded _ _ = True
                          in ElabPackage $
                                 pkg
-                                    { pkgStanzasEnabled =
-                                        stanzas
-                                    , pkgLibDependencies =
+                                    { pkgLibDependencies =
                                         CD.filterDeps keepNeeded (pkgLibDependencies pkg)
                                     , pkgExeDependencies =
                                         CD.filterDeps keepNeeded (pkgExeDependencies pkg)
@@ -3697,6 +3662,12 @@ pruneInstallPlanPass2 pkgs =
                     ElabComponent comp -> ElabComponent comp
             }
       where
+        stanzas = case elabPkgOrComp elab of
+            ElabPackage pkg ->
+                elabStanzasEnabled elab
+                    <> optionalStanzasWithDepsAvailable availablePkgs elab pkg
+            ElabComponent _ -> elabStanzasEnabled elab
+
         libTargetsRequiredForRevDeps =
             [ ComponentTarget (CLibName Cabal.defaultLibName) WholeComponent
             | installedUnitId elab `Set.member` hasReverseLibDeps
@@ -4012,10 +3983,10 @@ setupHsConfigureFlags
                 ElabComponent _ -> []
 
         configTests = case elabPkgOrComp of
-            ElabPackage pkg -> toFlag (TestStanzas `optStanzaSetMember` pkgStanzasEnabled pkg)
+            ElabPackage _ -> toFlag (TestStanzas `optStanzaSetMember` elabStanzasEnabled elab)
             ElabComponent _ -> mempty
         configBenchmarks = case elabPkgOrComp of
-            ElabPackage pkg -> toFlag (BenchStanzas `optStanzaSetMember` pkgStanzasEnabled pkg)
+            ElabPackage _ -> toFlag (BenchStanzas `optStanzaSetMember` elabStanzasEnabled elab)
             ElabComponent _ -> mempty
 
         configExactConfiguration = toFlag True
@@ -4209,10 +4180,10 @@ setupHsHaddockFlags
             , haddockUseUnicode = toFlag cfgHaddockUseUnicode
             }
 
+-- | latti has no haddock command; documentation is built for every
+-- component when @documentation: True@, so Setup haddock gets no targets.
 setupHsHaddockArgs :: ElaboratedConfiguredPackage -> [String]
--- TODO: Does the issue #3335 affects test as well
-setupHsHaddockArgs elab =
-    map (showComponentTarget (packageId elab)) (elabHaddockTargets elab)
+setupHsHaddockArgs _ = []
 
 ------------------------------------------------------------------------------
 

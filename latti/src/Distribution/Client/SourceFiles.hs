@@ -52,13 +52,13 @@ needElaboratedConfiguredPackage elab =
         ElabPackage epkg -> needElaboratedPackage elab epkg
 
 needElaboratedPackage :: ElaboratedConfiguredPackage -> ElaboratedPackage -> Rebuild ()
-needElaboratedPackage elab epkg =
+needElaboratedPackage elab _epkg =
     traverse_ (needComponent pkg_descr) (enabledComponents pkg_descr enabled)
   where
     pkg_descr :: PackageDescription
     pkg_descr = elabPkgDescription elab
     enabled_stanzas :: OptionalStanzaSet
-    enabled_stanzas = pkgStanzasEnabled epkg
+    enabled_stanzas = elabStanzasEnabled elab
     enabled :: ComponentRequestedSpec
     enabled = enableStanzas enabled_stanzas
 

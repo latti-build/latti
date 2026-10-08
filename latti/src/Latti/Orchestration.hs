@@ -115,14 +115,16 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedComponent (..),
     ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
-    ElaboratedPackage (..),
     ElaboratedPackageOrComponent (..),
     ElaboratedReadyPackage,
     ElaboratedSharedConfig (..),
+    elabBuildTargets,
     elabConfiguredName,
     elabFlagAssignment,
     elabFlagDefaults,
     elabPlanPackageName,
+    elabStanzasEnabled,
+    elabTestTargets,
     showComponentTarget,
  )
 import Distribution.Client.Types.PackageLocation
@@ -304,8 +306,8 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
                     then prettyShow (installedUnitId elab)
                     else prettyShow (packageId elab)
                 , case elabPkgOrComp elab of
-                    ElabPackage pkg ->
-                        showTargets elab ++ (if verbose then showStanzas (pkgStanzasEnabled pkg) else "")
+                    ElabPackage _ ->
+                        showTargets elab ++ (if verbose then showStanzas (elabStanzasEnabled elab) else "")
                     ElabComponent comp ->
                         "(" ++ maybe "setup" prettyShow (compComponentName comp) ++ ")"
                 , showFlagAssignment (nonDefaultFlags elab)

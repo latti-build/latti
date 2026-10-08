@@ -113,12 +113,16 @@ packageFileMonitorKeyValues elab =
                     , cfgBenchmarkOptions = []
                     }
             )
-            elab
-                { elabBuildTargets = []
-                , elabTestTargets = []
-                , elabBenchTargets = []
-                , elabHaddockTargets = []
-                }
+            ( onTargets
+                ( \targets ->
+                    targets
+                        { targetsBuild = []
+                        , targetsTest = []
+                        , targetsBench = []
+                        }
+                )
+                elab
+            )
 
     -- The second part is the value used to guard the build step. So this is
     -- more or less the opposite of the first part, as it's just the info about

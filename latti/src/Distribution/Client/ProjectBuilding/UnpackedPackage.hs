@@ -958,16 +958,15 @@ annotateFailure mlogFile annotate action =
 --------------------------------------------------------------------------------
 
 hasValidHaddockTargets :: ElaboratedConfiguredPackage -> Bool
-hasValidHaddockTargets ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}, ..}
+hasValidHaddockTargets elab@ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}}
   | not cfgBuildHaddocks = False
   | otherwise = any componentHasHaddocks components
   where
     components :: [ComponentTarget]
     components =
-      elabBuildTargets
-        ++ elabTestTargets
-        ++ elabBenchTargets
-        ++ elabHaddockTargets
+      elabBuildTargets elab
+        ++ elabTestTargets elab
+        ++ elabBenchTargets elab
 
     componentHasHaddocks :: ComponentTarget -> Bool
     componentHasHaddocks (ComponentTarget name _) =

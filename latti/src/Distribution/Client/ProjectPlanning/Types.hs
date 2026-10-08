@@ -19,6 +19,9 @@ module Distribution.Client.ProjectPlanning.Types (
     normaliseConfiguredPackage,
     ElaboratedConfiguredPackage (..),
     onConfiguration,
+    UnitTargets (..),
+    noTargets,
+    onTargets,
     showElaboratedInstallPlan,
 
     -- * Flattened views of a plan node
@@ -43,6 +46,10 @@ module Distribution.Client.ProjectPlanning.Types (
     elabTestWrapper,
     elabSetupScriptStyle,
     elabSetupScriptCliVersion,
+    elabBuildTargets,
+    elabTestTargets,
+    elabBenchTargets,
+    elabStanzasEnabled,
     elabDistDirParams,
     elabInstallDirs,
     elabPackageDBStack,
@@ -405,14 +412,42 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     -- change this: a unit instantiated with an inplace unit is inplace.
     , elabPkgOrComp :: ElaboratedPackageOrComponent
     -- ^ Component/package specific information, chiefly the dependencies.
-    , -- Build time related:
-      elabConfigureTargets :: [ComponentTarget]
-    , elabBuildTargets :: [ComponentTarget]
-    , elabTestTargets :: [ComponentTarget]
-    , elabBenchTargets :: [ComponentTarget]
-    , elabHaddockTargets :: [ComponentTarget]
+    , elabTargets :: UnitTargets
+    -- ^ What the current invocation asks of this unit. The last layer, set
+    -- by 'pruneInstallPlanToTargets'.
     }
     deriving (Eq, Generic, Show)
+
+-- | What one invocation of the tool asks of a unit: the components to
+-- build, test and benchmark, and for a whole-package unit the optional
+-- stanzas to configure it with. Attached by 'pruneInstallPlanToTargets'
+-- for that invocation. It is not part of the unit's identity, and the
+-- file monitors leave the component lists out of the configure-step key.
+data UnitTargets = UnitTargets
+    { targetsBuild :: [ComponentTarget]
+    , targetsTest :: [ComponentTarget]
+    , targetsBench :: [ComponentTarget]
+    , targetsStanzasEnabled :: OptionalStanzaSet
+    -- ^ Which optional stanzas (ie testsuites, benchmarks) a whole-package
+    -- unit will be configured with. Starts as the stanzas the project
+    -- configuration requests; the pruning passes add those the targets
+    -- need and those whose dependencies are available anyway. Always empty
+    -- for a per-component unit: its stanza is its component.
+    }
+    deriving (Eq, Generic, Show)
+
+instance Binary UnitTargets
+instance Structured UnitTargets
+
+-- | Nothing asked of the unit, and no optional stanza enabled.
+noTargets :: UnitTargets
+noTargets =
+    UnitTargets
+        { targetsBuild = []
+        , targetsTest = []
+        , targetsBench = []
+        , targetsStanzasEnabled = mempty
+        }
 
 -- | Apply a function to the configuration layer of a node.
 onConfiguration ::
@@ -420,6 +455,13 @@ onConfiguration ::
     ElaboratedConfiguredPackage ->
     ElaboratedConfiguredPackage
 onConfiguration f elab = elab{elabConfiguration = f (elabConfiguration elab)}
+
+-- | Apply a function to the targets layer of a node.
+onTargets ::
+    (UnitTargets -> UnitTargets) ->
+    ElaboratedConfiguredPackage ->
+    ElaboratedConfiguredPackage
+onTargets f elab = elab{elabTargets = f (elabTargets elab)}
 
 -- Flattened views of the layers, for the many readers that want one field
 -- of a node without caring which layer it comes from.
@@ -486,6 +528,18 @@ elabSetupScriptStyle = cfgSetupScriptStyle . elabConfiguration
 
 elabSetupScriptCliVersion :: ElaboratedConfiguredPackage -> Version
 elabSetupScriptCliVersion = cfgSetupScriptCliVersion . elabConfiguration
+
+elabBuildTargets :: ElaboratedConfiguredPackage -> [ComponentTarget]
+elabBuildTargets = targetsBuild . elabTargets
+
+elabTestTargets :: ElaboratedConfiguredPackage -> [ComponentTarget]
+elabTestTargets = targetsTest . elabTargets
+
+elabBenchTargets :: ElaboratedConfiguredPackage -> [ComponentTarget]
+elabBenchTargets = targetsBench . elabTargets
+
+elabStanzasEnabled :: ElaboratedConfiguredPackage -> OptionalStanzaSet
+elabStanzasEnabled = targetsStanzasEnabled . elabTargets
 
 -- | Normalise the program arguments so that two configurations that mean
 -- the same thing compare equal; used by the unit hash and the file
@@ -977,9 +1031,6 @@ data ElaboratedPackage = ElaboratedPackage
     -- NB: this is NOT per-component (although it could be)
     -- because Cabal library does not track per-component
     -- pkg-config depends; it always does them all at once.
-    , pkgStanzasEnabled :: OptionalStanzaSet
-    -- ^ Which optional stanzas (ie testsuites, benchmarks) will actually
-    -- be enabled during the package configure step.
     , pkgWhyNotPerComponent :: NE.NonEmpty NotPerComponentReason
     -- ^ Why is this not a per-component build?
     }
