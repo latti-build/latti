@@ -227,7 +227,7 @@ import qualified Distribution.Compat.Graph as Graph
 import Control.Exception (assert)
 import Control.Monad (liftM2, when)
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.State as State (State, execState, runState, state)
+import Control.Monad.State as State (State, execState, gets, modify, state)
 import Data.Either (partitionEithers)
 import Data.Foldable (Foldable (..), for_, traverse_)
 import Data.Function (on)
@@ -2862,16 +2862,11 @@ extractElabBuildStyle _ = BuildAndInstall
 --    an inplace packages makes it inplace (since it depends on
 --    something in the inplace store)!  The rule is that if any of the
 --    modules in an instantiation are inplace, then the instantiated
---    unit itself must be inplace.  There is then a bunch of faffing
---    about to keep track of BuildStyle.
---
---  * ElaboratedConfiguredPackage was never really designed for post
---    facto instantiation, so some of the steps for generating new
---    instantiations are a little fraught.  For example, the act of
---    flipping a package to be inplace involves faffing about with four
---    fields, because these fields are precomputed.  A good refactor
---    would be to reduce the amount of precomputation to simplify the
---    algorithm here.
+--    unit itself must be inplace.  'BuildStyle' is a monoid with inplace
+--    as its top, so the instantiated unit's style is the join of its own
+--    and those of the modules.  Everything else that depends on the
+--    build style (install directories, package db stacks) is derived
+--    from it, so nothing else has to change.
 --
 --  * We use the state monad to cache already instantiated modules, so
 --    we don't instantiate the same thing multiple times.
@@ -2890,18 +2885,17 @@ instantiateInstallPlan plan =
         ComponentId ->
         Map ModuleName (Module, BuildStyle) ->
         InstM (DefUnitId, BuildStyle)
-    instantiateUnitId cid insts = state $ \s ->
-        case Map.lookup uid s of
-            Nothing ->
-                -- Knot tied
-                -- TODO: I don't think the knot tying actually does
-                -- anything useful
-                let (r, s') =
-                        runState
-                            (instantiateComponent uid cid insts)
-                            (Map.insert uid r s)
-                 in ((def_uid, extractElabBuildStyle r), Map.insert uid r s')
-            Just r -> ((def_uid, extractElabBuildStyle r), s)
+    instantiateUnitId cid insts = do
+        done <- gets (Map.lookup uid)
+        r <- case done of
+            Just r -> return r
+            Nothing -> do
+                -- An instantiation cannot depend on itself, so the memo
+                -- entry can be written after the work.
+                r <- instantiateComponent uid cid insts
+                modify (Map.insert uid r)
+                return r
+        return (def_uid, extractElabBuildStyle r)
       where
         def_uid = mkDefUnitId cid (fmap fst insts)
         uid = unDefUnitId def_uid
@@ -2917,33 +2911,34 @@ instantiateInstallPlan plan =
         | Just planpkg <- Map.lookup cid cmap =
             case planpkg of
                 InstallPlan.Configured
-                    elab0@ElaboratedConfiguredPackage
+                    elab@ElaboratedConfiguredPackage
                         { elabPkgOrComp = ElabComponent comp
                         } -> do
                         deps <-
                             traverse (fmap fst . substUnitId insts) (compLinkedLibDependencies comp)
-                        let build_style = fold (fmap snd insts)
                         let getDep (Module dep_uid _) = [dep_uid]
-                            elab1 =
-                                fixupBuildStyle build_style $
-                                    elab0
-                                        { elabUnitId = uid
-                                        , elabComponentId = cid
-                                        , elabInstantiatedWith = fmap fst insts
-                                        , elabIsCanonical = Map.null (fmap fst insts)
-                                        , elabPkgOrComp =
-                                            ElabComponent
-                                                comp
-                                                    { compOrderLibDependencies =
-                                                        [newSimpleUnitId cid | not (Map.null insts)]
-                                                            ++ ordNub
-                                                                ( map
-                                                                    unDefUnitId
-                                                                    (deps ++ concatMap (getDep . fst) (Map.elems insts))
-                                                                )
-                                                    }
-                                        }
-                        return $ InstallPlan.Configured elab1
+                        return . InstallPlan.Configured $
+                            elab
+                                { elabUnitId = uid
+                                , elabComponentId = cid
+                                , elabInstantiatedWith = fmap fst insts
+                                , elabIsCanonical = Map.null (fmap fst insts)
+                                , -- A unit instantiated with an inplace unit is
+                                  -- itself inplace: the build styles join under
+                                  -- their monoid, where inplace is the top.
+                                  elabBuildStyle = elabBuildStyle elab <> fold (fmap snd insts)
+                                , elabPkgOrComp =
+                                    ElabComponent
+                                        comp
+                                            { compOrderLibDependencies =
+                                                [newSimpleUnitId cid | not (Map.null insts)]
+                                                    ++ ordNub
+                                                        ( map
+                                                            unDefUnitId
+                                                            (deps ++ concatMap (getDep . fst) (Map.elems insts))
+                                                        )
+                                            }
+                                }
                 _ -> return planpkg
         | otherwise = error ("instantiateComponent: " ++ prettyShow cid)
 
@@ -3004,10 +2999,10 @@ instantiateInstallPlan plan =
                     if Set.null (openUnitIdFreeHoles uid)
                         then fmap (DefiniteUnitId . fst) (substUnitId Map.empty uid)
                         else return uid
-                -- NB: no fixupBuildStyle needed here, as if the indefinite
-                -- component depends on any inplace packages, it itself must
-                -- be indefinite!  There is no substitution here, we can't
-                -- post facto add inplace deps
+                -- NB: no change of build style needed here, as if the
+                -- indefinite component depends on any inplace packages, it
+                -- itself must be indefinite!  There is no substitution here,
+                -- we can't post facto add inplace deps
                 return . InstallPlan.Configured $
                     epkg
                         { elabPkgOrComp =
@@ -3027,10 +3022,6 @@ instantiateInstallPlan plan =
         | Just planpkg <- Map.lookup cid cmap =
             return planpkg
         | otherwise = error ("indefiniteComponent: " ++ prettyShow cid)
-
-    fixupBuildStyle BuildAndInstall elab = elab
-    fixupBuildStyle _ elab@ElaboratedConfiguredPackage{elabBuildStyle = BuildInplaceOnly{}} = elab
-    fixupBuildStyle t@(BuildInplaceOnly{}) elab = elab{elabBuildStyle = t}
 
     ready_map = execState work Map.empty
 
