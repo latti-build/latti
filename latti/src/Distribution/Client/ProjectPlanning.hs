@@ -1508,6 +1508,20 @@ planPackages
 -- | Produce an elaborated install plan using the policy for local builds with
 -- a nix-style shared store.
 --
+-- Elaboration attaches layers to each package of the solver plan, in
+-- dependency order:
+--
+-- 1. 'solvedPackage': what the solver decided ('SolvedPackage');
+-- 2. 'configurePackage': the project configuration applied to it
+--    ('PackageConfiguration');
+-- 3. 'elaborateComponent', once per component: its dependencies on the
+--    already elaborated plan, its identity (a hash of the layers above,
+--    or a fixed name for inplace units) and its mix-in linking;
+--    or 'elaborateWholePackage' when the package cannot be built per
+--    component.
+--
+-- Backpack instantiation is a separate pass, 'instantiateInstallPlan'.
+--
 -- In theory should be able to make an elaborated install plan with a policy
 -- matching that of the classic @cabal install --user@ or @--global@
 elaborateInstallPlan ::
@@ -1534,8 +1548,8 @@ elaborateInstallPlan
     compiler
     compilerProgDb
     pkgConfigDB
-    distDirLayout@DistDirLayout{..}
-    storeDirLayout@StoreDirLayout{storePackageDBStack}
+    distDirLayout
+    storeDirLayout
     solverPlan
     localPackages
     sourcePackageHashes
@@ -1544,952 +1558,144 @@ elaborateInstallPlan
     allPackagesConfig
     localPackagesConfig
     perPackageConfig = do
-        x <- elaboratedInstallPlan
-        return (x, elaboratedSharedConfig)
+        plan <- InstallPlan.fromSolverInstallPlanWithProgress (elaboratePlanPackage ctx) solverPlan
+        return (plan, ectxShared ctx)
       where
-        elaboratedSharedConfig =
-            ElaboratedSharedConfig
-                { pkgConfigPlatform = platform
-                , pkgConfigCompiler = compiler
-                , pkgConfigCompilerProgs = compilerProgDb
-                , pkgConfigInstallDirTemplates = defaultInstallDirs
-                , pkgConfigStorePackageDBs = corePackageDbs
-                , pkgConfigInplacePackageDB = distPackageDB (compilerId compiler)
-                }
+        ctx =
+            elaborationContext
+                verbosity
+                platform
+                compiler
+                compilerProgDb
+                pkgConfigDB
+                distDirLayout
+                storeDirLayout
+                solverPlan
+                localPackages
+                sourcePackageHashes
+                defaultInstallDirs
+                sharedPackageConfig
+                allPackagesConfig
+                localPackagesConfig
+                perPackageConfig
 
-        preexistingInstantiatedPkgs :: Map UnitId FullUnitId
-        preexistingInstantiatedPkgs =
-            Map.fromList (mapMaybe f (SolverInstallPlan.toList solverPlan))
-          where
-            f (SolverInstallPlan.PreExisting inst)
-                | let ipkg = instSolverPkgIPI inst
-                , not (IPI.indefinite ipkg) =
-                    Just
-                        ( IPI.installedUnitId ipkg
-                        , FullUnitId
-                            (IPI.installedComponentId ipkg)
-                            (Map.fromList (IPI.instantiatedWith ipkg))
-                        )
-            f _ = Nothing
+------------------------------------------------------------------------------
 
-        elaboratedInstallPlan ::
-            LogProgress (InstallPlan.GenericInstallPlan IPI.InstalledPackageInfo ElaboratedConfiguredPackage)
-        elaboratedInstallPlan =
-            flip InstallPlan.fromSolverInstallPlanWithProgress solverPlan $ \mapDep planpkg ->
-                case planpkg of
-                    SolverInstallPlan.PreExisting pkg ->
-                        return [InstallPlan.PreExisting (instSolverPkgIPI pkg)]
-                    SolverInstallPlan.Configured pkg ->
-                        let inplace_doc
-                                | shouldBuildInplaceOnly pkg = text "inplace"
-                                | otherwise = Disp.empty
-                         in addProgressCtx
-                                ( text "In the"
-                                    <+> inplace_doc
-                                    <+> text "package"
-                                    <+> quotes (pretty (packageId pkg))
-                                )
-                                $ map InstallPlan.Configured <$> elaborateSolverToComponents mapDep pkg
+-- ** The project-wide context
 
-        -- NB: We don't INSTANTIATE packages at this point.  That's
-        -- a post-pass.  This makes it simpler to compute dependencies.
-        elaborateSolverToComponents ::
-            (SolverId -> [ElaboratedPlanPackage]) ->
-            SolverPackage UnresolvedPkgLoc ->
-            LogProgress [ElaboratedConfiguredPackage]
-        elaborateSolverToComponents mapDep spkg@(SolverPackage _ _ _ deps0 exe_deps0) =
-            case mkComponentsGraph (cfgEnabledSpec cfg) pd of
-                Right g -> do
-                    let src_comps = componentsGraphToList g
-                    infoProgress $
-                        hang
-                            (text "Component graph for" <+> pretty pkgid Disp.<> colon)
-                            4
-                            (dispComponentsWithDeps src_comps)
-                    (_, comps) <-
-                        mapAccumM
-                            buildComponent
-                            (Map.empty, Map.empty, Map.empty)
-                            (map fst src_comps)
-                    let whyNotPerComp = why_not_per_component src_comps
-                    case NE.nonEmpty whyNotPerComp of
-                        Nothing -> do
-                            elaborationWarnings
-                            return comps
-                        Just notPerCompReasons -> do
-                            checkPerPackageOk comps notPerCompReasons
-                            elaborationWarnings
-                            return
-                                [ elaborateSolverToPackage
-                                    notPerCompReasons
-                                    src
-                                    cfg
-                                    buildStyle
-                                    g
-                                    comps
-                                    setupComponent
-                                ]
-                Left cns ->
-                    dieProgress $
-                        hang
-                            (text "Dependency cycle between the following components:")
-                            4
-                            (vcat (map (text . componentNameStanza) cns))
-          where
-            bt = PD.buildType pd
-            -- You are eligible to per-component build if this list is empty
-            why_not_per_component g =
-                cuz_buildtype ++ cuz_spec ++ cuz_length ++ cuz_flag
-              where
-                -- Custom and Hooks are not implemented. Implementing
-                -- per-component builds with Custom would require us to create a
-                -- new 'ElabSetup' type, and teach all of the code paths how to
-                -- handle it.
-                -- Once you've implemented this, swap it for the code below.
-                -- (See #9986 for more information about this task.)
-                cuz_buildtype =
-                    case bt of
-                        PD.Configure -> []
-                        -- Configure is supported, but we only support configuring the
-                        -- main library in cabal. Other components will need to depend
-                        -- on the main library for configured data.
-                        PD.Custom -> [CuzBuildType CuzCustomBuildType]
-                        PD.Make -> error "build-type: Make is no longer supported"
-                        PD.Simple -> []
-                        -- TODO: remove the following, once we make Setup a separate
-                        -- component (task tracked at #9986).
-                        PD.Hooks -> [CuzBuildType CuzHooksBuildType]
+-- | Everything elaboration needs that is the same for every package of the
+-- plan: the inputs, the shared configuration, and the sets computed once
+-- from the whole solver plan (which packages are local, which build
+-- inplace, which need shared or profiling libraries).
+data ElaborationContext = ElaborationContext
+    { ectxVerbosity :: Verbosity
+    , ectxCompiler :: Compiler
+    , ectxCompilerProgDb :: ProgramDb
+    -- ^ __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
+    , ectxPkgConfigDb :: Maybe PkgConfigDb
+    , ectxDistDirLayout :: DistDirLayout
+    , ectxStoreDirLayout :: StoreDirLayout
+    , ectxSolverPlan :: SolverInstallPlan
+    , ectxSourceHashes :: Map PackageId PackageSourceHash
+    , ectxShared :: ElaboratedSharedConfig
+    , ectxProjectConfig :: ProjectConfigShared
+    , ectxOptions :: PackageOptionLookup
+    , ectxInplacePackages :: Set PackageId
+    -- ^ For this local build policy, every package that lives in a local
+    -- source dir (as opposed to a tarball), or depends on such a package,
+    -- will be built inplace into a shared dist dir. Tarball packages that
+    -- depend on source dir packages will also get unpacked locally.
+    , ectxSharedLibPackages :: Set PackageId
+    -- ^ The packages built with shared libraries: those that ask for them,
+    -- and everything they depend on.
+    , ectxProfilingLibPackages :: Set PackageId
+    , ectxProfilingSharedLibPackages :: Set PackageId
+    , ectxLibDepGraph :: Graph.Graph NonSetupLibDepSolverPlanPackage
+    -- ^ The solver plan as a graph over library dependencies only.
+    , ectxPreexistingInstantiated :: Map UnitId FullUnitId
+    -- ^ The definite units already installed, for mix-in linking.
+    }
 
-                -- cabal-format versions prior to 1.8 have different build-depends semantics
-                -- for now it's easier to just fallback to legacy-mode when specVersion < 1.8
-                -- see, https://github.com/haskell/cabal/issues/4121
-                cuz_spec
-                    | PD.specVersion pd >= CabalSpecV1_8 = []
-                    | otherwise = [CuzCabalSpecVersion]
-                -- In the odd corner case that a package has no components at all
-                -- then keep it as a whole package, since otherwise it turns into
-                -- 0 component graph nodes and effectively vanishes. We want to
-                -- keep it around at least for error reporting purposes.
-                cuz_length
-                    | length g > 0 = []
-                    | otherwise = [CuzNoBuildableComponents]
-                -- For ease of testing, we let per-component builds be toggled
-                -- at the top level
-                cuz_flag
-                    | fromFlagOrDefault True (projectConfigPerComponent sharedPackageConfig) =
-                        []
-                    | otherwise = [CuzDisablePerComponent]
-
-            -- \| Sometimes a package may make use of features which are only
-            -- supported in per-package mode.  If this is the case, we should
-            -- give an error when this occurs.
-            checkPerPackageOk comps reasons = do
-                let is_sublib (CLibName (LSubLibName _)) = True
-                    is_sublib _ = False
-                when (any (matchElabPkg is_sublib) comps)
-                    $ dieProgress
-                    $ text "Internal libraries only supported with per-component builds."
-                        $$ text "Per-component builds were disabled because"
-                            <+> fsep (punctuate comma $ map (text . whyNotPerComponent) $ toList reasons)
-            -- TODO: Maybe exclude Backpack too
-
-            -- The first two layers of every node of this package. They do
-            -- not depend on the components, so they are computed once here.
-            src = solvedPackage spkg
-            (cfg, elaborationWarnings) = configurePackage spkg src
-            pkgid = solvedPkgId src
-            pd = cfgPkgDescription cfg
-            buildStyle
-                | shouldBuildInplaceOnly spkg = BuildInplaceOnly
-                | otherwise = BuildAndInstall
-
-            -- The Setup component of a Custom or Hooks package. It is not a
-            -- plan node: it only contributes its dependencies to the
-            -- package's 'ComponentDeps' in 'elaborateSolverToPackage'.
-            -- TODO: When we actually support building these components, we
-            -- have to add dependencies on this from all other components
-            setupComponent :: Maybe ElaboratedComponent
-            setupComponent
-                | bt `elem` [PD.Custom, PD.Hooks] = Just ElaboratedComponent{..}
-                | otherwise = Nothing
-              where
-                compSolverName = CD.ComponentSetup
-                compComponentName = Nothing
-
-                dep_pkgs = elaborateLibSolverId mapDep =<< CD.setupDeps deps0
-
-                compLibDependencies = map configuredId dep_pkgs
-                -- Never linked, so never ordered: see above.
-                compLinkedLibDependencies = []
-                compOrderLibDependencies = []
-
-                -- Not supported:
-                compExeDependencies :: [a]
-                compExeDependencies = []
-
-                compExeDependencyPaths :: [a]
-                compExeDependencyPaths = []
-
-                compPkgConfigDependencies :: [a]
-                compPkgConfigDependencies = []
-
-            buildComponent ::
-                ( ConfiguredComponentMap
-                , LinkedComponentMap
-                , Map ComponentId FilePath
-                ) ->
-                Cabal.Component ->
-                LogProgress
-                    ( ( ConfiguredComponentMap
-                      , LinkedComponentMap
-                      , Map ComponentId FilePath
-                      )
-                    , ElaboratedConfiguredPackage
-                    )
-            buildComponent (cc_map, lc_map, exe_map) comp =
-                addProgressCtx
-                    ( text "In the stanza"
-                        <+> quotes (text (componentNameStanza cname))
-                    )
-                    $ do
-                        -- 1. Configure the component, but with a place holder ComponentId.
-                        cc0 <-
-                            toConfiguredComponent
-                                pd
-                                (error "Distribution.Client.ProjectPlanning.cc_cid: filled in later")
-                                (Map.unionWith Map.union external_lib_cc_map cc_map)
-                                (Map.unionWith Map.union external_exe_cc_map cc_map)
-                                comp
-
-                        -- 2. Read out the dependencies from the ConfiguredComponent cc0
-                        let compLibDependencies =
-                                -- Nub because includes can show up multiple times
-                                ordNub
-                                    ( map
-                                        (annotatedIdToConfiguredId . ci_ann_id)
-                                        (cc_includes cc0)
-                                    )
-                            compExeDependencies =
-                                map
-                                    annotatedIdToConfiguredId
-                                    (cc_exe_deps cc0)
-                            compExeDependencyPaths =
-                                [ (annotatedIdToConfiguredId aid', path)
-                                | aid' <- cc_exe_deps cc0
-                                , Just paths <- [Map.lookup (ann_id aid') exe_map1]
-                                , path <- paths
-                                ]
-                            -- The linked dependencies are only known after
-                            -- mix-in linking, in step 5. They are not part of
-                            -- the hash.
-                            elab_comp =
-                                ElaboratedComponent
-                                    { compLinkedLibDependencies = []
-                                    , compOrderLibDependencies = []
-                                    , ..
-                                    }
-
-                        -- 3. Compute the component ID from the layers so far:
-                        -- the solved package, its configuration and these
-                        -- dependencies. Fix up cc_id correctly.
-                        let cid = case buildStyle of
-                                BuildInplaceOnly ->
-                                    mkComponentId $
-                                        prettyShow pkgid
-                                            ++ "-inplace"
-                                            ++ ( case Cabal.componentNameString cname of
-                                                    Nothing -> ""
-                                                    Just s -> "-" ++ prettyShow s
-                                               )
-                                BuildAndInstall ->
-                                    hashedInstalledPackageId
-                                        ( packageHashInputs
-                                            elaboratedSharedConfig
-                                            src
-                                            cfg
-                                            (ElabComponent elab_comp)
-                                        )
-                            cc = cc0{cc_ann_id = fmap (const cid) (cc_ann_id cc0)}
-                        infoProgress $ dispConfiguredComponent cc
-
-                        -- 4. Perform mix-in linking
-                        let lookup_uid def_uid =
-                                case Map.lookup (unDefUnitId def_uid) preexistingInstantiatedPkgs of
-                                    Just full -> full
-                                    Nothing -> error ("lookup_uid: " ++ prettyShow def_uid)
-                        lc <-
-                            toLinkedComponent
-                                verbosity
-                                False
-                                lookup_uid
-                                pkgid
-                                (Map.union external_lc_map lc_map)
-                                cc
-                        infoProgress $ dispLinkedComponent lc
-                        -- NB: elab is setup to be the correct form for an
-                        -- indefinite library, or a definite library with no holes.
-                        -- We will modify it in 'instantiateInstallPlan' to handle
-                        -- instantiated packages.
-
-                        -- 5. Construct the plan node, now that its identity is known
-                        let elab =
-                                ElaboratedConfiguredPackage
-                                    { elabUnitId = abstractUnitId (lc_uid lc)
-                                    , elabComponentId = lc_cid lc
-                                    , elabInstantiatedWith = Map.empty
-                                    , elabLinkedInstantiatedWith = Map.fromList (lc_insts lc)
-                                    , elabIsCanonical = True
-                                    , elabModuleShape = lc_shape lc
-                                    , elabPackage = src
-                                    , elabConfiguration = cfg
-                                    , elabBuildStyle = buildStyle
-                                    , elabPkgOrComp =
-                                        ElabComponent $
-                                            elab_comp
-                                                { compLinkedLibDependencies = ordNub (map ci_id (lc_includes lc))
-                                                , compOrderLibDependencies =
-                                                    ordNub
-                                                        ( map
-                                                            (abstractUnitId . ci_id)
-                                                            (lc_includes lc ++ lc_sig_includes lc)
-                                                        )
-                                                }
-                                    , elabConfigureTargets = []
-                                    , elabBuildTargets = []
-                                    , elabTestTargets = []
-                                    , elabBenchTargets = []
-                                    , elabHaddockTargets = []
-                                    }
-
-                        -- 6. Construct the updated local maps
-                        let cc_map' = extendConfiguredComponentMap cc cc_map
-                            lc_map' = extendLinkedComponentMap lc lc_map
-                            exe_map' = Map.insert cid (inplace_bin_dir elab) exe_map
-
-                        return ((cc_map', lc_map', exe_map'), elab)
-              where
-                cname = Cabal.componentName comp
-                compComponentName = Just cname
-                compSolverName = CD.componentNameToComponent cname
-
-                -- NB: compLinkedLibDependencies and
-                -- compOrderLibDependencies are defined when we define
-                -- 'elab'.
-                external_lib_dep_sids = CD.select (== compSolverName) deps0
-                external_exe_dep_sids = CD.select (== compSolverName) exe_deps0
-
-                external_lib_dep_pkgs = concatMap mapDep external_lib_dep_sids
-
-                -- Combine library and build-tool dependencies, for backwards
-                -- compatibility (See issue #5412 and the documentation for
-                -- InstallPlan.fromSolverInstallPlan), but prefer the versions
-                -- specified as build-tools.
-                external_exe_dep_pkgs =
-                    concatMap mapDep
-                        $ ordNubBy (pkgName . packageId)
-                        $ external_exe_dep_sids ++ external_lib_dep_sids
-
-                external_exe_map =
-                    Map.fromList $
-                        [ (getComponentId pkg, paths)
-                        | pkg <- external_exe_dep_pkgs
-                        , let paths = planPackageExePaths pkg
-                        ]
-                exe_map1 = Map.union external_exe_map $ fmap (\x -> [x]) exe_map
-
-                external_lib_cc_map =
-                    Map.fromListWith Map.union $
-                        map mkCCMapping external_lib_dep_pkgs
-                external_exe_cc_map =
-                    Map.fromListWith Map.union $
-                        map mkCCMapping external_exe_dep_pkgs
-                external_lc_map =
-                    Map.fromList
-                        $ map mkShapeMapping
-                        $ external_lib_dep_pkgs ++ concatMap mapDep external_exe_dep_sids
-
-                compPkgConfigDependencies =
-                    [ ( pn
-                      , fromMaybe
-                            ( error $
-                                "compPkgConfigDependencies: impossible! "
-                                    ++ prettyShow pn
-                                    ++ " from "
-                                    ++ prettyShow pkgid
-                            )
-                            (pkgConfigDB >>= \db -> pkgConfigDbPkgVersion db pn)
-                      )
-                    | PkgconfigDependency pn _ <-
-                        PD.pkgconfigDepends
-                            (Cabal.componentBuildInfo comp)
-                    ]
-
-                inplace_bin_dir elab =
-                    binDirectoryFor
-                        distDirLayout
-                        storeDirLayout
-                        elaboratedSharedConfig
-                        elab
-                        $ maybe "" prettyShow (Cabal.componentNameString cname)
-
-        -- \| Given a 'SolverId' referencing a dependency on a library, return
-        -- the 'ElaboratedPlanPackage' corresponding to the library.  This
-        -- returns at most one result.
-        elaborateLibSolverId ::
-            (SolverId -> [ElaboratedPlanPackage]) ->
-            SolverId ->
-            [ElaboratedPlanPackage]
-        elaborateLibSolverId mapDep = filter (matchPlanPkg (== CLibName LMainLibName)) . mapDep
-
-        -- \| Given an 'ElaboratedPlanPackage', return the paths to where the
-        -- executables that this package represents would be installed.
-        -- The only case where multiple paths can be returned is the inplace
-        -- monolithic package one, since there can be multiple exes and each one
-        -- has its own directory.
-        planPackageExePaths :: ElaboratedPlanPackage -> [FilePath]
-        planPackageExePaths =
-            -- Pre-existing executables are assumed to be in PATH
-            -- already.  In fact, this should be impossible.
-            InstallPlan.foldPlanPackage (const []) $ \elab ->
-                let
-                    executables :: [FilePath]
-                    executables =
-                        case elabPkgOrComp elab of
-                            -- Monolithic mode: all exes of the package
-                            ElabPackage _ ->
-                                unUnqualComponentName . PD.exeName
-                                    <$> PD.executables (elabPkgDescription elab)
-                            -- Per-component mode: just the selected exe
-                            ElabComponent comp ->
-                                case fmap
-                                    Cabal.componentNameString
-                                    (compComponentName comp) of
-                                    Just (Just n) -> [prettyShow n]
-                                    _ -> [""]
-                 in
-                    binDirectoryFor
-                        distDirLayout
-                        storeDirLayout
-                        elaboratedSharedConfig
-                        elab
-                        <$> executables
-
-        elaborateSolverToPackage ::
-            NE.NonEmpty NotPerComponentReason ->
-            SolvedPackage ->
-            PackageConfiguration ->
-            BuildStyle ->
-            ComponentsGraph ->
-            [ElaboratedConfiguredPackage] ->
-            Maybe ElaboratedComponent ->
-            ElaboratedConfiguredPackage
-        elaborateSolverToPackage
-            pkgWhyNotPerComponent
-            src
-            cfg
-            buildStyle
-            compGraph
-            comps
-            setupComp =
-                ElaboratedConfiguredPackage
-                    { elabUnitId = newSimpleUnitId pkgInstalledId
-                    , elabComponentId = pkgInstalledId
-                    , elabInstantiatedWith = Map.empty
-                    , elabLinkedInstantiatedWith = Map.empty
-                    , elabIsCanonical = True
-                    , elabModuleShape = modShape
-                    , elabPackage = src
-                    , elabConfiguration = cfg
-                    , elabBuildStyle = buildStyle
-                    , elabPkgOrComp = ElabPackage pkg
-                    , elabConfigureTargets = []
-                    , elabBuildTargets = []
-                    , elabTestTargets = []
-                    , elabBenchTargets = []
-                    , elabHaddockTargets = []
+elaborationContext ::
+    Verbosity ->
+    Platform ->
+    Compiler ->
+    ProgramDb ->
+    Maybe PkgConfigDb ->
+    DistDirLayout ->
+    StoreDirLayout ->
+    SolverInstallPlan ->
+    [PackageSpecifier (SourcePackage (PackageLocation loc))] ->
+    Map PackageId PackageSourceHash ->
+    InstallDirs.InstallDirTemplates ->
+    ProjectConfigShared ->
+    PackageConfig ->
+    PackageConfig ->
+    Map PackageName PackageConfig ->
+    ElaborationContext
+elaborationContext
+    verbosity
+    platform
+    compiler
+    compilerProgDb
+    pkgConfigDB
+    distDirLayout
+    storeDirLayout
+    solverPlan
+    localPackages
+    sourcePackageHashes
+    defaultInstallDirs
+    sharedPackageConfig
+    allPackagesConfig
+    localPackagesConfig
+    perPackageConfig =
+        ElaborationContext
+            { ectxVerbosity = verbosity
+            , ectxCompiler = compiler
+            , ectxCompilerProgDb = compilerProgDb
+            , ectxPkgConfigDb = pkgConfigDB
+            , ectxDistDirLayout = distDirLayout
+            , ectxStoreDirLayout = storeDirLayout
+            , ectxSolverPlan = solverPlan
+            , ectxSourceHashes = sourcePackageHashes
+            , ectxShared =
+                ElaboratedSharedConfig
+                    { pkgConfigPlatform = platform
+                    , pkgConfigCompiler = compiler
+                    , pkgConfigCompilerProgs = compilerProgDb
+                    , pkgConfigInstallDirTemplates = defaultInstallDirs
+                    , pkgConfigStorePackageDBs =
+                        storePackageDBStack storeDirLayout compiler (projectConfigPackageDBs sharedPackageConfig)
+                    , pkgConfigInplacePackageDB = distPackageDB distDirLayout (compilerId compiler)
                     }
-              where
-                pkgid = solvedPkgId src
-
-                -- The dependencies of the whole package: the union over its
-                -- components. Nothing here refers to the node, so the id can
-                -- be hashed from it.
-                pkg = ElaboratedPackage{..}
-
-                modShape =
-                    maybe
-                        emptyModuleShape
-                        elabModuleShape
-                        (find (matchElabPkg (== CLibName LMainLibName)) comps)
-
-                pkgInstalledId = case buildStyle of
-                    BuildInplaceOnly ->
-                        mkComponentId (prettyShow pkgid ++ "-inplace")
-                    BuildAndInstall ->
-                        assert (isJust (solvedSourceHash src)) $
-                            hashedInstalledPackageId
-                                ( packageHashInputs
-                                    elaboratedSharedConfig
-                                    src
-                                    cfg
-                                    (ElabPackage pkg)
-                                )
-
-                -- Need to filter out internal dependencies, because they don't
-                -- correspond to anything real anymore.
-                isExt confid = confSrcId confid /= pkgid
-                filterExt = filter isExt
-
-                filterExt' :: [(ConfiguredId, a)] -> [(ConfiguredId, a)]
-                filterExt' = filter (isExt . fst)
-
-                pkgLibDependencies =
-                    buildComponentDeps (filterExt . compLibDependencies)
-                pkgExeDependencies =
-                    buildComponentDeps (filterExt . compExeDependencies)
-                pkgExeDependencyPaths =
-                    buildComponentDeps (filterExt' . compExeDependencyPaths)
-
-                -- TODO: Why is this flat?
-                pkgPkgConfigDependencies =
-                    fold $ buildComponentDeps compPkgConfigDependencies
-
-                pkgDependsOnSelfLib =
-                    CD.fromList
-                        [ (CD.componentNameToComponent cn, [()])
-                        | Graph.N _ cn _ <- fromMaybe [] mb_closure
-                        ]
-                  where
-                    mb_closure = Graph.revClosure compGraph [k | k <- Graph.keys compGraph, is_lib k]
-                    -- NB: the sublib case should not occur, because sub-libraries
-                    -- are not supported without per-component builds
-                    is_lib (CLibName _) = True
-                    is_lib _ = False
-
-                buildComponentDeps :: Monoid a => (ElaboratedComponent -> a) -> CD.ComponentDeps a
-                buildComponentDeps f =
-                    CD.fromList
-                        [ (compSolverName comp, f comp)
-                        | comp <-
-                            [c | ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent c} <- comps]
-                                ++ toList setupComp
-                        ]
-
-                -- NB: This is not the final setting of 'pkgStanzasEnabled'.
-                -- See [Sticky enabled testsuites]; we may enable some extra
-                -- stanzas opportunistically when it is cheap to do so.
-                --
-                -- However, we start off by enabling everything that was
-                -- requested, so that we can maintain an invariant that
-                -- pkgStanzasEnabled is a superset of cfgStanzasRequested
-                pkgStanzasEnabled =
-                    optStanzaKeysFilteredByValue (fromMaybe False) (cfgStanzasRequested cfg)
-
-        -- \| The first layer of a plan node: what the solver decided about
-        -- one package. No project configuration is consulted.
-        solvedPackage :: SolverPackage UnresolvedPkgLoc -> SolvedPackage
-        solvedPackage
-            pkg@( SolverPackage
-                        (SourcePackage pkgid gdesc srcloc descOverride)
-                        flags
-                        stanzas
-                        _deps0
-                        _exe_deps0
-                    ) =
-                SolvedPackage
-                    { solvedPkgId = pkgid
-                    , solvedGPkgDescription = gdesc
-                    , solvedDescriptionOverride = descOverride
-                    , solvedSourceLocation = srcloc
-                    , solvedSourceHash = Map.lookup pkgid sourcePackageHashes
-                    , solvedLocalToProject = isLocalToProject pkg
-                    , solvedFlagAssignment = flags
-                    , solvedFlagDefaults =
-                        PD.mkFlagAssignment
-                            [ (PD.flagName flag, PD.flagDefault flag)
-                            | flag <- PD.genPackageFlags gdesc
-                            ]
-                    , solvedStanzasAvailable = stanzas
-                    }
-
-        -- \| The second layer of a plan node: the project configuration
-        -- applied to one solved package. The solver's dependencies are
-        -- consulted once, to choose the Setup CLI version. Also returns the
-        -- warnings to emit for the package.
-        configurePackage ::
-            SolverPackage UnresolvedPkgLoc ->
-            SolvedPackage ->
-            (PackageConfiguration, LogProgress ())
-        configurePackage (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
-            (PackageConfiguration{..}, wayWarnings pkgid >> buildOptionsAdjustmentWarnings)
-          where
-                pkgid = solvedPkgId
-
-                buildOptionsAdjustmentWarnings :: LogProgress ()
-                buildOptionsAdjustmentWarnings =
-                    mapM_ (warnProgress . text) $
-                        Cabal.buildOptionsAdjustmentWarnings
-                            compiler
-                            buildOptionsRaw
-                            cfgBuildOptions
-
-                cfgPkgDescription = case PD.finalizePD
-                    solvedFlagAssignment
-                    cfgEnabledSpec
-                    (const Satisfied)
-                    platform
-                    (compilerInfo compiler)
-                    []
-                    solvedGPkgDescription of
-                    Right (desc, _) -> desc
-                    Left _ -> error "Failed to finalizePD in configurePackage"
-
-                cfgEnabledSpec = enableStanzas solvedStanzasAvailable
-
-                cfgStanzasRequested :: OptionalStanzaMap (Maybe Bool)
-                cfgStanzasRequested = optStanzaTabulate $ \case
-                    -- NB: even if a package stanza is requested, if the package
-                    -- doesn't actually have any of that stanza we omit it from
-                    -- the request, to ensure that we don't decide that this
-                    -- package needs to be rebuilt.  (It needs to be done here,
-                    -- because the ElaboratedConfiguredPackage is where we test
-                    -- whether or not there have been changes.)
-                    TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites cfgPkgDescription]
-                    BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks cfgPkgDescription]
-                  where
-                    tests, benchmarks :: Maybe Bool
-                    tests = perPkgOptionMaybe pkgid packageConfigTests
-                    benchmarks = perPkgOptionMaybe pkgid packageConfigBenchmarks
-
-                cfgBuildHaddocks =
-                    perPkgOptionFlag pkgid False packageConfigDocumentation
-
-                -- `documentation: true` should imply `-haddock` for GHC
-                addHaddockIfDocumentationEnabled :: ConfiguredProgram -> ConfiguredProgram
-                addHaddockIfDocumentationEnabled cp@ConfiguredProgram{..} =
-                    if programId == "ghc" && cfgBuildHaddocks
-                        then cp{programOverrideArgs = "-haddock" : programOverrideArgs}
-                        else cp
-
-                cfgPackageDbs = projectConfigPackageDBs sharedPackageConfig
-
-                cfgSetupScriptStyle = packageSetupScriptStyle cfgPkgDescription
-                cfgSetupScriptCliVersion =
-                    packageSetupScriptSpecVersion
-                        cfgSetupScriptStyle
-                        cfgPkgDescription
-                        libDepGraph
-                        deps0
-
-                -- Raw build options derived from per-package config.
-                -- This is the cabal-install equivalent of Cabal's 'buildOptionsFromConfigFlags',
-                -- except we have more information to go on than just ConfigFlags.
-                --
-                -- Options that depend on compiler and toolchain capabilities are
-                -- passed through 'Cabal.adjustBuildOptions', so that
-                -- 'cfgBuildOptions' accurately reflects what will actually be built.
-                buildOptionsRaw =
-                    LBC.BuildOptions
-                        { withVanillaLib = perPkgOptionFlag pkgid True packageConfigVanillaLib -- TODO: [required feature]: also needs to be handled recursively
-                        , withSharedLib = canBuildSharedLibs && pkgid `Set.member` pkgsUseSharedLibrary
-                        , withStaticLib = perPkgOptionFlag pkgid False packageConfigStaticLib
-                        , withDynExe =
-                            perPkgOptionFlag pkgid False packageConfigDynExe
-                                -- We can't produce a dynamic executable if the user
-                                -- wants to enable executable profiling but the
-                                -- compiler doesn't support prof+dyn.
-                                && (okProfDyn || not profExe)
-                        , withFullyStaticExe = perPkgOptionFlag pkgid False packageConfigFullyStaticExe
-                        , withGHCiLib = perPkgOptionFlag pkgid False packageConfigGHCiLib -- TODO: [required feature] needs to default to enabled on windows still
-                        , withProfExe = profExe
-                        , withProfLib = canBuildProfilingLibs && pkgid `Set.member` pkgsUseProfilingLibrary
-                        , withProfLibShared = canBuildProfilingSharedLibs && pkgid `Set.member` pkgsUseProfilingLibraryShared
-                        , withBytecodeLib = perPkgOptionFlag pkgid False packageConfigBytecodeLib
-                        , exeCoverage = perPkgOptionFlag pkgid False packageConfigCoverage
-                        , libCoverage = perPkgOptionFlag pkgid False packageConfigCoverage
-                        , withOptimization = perPkgOptionFlag pkgid NormalOptimisation packageConfigOptimization
-                        , splitObjs = perPkgOptionFlag pkgid False packageConfigSplitObjs
-                        , splitSections = perPkgOptionFlag pkgid False packageConfigSplitSections
-                        , stripLibs = perPkgOptionFlag pkgid False packageConfigStripLibs
-                        , stripExes = perPkgOptionFlag pkgid False packageConfigStripExes
-                        , withDebugInfo = perPkgOptionFlag pkgid NoDebugInfo packageConfigDebugInfo
-                        , relocatable = perPkgOptionFlag pkgid False packageConfigRelocatable
-                        , -- NB: swapped, as in cabal-install.
-                          withProfLibDetail = profExeDetail
-                        , withProfExeDetail = profLibDetail
-                        }
-                okProfDyn = profilingDynamicSupportedOrUnknown compiler
-                profExe = perPkgOptionFlag pkgid False packageConfigProf
-
-                cfgBuildOptions = Cabal.adjustBuildOptions compiler compilerProgDb buildOptionsRaw
-
-                ( profExeDetail
-                    , profLibDetail
-                    ) =
-                        perPkgOptionLibExeFlag
-                            pkgid
-                            ProfDetailDefault
-                            packageConfigProfDetail
-                            packageConfigProfLibDetail
-
-                cfgDumpBuildInfo = perPkgOptionFlag pkgid NoDumpBuildInfo packageConfigDumpBuildInfo
-
-                -- Combine the configured compiler prog settings with the user-supplied
-                -- config. For the compiler progs any user-supplied config was taken
-                -- into account earlier when configuring the compiler so its ok that
-                -- our configured settings for the compiler override the user-supplied
-                -- config here.
-                cfgProgramPaths =
-                    Map.fromList
-                        [ (programId prog, programPath prog)
-                        | prog <- configuredPrograms compilerProgDb
-                        ]
-                        <> perPkgOptionMapLast pkgid packageConfigProgramPaths
-                cfgProgramArgs =
-                    -- Workaround for <https://github.com/haskell/cabal/issues/4010>
-                    --
-                    -- It turns out that, even with Cabal 2.0, there's still cases such as e.g.
-                    -- custom Setup.hs scripts calling out to GHC even when going via
-                    -- @runProgram ghcProgram@, as e.g. happy does in its
-                    -- <http://hackage.haskell.org/package/happy-1.19.5/src/Setup.lhs>
-                    -- (see also <https://github.com/haskell/cabal/pull/4433#issuecomment-299396099>)
-                    --
-                    -- So for now, let's pass the rather harmless and idempotent
-                    -- `-hide-all-packages` flag to all invocations (which has
-                    -- the benefit that every GHC invocation starts with a
-                    -- consistently well-defined clean slate) until we find a
-                    -- better way.
-                    Map.insertWith (++) "ghc" ["-hide-all-packages"] $
-                        Map.unionWith
-                            (++)
-                            ( Map.fromList
-                                [ (programId prog, args)
-                                | prog <- configuredPrograms compilerProgDb
-                                , let args = programOverrideArgs $ addHaddockIfDocumentationEnabled prog
-                                , not (null args)
-                                ]
-                            )
-                            (perPkgOptionMapMappend pkgid packageConfigProgramArgs)
-                cfgProgramPathExtra = perPkgOptionNubList pkgid packageConfigProgramPathExtra
-                cfgConfiguredPrograms = configuredPrograms compilerProgDb
-                cfgConfigureScriptArgs = perPkgOptionList pkgid packageConfigConfigureArgs
-                cfgExtraLibDirs = perPkgOptionList pkgid packageConfigExtraLibDirs
-                cfgExtraLibDirsStatic = perPkgOptionList pkgid packageConfigExtraLibDirsStatic
-                cfgExtraFrameworkDirs = perPkgOptionList pkgid packageConfigExtraFrameworkDirs
-                cfgExtraIncludeDirs = perPkgOptionList pkgid packageConfigExtraIncludeDirs
-                cfgProgPrefix = perPkgOptionMaybe pkgid packageConfigProgPrefix
-                cfgProgSuffix = perPkgOptionMaybe pkgid packageConfigProgSuffix
-
-                cfgHaddockHoogle = perPkgOptionFlag pkgid False packageConfigHaddockHoogle
-                cfgHaddockHtml = perPkgOptionFlag pkgid False packageConfigHaddockHtml
-                cfgHaddockHtmlLocation = perPkgOptionMaybe pkgid packageConfigHaddockHtmlLocation
-                cfgHaddockForeignLibs = perPkgOptionFlag pkgid False packageConfigHaddockForeignLibs
-                cfgHaddockForHackage = perPkgOptionFlag pkgid Cabal.ForDevelopment packageConfigHaddockForHackage
-                cfgHaddockExecutables = perPkgOptionFlag pkgid False packageConfigHaddockExecutables
-                cfgHaddockTestSuites = perPkgOptionFlag pkgid False packageConfigHaddockTestSuites
-                cfgHaddockBenchmarks = perPkgOptionFlag pkgid False packageConfigHaddockBenchmarks
-                cfgHaddockInternal = perPkgOptionFlag pkgid False packageConfigHaddockInternal
-                cfgHaddockCss = perPkgOptionMaybe pkgid packageConfigHaddockCss
-                cfgHaddockLinkedSource = perPkgOptionFlag pkgid False packageConfigHaddockLinkedSource
-                cfgHaddockQuickJump = perPkgOptionFlag pkgid False packageConfigHaddockQuickJump
-                cfgHaddockHscolourCss = perPkgOptionMaybe pkgid packageConfigHaddockHscolourCss
-                cfgHaddockContents = perPkgOptionMaybe pkgid packageConfigHaddockContents
-                cfgHaddockIndex = perPkgOptionMaybe pkgid packageConfigHaddockIndex
-                cfgHaddockBaseUrl = perPkgOptionMaybe pkgid packageConfigHaddockBaseUrl
-                cfgHaddockResourcesDir = perPkgOptionMaybe pkgid packageConfigHaddockResourcesDir
-                cfgHaddockOutputDir = perPkgOptionMaybe pkgid packageConfigHaddockOutputDir
-                cfgHaddockUseUnicode = perPkgOptionFlag pkgid False packageConfigHaddockUseUnicode
-
-                cfgTestMachineLog = perPkgOptionMaybe pkgid packageConfigTestMachineLog
-                cfgTestHumanLog = perPkgOptionMaybe pkgid packageConfigTestHumanLog
-                cfgTestShowDetails = perPkgOptionMaybe pkgid packageConfigTestShowDetails
-                cfgTestKeepTix = perPkgOptionFlag pkgid False packageConfigTestKeepTix
-                cfgTestWrapper = perPkgOptionMaybe pkgid packageConfigTestWrapper
-                cfgTestFailWhenNoTestSuites = perPkgOptionFlag pkgid False packageConfigTestFailWhenNoTestSuites
-                cfgTestTestOptions = perPkgOptionList pkgid packageConfigTestTestOptions
-
-                cfgBenchmarkOptions = perPkgOptionList pkgid packageConfigBenchmarkOptions
-
-        perPkgOptionFlag :: PackageId -> a -> (PackageConfig -> Flag a) -> a
-        perPkgOptionMaybe :: PackageId -> (PackageConfig -> Flag a) -> Maybe a
-        perPkgOptionList :: PackageId -> (PackageConfig -> [a]) -> [a]
-
-        perPkgOptionFlag pkgid def f = fromFlagOrDefault def (lookupPerPkgOption pkgid f)
-        perPkgOptionMaybe pkgid f = flagToMaybe (lookupPerPkgOption pkgid f)
-        perPkgOptionList pkgid f = lookupPerPkgOption pkgid f
-        perPkgOptionNubList pkgid f = fromNubList (lookupPerPkgOption pkgid f)
-        perPkgOptionMapLast pkgid f = getMapLast (lookupPerPkgOption pkgid f)
-        perPkgOptionMapMappend pkgid f = getMapMappend (lookupPerPkgOption pkgid f)
-
-        perPkgOptionLibExeFlag pkgid def fboth flib = (exe, lib)
-          where
-            exe = fromFlagOrDefault def bothflag
-            lib = fromFlagOrDefault def (bothflag <> libflag)
-
-            bothflag = lookupPerPkgOption pkgid fboth
-            libflag = lookupPerPkgOption pkgid flib
-
-        lookupPerPkgOption ::
-            (Monoid m, Package pkg) =>
-            pkg ->
-            (PackageConfig -> m) ->
-            m
-        lookupPerPkgOption pkg f =
-            -- This is where we merge the options from the project config that
-            -- apply to all packages, all project local packages, and to specific
-            -- named packages
-            global `mappend` local `mappend` perpkg
-          where
-            global = f allPackagesConfig
-            local
-                | isLocalToProject pkg =
-                    f localPackagesConfig
-                | otherwise =
-                    mempty
-            perpkg = maybe mempty f (Map.lookup (packageName pkg) perPackageConfig)
-
-        corePackageDbs = storePackageDBStack compiler (projectConfigPackageDBs sharedPackageConfig)
-
-        -- For this local build policy, every package that lives in a local source
-        -- dir (as opposed to a tarball), or depends on such a package, will be
-        -- built inplace into a shared dist dir. Tarball packages that depend on
-        -- source dir packages will also get unpacked locally.
-        shouldBuildInplaceOnly :: SolverPackage loc -> Bool
-        shouldBuildInplaceOnly pkg =
-            Set.member
-                (packageId pkg)
-                pkgsToBuildInplaceOnly
-
-        pkgsToBuildInplaceOnly :: Set PackageId
-        pkgsToBuildInplaceOnly =
-            Set.fromList
-                $ map packageId
-                $ SolverInstallPlan.reverseDependencyClosure
-                    solverPlan
-                    (map PlannedId (Set.toList pkgsLocalToProject))
-
-        isLocalToProject :: Package pkg => pkg -> Bool
-        isLocalToProject pkg =
-            Set.member
-                (packageId pkg)
-                pkgsLocalToProject
-
-        pkgsLocalToProject :: Set PackageId
-        pkgsLocalToProject =
-            Set.fromList (mapMaybe shouldBeLocal localPackages)
+            , ectxProjectConfig = sharedPackageConfig
+            , ectxOptions = opts
+            , ectxInplacePackages =
+                Set.fromList
+                    $ map packageId
+                    $ SolverInstallPlan.reverseDependencyClosure
+                        solverPlan
+                        (map PlannedId (Set.toList pkgsLocalToProject))
+            , ectxSharedLibPackages = downwardClosed (needsSharedLib compiler opts)
+            , ectxProfilingLibPackages = downwardClosed (needsProfilingLib compiler opts)
+            , ectxProfilingSharedLibPackages = downwardClosed (needsProfilingLibShared compiler opts)
+            , ectxLibDepGraph = libDepGraph
+            , ectxPreexistingInstantiated =
+                Map.fromList (mapMaybe preexistingInstantiated (SolverInstallPlan.toList solverPlan))
+            }
+      where
         -- TODO: localPackages is a misnomer, it's all project packages
         -- here is where we decide which ones will be local!
+        pkgsLocalToProject :: Set PackageId
+        pkgsLocalToProject = Set.fromList (mapMaybe shouldBeLocal localPackages)
 
-        pkgsUseSharedLibrary :: Set PackageId
-        pkgsUseSharedLibrary =
-            packagesWithLibDepsDownwardClosedProperty needsSharedLib
-
-        needsSharedLib pkgid =
-            fromMaybe
-                compilerShouldUseSharedLibByDefault
-                -- Case 1: --enable-shared or --disable-shared is passed explicitly, honour that.
-                ( case pkgSharedLib of
-                    Just v -> Just v
-                    Nothing -> case pkgDynExe of
-                        -- case 2: If --enable-executable-dynamic is passed then turn on
-                        -- shared library generation.
-                        Just True ->
-                            -- Case 3: If --enable-profiling is passed, then we are going to
-                            -- build profiled dynamic, so no need for shared libraries.
-                            case pkgProf of
-                                Just True -> if canBuildProfilingSharedLibs then Nothing else Just True
-                                _ -> Just True
-                        -- But don't necessarily turn off shared library generation if
-                        -- --disable-executable-dynamic is passed. The shared objects might
-                        -- be needed for something different.
-                        _ -> Nothing
-                )
-          where
-            pkgSharedLib = perPkgOptionMaybe pkgid packageConfigSharedLib
-            pkgDynExe = perPkgOptionMaybe pkgid packageConfigDynExe
-            pkgProf = perPkgOptionMaybe pkgid packageConfigProf
-
-        -- TODO: [code cleanup] move this into the Cabal lib. It's currently open
-        -- coded in Distribution.Simple.Configure, but should be made a proper
-        -- function of the Compiler or CompilerInfo.
-        compilerShouldUseSharedLibByDefault =
-            case compilerFlavor compiler of
-                GHC -> GHC.compilerBuildWay compiler == DynWay && canBuildSharedLibs
-                GHCJS -> GHCJS.isDynamic compiler
-                _ -> False
-
-        compilerShouldUseProfilingLibByDefault =
-            case compilerFlavor compiler of
-                GHC -> GHC.compilerBuildWay compiler == ProfWay && canBuildProfilingLibs
-                _ -> False
-
-        compilerShouldUseProfilingSharedLibByDefault =
-            case compilerFlavor compiler of
-                GHC -> GHC.compilerBuildWay compiler == ProfDynWay && canBuildProfilingSharedLibs
-                _ -> False
-
-        -- Returns False if we definitely can't build shared libs
-        canBuildWayLibs predicate = case predicate compiler of
-            Just can_build -> can_build
-            -- If we don't know for certain, just assume we can
-            -- which matches behaviour in previous cabal releases
-            Nothing -> True
-
-        canBuildSharedLibs = canBuildWayLibs dynamicSupported
-        canBuildProfilingLibs = canBuildWayLibs profilingVanillaSupported
-        canBuildProfilingSharedLibs = canBuildWayLibs profilingDynamicSupported
-
-        wayWarnings pkg = do
-            when
-                (needsProfilingLib pkg && not canBuildProfilingLibs)
-                (warnProgress (text "Compiler does not support building p libraries, profiling is disabled"))
-            when
-                (needsSharedLib pkg && not canBuildSharedLibs)
-                (warnProgress (text "Compiler does not support building dyn libraries, dynamic libraries are disabled"))
-            when
-                (needsProfilingLibShared pkg && not canBuildProfilingSharedLibs)
-                (warnProgress (text "Compiler does not support building p_dyn libraries, profiling dynamic libraries are disabled."))
-
-        pkgsUseProfilingLibrary :: Set PackageId
-        pkgsUseProfilingLibrary =
-            packagesWithLibDepsDownwardClosedProperty needsProfilingLib
-
-        needsProfilingLib pkg =
-            fromFlagOrDefault compilerShouldUseProfilingLibByDefault (profBothFlag <> profLibFlag)
-          where
-            pkgid = packageId pkg
-            profBothFlag = lookupPerPkgOption pkgid packageConfigProf
-            profLibFlag = lookupPerPkgOption pkgid packageConfigProfLib
-
-        pkgsUseProfilingLibraryShared :: Set PackageId
-        pkgsUseProfilingLibraryShared =
-            packagesWithLibDepsDownwardClosedProperty needsProfilingLibShared
-
-        needsProfilingLibShared pkg =
-            fromMaybe
-                compilerShouldUseProfilingSharedLibByDefault
-                -- case 1: If --enable-profiling-shared is passed explicitly, honour that
-                ( case profLibSharedFlag of
-                    Just v -> Just v
-                    Nothing -> case pkgDynExe of
-                        Just True ->
-                            case pkgProf of
-                                -- case 2: --enable-executable-dynamic + --enable-profiling
-                                -- turn on shared profiling libraries
-                                Just True -> if canBuildProfilingSharedLibs then Just True else Nothing
-                                _ -> Nothing
-                        -- But don't necessarily turn off shared library generation is
-                        -- --disable-executable-dynamic is passed. The shared objects might
-                        -- be needed for something different.
-                        _ -> Nothing
-                )
-          where
-            pkgid = packageId pkg
-            profLibSharedFlag = perPkgOptionMaybe pkgid packageConfigProfShared
-            pkgDynExe = perPkgOptionMaybe pkgid packageConfigDynExe
-            pkgProf = perPkgOptionMaybe pkgid packageConfigProf
-
-        -- TODO: [code cleanup] unused: the old deprecated packageConfigProfExe
+        opts =
+            PackageOptionLookup
+                { polAllPackages = allPackagesConfig
+                , polLocalPackages = localPackagesConfig
+                , polPerPackage = perPackageConfig
+                , polLocalToProject = pkgsLocalToProject
+                }
 
         libDepGraph =
             Graph.fromDistinctList $
@@ -2497,7 +1703,10 @@ elaborateInstallPlan
                     NonSetupLibDepSolverPlanPackage
                     (SolverInstallPlan.toList solverPlan)
 
-        packagesWithLibDepsDownwardClosedProperty property =
+        -- The packages that satisfy the property, and everything they
+        -- depend on through library dependencies.
+        downwardClosed :: (PackageId -> Bool) -> Set PackageId
+        downwardClosed property =
             Set.fromList
                 . maybe [] (map packageId)
                 $ Graph.closure
@@ -2511,11 +1720,1008 @@ elaborateInstallPlan
                     -- package config validation/resolution pass.
                     ]
 
+        preexistingInstantiated (SolverInstallPlan.PreExisting inst)
+            | let ipkg = instSolverPkgIPI inst
+            , not (IPI.indefinite ipkg) =
+                Just
+                    ( IPI.installedUnitId ipkg
+                    , FullUnitId
+                        (IPI.installedComponentId ipkg)
+                        (Map.fromList (IPI.instantiatedWith ipkg))
+                    )
+        preexistingInstantiated _ = Nothing
+
 -- TODO: [nice to have] config consistency checking:
 -- + profiling libs & exes, exe needs lib, recursive
 -- + shared libs & exes, exe needs lib, recursive
 -- + vanilla libs & exes, exe needs lib, recursive
 -- + ghci or shared lib needed by TH, recursive, ghc version dependent
+
+ectxIsLocalToProject :: Package pkg => ElaborationContext -> pkg -> Bool
+ectxIsLocalToProject ctx pkg =
+    Set.member (packageId pkg) (polLocalToProject (ectxOptions ctx))
+
+ectxBuildStyle :: Package pkg => ElaborationContext -> pkg -> BuildStyle
+ectxBuildStyle ctx pkg
+    | Set.member (packageId pkg) (ectxInplacePackages ctx) = BuildInplaceOnly
+    | otherwise = BuildAndInstall
+
+------------------------------------------------------------------------------
+
+-- ** Per-package options
+
+-- | How the per-package options of the project configuration are looked
+-- up: the layer for all packages, the layer for the project's own packages,
+-- and the layer for one named package, merged in that order.
+data PackageOptionLookup = PackageOptionLookup
+    { polAllPackages :: PackageConfig
+    , polLocalPackages :: PackageConfig
+    , polPerPackage :: Map PackageName PackageConfig
+    , polLocalToProject :: Set PackageId
+    -- ^ The packages the local layer applies to.
+    }
+
+lookupPerPkgOption ::
+    (Monoid m, Package pkg) =>
+    PackageOptionLookup ->
+    pkg ->
+    (PackageConfig -> m) ->
+    m
+lookupPerPkgOption PackageOptionLookup{..} pkg f =
+    -- This is where we merge the options from the project config that
+    -- apply to all packages, all project local packages, and to specific
+    -- named packages
+    global `mappend` local `mappend` perpkg
+  where
+    global = f polAllPackages
+    local
+        | Set.member (packageId pkg) polLocalToProject = f polLocalPackages
+        | otherwise = mempty
+    perpkg = maybe mempty f (Map.lookup (packageName pkg) polPerPackage)
+
+perPkgOptionFlag :: PackageOptionLookup -> PackageId -> a -> (PackageConfig -> Flag a) -> a
+perPkgOptionFlag opts pkgid def f = fromFlagOrDefault def (lookupPerPkgOption opts pkgid f)
+
+perPkgOptionMaybe :: PackageOptionLookup -> PackageId -> (PackageConfig -> Flag a) -> Maybe a
+perPkgOptionMaybe opts pkgid f = flagToMaybe (lookupPerPkgOption opts pkgid f)
+
+perPkgOptionList :: PackageOptionLookup -> PackageId -> (PackageConfig -> [a]) -> [a]
+perPkgOptionList opts pkgid f = lookupPerPkgOption opts pkgid f
+
+perPkgOptionNubList :: Ord a => PackageOptionLookup -> PackageId -> (PackageConfig -> NubList a) -> [a]
+perPkgOptionNubList opts pkgid f = fromNubList (lookupPerPkgOption opts pkgid f)
+
+perPkgOptionMapLast :: Ord k => PackageOptionLookup -> PackageId -> (PackageConfig -> MapLast k v) -> Map k v
+perPkgOptionMapLast opts pkgid f = getMapLast (lookupPerPkgOption opts pkgid f)
+
+perPkgOptionMapMappend :: (Ord k, Monoid v) => PackageOptionLookup -> PackageId -> (PackageConfig -> MapMappend k v) -> Map k v
+perPkgOptionMapMappend opts pkgid f = getMapMappend (lookupPerPkgOption opts pkgid f)
+
+-- | An option with a variant for both executables and libraries and a
+-- variant for libraries alone: the library value takes both into account.
+perPkgOptionLibExeFlag ::
+    PackageOptionLookup ->
+    PackageId ->
+    a ->
+    (PackageConfig -> Flag a) ->
+    (PackageConfig -> Flag a) ->
+    (a, a)
+perPkgOptionLibExeFlag opts pkgid def fboth flib = (exe, lib)
+  where
+    exe = fromFlagOrDefault def bothflag
+    lib = fromFlagOrDefault def (bothflag <> libflag)
+
+    bothflag = lookupPerPkgOption opts pkgid fboth
+    libflag = lookupPerPkgOption opts pkgid flib
+
+------------------------------------------------------------------------------
+
+-- ** Library ways
+
+-- Whether a package needs shared, profiling or profiling-shared libraries,
+-- from its options and the compiler's defaults and abilities. The sets in
+-- the 'ElaborationContext' close these over library dependencies.
+
+-- | Returns False if we definitely can't build shared libs
+canBuildWayLibs :: (Compiler -> Maybe Bool) -> Compiler -> Bool
+canBuildWayLibs predicate compiler = case predicate compiler of
+    Just can_build -> can_build
+    -- If we don't know for certain, just assume we can
+    -- which matches behaviour in previous cabal releases
+    Nothing -> True
+
+canBuildSharedLibs, canBuildProfilingLibs, canBuildProfilingSharedLibs :: Compiler -> Bool
+canBuildSharedLibs = canBuildWayLibs dynamicSupported
+canBuildProfilingLibs = canBuildWayLibs profilingVanillaSupported
+canBuildProfilingSharedLibs = canBuildWayLibs profilingDynamicSupported
+
+-- TODO: [code cleanup] move this into the Cabal lib. It's currently open
+-- coded in Distribution.Simple.Configure, but should be made a proper
+-- function of the Compiler or CompilerInfo.
+compilerShouldUseSharedLibByDefault :: Compiler -> Bool
+compilerShouldUseSharedLibByDefault compiler =
+    case compilerFlavor compiler of
+        GHC -> GHC.compilerBuildWay compiler == DynWay && canBuildSharedLibs compiler
+        GHCJS -> GHCJS.isDynamic compiler
+        _ -> False
+
+compilerShouldUseProfilingLibByDefault :: Compiler -> Bool
+compilerShouldUseProfilingLibByDefault compiler =
+    case compilerFlavor compiler of
+        GHC -> GHC.compilerBuildWay compiler == ProfWay && canBuildProfilingLibs compiler
+        _ -> False
+
+compilerShouldUseProfilingSharedLibByDefault :: Compiler -> Bool
+compilerShouldUseProfilingSharedLibByDefault compiler =
+    case compilerFlavor compiler of
+        GHC -> GHC.compilerBuildWay compiler == ProfDynWay && canBuildProfilingSharedLibs compiler
+        _ -> False
+
+needsSharedLib :: Compiler -> PackageOptionLookup -> PackageId -> Bool
+needsSharedLib compiler opts pkgid =
+    fromMaybe
+        (compilerShouldUseSharedLibByDefault compiler)
+        -- Case 1: --enable-shared or --disable-shared is passed explicitly, honour that.
+        ( case pkgSharedLib of
+            Just v -> Just v
+            Nothing -> case pkgDynExe of
+                -- case 2: If --enable-executable-dynamic is passed then turn on
+                -- shared library generation.
+                Just True ->
+                    -- Case 3: If --enable-profiling is passed, then we are going to
+                    -- build profiled dynamic, so no need for shared libraries.
+                    case pkgProf of
+                        Just True -> if canBuildProfilingSharedLibs compiler then Nothing else Just True
+                        _ -> Just True
+                -- But don't necessarily turn off shared library generation if
+                -- --disable-executable-dynamic is passed. The shared objects might
+                -- be needed for something different.
+                _ -> Nothing
+        )
+  where
+    pkgSharedLib = perPkgOptionMaybe opts pkgid packageConfigSharedLib
+    pkgDynExe = perPkgOptionMaybe opts pkgid packageConfigDynExe
+    pkgProf = perPkgOptionMaybe opts pkgid packageConfigProf
+
+needsProfilingLib :: Compiler -> PackageOptionLookup -> PackageId -> Bool
+needsProfilingLib compiler opts pkgid =
+    fromFlagOrDefault (compilerShouldUseProfilingLibByDefault compiler) (profBothFlag <> profLibFlag)
+  where
+    profBothFlag = lookupPerPkgOption opts pkgid packageConfigProf
+    profLibFlag = lookupPerPkgOption opts pkgid packageConfigProfLib
+
+needsProfilingLibShared :: Compiler -> PackageOptionLookup -> PackageId -> Bool
+needsProfilingLibShared compiler opts pkgid =
+    fromMaybe
+        (compilerShouldUseProfilingSharedLibByDefault compiler)
+        -- case 1: If --enable-profiling-shared is passed explicitly, honour that
+        ( case profLibSharedFlag of
+            Just v -> Just v
+            Nothing -> case pkgDynExe of
+                Just True ->
+                    case pkgProf of
+                        -- case 2: --enable-executable-dynamic + --enable-profiling
+                        -- turn on shared profiling libraries
+                        Just True -> if canBuildProfilingSharedLibs compiler then Just True else Nothing
+                        _ -> Nothing
+                -- But don't necessarily turn off shared library generation is
+                -- --disable-executable-dynamic is passed. The shared objects might
+                -- be needed for something different.
+                _ -> Nothing
+        )
+  where
+    profLibSharedFlag = perPkgOptionMaybe opts pkgid packageConfigProfShared
+    pkgDynExe = perPkgOptionMaybe opts pkgid packageConfigDynExe
+    pkgProf = perPkgOptionMaybe opts pkgid packageConfigProf
+
+-- TODO: [code cleanup] unused: the old deprecated packageConfigProfExe
+
+wayWarnings :: ElaborationContext -> PackageId -> LogProgress ()
+wayWarnings ElaborationContext{ectxCompiler = compiler, ectxOptions = opts} pkgid = do
+    when
+        (needsProfilingLib compiler opts pkgid && not (canBuildProfilingLibs compiler))
+        (warnProgress (text "Compiler does not support building p libraries, profiling is disabled"))
+    when
+        (needsSharedLib compiler opts pkgid && not (canBuildSharedLibs compiler))
+        (warnProgress (text "Compiler does not support building dyn libraries, dynamic libraries are disabled"))
+    when
+        (needsProfilingLibShared compiler opts pkgid && not (canBuildProfilingSharedLibs compiler))
+        (warnProgress (text "Compiler does not support building p_dyn libraries, profiling dynamic libraries are disabled."))
+
+------------------------------------------------------------------------------
+
+-- ** The first two layers of a package
+
+-- | The first layer of a plan node: what the solver decided about one
+-- package. No project configuration is consulted.
+solvedPackage :: ElaborationContext -> SolverPackage UnresolvedPkgLoc -> SolvedPackage
+solvedPackage
+    ctx
+    pkg@( SolverPackage
+                (SourcePackage pkgid gdesc srcloc descOverride)
+                flags
+                stanzas
+                _deps0
+                _exe_deps0
+            ) =
+        SolvedPackage
+            { solvedPkgId = pkgid
+            , solvedGPkgDescription = gdesc
+            , solvedDescriptionOverride = descOverride
+            , solvedSourceLocation = srcloc
+            , solvedSourceHash = Map.lookup pkgid (ectxSourceHashes ctx)
+            , solvedLocalToProject = ectxIsLocalToProject ctx pkg
+            , solvedFlagAssignment = flags
+            , solvedFlagDefaults =
+                PD.mkFlagAssignment
+                    [ (PD.flagName flag, PD.flagDefault flag)
+                    | flag <- PD.genPackageFlags gdesc
+                    ]
+            , solvedStanzasAvailable = stanzas
+            }
+
+-- | The second layer of a plan node: the project configuration applied to
+-- one solved package. The solver's dependencies are consulted once, to
+-- choose the Setup CLI version. Also returns the warnings to emit for the
+-- package.
+configurePackage ::
+    ElaborationContext ->
+    SolverPackage UnresolvedPkgLoc ->
+    SolvedPackage ->
+    (PackageConfiguration, LogProgress ())
+configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
+    (PackageConfiguration{..}, wayWarnings ctx pkgid >> buildOptionsAdjustmentWarnings)
+  where
+    pkgid = solvedPkgId
+    compiler = ectxCompiler ctx
+    compilerProgDb = ectxCompilerProgDb ctx
+
+    optFlag :: a -> (PackageConfig -> Flag a) -> a
+    optFlag = perPkgOptionFlag (ectxOptions ctx) pkgid
+    optMaybe :: (PackageConfig -> Flag a) -> Maybe a
+    optMaybe = perPkgOptionMaybe (ectxOptions ctx) pkgid
+    optList :: (PackageConfig -> [a]) -> [a]
+    optList = perPkgOptionList (ectxOptions ctx) pkgid
+
+    buildOptionsAdjustmentWarnings :: LogProgress ()
+    buildOptionsAdjustmentWarnings =
+        mapM_ (warnProgress . text) $
+            Cabal.buildOptionsAdjustmentWarnings
+                compiler
+                buildOptionsRaw
+                cfgBuildOptions
+
+    cfgPkgDescription = case PD.finalizePD
+        solvedFlagAssignment
+        cfgEnabledSpec
+        (const Satisfied)
+        (pkgConfigPlatform (ectxShared ctx))
+        (compilerInfo compiler)
+        []
+        solvedGPkgDescription of
+        Right (desc, _) -> desc
+        Left _ -> error "Failed to finalizePD in configurePackage"
+
+    cfgEnabledSpec = enableStanzas solvedStanzasAvailable
+
+    cfgStanzasRequested :: OptionalStanzaMap (Maybe Bool)
+    cfgStanzasRequested = optStanzaTabulate $ \case
+        -- NB: even if a package stanza is requested, if the package
+        -- doesn't actually have any of that stanza we omit it from
+        -- the request, to ensure that we don't decide that this
+        -- package needs to be rebuilt.  (It needs to be done here,
+        -- because the ElaboratedConfiguredPackage is where we test
+        -- whether or not there have been changes.)
+        TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites cfgPkgDescription]
+        BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks cfgPkgDescription]
+      where
+        tests, benchmarks :: Maybe Bool
+        tests = optMaybe packageConfigTests
+        benchmarks = optMaybe packageConfigBenchmarks
+
+    cfgBuildHaddocks = optFlag False packageConfigDocumentation
+
+    -- `documentation: true` should imply `-haddock` for GHC
+    addHaddockIfDocumentationEnabled :: ConfiguredProgram -> ConfiguredProgram
+    addHaddockIfDocumentationEnabled cp@ConfiguredProgram{..} =
+        if programId == "ghc" && cfgBuildHaddocks
+            then cp{programOverrideArgs = "-haddock" : programOverrideArgs}
+            else cp
+
+    cfgPackageDbs = projectConfigPackageDBs (ectxProjectConfig ctx)
+
+    cfgSetupScriptStyle = packageSetupScriptStyle cfgPkgDescription
+    cfgSetupScriptCliVersion =
+        packageSetupScriptSpecVersion
+            cfgSetupScriptStyle
+            cfgPkgDescription
+            (ectxLibDepGraph ctx)
+            deps0
+
+    (buildOptionsRaw, cfgBuildOptions) = packageBuildOptions ctx pkgid
+
+    cfgDumpBuildInfo = optFlag NoDumpBuildInfo packageConfigDumpBuildInfo
+
+    -- Combine the configured compiler prog settings with the user-supplied
+    -- config. For the compiler progs any user-supplied config was taken
+    -- into account earlier when configuring the compiler so its ok that
+    -- our configured settings for the compiler override the user-supplied
+    -- config here.
+    cfgProgramPaths =
+        Map.fromList
+            [ (programId prog, programPath prog)
+            | prog <- configuredPrograms compilerProgDb
+            ]
+            <> perPkgOptionMapLast (ectxOptions ctx) pkgid packageConfigProgramPaths
+    cfgProgramArgs =
+        -- Workaround for <https://github.com/haskell/cabal/issues/4010>
+        --
+        -- It turns out that, even with Cabal 2.0, there's still cases such as e.g.
+        -- custom Setup.hs scripts calling out to GHC even when going via
+        -- @runProgram ghcProgram@, as e.g. happy does in its
+        -- <http://hackage.haskell.org/package/happy-1.19.5/src/Setup.lhs>
+        -- (see also <https://github.com/haskell/cabal/pull/4433#issuecomment-299396099>)
+        --
+        -- So for now, let's pass the rather harmless and idempotent
+        -- `-hide-all-packages` flag to all invocations (which has
+        -- the benefit that every GHC invocation starts with a
+        -- consistently well-defined clean slate) until we find a
+        -- better way.
+        Map.insertWith (++) "ghc" ["-hide-all-packages"] $
+            Map.unionWith
+                (++)
+                ( Map.fromList
+                    [ (programId prog, args)
+                    | prog <- configuredPrograms compilerProgDb
+                    , let args = programOverrideArgs $ addHaddockIfDocumentationEnabled prog
+                    , not (null args)
+                    ]
+                )
+                (perPkgOptionMapMappend (ectxOptions ctx) pkgid packageConfigProgramArgs)
+    cfgProgramPathExtra = perPkgOptionNubList (ectxOptions ctx) pkgid packageConfigProgramPathExtra
+    cfgConfiguredPrograms = configuredPrograms compilerProgDb
+    cfgConfigureScriptArgs = optList packageConfigConfigureArgs
+    cfgExtraLibDirs = optList packageConfigExtraLibDirs
+    cfgExtraLibDirsStatic = optList packageConfigExtraLibDirsStatic
+    cfgExtraFrameworkDirs = optList packageConfigExtraFrameworkDirs
+    cfgExtraIncludeDirs = optList packageConfigExtraIncludeDirs
+    cfgProgPrefix = optMaybe packageConfigProgPrefix
+    cfgProgSuffix = optMaybe packageConfigProgSuffix
+
+    cfgHaddockHoogle = optFlag False packageConfigHaddockHoogle
+    cfgHaddockHtml = optFlag False packageConfigHaddockHtml
+    cfgHaddockHtmlLocation = optMaybe packageConfigHaddockHtmlLocation
+    cfgHaddockForeignLibs = optFlag False packageConfigHaddockForeignLibs
+    cfgHaddockForHackage = optFlag Cabal.ForDevelopment packageConfigHaddockForHackage
+    cfgHaddockExecutables = optFlag False packageConfigHaddockExecutables
+    cfgHaddockTestSuites = optFlag False packageConfigHaddockTestSuites
+    cfgHaddockBenchmarks = optFlag False packageConfigHaddockBenchmarks
+    cfgHaddockInternal = optFlag False packageConfigHaddockInternal
+    cfgHaddockCss = optMaybe packageConfigHaddockCss
+    cfgHaddockLinkedSource = optFlag False packageConfigHaddockLinkedSource
+    cfgHaddockQuickJump = optFlag False packageConfigHaddockQuickJump
+    cfgHaddockHscolourCss = optMaybe packageConfigHaddockHscolourCss
+    cfgHaddockContents = optMaybe packageConfigHaddockContents
+    cfgHaddockIndex = optMaybe packageConfigHaddockIndex
+    cfgHaddockBaseUrl = optMaybe packageConfigHaddockBaseUrl
+    cfgHaddockResourcesDir = optMaybe packageConfigHaddockResourcesDir
+    cfgHaddockOutputDir = optMaybe packageConfigHaddockOutputDir
+    cfgHaddockUseUnicode = optFlag False packageConfigHaddockUseUnicode
+
+    cfgTestMachineLog = optMaybe packageConfigTestMachineLog
+    cfgTestHumanLog = optMaybe packageConfigTestHumanLog
+    cfgTestShowDetails = optMaybe packageConfigTestShowDetails
+    cfgTestKeepTix = optFlag False packageConfigTestKeepTix
+    cfgTestWrapper = optMaybe packageConfigTestWrapper
+    cfgTestFailWhenNoTestSuites = optFlag False packageConfigTestFailWhenNoTestSuites
+    cfgTestTestOptions = optList packageConfigTestTestOptions
+
+    cfgBenchmarkOptions = optList packageConfigBenchmarkOptions
+
+-- | The build options of one package: as the project configuration asks for
+-- them, and as adjusted to what the compiler and toolchain can do. Only the
+-- adjusted ones are kept; the raw ones are for the adjustment warnings.
+--
+-- This is the cabal-install equivalent of Cabal's 'buildOptionsFromConfigFlags',
+-- except we have more information to go on than just ConfigFlags.
+packageBuildOptions :: ElaborationContext -> PackageId -> (LBC.BuildOptions, LBC.BuildOptions)
+packageBuildOptions ctx pkgid = (raw, Cabal.adjustBuildOptions compiler (ectxCompilerProgDb ctx) raw)
+  where
+    compiler = ectxCompiler ctx
+    optFlag :: a -> (PackageConfig -> Flag a) -> a
+    optFlag = perPkgOptionFlag (ectxOptions ctx) pkgid
+
+    raw =
+        LBC.BuildOptions
+            { withVanillaLib = optFlag True packageConfigVanillaLib -- TODO: [required feature]: also needs to be handled recursively
+            , withSharedLib = canBuildSharedLibs compiler && pkgid `Set.member` ectxSharedLibPackages ctx
+            , withStaticLib = optFlag False packageConfigStaticLib
+            , withDynExe =
+                optFlag False packageConfigDynExe
+                    -- We can't produce a dynamic executable if the user
+                    -- wants to enable executable profiling but the
+                    -- compiler doesn't support prof+dyn.
+                    && (okProfDyn || not profExe)
+            , withFullyStaticExe = optFlag False packageConfigFullyStaticExe
+            , withGHCiLib = optFlag False packageConfigGHCiLib -- TODO: [required feature] needs to default to enabled on windows still
+            , withProfExe = profExe
+            , withProfLib = canBuildProfilingLibs compiler && pkgid `Set.member` ectxProfilingLibPackages ctx
+            , withProfLibShared = canBuildProfilingSharedLibs compiler && pkgid `Set.member` ectxProfilingSharedLibPackages ctx
+            , withBytecodeLib = optFlag False packageConfigBytecodeLib
+            , exeCoverage = optFlag False packageConfigCoverage
+            , libCoverage = optFlag False packageConfigCoverage
+            , withOptimization = optFlag NormalOptimisation packageConfigOptimization
+            , splitObjs = optFlag False packageConfigSplitObjs
+            , splitSections = optFlag False packageConfigSplitSections
+            , stripLibs = optFlag False packageConfigStripLibs
+            , stripExes = optFlag False packageConfigStripExes
+            , withDebugInfo = optFlag NoDebugInfo packageConfigDebugInfo
+            , relocatable = optFlag False packageConfigRelocatable
+            , -- NB: swapped, as in cabal-install.
+              withProfLibDetail = profExeDetail
+            , withProfExeDetail = profLibDetail
+            }
+    okProfDyn = profilingDynamicSupportedOrUnknown compiler
+    profExe = optFlag False packageConfigProf
+
+    (profExeDetail, profLibDetail) =
+        perPkgOptionLibExeFlag
+            (ectxOptions ctx)
+            pkgid
+            ProfDetailDefault
+            packageConfigProfDetail
+            packageConfigProfLibDetail
+
+------------------------------------------------------------------------------
+
+-- ** Components
+
+-- | One package being elaborated: its first two layers and what every one
+-- of its components needs from the context and the plan so far.
+data PackageElaboration = PackageElaboration
+    { pelabContext :: ElaborationContext
+    , pelabSolver :: SolverPackage UnresolvedPkgLoc
+    , pelabSolved :: SolvedPackage
+    , pelabConfig :: PackageConfiguration
+    , pelabBuildStyle :: BuildStyle
+    , pelabMapDep :: SolverId -> [ElaboratedPlanPackage]
+    -- ^ The plan nodes a solver dependency resolved to. The plan is built
+    -- in dependency order, so every dependency is already elaborated.
+    }
+
+pelabPkgId :: PackageElaboration -> PackageId
+pelabPkgId = solvedPkgId . pelabSolved
+
+pelabPkgDescription :: PackageElaboration -> PD.PackageDescription
+pelabPkgDescription = cfgPkgDescription . pelabConfig
+
+-- | Elaborate one package of the solver plan into plan nodes.
+elaboratePlanPackage ::
+    ElaborationContext ->
+    (SolverId -> [ElaboratedPlanPackage]) ->
+    SolverInstallPlan.SolverPlanPackage ->
+    LogProgress [ElaboratedPlanPackage]
+elaboratePlanPackage ctx mapDep planpkg =
+    case planpkg of
+        SolverInstallPlan.PreExisting pkg ->
+            return [InstallPlan.PreExisting (instSolverPkgIPI pkg)]
+        SolverInstallPlan.Configured pkg ->
+            let inplace_doc = case ectxBuildStyle ctx pkg of
+                    BuildInplaceOnly -> text "inplace"
+                    BuildAndInstall -> Disp.empty
+             in addProgressCtx
+                    ( text "In the"
+                        <+> inplace_doc
+                        <+> text "package"
+                        <+> quotes (pretty (packageId pkg))
+                    )
+                    $ map InstallPlan.Configured <$> elaboratePackage ctx mapDep pkg
+
+-- | Elaborate a source package into one node per component, or into one
+-- node for the whole package when it cannot be built per component.
+--
+-- NB: We don't INSTANTIATE packages at this point.  That's
+-- a post-pass.  This makes it simpler to compute dependencies.
+elaboratePackage ::
+    ElaborationContext ->
+    (SolverId -> [ElaboratedPlanPackage]) ->
+    SolverPackage UnresolvedPkgLoc ->
+    LogProgress [ElaboratedConfiguredPackage]
+elaboratePackage ctx mapDep spkg =
+    case mkComponentsGraph (cfgEnabledSpec cfg) pd of
+        Right g -> do
+            let src_comps = componentsGraphToList g
+            infoProgress $
+                hang
+                    (text "Component graph for" <+> pretty (pelabPkgId pelab) Disp.<> colon)
+                    4
+                    (dispComponentsWithDeps src_comps)
+            (_, comps) <-
+                mapAccumM
+                    (elaborateComponent pelab)
+                    (Map.empty, Map.empty, Map.empty)
+                    (map fst src_comps)
+            case NE.nonEmpty (notPerComponentReasons ctx pd src_comps) of
+                Nothing -> do
+                    elaborationWarnings
+                    return comps
+                Just reasons -> do
+                    checkPerPackageOk comps reasons
+                    elaborationWarnings
+                    return [elaborateWholePackage pelab reasons g comps (setupComponent pelab)]
+        Left cns ->
+            dieProgress $
+                hang
+                    (text "Dependency cycle between the following components:")
+                    4
+                    (vcat (map (text . componentNameStanza) cns))
+  where
+    -- The first two layers of every node of this package. They do not
+    -- depend on the components, so they are computed once here.
+    src = solvedPackage ctx spkg
+    (cfg, elaborationWarnings) = configurePackage ctx spkg src
+    pd = cfgPkgDescription cfg
+
+    pelab =
+        PackageElaboration
+            { pelabContext = ctx
+            , pelabSolver = spkg
+            , pelabSolved = src
+            , pelabConfig = cfg
+            , pelabBuildStyle = ectxBuildStyle ctx spkg
+            , pelabMapDep = mapDep
+            }
+
+    -- Sometimes a package may make use of features which are only
+    -- supported in per-package mode.  If this is the case, we should
+    -- give an error when this occurs.
+    checkPerPackageOk comps reasons = do
+        let is_sublib (CLibName (LSubLibName _)) = True
+            is_sublib _ = False
+        when (any (matchElabPkg is_sublib) comps)
+            $ dieProgress
+            $ text "Internal libraries only supported with per-component builds."
+                $$ text "Per-component builds were disabled because"
+                    <+> fsep (punctuate comma $ map (text . whyNotPerComponent) $ toList reasons)
+    -- TODO: Maybe exclude Backpack too
+
+-- | Why a package cannot be built per component. It can if this list is
+-- empty.
+notPerComponentReasons ::
+    ElaborationContext ->
+    PD.PackageDescription ->
+    [(Cabal.Component, [ComponentName])] ->
+    [NotPerComponentReason]
+notPerComponentReasons ctx pd g =
+    cuz_buildtype ++ cuz_spec ++ cuz_length ++ cuz_flag
+  where
+    -- Custom and Hooks are not implemented. Implementing
+    -- per-component builds with Custom would require us to create a
+    -- new 'ElabSetup' type, and teach all of the code paths how to
+    -- handle it.
+    -- Once you've implemented this, swap it for the code below.
+    -- (See #9986 for more information about this task.)
+    cuz_buildtype =
+        case PD.buildType pd of
+            PD.Configure -> []
+            -- Configure is supported, but we only support configuring the
+            -- main library in cabal. Other components will need to depend
+            -- on the main library for configured data.
+            PD.Custom -> [CuzBuildType CuzCustomBuildType]
+            PD.Make -> error "build-type: Make is no longer supported"
+            PD.Simple -> []
+            -- TODO: remove the following, once we make Setup a separate
+            -- component (task tracked at #9986).
+            PD.Hooks -> [CuzBuildType CuzHooksBuildType]
+
+    -- cabal-format versions prior to 1.8 have different build-depends semantics
+    -- for now it's easier to just fallback to legacy-mode when specVersion < 1.8
+    -- see, https://github.com/haskell/cabal/issues/4121
+    cuz_spec
+        | PD.specVersion pd >= CabalSpecV1_8 = []
+        | otherwise = [CuzCabalSpecVersion]
+    -- In the odd corner case that a package has no components at all
+    -- then keep it as a whole package, since otherwise it turns into
+    -- 0 component graph nodes and effectively vanishes. We want to
+    -- keep it around at least for error reporting purposes.
+    cuz_length
+        | length g > 0 = []
+        | otherwise = [CuzNoBuildableComponents]
+    -- For ease of testing, we let per-component builds be toggled
+    -- at the top level
+    cuz_flag
+        | fromFlagOrDefault True (projectConfigPerComponent (ectxProjectConfig ctx)) =
+            []
+        | otherwise = [CuzDisablePerComponent]
+
+-- | The Setup component of a Custom or Hooks package. It is not a plan
+-- node: it only contributes its dependencies to the package's
+-- 'ComponentDeps' in 'elaborateWholePackage'.
+--
+-- TODO: When we actually support building these components, we
+-- have to add dependencies on this from all other components
+setupComponent :: PackageElaboration -> Maybe ElaboratedComponent
+setupComponent pelab
+    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Custom, PD.Hooks] =
+        Just ElaboratedComponent{..}
+    | otherwise = Nothing
+  where
+    SolverPackage _ _ _ deps0 _ = pelabSolver pelab
+
+    compSolverName = CD.ComponentSetup
+    compComponentName = Nothing
+
+    dep_pkgs = elaborateLibSolverId (pelabMapDep pelab) =<< CD.setupDeps deps0
+
+    compLibDependencies = map configuredId dep_pkgs
+    -- Never linked, so never ordered: see above.
+    compLinkedLibDependencies = []
+    compOrderLibDependencies = []
+
+    -- Not supported:
+    compExeDependencies :: [a]
+    compExeDependencies = []
+
+    compExeDependencyPaths :: [a]
+    compExeDependencyPaths = []
+
+    compPkgConfigDependencies :: [a]
+    compPkgConfigDependencies = []
+
+-- | Elaborate one component of a package into a plan node, threading the
+-- configured and linked components of the package so far, and the
+-- directories of its executables.
+elaborateComponent ::
+    PackageElaboration ->
+    ( ConfiguredComponentMap
+    , LinkedComponentMap
+    , Map ComponentId FilePath
+    ) ->
+    Cabal.Component ->
+    LogProgress
+        ( ( ConfiguredComponentMap
+          , LinkedComponentMap
+          , Map ComponentId FilePath
+          )
+        , ElaboratedConfiguredPackage
+        )
+elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
+    addProgressCtx
+        ( text "In the stanza"
+            <+> quotes (text (componentNameStanza cname))
+        )
+        $ do
+            -- 1. Configure the component, but with a place holder ComponentId.
+            cc0 <-
+                toConfiguredComponent
+                    pd
+                    (error "Distribution.Client.ProjectPlanning.cc_cid: filled in later")
+                    (Map.unionWith Map.union external_lib_cc_map cc_map)
+                    (Map.unionWith Map.union external_exe_cc_map cc_map)
+                    comp
+
+            -- 2. Read out the dependencies from the ConfiguredComponent cc0
+            let compLibDependencies =
+                    -- Nub because includes can show up multiple times
+                    ordNub
+                        ( map
+                            (annotatedIdToConfiguredId . ci_ann_id)
+                            (cc_includes cc0)
+                        )
+                compExeDependencies =
+                    map
+                        annotatedIdToConfiguredId
+                        (cc_exe_deps cc0)
+                compExeDependencyPaths =
+                    [ (annotatedIdToConfiguredId aid', path)
+                    | aid' <- cc_exe_deps cc0
+                    , Just paths <- [Map.lookup (ann_id aid') exe_map1]
+                    , path <- paths
+                    ]
+                -- The linked dependencies are only known after
+                -- mix-in linking, in step 5. They are not part of
+                -- the hash.
+                elab_comp =
+                    ElaboratedComponent
+                        { compLinkedLibDependencies = []
+                        , compOrderLibDependencies = []
+                        , ..
+                        }
+
+            -- 3. Compute the component ID from the layers so far:
+            -- the solved package, its configuration and these
+            -- dependencies. Fix up cc_id correctly.
+            let cid = case pelabBuildStyle pelab of
+                    BuildInplaceOnly ->
+                        mkComponentId $
+                            prettyShow pkgid
+                                ++ "-inplace"
+                                ++ ( case Cabal.componentNameString cname of
+                                        Nothing -> ""
+                                        Just s -> "-" ++ prettyShow s
+                                   )
+                    BuildAndInstall ->
+                        hashedInstalledPackageId
+                            ( packageHashInputs
+                                (ectxShared ctx)
+                                (pelabSolved pelab)
+                                (pelabConfig pelab)
+                                (ElabComponent elab_comp)
+                            )
+                cc = cc0{cc_ann_id = fmap (const cid) (cc_ann_id cc0)}
+            infoProgress $ dispConfiguredComponent cc
+
+            -- 4. Perform mix-in linking
+            let lookup_uid def_uid =
+                    case Map.lookup (unDefUnitId def_uid) (ectxPreexistingInstantiated ctx) of
+                        Just full -> full
+                        Nothing -> error ("lookup_uid: " ++ prettyShow def_uid)
+            lc <-
+                toLinkedComponent
+                    (ectxVerbosity ctx)
+                    False
+                    lookup_uid
+                    pkgid
+                    (Map.union external_lc_map lc_map)
+                    cc
+            infoProgress $ dispLinkedComponent lc
+            -- NB: elab is setup to be the correct form for an
+            -- indefinite library, or a definite library with no holes.
+            -- We will modify it in 'instantiateInstallPlan' to handle
+            -- instantiated packages.
+
+            -- 5. Construct the plan node, now that its identity is known
+            let elab =
+                    ElaboratedConfiguredPackage
+                        { elabUnitId = abstractUnitId (lc_uid lc)
+                        , elabComponentId = lc_cid lc
+                        , elabInstantiatedWith = Map.empty
+                        , elabLinkedInstantiatedWith = Map.fromList (lc_insts lc)
+                        , elabIsCanonical = True
+                        , elabModuleShape = lc_shape lc
+                        , elabPackage = pelabSolved pelab
+                        , elabConfiguration = pelabConfig pelab
+                        , elabBuildStyle = pelabBuildStyle pelab
+                        , elabPkgOrComp =
+                            ElabComponent $
+                                elab_comp
+                                    { compLinkedLibDependencies = ordNub (map ci_id (lc_includes lc))
+                                    , compOrderLibDependencies =
+                                        ordNub
+                                            ( map
+                                                (abstractUnitId . ci_id)
+                                                (lc_includes lc ++ lc_sig_includes lc)
+                                            )
+                                    }
+                        , elabConfigureTargets = []
+                        , elabBuildTargets = []
+                        , elabTestTargets = []
+                        , elabBenchTargets = []
+                        , elabHaddockTargets = []
+                        }
+
+            -- 6. Construct the updated local maps
+            let cc_map' = extendConfiguredComponentMap cc cc_map
+                lc_map' = extendLinkedComponentMap lc lc_map
+                exe_map' = Map.insert cid (inplace_bin_dir elab) exe_map
+
+            return ((cc_map', lc_map', exe_map'), elab)
+  where
+    ctx = pelabContext pelab
+    mapDep = pelabMapDep pelab
+    SolverPackage _ _ _ deps0 exe_deps0 = pelabSolver pelab
+    pkgid = pelabPkgId pelab
+    pd = pelabPkgDescription pelab
+
+    cname = Cabal.componentName comp
+    compComponentName = Just cname
+    compSolverName = CD.componentNameToComponent cname
+
+    external_lib_dep_sids = CD.select (== compSolverName) deps0
+    external_exe_dep_sids = CD.select (== compSolverName) exe_deps0
+
+    external_lib_dep_pkgs = concatMap mapDep external_lib_dep_sids
+
+    -- Combine library and build-tool dependencies, for backwards
+    -- compatibility (See issue #5412 and the documentation for
+    -- InstallPlan.fromSolverInstallPlan), but prefer the versions
+    -- specified as build-tools.
+    external_exe_dep_pkgs =
+        concatMap mapDep
+            $ ordNubBy (pkgName . packageId)
+            $ external_exe_dep_sids ++ external_lib_dep_sids
+
+    external_exe_map =
+        Map.fromList $
+            [ (getComponentId pkg, paths)
+            | pkg <- external_exe_dep_pkgs
+            , let paths = planPackageExePaths ctx pkg
+            ]
+    exe_map1 = Map.union external_exe_map $ fmap (\x -> [x]) exe_map
+
+    external_lib_cc_map =
+        Map.fromListWith Map.union $
+            map mkCCMapping external_lib_dep_pkgs
+    external_exe_cc_map =
+        Map.fromListWith Map.union $
+            map mkCCMapping external_exe_dep_pkgs
+    external_lc_map =
+        Map.fromList
+            $ map mkShapeMapping
+            $ external_lib_dep_pkgs ++ concatMap mapDep external_exe_dep_sids
+
+    compPkgConfigDependencies =
+        [ ( pn
+          , fromMaybe
+                ( error $
+                    "compPkgConfigDependencies: impossible! "
+                        ++ prettyShow pn
+                        ++ " from "
+                        ++ prettyShow pkgid
+                )
+                (ectxPkgConfigDb ctx >>= \db -> pkgConfigDbPkgVersion db pn)
+          )
+        | PkgconfigDependency pn _ <-
+            PD.pkgconfigDepends
+                (Cabal.componentBuildInfo comp)
+        ]
+
+    inplace_bin_dir elab =
+        binDirectoryFor
+            (ectxDistDirLayout ctx)
+            (ectxStoreDirLayout ctx)
+            (ectxShared ctx)
+            elab
+            $ maybe "" prettyShow (Cabal.componentNameString cname)
+
+-- | Given a 'SolverId' referencing a dependency on a library, return
+-- the 'ElaboratedPlanPackage' corresponding to the library.  This
+-- returns at most one result.
+elaborateLibSolverId ::
+    (SolverId -> [ElaboratedPlanPackage]) ->
+    SolverId ->
+    [ElaboratedPlanPackage]
+elaborateLibSolverId mapDep = filter (matchPlanPkg (== CLibName LMainLibName)) . mapDep
+
+-- | Given an 'ElaboratedPlanPackage', return the paths to where the
+-- executables that this package represents would be installed.
+-- The only case where multiple paths can be returned is the inplace
+-- monolithic package one, since there can be multiple exes and each one
+-- has its own directory.
+planPackageExePaths :: ElaborationContext -> ElaboratedPlanPackage -> [FilePath]
+planPackageExePaths ctx =
+    -- Pre-existing executables are assumed to be in PATH
+    -- already.  In fact, this should be impossible.
+    InstallPlan.foldPlanPackage (const []) $ \elab ->
+        let
+            executables :: [FilePath]
+            executables =
+                case elabPkgOrComp elab of
+                    -- Monolithic mode: all exes of the package
+                    ElabPackage _ ->
+                        unUnqualComponentName . PD.exeName
+                            <$> PD.executables (elabPkgDescription elab)
+                    -- Per-component mode: just the selected exe
+                    ElabComponent comp ->
+                        case fmap
+                            Cabal.componentNameString
+                            (compComponentName comp) of
+                            Just (Just n) -> [prettyShow n]
+                            _ -> [""]
+         in
+            binDirectoryFor
+                (ectxDistDirLayout ctx)
+                (ectxStoreDirLayout ctx)
+                (ectxShared ctx)
+                elab
+                <$> executables
+
+-- | Elaborate a package that cannot be built per component into one plan
+-- node for the whole package, from the nodes its components would have
+-- been: their dependencies are merged into the package's 'ComponentDeps'.
+elaborateWholePackage ::
+    PackageElaboration ->
+    NE.NonEmpty NotPerComponentReason ->
+    ComponentsGraph ->
+    [ElaboratedConfiguredPackage] ->
+    Maybe ElaboratedComponent ->
+    ElaboratedConfiguredPackage
+elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
+    ElaboratedConfiguredPackage
+        { elabUnitId = newSimpleUnitId pkgInstalledId
+        , elabComponentId = pkgInstalledId
+        , elabInstantiatedWith = Map.empty
+        , elabLinkedInstantiatedWith = Map.empty
+        , elabIsCanonical = True
+        , elabModuleShape = modShape
+        , elabPackage = src
+        , elabConfiguration = cfg
+        , elabBuildStyle = pelabBuildStyle pelab
+        , elabPkgOrComp = ElabPackage pkg
+        , elabConfigureTargets = []
+        , elabBuildTargets = []
+        , elabTestTargets = []
+        , elabBenchTargets = []
+        , elabHaddockTargets = []
+        }
+  where
+    src = pelabSolved pelab
+    cfg = pelabConfig pelab
+    pkgid = solvedPkgId src
+
+    -- The dependencies of the whole package: the union over its
+    -- components. Nothing here refers to the node, so the id can
+    -- be hashed from it.
+    pkg = ElaboratedPackage{..}
+
+    modShape =
+        maybe
+            emptyModuleShape
+            elabModuleShape
+            (find (matchElabPkg (== CLibName LMainLibName)) comps)
+
+    pkgInstalledId = case pelabBuildStyle pelab of
+        BuildInplaceOnly ->
+            mkComponentId (prettyShow pkgid ++ "-inplace")
+        BuildAndInstall ->
+            assert (isJust (solvedSourceHash src)) $
+                hashedInstalledPackageId
+                    ( packageHashInputs
+                        (ectxShared (pelabContext pelab))
+                        src
+                        cfg
+                        (ElabPackage pkg)
+                    )
+
+    -- Need to filter out internal dependencies, because they don't
+    -- correspond to anything real anymore.
+    isExt confid = confSrcId confid /= pkgid
+    filterExt = filter isExt
+
+    filterExt' :: [(ConfiguredId, a)] -> [(ConfiguredId, a)]
+    filterExt' = filter (isExt . fst)
+
+    pkgLibDependencies =
+        buildComponentDeps (filterExt . compLibDependencies)
+    pkgExeDependencies =
+        buildComponentDeps (filterExt . compExeDependencies)
+    pkgExeDependencyPaths =
+        buildComponentDeps (filterExt' . compExeDependencyPaths)
+
+    -- TODO: Why is this flat?
+    pkgPkgConfigDependencies =
+        fold $ buildComponentDeps compPkgConfigDependencies
+
+    pkgDependsOnSelfLib =
+        CD.fromList
+            [ (CD.componentNameToComponent cn, [()])
+            | Graph.N _ cn _ <- fromMaybe [] mb_closure
+            ]
+      where
+        mb_closure = Graph.revClosure compGraph [k | k <- Graph.keys compGraph, is_lib k]
+        -- NB: the sublib case should not occur, because sub-libraries
+        -- are not supported without per-component builds
+        is_lib (CLibName _) = True
+        is_lib _ = False
+
+    buildComponentDeps :: Monoid a => (ElaboratedComponent -> a) -> CD.ComponentDeps a
+    buildComponentDeps f =
+        CD.fromList
+            [ (compSolverName comp, f comp)
+            | comp <-
+                [c | ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent c} <- comps]
+                    ++ toList setupComp
+            ]
+
+    -- NB: This is not the final setting of 'pkgStanzasEnabled'.
+    -- See [Sticky enabled testsuites]; we may enable some extra
+    -- stanzas opportunistically when it is cheap to do so.
+    --
+    -- However, we start off by enabling everything that was
+    -- requested, so that we can maintain an invariant that
+    -- pkgStanzasEnabled is a superset of cfgStanzasRequested
+    pkgStanzasEnabled =
+        optStanzaKeysFilteredByValue (fromMaybe False) (cfgStanzasRequested cfg)
 
 -- TODO: Drop matchPlanPkg/matchElabPkg in favor of mkCCMapping
 
