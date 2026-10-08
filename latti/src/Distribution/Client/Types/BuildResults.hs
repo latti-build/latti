@@ -1,20 +1,22 @@
 {-# LANGUAGE DeriveGeneric #-}
 
-module Distribution.Client.Types.BuildResults
-  ( BuildOutcome
-  , BuildOutcomes
-  , BuildFailure (..)
-  , BuildResult (..)
-  , TestsResult (..)
-  , DocsResult (..)
-  ) where
+module Distribution.Client.Types.BuildResults (
+    BuildOutcome,
+    BuildOutcomes,
+    BuildFailure (..),
+    BuildResult (..),
+    TestsResult (..),
+    DocsResult (..),
+) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
-
+import Control.Exception (Exception, SomeException)
+import Data.Binary (Binary)
+import Data.Map.Strict (Map)
 import Distribution.Types.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Types.PackageId (PackageId)
 import Distribution.Types.UnitId (UnitId)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 -- | A summary of the outcome for building a single package.
 type BuildOutcome = Either BuildFailure BuildResult
@@ -23,16 +25,16 @@ type BuildOutcome = Either BuildFailure BuildResult
 type BuildOutcomes = Map UnitId BuildOutcome
 
 data BuildFailure
-  = PlanningFailed
-  | DependentFailed PackageId
-  | GracefulFailure String
-  | DownloadFailed SomeException
-  | UnpackFailed SomeException
-  | ConfigureFailed SomeException
-  | BuildFailed SomeException
-  | TestsFailed SomeException
-  | InstallFailed SomeException
-  deriving (Show, Generic)
+    = PlanningFailed
+    | DependentFailed PackageId
+    | GracefulFailure String
+    | DownloadFailed SomeException
+    | UnpackFailed SomeException
+    | ConfigureFailed SomeException
+    | BuildFailed SomeException
+    | TestsFailed SomeException
+    | InstallFailed SomeException
+    deriving (Generic, Show)
 
 instance Exception BuildFailure
 
@@ -41,16 +43,16 @@ instance Exception BuildFailure
 -- there were 'InstalledPackageInfo' from internal libraries.  This
 -- 'InstalledPackageInfo' is not used anyway, so it makes no difference.
 data BuildResult
-  = BuildResult
-      DocsResult
-      TestsResult
-      (Maybe InstalledPackageInfo)
-  deriving (Show, Generic)
+    = BuildResult
+        DocsResult
+        TestsResult
+        (Maybe InstalledPackageInfo)
+    deriving (Generic, Show)
 
 data DocsResult = DocsNotTried | DocsFailed | DocsOk
-  deriving (Show, Generic)
+    deriving (Generic, Show)
 data TestsResult = TestsNotTried | TestsOk
-  deriving (Show, Generic)
+    deriving (Generic, Show)
 
 instance Binary BuildResult
 instance Binary DocsResult

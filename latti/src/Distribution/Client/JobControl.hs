@@ -14,41 +14,42 @@
 -- Portability :  portable
 --
 -- A job control concurrency abstraction
-module Distribution.Client.JobControl
-  ( JobControl
-  , newSerialJobControl
-  , newParallelJobControl
-  , newSemaphoreJobControl
-  , spawnJob
-  , collectJob
-  , remainingJobs
-  , cancelJobs
-  , cleanupJobControl
-  , jobControlSemaphore
-  , JobLimit
-  , newJobLimit
-  , withJobLimit
-  , Lock
-  , newLock
-  , criticalSection
+module Distribution.Client.JobControl (
+    JobControl,
+    newSerialJobControl,
+    newParallelJobControl,
+    newSemaphoreJobControl,
+    spawnJob,
+    collectJob,
+    remainingJobs,
+    cancelJobs,
+    cleanupJobControl,
+    jobControlSemaphore,
+    JobLimit,
+    newJobLimit,
+    withJobLimit,
+    Lock,
+    newLock,
+    criticalSection,
 
     -- * Higher level utils
-  , newJobControlFromParStrat
-  , withJobControl
-  , mapConcurrentWithJobs
-  ) where
+    newJobControlFromParStrat,
+    withJobControl,
+    mapConcurrentWithJobs,
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Verbosity (Verbosity)
-import Prelude ()
 
 import Control.Concurrent (forkIO, forkIOWithUnmask, threadDelay)
 import Control.Concurrent.MVar
+import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
 import Control.Concurrent.STM (STM, TVar, atomically, modifyTVar', newTVarIO, readTVar)
 import Control.Concurrent.STM.TChan
-import Control.Exception (bracket, bracket_, finally, mask_, try)
-import Control.Monad (forever, replicateM_)
-import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
+import Control.Exception (SomeException, bracket, bracket_, finally, mask_, throwIO, try)
+import Control.Monad (forever, join, replicateM_)
+import Data.Foldable (traverse_)
+import Data.Functor (void)
+import Data.Maybe (fromMaybe)
 import Distribution.Client.Utils (numberOfProcessors)
 import Distribution.Compat.Stack
 import Distribution.Simple.Compiler
@@ -59,24 +60,24 @@ import System.Semaphore
 -- | A simple concurrency abstraction. Jobs can be spawned and can complete
 -- in any order. This allows both serial and parallel implementations.
 data JobControl m a = JobControl
-  { spawnJob :: m a -> m ()
-  -- ^ Add a new job to the pool of jobs
-  , collectJob :: m a
-  -- ^ Wait until one job is complete
-  , remainingJobs :: m Bool
-  -- ^ Returns True if there are any outstanding jobs
-  -- (ie spawned but yet to be collected)
-  , cancelJobs :: m ()
-  -- ^ Try to cancel any outstanding but not-yet-started jobs.
-  -- Call 'remainingJobs' after this to find out if any jobs are left
-  -- (ie could not be cancelled).
-  , cleanupJobControl :: m ()
-  -- ^ cleanup any resources created by the JobControl, intended to be used
-  -- as the finaliser for `bracket`.
-  , jobControlSemaphore :: Maybe SemaphoreIdentifier
-  -- ^ Identifier of the semaphore which can be used to control parallelism,
-  -- if one is available for that job control type.
-  }
+    { spawnJob :: m a -> m ()
+    -- ^ Add a new job to the pool of jobs
+    , collectJob :: m a
+    -- ^ Wait until one job is complete
+    , remainingJobs :: m Bool
+    -- ^ Returns True if there are any outstanding jobs
+    -- (ie spawned but yet to be collected)
+    , cancelJobs :: m ()
+    -- ^ Try to cancel any outstanding but not-yet-started jobs.
+    -- Call 'remainingJobs' after this to find out if any jobs are left
+    -- (ie could not be cancelled).
+    , cleanupJobControl :: m ()
+    -- ^ cleanup any resources created by the JobControl, intended to be used
+    -- as the finaliser for `bracket`.
+    , jobControlSemaphore :: Maybe SemaphoreIdentifier
+    -- ^ Identifier of the semaphore which can be used to control parallelism,
+    -- if one is available for that job control type.
+    }
 
 -- | Make a 'JobControl' that executes all jobs serially and in order.
 -- It only executes jobs on demand when they are collected, not eagerly.
@@ -84,31 +85,31 @@ data JobControl m a = JobControl
 -- Cancelling will cancel /all/ jobs that have not been collected yet.
 newSerialJobControl :: IO (JobControl IO a)
 newSerialJobControl = do
-  qVar <- newTChanIO
-  return
-    JobControl
-      { spawnJob = spawn qVar
-      , collectJob = collect qVar
-      , remainingJobs = remaining qVar
-      , cancelJobs = cancel qVar
-      , cleanupJobControl = return ()
-      , jobControlSemaphore = Nothing
-      }
+    qVar <- newTChanIO
+    return
+        JobControl
+            { spawnJob = spawn qVar
+            , collectJob = collect qVar
+            , remainingJobs = remaining qVar
+            , cancelJobs = cancel qVar
+            , cleanupJobControl = return ()
+            , jobControlSemaphore = Nothing
+            }
   where
     spawn :: TChan (IO a) -> IO a -> IO ()
     spawn qVar job = atomically $ writeTChan qVar job
 
     collect :: TChan (IO a) -> IO a
     collect qVar =
-      join $ atomically $ readTChan qVar
+        join $ atomically $ readTChan qVar
 
     remaining :: TChan (IO a) -> IO Bool
     remaining qVar = fmap not $ atomically $ isEmptyTChan qVar
 
     cancel :: TChan (IO a) -> IO ()
     cancel qVar = do
-      _ <- atomically $ readAllTChan qVar
-      return ()
+        _ <- atomically $ readAllTChan qVar
+        return ()
 
 -- | Make a 'JobControl' that eagerly executes jobs in parallel, with a given
 -- maximum degree of parallelism.
@@ -118,62 +119,62 @@ newSerialJobControl = do
 -- cancelled.
 newParallelJobControl :: WithCallStack (Int -> IO (JobControl IO a))
 newParallelJobControl n
-  | n < 1 || n > 1000 =
-      error $ "newParallelJobControl: not a sensible number of jobs: " ++ show n
+    | n < 1 || n > 1000 =
+        error $ "newParallelJobControl: not a sensible number of jobs: " ++ show n
 newParallelJobControl maxJobLimit = do
-  inqVar <- newTChanIO
-  outqVar <- newTChanIO
-  countVar <- newTVarIO 0
-  replicateM_ maxJobLimit $
-    forkIO $
-      worker inqVar outqVar
-  return
-    JobControl
-      { spawnJob = spawn inqVar countVar
-      , collectJob = collect outqVar countVar
-      , remainingJobs = remaining countVar
-      , cancelJobs = cancel inqVar countVar
-      , cleanupJobControl = return ()
-      , jobControlSemaphore = Nothing
-      }
+    inqVar <- newTChanIO
+    outqVar <- newTChanIO
+    countVar <- newTVarIO 0
+    replicateM_ maxJobLimit
+        $ forkIO
+        $ worker inqVar outqVar
+    return
+        JobControl
+            { spawnJob = spawn inqVar countVar
+            , collectJob = collect outqVar countVar
+            , remainingJobs = remaining countVar
+            , cancelJobs = cancel inqVar countVar
+            , cleanupJobControl = return ()
+            , jobControlSemaphore = Nothing
+            }
   where
     worker :: TChan (IO a) -> TChan (Either SomeException a) -> IO ()
     worker inqVar outqVar =
-      forever $ do
-        job <- atomically $ readTChan inqVar
-        res <- try job
-        atomically $ writeTChan outqVar res
+        forever $ do
+            job <- atomically $ readTChan inqVar
+            res <- try job
+            atomically $ writeTChan outqVar res
 
     spawn :: TChan (IO a) -> TVar Int -> IO a -> IO ()
     spawn inqVar countVar job =
-      atomically $ do
-        modifyTVar' countVar (+ 1)
-        writeTChan inqVar job
+        atomically $ do
+            modifyTVar' countVar (+ 1)
+            writeTChan inqVar job
 
     collect :: TChan (Either SomeException a) -> TVar Int -> IO a
     collect outqVar countVar = do
-      res <- atomically $ do
-        modifyTVar' countVar (subtract 1)
-        readTChan outqVar
-      either throwIO return res
+        res <- atomically $ do
+            modifyTVar' countVar (subtract 1)
+            readTChan outqVar
+        either throwIO return res
 
     remaining :: TVar Int -> IO Bool
     remaining countVar = fmap (/= 0) $ atomically $ readTVar countVar
 
     cancel :: TChan (IO a) -> TVar Int -> IO ()
     cancel inqVar countVar =
-      atomically $ do
-        xs <- readAllTChan inqVar
-        modifyTVar' countVar (subtract (length xs))
+        atomically $ do
+            xs <- readAllTChan inqVar
+            modifyTVar' countVar (subtract (length xs))
 
 readAllTChan :: TChan a -> STM [a]
 readAllTChan qvar = go []
   where
     go xs = do
-      mx <- tryReadTChan qvar
-      case mx of
-        Nothing -> return (reverse xs)
-        Just x -> go (x : xs)
+        mx <- tryReadTChan qvar
+        case mx of
+            Nothing -> return (reverse xs)
+            Just x -> go (x : xs)
 
 -- | Make a 'JobControl' where the parallelism is controlled by a semaphore.
 --
@@ -181,82 +182,82 @@ readAllTChan qvar = go []
 -- if we are not using them all.
 newSemaphoreJobControl :: WithCallStack (Verbosity -> Int -> IO (JobControl IO a))
 newSemaphoreJobControl _ n
-  | n < 1 || n > 1000 =
-      error $ "newParallelJobControl: not a sensible number of jobs: " ++ show n
+    | n < 1 || n > 1000 =
+        error $ "newParallelJobControl: not a sensible number of jobs: " ++ show n
 newSemaphoreJobControl verbosity maxJobLimit = do
-  mbServer <- freshSemaphore "cabal_semaphore" maxJobLimit
-  case mbServer of
-    Left err -> do
-      warn verbosity $
-        "Failed to create semaphore: "
-          ++ show err
-          ++ "; falling back to -j"
-          ++ show maxJobLimit
-          ++ "."
-      newParallelJobControl maxJobLimit
-    Right server -> do
-      let sem = serverClientSemaphore server
-      info verbosity $
-        "Created semaphore called "
-          ++ semaphoreIdentifier (clientSemaphoreName sem)
-          ++ " with "
-          ++ show maxJobLimit
-          ++ " slots."
-      outqVar <- newTChanIO
-      inqVar <- newTChanIO
-      countVar <- newTVarIO 0
-      void (forkIO (worker sem inqVar outqVar))
-      return
-        JobControl
-          { spawnJob = spawn inqVar countVar
-          , collectJob = collect outqVar countVar
-          , remainingJobs = remaining countVar
-          , cancelJobs = cancel inqVar countVar
-          , cleanupJobControl = destroyServerSemaphore server
-          , jobControlSemaphore = Just (semaphoreIdentifier (clientSemaphoreName sem))
-          }
+    mbServer <- freshSemaphore "cabal_semaphore" maxJobLimit
+    case mbServer of
+        Left err -> do
+            warn verbosity $
+                "Failed to create semaphore: "
+                    ++ show err
+                    ++ "; falling back to -j"
+                    ++ show maxJobLimit
+                    ++ "."
+            newParallelJobControl maxJobLimit
+        Right server -> do
+            let sem = serverClientSemaphore server
+            info verbosity $
+                "Created semaphore called "
+                    ++ semaphoreIdentifier (clientSemaphoreName sem)
+                    ++ " with "
+                    ++ show maxJobLimit
+                    ++ " slots."
+            outqVar <- newTChanIO
+            inqVar <- newTChanIO
+            countVar <- newTVarIO 0
+            void (forkIO (worker sem inqVar outqVar))
+            return
+                JobControl
+                    { spawnJob = spawn inqVar countVar
+                    , collectJob = collect outqVar countVar
+                    , remainingJobs = remaining countVar
+                    , cancelJobs = cancel inqVar countVar
+                    , cleanupJobControl = destroyServerSemaphore server
+                    , jobControlSemaphore = Just (semaphoreIdentifier (clientSemaphoreName sem))
+                    }
   where
     worker :: ClientSemaphore -> TChan (IO a) -> TChan (Either SomeException a) -> IO ()
     worker sem inqVar outqVar =
-      forever $ do
-        job <- atomically $ readTChan inqVar
-        -- mask so that the fork happens atomically with the acquire.
-        mask_ $ do
-          -- waitOnSemaphore is interruptible under mask_
-          tok <- waitOnSemaphore sem
-          void $ forkIOWithUnmask $ \unmask -> do
-            res <- try (unmask job) `finally` releaseSemaphoreToken tok
-            atomically $ writeTChan outqVar res
-        -- Try to give GHC enough time to compute the module graph and then
-        -- request some additional capabilities if it can make use of them. The
-        -- ideal situation is that we have 1 GHC process running which has taken
-        -- all the capabilities in the semaphore, as this will reduce memory usage.
-        --
-        -- 0.25s is chosen by discussion between MP and SD on Mar 17th 2023 as a number
-        -- which isn't too big and not too small but also, not scientifically.
-        threadDelay 250000
+        forever $ do
+            job <- atomically $ readTChan inqVar
+            -- mask so that the fork happens atomically with the acquire.
+            mask_ $ do
+                -- waitOnSemaphore is interruptible under mask_
+                tok <- waitOnSemaphore sem
+                void $ forkIOWithUnmask $ \unmask -> do
+                    res <- try (unmask job) `finally` releaseSemaphoreToken tok
+                    atomically $ writeTChan outqVar res
+            -- Try to give GHC enough time to compute the module graph and then
+            -- request some additional capabilities if it can make use of them. The
+            -- ideal situation is that we have 1 GHC process running which has taken
+            -- all the capabilities in the semaphore, as this will reduce memory usage.
+            --
+            -- 0.25s is chosen by discussion between MP and SD on Mar 17th 2023 as a number
+            -- which isn't too big and not too small but also, not scientifically.
+            threadDelay 250000
 
     spawn :: TChan (IO a) -> TVar Int -> IO a -> IO ()
     spawn inqVar countVar job =
-      atomically $ do
-        modifyTVar' countVar (+ 1)
-        writeTChan inqVar job
+        atomically $ do
+            modifyTVar' countVar (+ 1)
+            writeTChan inqVar job
 
     collect :: TChan (Either SomeException a) -> TVar Int -> IO a
     collect outqVar countVar = do
-      res <- atomically $ do
-        modifyTVar' countVar (subtract 1)
-        readTChan outqVar
-      either throwIO return res
+        res <- atomically $ do
+            modifyTVar' countVar (subtract 1)
+            readTChan outqVar
+        either throwIO return res
 
     remaining :: TVar Int -> IO Bool
     remaining countVar = fmap (/= 0) $ atomically $ readTVar countVar
 
     cancel :: TChan (IO a) -> TVar Int -> IO ()
     cancel inqVar countVar =
-      atomically $ do
-        xs <- readAllTChan inqVar
-        modifyTVar' countVar (subtract (length xs))
+        atomically $ do
+            xs <- readAllTChan inqVar
+            modifyTVar' countVar (subtract (length xs))
 
 -------------------------
 -- Job limits and locks
@@ -266,11 +267,11 @@ data JobLimit = JobLimit QSem
 
 newJobLimit :: Int -> IO JobLimit
 newJobLimit n =
-  fmap JobLimit (newQSem n)
+    fmap JobLimit (newQSem n)
 
 withJobLimit :: JobLimit -> IO a -> IO a
 withJobLimit (JobLimit sem) =
-  bracket_ (waitQSem sem) (signalQSem sem)
+    bracket_ (waitQSem sem) (signalQSem sem)
 
 newtype Lock = Lock (MVar ())
 
@@ -284,44 +285,44 @@ criticalSection (Lock lck) act = bracket_ (takeMVar lck) (putMVar lck ()) act
 -- More high level utils
 --------------------------------------------------------------------------------
 
-newJobControlFromParStrat
-  :: Verbosity
-  -> Maybe Compiler
-  -- ^ The compiler, used to determine whether Jsem is supported.
-  -- When Nothing, Jsem is assumed to be unsupported.
-  -> ParStratInstall
-  -- ^ The parallel strategy
-  -> Maybe Int
-  -- ^ A cap on the number of jobs (e.g. to force a maximum of 2 concurrent downloads despite a -j8 parallel strategy)
-  -> IO (JobControl IO a)
+newJobControlFromParStrat ::
+    Verbosity ->
+    -- | The compiler, used to determine whether Jsem is supported.
+    -- When Nothing, Jsem is assumed to be unsupported.
+    Maybe Compiler ->
+    -- | The parallel strategy
+    ParStratInstall ->
+    -- | A cap on the number of jobs (e.g. to force a maximum of 2 concurrent downloads despite a -j8 parallel strategy)
+    Maybe Int ->
+    IO (JobControl IO a)
 newJobControlFromParStrat verbosity mcompiler parStrat numJobsCap = case parStrat of
-  Serial -> newSerialJobControl
-  NumJobs n -> newParallelJobControl (capJobs (fromMaybe numberOfProcessors n))
-  UseSem n ->
-    case mcompiler of
-      Just compiler
-        | jsemSupported compiler
-        , isJsemCompatible compiler ->
-            newSemaphoreJobControl verbosity (capJobs n)
-        | jsemSupported compiler ->
-            do
-              warn verbosity $
-                "Semaphore version mismatch (cabal-install uses v"
-                  ++ show (getSemaphoreProtocolVersion semaphoreVersion)
-                  ++ ", but the selected GHC reports "
-                  ++ maybe "no version (assumed v1)" (\v -> "v" ++ show v) (jsemVersion compiler)
-                  ++ "); not using -jsem, GHC will be invoked without semaphore-based parallelism."
-              newParallelJobControl (capJobs n)
-        | otherwise ->
-            do
-              warn verbosity $
-                "-jsem is not supported by the selected compiler; falling back to -j"
-                  ++ show (capJobs n)
-                  ++ "."
-              newParallelJobControl (capJobs n)
-      Nothing ->
-        -- Don't warn in the Nothing case, as there isn't really a "selected" compiler.
-        newParallelJobControl (capJobs n)
+    Serial -> newSerialJobControl
+    NumJobs n -> newParallelJobControl (capJobs (fromMaybe numberOfProcessors n))
+    UseSem n ->
+        case mcompiler of
+            Just compiler
+                | jsemSupported compiler
+                , isJsemCompatible compiler ->
+                    newSemaphoreJobControl verbosity (capJobs n)
+                | jsemSupported compiler ->
+                    do
+                        warn verbosity $
+                            "Semaphore version mismatch (cabal-install uses v"
+                                ++ show (getSemaphoreProtocolVersion semaphoreVersion)
+                                ++ ", but the selected GHC reports "
+                                ++ maybe "no version (assumed v1)" (\v -> "v" ++ show v) (jsemVersion compiler)
+                                ++ "); not using -jsem, GHC will be invoked without semaphore-based parallelism."
+                        newParallelJobControl (capJobs n)
+                | otherwise ->
+                    do
+                        warn verbosity $
+                            "-jsem is not supported by the selected compiler; falling back to -j"
+                                ++ show (capJobs n)
+                                ++ "."
+                        newParallelJobControl (capJobs n)
+            Nothing ->
+                -- Don't warn in the Nothing case, as there isn't really a "selected" compiler.
+                newParallelJobControl (capJobs n)
   where
     capJobs n = min (fromMaybe maxBound numJobsCap) n
 
@@ -330,7 +331,7 @@ newJobControlFromParStrat verbosity mcompiler parStrat numJobsCap = case parStra
 -- @"Semaphore version"@ field is treated as v1.
 isJsemCompatible :: Compiler -> Bool
 isJsemCompatible compiler =
-  versionsAreCompatible (SemaphoreProtocolVersion v) semaphoreVersion
+    versionsAreCompatible (SemaphoreProtocolVersion v) semaphoreVersion
   where
     v = fromMaybe 1 (jsemVersion compiler)
 
@@ -342,5 +343,5 @@ withJobControl mkJC = bracket mkJC cleanupJobControl
 -- The resulting list does /not/ preserve the original order!
 mapConcurrentWithJobs :: JobControl IO b -> (a -> IO b) -> [a] -> IO [b]
 mapConcurrentWithJobs jobControl f xs = do
-  traverse_ (spawnJob jobControl . f) xs
-  traverse (const $ collectJob jobControl) xs
+    traverse_ (spawnJob jobControl . f) xs
+    traverse (const $ collectJob jobControl) xs

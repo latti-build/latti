@@ -20,18 +20,18 @@
 -- need @Cabal-syntax@'s value parsers (constraints, version ranges) are
 -- returned as strings for a later step to interpret; this module does not
 -- depend on @Cabal@, @Cabal-syntax@ or the solver.
-module Latti.ProjectFile
-  ( -- * The project file
-    ProjectFile (..)
-  , PackageEntry (..)
+module Latti.ProjectFile (
+    -- * The project file
+    ProjectFile (..),
+    PackageEntry (..),
 
     -- * Reading
-  , parseProjectFile
+    parseProjectFile,
 
     -- * Errors
-  , ProjectFileError (..)
-  , renderProjectFileError
-  ) where
+    ProjectFileError (..),
+    renderProjectFileError,
+) where
 
 import Data.ByteString (ByteString)
 import Data.Char (isAlpha, isAlphaNum, isDigit, toLower)
@@ -39,13 +39,13 @@ import Data.Either (partitionEithers)
 import Data.List (sortBy)
 import Data.Ord (comparing)
 import "cabal-parsing" Distribution.Fields.Field (fieldLinesToString, sectionArgsToString)
-import "cabal-parsing" Distribution.Fields.Parser
-  ( Field (..)
-  , FieldLine (..)
-  , Name (..)
-  , ParseError (..)
-  , readFields
-  )
+import "cabal-parsing" Distribution.Fields.Parser (
+    Field (..),
+    FieldLine (..),
+    Name (..),
+    ParseError (..),
+    readFields,
+ )
 import "cabal-parsing" Distribution.Fields.Position (Position (..))
 
 -------------------------------------------------------------------------------
@@ -54,40 +54,40 @@ import "cabal-parsing" Distribution.Fields.Position (Position (..))
 
 -- | What Lattice reads from a project file.
 data ProjectFile = ProjectFile
-  { pfPackages :: [PackageEntry]
-  -- ^ every @packages:@ entry, in file order, across all @packages:@ fields
-  , pfWithCompiler :: Maybe FilePath
-  -- ^ the @with-compiler:@ value, if given
-  , pfConstraints :: [String]
-  -- ^ every @constraints:@ element, trimmed, in file order
-  , pfAllowNewer :: [String]
-  -- ^ every @allow-newer:@ element, trimmed, in file order
-  }
-  deriving (Eq, Show)
+    { pfPackages :: [PackageEntry]
+    -- ^ every @packages:@ entry, in file order, across all @packages:@ fields
+    , pfWithCompiler :: Maybe FilePath
+    -- ^ the @with-compiler:@ value, if given
+    , pfConstraints :: [String]
+    -- ^ every @constraints:@ element, trimmed, in file order
+    , pfAllowNewer :: [String]
+    -- ^ every @allow-newer:@ element, trimmed, in file order
+    }
+    deriving (Eq, Show)
 
 -- | One entry of @packages:@.
 data PackageEntry
-  = -- | A local package: a directory holding a @.cabal@ file, or a @.cabal@
-    -- file itself. Relative to the project file's directory unless absolute.
-    -- Returned exactly as written; nothing is resolved or checked on disk.
-    LocalPackage FilePath
-  | -- | @hackage:NAME@ or @hackage:NAME\@VERSION@: a package by name from the
-    -- index, with an optional exact version.
-    HackagePackage String (Maybe String)
-  deriving (Eq, Show)
+    = -- | A local package: a directory holding a @.cabal@ file, or a @.cabal@
+      -- file itself. Relative to the project file's directory unless absolute.
+      -- Returned exactly as written; nothing is resolved or checked on disk.
+      LocalPackage FilePath
+    | -- | @hackage:NAME@ or @hackage:NAME\@VERSION@: a package by name from the
+      -- index, with an optional exact version.
+      HackagePackage String (Maybe String)
+    deriving (Eq, Show)
 
 -- | An error, at a line of the project file.
 data ProjectFileError = ProjectFileError
-  { pfeLine :: Int
-  -- ^ 1-based line number
-  , pfeMessage :: String
-  }
-  deriving (Eq, Show)
+    { pfeLine :: Int
+    -- ^ 1-based line number
+    , pfeMessage :: String
+    }
+    deriving (Eq, Show)
 
 -- | Render an error as @FILE:LINE: message@.
 renderProjectFileError :: FilePath -> ProjectFileError -> String
 renderProjectFileError file (ProjectFileError line msg) =
-  file ++ ":" ++ show line ++ ": " ++ msg
+    file ++ ":" ++ show line ++ ": " ++ msg
 
 -------------------------------------------------------------------------------
 -- Reading
@@ -100,19 +100,23 @@ renderProjectFileError file (ProjectFileError line msg) =
 -- the only error.
 parseProjectFile :: ByteString -> Either [ProjectFileError] ProjectFile
 parseProjectFile input = case readFields input of
-  Left err -> Left [fromParseError err]
-  Right fields ->
-    let (fieldErrs, items) = partitionEithers (concatMap readField fields)
-        (pf, assembleErrs) = assemble items
-     in case inSourceOrder (fieldErrs ++ assembleErrs) of
-          [] -> Right pf
-          errs -> Left errs
+    Left err -> Left [fromParseError err]
+    Right fields ->
+        let (fieldErrs, items) = partitionEithers (concatMap readField fields)
+            (pf, assembleErrs) = assemble items
+         in case inSourceOrder (fieldErrs ++ assembleErrs) of
+                [] -> Right pf
+                errs -> Left errs
 
 fromParseError :: ParseError -> ProjectFileError
 fromParseError (ParseError (Position row col) expecting found) =
-  ProjectFileError row $
-    "parse error at column " ++ show col ++ ": unexpected " ++ found
-      ++ ", expecting " ++ expecting
+    ProjectFileError row $
+        "parse error at column "
+            ++ show col
+            ++ ": unexpected "
+            ++ found
+            ++ ", expecting "
+            ++ expecting
 
 -- | Errors are produced field by field and then once more by 'assemble', so
 -- they are put back in line order at the end. The sort is stable, so errors
@@ -122,33 +126,34 @@ inSourceOrder = sortBy (comparing pfeLine)
 
 -- | What one field contributes, before the fields are put together.
 data Item
-  = ItemPackage PackageEntry
-  | ItemWithCompiler Int FilePath
-  | ItemConstraint String
-  | ItemAllowNewer String
+    = ItemPackage PackageEntry
+    | ItemWithCompiler Int FilePath
+    | ItemConstraint String
+    | ItemAllowNewer String
 
 -- | Put the contributions together in file order. The only rule that spans
 -- fields is that @with-compiler:@ is given at most once; the later
 -- occurrences are the errors.
 assemble :: [Item] -> (ProjectFile, [ProjectFileError])
 assemble items =
-  ( ProjectFile
-      { pfPackages = [p | ItemPackage p <- items]
-      , pfWithCompiler = case compilers of
-          (_, c) : _ -> Just c
-          [] -> Nothing
-      , pfConstraints = [c | ItemConstraint c <- items]
-      , pfAllowNewer = [a | ItemAllowNewer a <- items]
-      }
-  , case compilers of
-      (firstLine, _) : rest ->
-        [ ProjectFileError line $
-            "with-compiler: given more than once (first on line "
-              ++ show firstLine ++ ")"
-        | (line, _) <- rest
-        ]
-      [] -> []
-  )
+    ( ProjectFile
+        { pfPackages = [p | ItemPackage p <- items]
+        , pfWithCompiler = case compilers of
+            (_, c) : _ -> Just c
+            [] -> Nothing
+        , pfConstraints = [c | ItemConstraint c <- items]
+        , pfAllowNewer = [a | ItemAllowNewer a <- items]
+        }
+    , case compilers of
+        (firstLine, _) : rest ->
+            [ ProjectFileError line $
+                "with-compiler: given more than once (first on line "
+                    ++ show firstLine
+                    ++ ")"
+            | (line, _) <- rest
+            ]
+        [] -> []
+    )
   where
     compilers = [(line, c) | ItemWithCompiler line c <- items]
 
@@ -159,16 +164,17 @@ assemble items =
 -- does not rest on an invariant of another package.
 readField :: Field Position -> [Either ProjectFileError Item]
 readField (Section (Name (Position row _) name) args _) =
-  [ Left . ProjectFileError row $
-      "section '" ++ unwords (decode name : [sectionArgsToString args | not (null args)])
-        ++ "' is not supported"
-  ]
+    [ Left . ProjectFileError row $
+        "section '"
+            ++ unwords (decode name : [sectionArgsToString args | not (null args)])
+            ++ "' is not supported"
+    ]
 readField (Field (Name (Position row _) name) ls) = case map toLower (decode name) of
-  "packages" -> map (fmap ItemPackage) (packagesField ls)
-  "with-compiler" -> [withCompilerField row ls]
-  "constraints" -> map (Right . ItemConstraint) (commaList ls)
-  "allow-newer" -> map (Right . ItemAllowNewer) (commaList ls)
-  other -> [Left (ProjectFileError row ("field '" ++ other ++ "' is not supported"))]
+    "packages" -> map (fmap ItemPackage) (packagesField ls)
+    "with-compiler" -> [withCompilerField row ls]
+    "constraints" -> map (Right . ItemConstraint) (commaList ls)
+    "allow-newer" -> map (Right . ItemAllowNewer) (commaList ls)
+    other -> [Left (ProjectFileError row ("field '" ++ other ++ "' is not supported"))]
 
 -------------------------------------------------------------------------------
 -- packages:
@@ -178,40 +184,41 @@ readField (Field (Name (Position row _) name) ls) = case map toLower (decode nam
 -- over any number of lines. Each entry is reported at its own line.
 packagesField :: [FieldLine Position] -> [Either ProjectFileError PackageEntry]
 packagesField ls =
-  [ packageEntry row entry
-  | FieldLine (Position row _) bs <- ls
-  , entry <- words (map commaToSpace (decode bs))
-  ]
+    [ packageEntry row entry
+    | FieldLine (Position row _) bs <- ls
+    , entry <- words (map commaToSpace (decode bs))
+    ]
   where
     commaToSpace c = if c == ',' then ' ' else c
 
 packageEntry :: Int -> String -> Either ProjectFileError PackageEntry
 packageEntry row entry
-  -- cabal-install reads a quoted entry as a Haskell string literal, so that a
-  -- path may contain spaces. Lattice does not, yet; taking the quotes as part
-  -- of a path would point somewhere else without saying so.
-  | take 1 entry == "\"" = failWith "quoted entries are not supported yet"
-  | Just scheme <- urlScheme entry =
-      if map toLower scheme == "hackage"
-        then hackageEntry (drop (length scheme + 1) entry)
-        else failWith ("'" ++ scheme ++ ":' entries are not supported yet")
-  | any (`elem` globChars) entry = failWith "globs are not supported"
-  | otherwise = Right (LocalPackage entry)
+    -- cabal-install reads a quoted entry as a Haskell string literal, so that a
+    -- path may contain spaces. Lattice does not, yet; taking the quotes as part
+    -- of a path would point somewhere else without saying so.
+    | take 1 entry == "\"" = failWith "quoted entries are not supported yet"
+    | Just scheme <- urlScheme entry =
+        if map toLower scheme == "hackage"
+            then hackageEntry (drop (length scheme + 1) entry)
+            else failWith ("'" ++ scheme ++ ":' entries are not supported yet")
+    | any (`elem` globChars) entry = failWith "globs are not supported"
+    | otherwise = Right (LocalPackage entry)
   where
     failWith msg =
-      Left (ProjectFileError row ("packages: entry '" ++ entry ++ "': " ++ msg))
+        Left (ProjectFileError row ("packages: entry '" ++ entry ++ "': " ++ msg))
     globChars = "*?[]{}" :: String
 
     hackageEntry rest =
-      let (name, atVersion) = break (== '@') rest
-       in case atVersion of
-            _ | not (isPackageName name) ->
-              failWith "expected hackage:NAME or hackage:NAME@VERSION, with NAME a package name"
-            [] -> Right (HackagePackage name Nothing)
-            _ : version
-              | isVersion version -> Right (HackagePackage name (Just version))
-              | otherwise ->
-                  failWith "expected a version of dot-separated numbers after '@'"
+        let (name, atVersion) = break (== '@') rest
+         in case atVersion of
+                _
+                    | not (isPackageName name) ->
+                        failWith "expected hackage:NAME or hackage:NAME@VERSION, with NAME a package name"
+                [] -> Right (HackagePackage name Nothing)
+                _ : version
+                    | isVersion version -> Right (HackagePackage name (Just version))
+                    | otherwise ->
+                        failWith "expected a version of dot-separated numbers after '@'"
 
 -- | The URL scheme an entry starts with, if any: RFC 3986's
 -- @ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )@ followed by a colon.
@@ -223,8 +230,8 @@ packageEntry row entry
 -- directory named @foo:bar@.
 urlScheme :: String -> Maybe String
 urlScheme entry = case span isSchemeChar entry of
-  (scheme@(c : _ : _), ':' : _) | isAsciiAlpha c -> Just scheme
-  _ -> Nothing
+    (scheme@(c : _ : _), ':' : _) | isAsciiAlpha c -> Just scheme
+    _ -> Nothing
   where
     isSchemeChar x = isAsciiAlpha x || isDigit x || x `elem` ("+-." :: String)
     isAsciiAlpha x = (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z')
@@ -249,12 +256,13 @@ isVersion = all component . splitOn '.'
 
 withCompilerField :: Int -> [FieldLine Position] -> Either ProjectFileError Item
 withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (decode bs)) ls of
-  [compiler] -> Right (ItemWithCompiler row compiler)
-  [] -> Left (ProjectFileError row "with-compiler: expected a compiler path or program name")
-  values ->
-    Left . ProjectFileError row $
-      "with-compiler: expected a single compiler path or program name, found "
-        ++ show (length values) ++ " words"
+    [compiler] -> Right (ItemWithCompiler row compiler)
+    [] -> Left (ProjectFileError row "with-compiler: expected a compiler path or program name")
+    values ->
+        Left . ProjectFileError row $
+            "with-compiler: expected a single compiler path or program name, found "
+                ++ show (length values)
+                ++ " words"
 
 -------------------------------------------------------------------------------
 -- constraints: and allow-newer:
@@ -270,8 +278,8 @@ withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (decode bs
 -- accept in some fields and not others; Lattice does not reproduce which.
 commaList :: [FieldLine Position] -> [String]
 commaList ls =
-  filter (not . null) . map (unwords . words) . splitOn ',' $
-    unwords [decode bs | FieldLine _ bs <- ls]
+    filter (not . null) . map (unwords . words) . splitOn ',' $
+        unwords [decode bs | FieldLine _ bs <- ls]
 
 -------------------------------------------------------------------------------
 -- Helpers
@@ -286,6 +294,5 @@ decode bs = fieldLinesToString [FieldLine () bs]
 -- pieces.
 splitOn :: Char -> String -> [String]
 splitOn sep s = case break (== sep) s of
-  (piece, []) -> [piece]
-  (piece, _ : rest) -> piece : splitOn sep rest
-
+    (piece, []) -> [piece]
+    (piece, _ : rest) -> piece : splitOn sep rest

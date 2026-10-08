@@ -2,35 +2,33 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-module Distribution.Client.Types.Repo
-  ( -- * Remote repository
-    RemoteRepo (..)
-  , emptyRemoteRepo
-  , remoteRepoKeyThresholdLens
-  , remoteRepoRootKeysLens
-  , remoteRepoSecureLens
-  , remoteRepoURILens
+module Distribution.Client.Types.Repo (
+    -- * Remote repository
+    RemoteRepo (..),
+    emptyRemoteRepo,
+    remoteRepoKeyThresholdLens,
+    remoteRepoRootKeysLens,
+    remoteRepoSecureLens,
+    remoteRepoURILens,
 
     -- * Local repository (no-index)
-  , LocalRepo (..)
-  , emptyLocalRepo
-  , localRepoCacheKey
+    LocalRepo (..),
+    emptyLocalRepo,
+    localRepoCacheKey,
 
     -- * Repository
-  , Repo (..)
-  , repoName
-  , isRepoRemote
-  , maybeRepoRemote
+    Repo (..),
+    repoName,
+    isRepoRemote,
+    maybeRepoRemote,
 
     -- * Windows
-  , asPosixPath
-  , normaliseFileNoIndexURI
-  ) where
+    asPosixPath,
+    normaliseFileNoIndexURI,
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Parsec (Parsec (..))
 import Distribution.Pretty (Pretty (..))
-import Prelude ()
 
 import Network.URI (URI (..), URIAuth (..), nullURI, parseAbsoluteURI, uriToString)
 
@@ -47,6 +45,11 @@ import qualified Text.PrettyPrint as Disp
 
 import Distribution.Client.Types.RepoName
 
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary (..))
+import Data.Char (isAlphaNum)
+import Data.Typeable (typeRep)
+import GHC.Generics (Generic)
 import qualified System.FilePath.Posix as Posix
 import qualified System.FilePath.Windows as Windows
 
@@ -55,28 +58,28 @@ import qualified System.FilePath.Windows as Windows
 -------------------------------------------------------------------------------
 
 data RemoteRepo = RemoteRepo
-  { remoteRepoName :: RepoName
-  , remoteRepoURI :: URI
-  , remoteRepoSecure :: Maybe Bool
-  -- ^ Enable secure access?
-  --
-  -- 'Nothing' here represents "whatever the default is"; this is important
-  -- to allow for a smooth transition from opt-in to opt-out security
-  -- (once we switch to opt-out, all access to the central Hackage
-  -- repository should be secure by default)
-  , remoteRepoRootKeys :: [String]
-  -- ^ Root key IDs (for bootstrapping)
-  , remoteRepoKeyThreshold :: Int
-  -- ^ Threshold for verification during bootstrapping
-  , remoteRepoShouldTryHttps :: Bool
-  -- ^ Normally a repo just specifies an HTTP or HTTPS URI, but as a
-  -- special case we may know a repo supports both and want to try HTTPS
-  -- if we can, but still allow falling back to HTTP.
-  --
-  -- This field is not currently stored in the config file, but is filled
-  -- in automagically for known repos.
-  }
-  deriving (Show, Eq, Ord, Generic)
+    { remoteRepoName :: RepoName
+    , remoteRepoURI :: URI
+    , remoteRepoSecure :: Maybe Bool
+    -- ^ Enable secure access?
+    --
+    -- 'Nothing' here represents "whatever the default is"; this is important
+    -- to allow for a smooth transition from opt-in to opt-out security
+    -- (once we switch to opt-out, all access to the central Hackage
+    -- repository should be secure by default)
+    , remoteRepoRootKeys :: [String]
+    -- ^ Root key IDs (for bootstrapping)
+    , remoteRepoKeyThreshold :: Int
+    -- ^ Threshold for verification during bootstrapping
+    , remoteRepoShouldTryHttps :: Bool
+    -- ^ Normally a repo just specifies an HTTP or HTTPS URI, but as a
+    -- special case we may know a repo supports both and want to try HTTPS
+    -- if we can, but still allow falling back to HTTP.
+    --
+    -- This field is not currently stored in the config file, but is filled
+    -- in automagically for known repos.
+    }
+    deriving (Eq, Generic, Ord, Show)
 
 instance Binary RemoteRepo
 instance NFData RemoteRepo
@@ -86,44 +89,44 @@ instance Structured RemoteRepo
 -- rebuild monad caches with 'Binary' and 'Structured', and network-uri
 -- provides neither instance.
 instance Binary URI where
-  put (URI a b c d e) = do put a; put b; put c; put d; put e
-  get = do
-    !a <- get
-    !b <- get
-    !c <- get
-    !d <- get
-    !e <- get
-    return (URI a b c d e)
+    put (URI a b c d e) = do put a; put b; put c; put d; put e
+    get = do
+        !a <- get
+        !b <- get
+        !c <- get
+        !d <- get
+        !e <- get
+        return (URI a b c d e)
 
 instance Structured URI where
-  structure p = Nominal (typeRep p) 0 "URI" []
+    structure p = Nominal (typeRep p) 0 "URI" []
 
 instance Binary URIAuth where
-  put (URIAuth a b c) = do put a; put b; put c
-  get = do !a <- get; !b <- get; !c <- get; return (URIAuth a b c)
+    put (URIAuth a b c) = do put a; put b; put c
+    get = do !a <- get; !b <- get; !c <- get; return (URIAuth a b c)
 
 instance Pretty RemoteRepo where
-  pretty r =
-    pretty (remoteRepoName r)
-      <<>> Disp.colon
-      <<>> Disp.text (uriToString id (remoteRepoURI r) [])
+    pretty r =
+        pretty (remoteRepoName r)
+            <> Disp.colon
+            <> Disp.text (uriToString id (remoteRepoURI r) [])
 
 -- | Note: serialised format represents 'RemoteRepo' only partially.
 instance Parsec RemoteRepo where
-  parsec = do
-    name <- parsec
-    _ <- P.char ':'
-    uriStr <- P.munch1 (\c -> isAlphaNum c || c `elem` ("+-=._/*()@'$:;&!?~" :: String))
-    uri <- maybe (fail $ "Cannot parse URI:" ++ uriStr) return (parseAbsoluteURI uriStr)
-    return
-      RemoteRepo
-        { remoteRepoName = name
-        , remoteRepoURI = uri
-        , remoteRepoSecure = Nothing
-        , remoteRepoRootKeys = []
-        , remoteRepoKeyThreshold = 0
-        , remoteRepoShouldTryHttps = False
-        }
+    parsec = do
+        name <- parsec
+        _ <- P.char ':'
+        uriStr <- P.munch1 (\c -> isAlphaNum c || c `elem` ("+-=._/*()@'$:;&!?~" :: String))
+        uri <- maybe (fail $ "Cannot parse URI:" ++ uriStr) return (parseAbsoluteURI uriStr)
+        return
+            RemoteRepo
+                { remoteRepoName = name
+                , remoteRepoURI = uri
+                , remoteRepoSecure = Nothing
+                , remoteRepoRootKeys = []
+                , remoteRepoKeyThreshold = 0
+                , remoteRepoShouldTryHttps = False
+                }
 
 -- | Construct a partial 'RemoteRepo' value to fold the field parser list over.
 emptyRemoteRepo :: RepoName -> RemoteRepo
@@ -153,11 +156,11 @@ remoteRepoKeyThresholdLens f s = fmap (\x -> s{remoteRepoKeyThreshold = x}) (f (
 --
 -- https://github.com/haskell/cabal/issues/6359
 data LocalRepo = LocalRepo
-  { localRepoName :: RepoName
-  , localRepoPath :: FilePath
-  , localRepoSharedCache :: Bool
-  }
-  deriving (Show, Eq, Ord, Generic)
+    { localRepoName :: RepoName
+    , localRepoPath :: FilePath
+    , localRepoSharedCache :: Bool
+    }
+    deriving (Eq, Generic, Ord, Show)
 
 instance Binary LocalRepo
 instance NFData LocalRepo
@@ -165,14 +168,14 @@ instance Structured LocalRepo
 
 -- | Note: doesn't parse 'localRepoSharedCache' field.
 instance Parsec LocalRepo where
-  parsec = do
-    n <- parsec
-    _ <- P.char ':'
-    p <- P.munch1 (const True) -- restrict what can be a path?
-    return (LocalRepo n p False)
+    parsec = do
+        n <- parsec
+        _ <- P.char ':'
+        p <- P.munch1 (const True) -- restrict what can be a path?
+        return (LocalRepo n p False)
 
 instance Pretty LocalRepo where
-  pretty (LocalRepo n p _) = pretty n <<>> Disp.colon <<>> Disp.text p
+    pretty (LocalRepo n p _) = pretty n <> Disp.colon <> Disp.text p
 
 -- | Construct a partial 'LocalRepo' value to fold the field parser list over.
 emptyLocalRepo :: RepoName -> LocalRepo
@@ -187,12 +190,12 @@ localRepoCacheKey :: LocalRepo -> String
 localRepoCacheKey local = unRepoName (localRepoName local) ++ "-" ++ hashPart
   where
     hashPart =
-      showHashValue $
-        truncateHash 8 $
-          hashValue $
-            LBS.fromStrict $
-              toUTF8BS $
-                localRepoPath local
+        showHashValue
+            $ truncateHash 8
+            $ hashValue
+            $ LBS.fromStrict
+            $ toUTF8BS
+            $ localRepoPath local
 
 -------------------------------------------------------------------------------
 -- Any repository
@@ -202,31 +205,31 @@ localRepoCacheKey local = unRepoName (localRepoName local) ++ "-" ++ hashPart
 --
 -- NOTE: It is important that this type remains serializable.
 data Repo
-  = -- | Local repository, without index.
-    --
-    -- https://github.com/haskell/cabal/issues/6359
-    RepoLocalNoIndex
-      { repoLocal :: LocalRepo
-      , repoLocalDir :: FilePath
-      }
-  | -- | Standard (unsecured) remote repositories
-    RepoRemote
-      { repoRemote :: RemoteRepo
-      , repoLocalDir :: FilePath
-      }
-  | -- | Secure repositories
-    --
-    -- Although this contains the same fields as 'RepoRemote', we use a separate
-    -- constructor to avoid confusing the two.
-    --
-    -- TODO: Not all access to a secure repo goes through the hackage-security
-    -- library currently; code paths that do not still make use of the
-    -- 'repoRemote' and 'repoLocalDir' fields directly.
-    RepoSecure
-      { repoRemote :: RemoteRepo
-      , repoLocalDir :: FilePath
-      }
-  deriving (Show, Eq, Ord, Generic)
+    = -- | Local repository, without index.
+      --
+      -- https://github.com/haskell/cabal/issues/6359
+      RepoLocalNoIndex
+        { repoLocal :: LocalRepo
+        , repoLocalDir :: FilePath
+        }
+    | -- | Standard (unsecured) remote repositories
+      RepoRemote
+        { repoRemote :: RemoteRepo
+        , repoLocalDir :: FilePath
+        }
+    | -- | Secure repositories
+      --
+      -- Although this contains the same fields as 'RepoRemote', we use a separate
+      -- constructor to avoid confusing the two.
+      --
+      -- TODO: Not all access to a secure repo goes through the hackage-security
+      -- library currently; code paths that do not still make use of the
+      -- 'repoRemote' and 'repoLocalDir' fields directly.
+      RepoSecure
+        { repoRemote :: RemoteRepo
+        , repoLocalDir :: FilePath
+        }
+    deriving (Eq, Generic, Ord, Show)
 
 instance Binary Repo
 instance NFData Repo
@@ -276,14 +279,14 @@ repoName (RepoSecure r _) = remoteRepoName r
 -- system.
 normaliseFileNoIndexURI :: OS -> URI -> URI
 normaliseFileNoIndexURI os uri@(URI scheme _auth path query fragment)
-  | "file+noindex:" <- scheme
-  , Windows <- os =
-      URI scheme Nothing (asPosixPath path) query fragment
-  | otherwise = uri
+    | "file+noindex:" <- scheme
+    , Windows <- os =
+        URI scheme Nothing (asPosixPath path) query fragment
+    | otherwise = uri
 
 -- | Convert a path to POSIX-style.
 asPosixPath :: FilePath -> FilePath
 asPosixPath p =
-  -- We don't use 'isPathSeparator' because @Windows.isPathSeparator
-  -- Posix.pathSeparator == True@.
-  [if x == Windows.pathSeparator then Posix.pathSeparator else x | x <- p]
+    -- We don't use 'isPathSeparator' because @Windows.isPathSeparator
+    -- Posix.pathSeparator == True@.
+    [if x == Windows.pathSeparator then Posix.pathSeparator else x | x <- p]

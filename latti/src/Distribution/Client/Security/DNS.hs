@@ -1,15 +1,14 @@
 {-# LANGUAGE CPP #-}
 
-module Distribution.Client.Security.DNS
-  ( queryBootstrapMirrors
-  ) where
+module Distribution.Client.Security.DNS (
+    queryBootstrapMirrors,
+) where
 
-import Control.Exception (try)
-import Distribution.Compat.Prelude
-import Distribution.Verbosity (Verbosity)
+import Control.Exception (Exception (..), SomeException, evaluate, try)
+
 import Distribution.Simple.Utils
+import Distribution.Verbosity (Verbosity)
 import Network.URI (URI (..), URIAuth (..), parseURI)
-import Prelude ()
 
 #if defined(MIN_VERSION_resolv) || defined(MIN_VERSION_windns)
 import Network.DNS (queryTXT, Name(..), CharStr(..))
@@ -22,6 +21,12 @@ import Distribution.Simple.Program
          ( simpleProgram
          , programInvocation
          , getProgramInvocationOutput )
+import Control.DeepSeq (force)
+import Data.Foldable (for_)
+import Data.Maybe (fromMaybe, mapMaybe)
+import Data.List (sort, isSuffixOf)
+import Data.Char (isSpace, isDigit)
+import Text.Read (readMaybe)
 #endif
 
 -- | Try to lookup RFC1464-encoded mirror urls for a Hackage
@@ -169,8 +174,8 @@ parseNsLookupTxt = go0 [] []
 -- | Helper used by 'extractMirrors' for extracting @urlbase@ keys from Rfc1464-encoded data
 isUrlBase :: String -> Maybe Int
 isUrlBase s
-  | ".urlbase" `isSuffixOf` s, not (null ns), all isDigit ns = readMaybe ns
-  | otherwise = Nothing
+    | ".urlbase" `isSuffixOf` s, not (null ns), all isDigit ns = readMaybe ns
+    | otherwise = Nothing
   where
     ns = take (length s - 8) s
 
@@ -183,8 +188,8 @@ splitRfc1464 = go ""
     go acc ('`' : c : cs) = go (c : acc) cs
     go acc ('=' : cs) = go2 (reverse acc) "" cs
     go acc (c : cs)
-      | isSpace c = go acc cs
-      | otherwise = go (c : acc) cs
+        | isSpace c = go acc cs
+        | otherwise = go (c : acc) cs
 
     go2 k acc [] = Just (k, reverse acc)
     go2 _ _ ['`'] = Nothing

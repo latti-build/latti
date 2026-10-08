@@ -9,12 +9,9 @@
 --
 -- Provides a convenience functions for working with files that may or may not
 -- be zipped.
-module Distribution.Client.GZipUtils
-  ( maybeDecompress
-  ) where
-
-import Distribution.Compat.Prelude
-import Prelude ()
+module Distribution.Client.GZipUtils (
+    maybeDecompress,
+) where
 
 import Codec.Compression.Zlib.Internal
 import Control.Exception (throw)

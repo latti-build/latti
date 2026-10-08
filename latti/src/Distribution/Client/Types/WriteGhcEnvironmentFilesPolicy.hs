@@ -1,37 +1,39 @@
 {-# LANGUAGE DeriveGeneric #-}
 
-module Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy
-  ( WriteGhcEnvironmentFilesPolicy (..)
-  ) where
+module Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy (
+    WriteGhcEnvironmentFilesPolicy (..),
+) where
 
-import Distribution.Compat.Prelude
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Parsec
-import Prelude ()
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 -- | Whether 'v2-build' should write a .ghc.environment file after
 -- success. Possible values: 'always', 'never' (the default), 'ghc8.4.4+'
 -- (8.4.4 is the earliest version that supports
 -- '-package-env -').
 data WriteGhcEnvironmentFilesPolicy
-  = AlwaysWriteGhcEnvironmentFiles
-  | NeverWriteGhcEnvironmentFiles
-  | WriteGhcEnvironmentFilesOnlyForGhc844AndNewer
-  deriving (Eq, Enum, Bounded, Generic, Show)
+    = AlwaysWriteGhcEnvironmentFiles
+    | NeverWriteGhcEnvironmentFiles
+    | WriteGhcEnvironmentFilesOnlyForGhc844AndNewer
+    deriving (Bounded, Enum, Eq, Generic, Show)
 
 instance Binary WriteGhcEnvironmentFilesPolicy
 instance NFData WriteGhcEnvironmentFilesPolicy
 instance Structured WriteGhcEnvironmentFilesPolicy
 
 instance Parsec WriteGhcEnvironmentFilesPolicy where
-  parsec = do
-    token <- parsecToken
-    case token of
-      "always" -> return AlwaysWriteGhcEnvironmentFiles
-      "never" -> return NeverWriteGhcEnvironmentFiles
-      "ghc8.4.4+" -> return WriteGhcEnvironmentFilesOnlyForGhc844AndNewer
-      policy ->
-        P.unexpected $
-          "Cannot parse the GHC environment file write policy '"
-            <> policy
-            <> "'"
+    parsec = do
+        token <- parsecToken
+        case token of
+            "always" -> return AlwaysWriteGhcEnvironmentFiles
+            "never" -> return NeverWriteGhcEnvironmentFiles
+            "ghc8.4.4+" -> return WriteGhcEnvironmentFilesOnlyForGhc844AndNewer
+            policy ->
+                P.unexpected $
+                    "Cannot parse the GHC environment file write policy '"
+                        <> policy
+                        <> "'"

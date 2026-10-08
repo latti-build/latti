@@ -1,13 +1,10 @@
 {-# LANGUAGE DeriveGeneric #-}
 
-module Distribution.Client.Types.SourcePackageDb
-  ( SourcePackageDb (..)
-  , lookupDependency
-  , lookupPackageName
-  ) where
-
-import Distribution.Compat.Prelude
-import Prelude ()
+module Distribution.Client.Types.SourcePackageDb (
+    SourcePackageDb (..),
+    lookupDependency,
+    lookupPackageName,
+) where
 
 import Distribution.Package (packageVersion)
 import Distribution.Types.PackageName (PackageName)
@@ -17,14 +14,17 @@ import Distribution.Client.Types.PackageLocation (UnresolvedSourcePackage)
 import Distribution.Solver.Types.PackageIndex (PackageIndex)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 
+import Data.Binary (Binary)
 import qualified Data.Map as Map
+import Data.Map.Strict (Map)
+import GHC.Generics (Generic)
 
 -- | This is the information we get from a @00-index.tar.gz@ hackage index.
 data SourcePackageDb = SourcePackageDb
-  { packageIndex :: PackageIndex UnresolvedSourcePackage
-  , packagePreferences :: Map PackageName VersionRange
-  }
-  deriving (Eq, Generic)
+    { packageIndex :: PackageIndex UnresolvedSourcePackage
+    , packagePreferences :: Map PackageName VersionRange
+    }
+    deriving (Eq, Generic)
 
 instance Binary SourcePackageDb
 
@@ -38,7 +38,7 @@ instance Binary SourcePackageDb
 -- 'PackageIndex.lookupDependency'
 lookupDependency :: SourcePackageDb -> PackageName -> VersionRange -> [UnresolvedSourcePackage]
 lookupDependency sourceDb pname version =
-  filterPreferredVersions pref $ PackageIndex.lookupDependency (packageIndex sourceDb) pname version
+    filterPreferredVersions pref $ PackageIndex.lookupDependency (packageIndex sourceDb) pname version
   where
     pref = Map.lookup pname (packagePreferences sourceDb)
 
@@ -49,7 +49,7 @@ lookupDependency sourceDb pname version =
 -- 'PackageIndex.lookupPackageName'
 lookupPackageName :: SourcePackageDb -> PackageName -> [UnresolvedSourcePackage]
 lookupPackageName sourceDb pname =
-  filterPreferredVersions pref $ PackageIndex.lookupPackageName (packageIndex sourceDb) pname
+    filterPreferredVersions pref $ PackageIndex.lookupPackageName (packageIndex sourceDb) pname
   where
     pref = Map.lookup pname (packagePreferences sourceDb)
 

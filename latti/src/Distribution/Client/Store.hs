@@ -2,27 +2,25 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | Management for the installed package store.
-module Distribution.Client.Store
-  ( -- * The store layout
-    StoreDirLayout (..)
-  , defaultStoreDirLayout
+module Distribution.Client.Store (
+    -- * The store layout
+    StoreDirLayout (..),
+    defaultStoreDirLayout,
 
     -- * Reading store entries
-  , getStoreEntries
-  , doesStoreEntryExist
+    getStoreEntries,
+    doesStoreEntryExist,
 
     -- * Creating store entries
-  , newStoreEntry
-  , NewStoreEntryOutcome (..)
+    newStoreEntry,
+    NewStoreEntryOutcome (..),
 
     -- * Concurrency strategy
     -- $concurrency
-  ) where
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Pretty (prettyShow)
 import Distribution.Verbosity (Verbosity)
-import Prelude ()
 
 import Distribution.Client.DistDirLayout
 import Distribution.Client.RebuildMonad
@@ -30,13 +28,16 @@ import Distribution.Client.RebuildMonad
 import Distribution.Package (UnitId, mkUnitId)
 import Distribution.Simple.Compiler (Compiler (..))
 
-import Distribution.Simple.Utils
-  ( debug
-  , info
-  , withTempDirectory
-  )
+import Distribution.Simple.Utils (
+    debug,
+    info,
+    withTempDirectory,
+ )
 
 import Control.Exception
+import Control.Monad (unless)
+import Data.Foldable (for_)
+import Data.Set (Set)
 import qualified Data.Set as Set
 import GHC.IO.Handle.Lock (LockMode (ExclusiveLock), hLock, hTryLock, hUnlock)
 import System.Directory
@@ -121,21 +122,21 @@ import System.IO (IOMode (ReadWriteMode), hClose, openFile)
 -- | Check if a particular 'UnitId' exists in the store.
 doesStoreEntryExist :: StoreDirLayout -> Compiler -> UnitId -> IO Bool
 doesStoreEntryExist StoreDirLayout{storePackageDirectory} compiler unitid =
-  doesDirectoryExist (storePackageDirectory compiler unitid)
+    doesDirectoryExist (storePackageDirectory compiler unitid)
 
 -- | Return the 'UnitId's of all packages\/components already installed in the
 -- store.
 getStoreEntries :: StoreDirLayout -> Compiler -> Rebuild (Set UnitId)
 getStoreEntries StoreDirLayout{storeDirectory} compiler = do
-  paths <- getDirectoryContentsMonitored (storeDirectory compiler)
-  return $! mkEntries paths
+    paths <- getDirectoryContentsMonitored (storeDirectory compiler)
+    return $! mkEntries paths
   where
     mkEntries =
-      Set.delete (mkUnitId "package.db")
-        . Set.delete (mkUnitId "incoming")
-        . Set.fromList
-        . map mkUnitId
-        . filter valid
+        Set.delete (mkUnitId "package.db")
+            . Set.delete (mkUnitId "incoming")
+            . Set.fromList
+            . map mkUnitId
+            . filter valid
     valid ('.' : _) = False
     valid _ = True
 
@@ -143,9 +144,9 @@ getStoreEntries StoreDirLayout{storeDirectory} compiler = do
 -- or it existed already. The latter case happens if there was a race between
 -- two builds of the same store entry.
 data NewStoreEntryOutcome
-  = UseNewStoreEntry
-  | UseExistingStoreEntry
-  deriving (Eq, Show)
+    = UseNewStoreEntry
+    | UseExistingStoreEntry
+    deriving (Eq, Show)
 
 -- | Place a new entry into the store. See the concurrency strategy description
 -- for full details.
@@ -161,102 +162,102 @@ data NewStoreEntryOutcome
 -- /must/ check the 'NewStoreEntryOutcome' and if it's'UseExistingStoreEntry'
 -- then you must read the existing registration information (unless your
 -- registration information is constructed fully deterministically).
+newStoreEntry ::
+    Verbosity ->
+    StoreDirLayout ->
+    Compiler ->
+    UnitId ->
+    -- | Action to place files.
+    (FilePath -> IO (FilePath, [FilePath])) ->
+    -- | Register action, if necessary.
+    IO () ->
+    IO NewStoreEntryOutcome
 newStoreEntry
-  :: Verbosity
-  -> StoreDirLayout
-  -> Compiler
-  -> UnitId
-  -> (FilePath -> IO (FilePath, [FilePath]))
-  -- ^ Action to place files.
-  -> IO ()
-  -- ^ Register action, if necessary.
-  -> IO NewStoreEntryOutcome
-newStoreEntry
-  verbosity
-  storeDirLayout@StoreDirLayout{..}
-  compiler
-  unitid
-  copyFiles
-  register =
-    -- See $concurrency above for an explanation of the concurrency protocol
+    verbosity
+    storeDirLayout@StoreDirLayout{..}
+    compiler
+    unitid
+    copyFiles
+    register =
+        -- See $concurrency above for an explanation of the concurrency protocol
 
-    withTempIncomingDir storeDirLayout compiler $ \incomingTmpDir -> do
-      -- Write all store entry files within the temp dir and return the prefix.
-      (incomingEntryDir, otherFiles) <- copyFiles incomingTmpDir
+        withTempIncomingDir storeDirLayout compiler $ \incomingTmpDir -> do
+            -- Write all store entry files within the temp dir and return the prefix.
+            (incomingEntryDir, otherFiles) <- copyFiles incomingTmpDir
 
-      -- Take a lock named after the 'UnitId' in question.
-      withIncomingUnitIdLock verbosity storeDirLayout compiler unitid $ do
-        -- Check for the existence of the final store entry directory.
-        exists <- doesStoreEntryExist storeDirLayout compiler unitid
+            -- Take a lock named after the 'UnitId' in question.
+            withIncomingUnitIdLock verbosity storeDirLayout compiler unitid $ do
+                -- Check for the existence of the final store entry directory.
+                exists <- doesStoreEntryExist storeDirLayout compiler unitid
 
-        if exists
-          then -- If the entry exists then we lost the race and we must abandon,
-          -- unlock and re-use the existing store entry.
-          do
-            info verbosity $
-              "Concurrent build race: abandoning build in favour of existing "
-                ++ "store entry "
-                ++ prettyShow compid
-                </> prettyShow unitid
-            return UseExistingStoreEntry
-          else -- If the entry does not exist then we won the race and can proceed.
-          do
-            -- Register the package into the package db (if appropriate).
-            register
+                if exists
+                    then -- If the entry exists then we lost the race and we must abandon,
+                    -- unlock and re-use the existing store entry.
+                        do
+                            info verbosity $
+                                "Concurrent build race: abandoning build in favour of existing "
+                                    ++ "store entry "
+                                    ++ prettyShow compid
+                                    </> prettyShow unitid
+                            return UseExistingStoreEntry
+                    else -- If the entry does not exist then we won the race and can proceed.
+                        do
+                            -- Register the package into the package db (if appropriate).
+                            register
 
-            -- Atomically rename the temp dir to the final store entry location.
-            renameDirectory incomingEntryDir finalEntryDir
-            for_ otherFiles $ \file -> do
-              let finalStoreFile = storeDirectory compiler </> makeRelative (normalise $ incomingTmpDir </> dropDrive (storeDirectory compiler)) file
-              createDirectoryIfMissing True (takeDirectory finalStoreFile)
-              renameFile file finalStoreFile
+                            -- Atomically rename the temp dir to the final store entry location.
+                            renameDirectory incomingEntryDir finalEntryDir
+                            for_ otherFiles $ \file -> do
+                                let finalStoreFile = storeDirectory compiler </> makeRelative (normalise $ incomingTmpDir </> dropDrive (storeDirectory compiler)) file
+                                createDirectoryIfMissing True (takeDirectory finalStoreFile)
+                                renameFile file finalStoreFile
 
-            debug verbosity $
-              "Installed store entry " ++ prettyShow compid </> prettyShow unitid
-            return UseNewStoreEntry
-    where
-      compid = compilerId compiler
+                            debug verbosity $
+                                "Installed store entry " ++ prettyShow compid </> prettyShow unitid
+                            return UseNewStoreEntry
+      where
+        compid = compilerId compiler
 
-      finalEntryDir = storePackageDirectory compiler unitid
+        finalEntryDir = storePackageDirectory compiler unitid
 
-withTempIncomingDir
-  :: StoreDirLayout
-  -> Compiler
-  -> (FilePath -> IO a)
-  -> IO a
+withTempIncomingDir ::
+    StoreDirLayout ->
+    Compiler ->
+    (FilePath -> IO a) ->
+    IO a
 withTempIncomingDir StoreDirLayout{storeIncomingDirectory} compiler action = do
-  createDirectoryIfMissing True incomingDir
-  withTempDirectory incomingDir "new" action
+    createDirectoryIfMissing True incomingDir
+    withTempDirectory incomingDir "new" action
   where
     incomingDir = storeIncomingDirectory compiler
 
+withIncomingUnitIdLock ::
+    Verbosity ->
+    StoreDirLayout ->
+    Compiler ->
+    UnitId ->
+    IO a ->
+    IO a
 withIncomingUnitIdLock
-  :: Verbosity
-  -> StoreDirLayout
-  -> Compiler
-  -> UnitId
-  -> IO a
-  -> IO a
-withIncomingUnitIdLock
-  verbosity
-  StoreDirLayout{storeIncomingLock}
-  compiler
-  unitid
-  action =
-    bracket takeLock releaseLock (\_hnd -> action)
-    where
-      compid = compilerId compiler
-      takeLock = do
-        h <- openFile (storeIncomingLock compiler unitid) ReadWriteMode
-        -- First try non-blocking, but if we would have to wait then
-        -- log an explanation and do it again in blocking mode.
-        gotlock <- hTryLock h ExclusiveLock
-        unless gotlock $ do
-          info verbosity $
-            "Waiting for file lock on store entry "
-              ++ prettyShow compid
-              </> prettyShow unitid
-          hLock h ExclusiveLock
-        return h
+    verbosity
+    StoreDirLayout{storeIncomingLock}
+    compiler
+    unitid
+    action =
+        bracket takeLock releaseLock (\_hnd -> action)
+      where
+        compid = compilerId compiler
+        takeLock = do
+            h <- openFile (storeIncomingLock compiler unitid) ReadWriteMode
+            -- First try non-blocking, but if we would have to wait then
+            -- log an explanation and do it again in blocking mode.
+            gotlock <- hTryLock h ExclusiveLock
+            unless gotlock $ do
+                info verbosity $
+                    "Waiting for file lock on store entry "
+                        ++ prettyShow compid
+                        </> prettyShow unitid
+                hLock h ExclusiveLock
+            return h
 
-      releaseLock h = hUnlock h >> hClose h
+        releaseLock h = hUnlock h >> hClose h

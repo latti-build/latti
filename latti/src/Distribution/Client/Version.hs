@@ -4,9 +4,9 @@
 -- information that only its @--version@ output used. The name
 -- 'cabalInstallVersion' is kept because the HTTP user agent and @plan.json@
 -- refer to it.
-module Distribution.Client.Version
-  ( cabalInstallVersion
-  ) where
+module Distribution.Client.Version (
+    cabalInstallVersion,
+) where
 
 import Distribution.Version
 

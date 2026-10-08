@@ -1,28 +1,25 @@
-module Distribution.Client.Glob
-  ( -- * cabal-install globbing features
-    RootedGlob (..)
-  , isTrivialRootedGlob
-  , FilePathRoot (..)
-  , getFilePathRootDirectory
+module Distribution.Client.Glob (
+    -- * cabal-install globbing features
+    RootedGlob (..),
+    isTrivialRootedGlob,
+    FilePathRoot (..),
+    getFilePathRootDirectory,
 
     -- * Additional re-exports
-  , module Distribution.Simple.Glob
-  , Glob (..)
-  , GlobPiece (..)
-  , GlobPieces
-  , matchFileGlob
-  ) where
-
-import Distribution.Compat.Prelude
-import Prelude ()
+    module Distribution.Simple.Glob,
+    Glob (..),
+    GlobPiece (..),
+    GlobPieces,
+    matchFileGlob,
+) where
 
 import Distribution.Simple.FileMonitor.Types
 import Distribution.Simple.Glob
-import Distribution.Simple.Glob.Internal
-  ( Glob (..)
-  , GlobPiece (..)
-  , GlobPieces
-  )
+import Distribution.Simple.Glob.Internal (
+    Glob (..),
+    GlobPiece (..),
+    GlobPieces,
+ )
 
 import System.Directory
 import System.FilePath
@@ -37,31 +34,31 @@ import System.FilePath
 -- match more than one file), then the result is @Nothing@.
 isTrivialRootedGlob :: RootedGlob -> Maybe FilePath
 isTrivialRootedGlob (RootedGlob root pathglob) =
-  case root of
-    FilePathRelative -> go [] pathglob
-    FilePathRoot root' -> go [root'] pathglob
-    -- TODO: why don't we do the following?
-    -- > go ["~"] pathglob
-    FilePathHomeDir -> Nothing
+    case root of
+        FilePathRelative -> go [] pathglob
+        FilePathRoot root' -> go [root'] pathglob
+        -- TODO: why don't we do the following?
+        -- > go ["~"] pathglob
+        FilePathHomeDir -> Nothing
   where
     go paths (GlobDir [Literal path] globs) = go (path : paths) globs
     go paths (GlobFile [Literal path]) = Just (joinPath (reverse (path : paths)))
     go paths GlobDirTrailing =
-      Just
-        ( addTrailingPathSeparator
-            (joinPath (reverse paths))
-        )
+        Just
+            ( addTrailingPathSeparator
+                (joinPath (reverse paths))
+            )
     go _ _ = Nothing
 
 -- | Get the 'FilePath' corresponding to a 'FilePathRoot'.
 --
 -- The 'FilePath' argument is required to supply the path for the
 -- 'FilePathRelative' case.
-getFilePathRootDirectory
-  :: FilePathRoot
-  -> FilePath
-  -- ^ root for relative paths
-  -> IO FilePath
+getFilePathRootDirectory ::
+    FilePathRoot ->
+    -- | root for relative paths
+    FilePath ->
+    IO FilePath
 getFilePathRootDirectory FilePathRelative root = return root
 getFilePathRootDirectory (FilePathRoot root) _ = return root
 getFilePathRootDirectory FilePathHomeDir _ = getHomeDirectory
@@ -75,8 +72,8 @@ getFilePathRootDirectory FilePathHomeDir _ = getHomeDirectory
 -- relative to the given root. Matches for absolute globs are absolute.
 matchFileGlob :: FilePath -> RootedGlob -> IO [FilePath]
 matchFileGlob relroot (RootedGlob globroot glob) = do
-  root <- getFilePathRootDirectory globroot relroot
-  matches <- matchGlob root glob
-  case globroot of
-    FilePathRelative -> return matches
-    _ -> return (map (root </>) matches)
+    root <- getFilePathRootDirectory globroot relroot
+    matches <- matchGlob root glob
+    case globroot of
+        FilePathRelative -> return matches
+        _ -> return (map (root </>) matches)

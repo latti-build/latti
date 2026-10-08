@@ -7,42 +7,49 @@
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
 
-module Distribution.Client.Types.SourceRepo
-  ( SourceRepositoryPackage (..)
-  , SourceRepoList
-  , SourceRepoMaybe
-  , SourceRepoProxy
-  , srpHoist
-  , srpToProxy
-  , srpFanOut
-  , sourceRepositoryPackageGrammar
-  ) where
+module Distribution.Client.Types.SourceRepo (
+    SourceRepositoryPackage (..),
+    SourceRepoList,
+    SourceRepoMaybe,
+    SourceRepoProxy,
+    srpHoist,
+    srpToProxy,
+    srpFanOut,
+    sourceRepositoryPackageGrammar,
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Compat.Lens (Lens, Lens')
-import Prelude ()
 
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Data.Foldable (Foldable (..))
+import Data.Functor.Identity (Identity)
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
+import Data.Proxy (Proxy (..))
+import Data.Typeable (Typeable)
 import Distribution.FieldGrammar
 import Distribution.Types.SourceRepo (RepoType (..))
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 -- | @source-repository-package@ definition
 data SourceRepositoryPackage f = SourceRepositoryPackage
-  { srpType :: !RepoType
-  , srpLocation :: !String
-  , srpTag :: !(Maybe String)
-  , srpBranch :: !(Maybe String)
-  , srpSubdir :: !(f FilePath)
-  , srpCommand :: ![String]
-  }
-  deriving (Generic)
+    { srpType :: !RepoType
+    , srpLocation :: !String
+    , srpTag :: !(Maybe String)
+    , srpBranch :: !(Maybe String)
+    , srpSubdir :: !(f FilePath)
+    , srpCommand :: ![String]
+    }
+    deriving Generic
 
 deriving instance Eq (f FilePath) => Eq (SourceRepositoryPackage f)
 deriving instance Ord (f FilePath) => Ord (SourceRepositoryPackage f)
 deriving instance Show (f FilePath) => Show (SourceRepositoryPackage f)
 deriving instance Binary (f FilePath) => Binary (SourceRepositoryPackage f)
-deriving instance (Typeable f, Structured (f FilePath)) => Structured (SourceRepositoryPackage f)
+deriving instance (Structured (f FilePath), Typeable f) => Structured (SourceRepositoryPackage f)
 
-instance (Typeable f, NFData (f FilePath)) => NFData (SourceRepositoryPackage f)
+instance (NFData (f FilePath), Typeable f) => NFData (SourceRepositoryPackage f)
 
 -- | Read from @cabal.project@
 type SourceRepoList = SourceRepositoryPackage []
@@ -63,7 +70,7 @@ srpToProxy s = s{srpSubdir = Proxy}
 -- into multiple ones with at most single subdir.
 srpFanOut :: SourceRepositoryPackage [] -> NonEmpty (SourceRepositoryPackage Maybe)
 srpFanOut s@SourceRepositoryPackage{srpSubdir = []} =
-  s{srpSubdir = Nothing} :| []
+    s{srpSubdir = Nothing} :| []
 srpFanOut s@SourceRepositoryPackage{srpSubdir = d : ds} = f d :| map f ds
   where
     f subdir = s{srpSubdir = Just subdir}
@@ -100,21 +107,21 @@ srpCommandLensNE f s = fmap (\x -> s{srpCommand = maybe [] toList x}) (f (nonEmp
 -- Parser & PPrinter
 -------------------------------------------------------------------------------
 
-sourceRepositoryPackageGrammar
-  :: ( FieldGrammar c g
-     , c (Identity RepoType)
-     , c (List NoCommaFSep FilePathNT String)
-     , c (NonEmpty' NoCommaFSep Token String)
-     )
-  => g SourceRepoList SourceRepoList
+sourceRepositoryPackageGrammar ::
+    ( FieldGrammar c g
+    , c (Identity RepoType)
+    , c (List NoCommaFSep FilePathNT String)
+    , c (NonEmpty' NoCommaFSep Token String)
+    ) =>
+    g SourceRepoList SourceRepoList
 sourceRepositoryPackageGrammar =
-  SourceRepositoryPackage
-    <$> uniqueField "type" srpTypeLens
-    <*> uniqueFieldAla "location" Token srpLocationLens
-    <*> optionalFieldAla "tag" Token srpTagLens
-    <*> optionalFieldAla "branch" Token srpBranchLens
-    <*> monoidalFieldAla "subdir" (alaList' NoCommaFSep FilePathNT) srpSubdirLens -- note: NoCommaFSep is somewhat important for roundtrip, as "." is there...
-    <*> fmap (maybe [] toList) pcc
+    SourceRepositoryPackage
+        <$> uniqueField "type" srpTypeLens
+        <*> uniqueFieldAla "location" Token srpLocationLens
+        <*> optionalFieldAla "tag" Token srpTagLens
+        <*> optionalFieldAla "branch" Token srpBranchLens
+        <*> monoidalFieldAla "subdir" (alaList' NoCommaFSep FilePathNT) srpSubdirLens -- note: NoCommaFSep is somewhat important for roundtrip, as "." is there...
+        <*> fmap (maybe [] toList) pcc
   where
     pcc = optionalFieldAla "post-checkout-command" (alaNonEmpty' NoCommaFSep Token) srpCommandLensNE
 {-# SPECIALIZE sourceRepositoryPackageGrammar :: ParsecFieldGrammar' SourceRepoList #-}

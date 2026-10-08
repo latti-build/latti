@@ -23,17 +23,15 @@
 -- while in case 4 we can use the internal library API.
 --
 -- @since 3.12.0.0
-module Distribution.Client.ProjectPlanning.SetupPolicy
-  ( mkDefaultSetupDeps
-  , packageSetupScriptStyle
-  , packageSetupScriptSpecVersion
-  , NonSetupLibDepSolverPlanPackage (..)
-  )
+module Distribution.Client.ProjectPlanning.SetupPolicy (
+    mkDefaultSetupDeps,
+    packageSetupScriptStyle,
+    packageSetupScriptSpecVersion,
+    NonSetupLibDepSolverPlanPackage (..),
+)
 where
 
-import Distribution.Compat.Prelude
 import Distribution.Pretty (prettyShow)
-import Prelude ()
 
 import Distribution.Client.ProjectPlanning.Types (SetupScriptStyle (..))
 import Distribution.Client.SolverInstallPlan (SolverPlanPackage)
@@ -52,6 +50,7 @@ import Distribution.System
 import Distribution.Simple.Utils
 import Distribution.Version
 
+import Data.List (find)
 import Distribution.Compat.Graph (IsNode (..))
 import qualified Distribution.Compat.Graph as Graph
 
@@ -60,26 +59,23 @@ import qualified Distribution.Compat.Graph as Graph
 -- @since 3.12.0.0
 packageSetupScriptStyle :: PackageDescription -> SetupScriptStyle
 packageSetupScriptStyle pkg
-  | customOrHooks
-  , Just setupbi <- setupBuildInfo pkg -- does have a custom-setup stanza
-  , not (defaultSetupDepends setupbi) -- but not one we added ourselves
-    =
-      SetupCustomExplicitDeps
-  | customOrHooks
-  , Just setupbi <- setupBuildInfo pkg -- does have a custom-setup stanza
-  , defaultSetupDepends setupbi -- that we had to add ourselves
-    =
-      SetupCustomImplicitDeps
-  | customOrHooks
-  , Nothing <- setupBuildInfo pkg -- we get this case pre-solver
-    =
-      SetupCustomImplicitDeps
-  -- The specified @cabal-version@ is newer that the last we know about.
-  -- Here we could fail but we are optimist and build an external setup script.
-  | specVersion pkg > cabalSpecLatest =
-      SetupNonCustomExternalLib
-  | otherwise =
-      SetupNonCustomInternalLib
+    | customOrHooks
+    , Just setupbi <- setupBuildInfo pkg -- does have a custom-setup stanza
+    , not (defaultSetupDepends setupbi) = -- but not one we added ourselves
+        SetupCustomExplicitDeps
+    | customOrHooks
+    , Just setupbi <- setupBuildInfo pkg -- does have a custom-setup stanza
+    , defaultSetupDepends setupbi = -- that we had to add ourselves
+        SetupCustomImplicitDeps
+    | customOrHooks
+    , Nothing <- setupBuildInfo pkg = -- we get this case pre-solver
+        SetupCustomImplicitDeps
+    -- The specified @cabal-version@ is newer that the last we know about.
+    -- Here we could fail but we are optimist and build an external setup script.
+    | specVersion pkg > cabalSpecLatest =
+        SetupNonCustomExternalLib
+    | otherwise =
+        SetupNonCustomInternalLib
   where
     customOrHooks = buildType pkg `elem` [Custom, Hooks]
 
@@ -97,60 +93,60 @@ packageSetupScriptStyle pkg
 -- @Cabal >= 1.20@ for Setup scripts.
 --
 -- @since 3.12.0.0
-mkDefaultSetupDeps
-  :: Compiler
-  -> Platform
-  -> PackageDescription
-  -> Maybe [Dependency]
+mkDefaultSetupDeps ::
+    Compiler ->
+    Platform ->
+    PackageDescription ->
+    Maybe [Dependency]
 mkDefaultSetupDeps compiler platform pkg =
-  case packageSetupScriptStyle pkg of
-    -- For packages with build type custom that do not specify explicit
-    -- setup dependencies, we add a dependency on Cabal and a number
-    -- of other packages.
-    SetupCustomImplicitDeps ->
-      Just $
-        [ Dependency depPkgname anyVersion mainLibSet
-        | depPkgname <- legacyCustomSetupPkgs compiler platform
-        ]
-          ++ [ Dependency cabalPkgname cabalConstraint mainLibSet
-             | packageName pkg /= cabalPkgname
-             ]
-      where
-        -- The Cabal dep is slightly special:
-        -- \* We omit the dep for the Cabal lib itself, since it bootstraps.
-        -- \* We constrain it to be < 1.25
-        --
-        -- Note: we also add a global constraint to require Cabal >= 1.20
-        -- for Setup scripts (see use addSetupCabalMinVersionConstraint).
-        --
-        cabalConstraint =
-          orLaterVersion (csvToVersion (specVersion pkg))
-            `intersectVersionRanges` earlierVersion cabalCompatMaxVer
-        -- The idea here is that at some point we will make significant
-        -- breaking changes to the Cabal API that Setup.hs scripts use.
-        -- So for old custom Setup scripts that do not specify explicit
-        -- constraints, we constrain them to use a compatible Cabal version.
-        cabalCompatMaxVer = mkVersion [1, 25]
+    case packageSetupScriptStyle pkg of
+        -- For packages with build type custom that do not specify explicit
+        -- setup dependencies, we add a dependency on Cabal and a number
+        -- of other packages.
+        SetupCustomImplicitDeps ->
+            Just $
+                [ Dependency depPkgname anyVersion mainLibSet
+                | depPkgname <- legacyCustomSetupPkgs compiler platform
+                ]
+                    ++ [ Dependency cabalPkgname cabalConstraint mainLibSet
+                       | packageName pkg /= cabalPkgname
+                       ]
+          where
+            -- The Cabal dep is slightly special:
+            -- \* We omit the dep for the Cabal lib itself, since it bootstraps.
+            -- \* We constrain it to be < 1.25
+            --
+            -- Note: we also add a global constraint to require Cabal >= 1.20
+            -- for Setup scripts (see use addSetupCabalMinVersionConstraint).
+            --
+            cabalConstraint =
+                orLaterVersion (csvToVersion (specVersion pkg))
+                    `intersectVersionRanges` earlierVersion cabalCompatMaxVer
+            -- The idea here is that at some point we will make significant
+            -- breaking changes to the Cabal API that Setup.hs scripts use.
+            -- So for old custom Setup scripts that do not specify explicit
+            -- constraints, we constrain them to use a compatible Cabal version.
+            cabalCompatMaxVer = mkVersion [1, 25]
 
-    -- For other build types (like Simple) if we still need to compile an
-    -- external Setup.hs, it'll be one of the simple ones that only depends
-    -- on Cabal.
-    SetupNonCustomExternalLib ->
-      Just
-        [ Dependency cabalPkgname cabalConstraint mainLibSet
-        ]
-      where
-        cabalConstraint = orLaterVersion (csvToVersion (specVersion pkg))
+        -- For other build types (like Simple) if we still need to compile an
+        -- external Setup.hs, it'll be one of the simple ones that only depends
+        -- on Cabal.
+        SetupNonCustomExternalLib ->
+            Just
+                [ Dependency cabalPkgname cabalConstraint mainLibSet
+                ]
+          where
+            cabalConstraint = orLaterVersion (csvToVersion (specVersion pkg))
 
-    -- The internal setup wrapper method has no deps at all.
-    SetupNonCustomInternalLib -> Just []
-    -- This case gets ruled out by the caller, planPackages, see the note
-    -- above in the SetupCustomImplicitDeps case.
-    SetupCustomExplicitDeps ->
-      error $
-        "mkDefaultSetupDeps: called for a package with explicit "
-          ++ "setup deps: "
-          ++ prettyShow (packageId pkg)
+        -- The internal setup wrapper method has no deps at all.
+        SetupNonCustomInternalLib -> Just []
+        -- This case gets ruled out by the caller, planPackages, see the note
+        -- above in the SetupCustomImplicitDeps case.
+        SetupCustomExplicitDeps ->
+            error $
+                "mkDefaultSetupDeps: called for a package with explicit "
+                    ++ "setup deps: "
+                    ++ prettyShow (packageId pkg)
   where
     -- we require one less
     --
@@ -165,20 +161,20 @@ mkDefaultSetupDeps compiler platform pkg =
 --
 -- @since 3.12.0.0
 newtype NonSetupLibDepSolverPlanPackage = NonSetupLibDepSolverPlanPackage
-  {unNonSetupLibDepSolverPlanPackage :: SolverPlanPackage}
+    {unNonSetupLibDepSolverPlanPackage :: SolverPlanPackage}
 
 instance Package NonSetupLibDepSolverPlanPackage where
-  packageId (NonSetupLibDepSolverPlanPackage spkg) =
-    packageId spkg
+    packageId (NonSetupLibDepSolverPlanPackage spkg) =
+        packageId spkg
 
 instance IsNode NonSetupLibDepSolverPlanPackage where
-  type Key NonSetupLibDepSolverPlanPackage = SolverId
+    type Key NonSetupLibDepSolverPlanPackage = SolverId
 
-  nodeKey (NonSetupLibDepSolverPlanPackage spkg) =
-    nodeKey spkg
+    nodeKey (NonSetupLibDepSolverPlanPackage spkg) =
+        nodeKey spkg
 
-  nodeNeighbors (NonSetupLibDepSolverPlanPackage spkg) =
-    ordNub $ CD.nonSetupDeps (resolverPackageLibDeps spkg)
+    nodeNeighbors (NonSetupLibDepSolverPlanPackage spkg) =
+        ordNub $ CD.nonSetupDeps (resolverPackageLibDeps spkg)
 
 -- | Work out which version of the Cabal we will be using to talk to the
 -- Setup.hs interface for this package.
@@ -188,55 +184,55 @@ instance IsNode NonSetupLibDepSolverPlanPackage where
 -- ones added implicitly by 'mkDefaultSetupDeps'.
 --
 -- @since 3.12.0.0
-packageSetupScriptSpecVersion
-  :: SetupScriptStyle
-  -> PackageDescription
-  -> Graph.Graph NonSetupLibDepSolverPlanPackage
-  -> ComponentDeps [SolverId]
-  -> Version
+packageSetupScriptSpecVersion ::
+    SetupScriptStyle ->
+    PackageDescription ->
+    Graph.Graph NonSetupLibDepSolverPlanPackage ->
+    ComponentDeps [SolverId] ->
+    Version
 -- We're going to be using the internal Cabal library, so the spec version of
 -- that is simply the version of the Cabal library that cabal-install has been
 -- built with.
 packageSetupScriptSpecVersion SetupNonCustomInternalLib _ _ _ =
-  cabalVersion
+    cabalVersion
 -- If we happen to be building the Cabal lib itself then because that
 -- bootstraps itself then we use the version of the lib we're building.
 packageSetupScriptSpecVersion SetupCustomImplicitDeps pkg _ _
-  | packageName pkg == cabalPkgname =
-      packageVersion pkg
+    | packageName pkg == cabalPkgname =
+        packageVersion pkg
 -- In all other cases we have a look at what version of the Cabal lib the
 -- solver picked. Or if it didn't depend on Cabal at all (which is very rare)
 -- then we look at the .cabal file to see what spec version it declares.
 packageSetupScriptSpecVersion _ pkg libDepGraph deps =
-  case find ((cabalPkgname ==) . packageName) setupLibDeps of
-    Just dep -> packageVersion dep
-    Nothing -> mkVersion (cabalSpecMinimumLibraryVersion (specVersion pkg))
+    case find ((cabalPkgname ==) . packageName) setupLibDeps of
+        Just dep -> packageVersion dep
+        Nothing -> mkVersion (cabalSpecMinimumLibraryVersion (specVersion pkg))
   where
     setupLibDeps =
-      maybe [] (map packageId) (Graph.closure libDepGraph (CD.setupDeps deps))
+        maybe [] (map packageId) (Graph.closure libDepGraph (CD.setupDeps deps))
 
 cabalPkgname :: PackageName
 cabalPkgname = mkPackageName "Cabal"
 
 legacyCustomSetupPkgs :: Compiler -> Platform -> [PackageName]
 legacyCustomSetupPkgs compiler (Platform _ os) =
-  map mkPackageName $
-    [ "array"
-    , "base"
-    , "binary"
-    , "bytestring"
-    , "containers"
-    , "deepseq"
-    , "directory"
-    , "filepath"
-    , "pretty"
-    , "process"
-    , "time"
-    , "transformers"
-    ]
-      ++ ["Win32" | os == Windows]
-      ++ ["unix" | os /= Windows]
-      ++ ["ghc-prim" | isGHC]
-      ++ ["template-haskell" | isGHC]
+    map mkPackageName $
+        [ "array"
+        , "base"
+        , "binary"
+        , "bytestring"
+        , "containers"
+        , "deepseq"
+        , "directory"
+        , "filepath"
+        , "pretty"
+        , "process"
+        , "time"
+        , "transformers"
+        ]
+            ++ ["Win32" | os == Windows]
+            ++ ["unix" | os /= Windows]
+            ++ ["ghc-prim" | isGHC]
+            ++ ["template-haskell" | isGHC]
   where
     isGHC = compilerCompatFlavor GHC compiler

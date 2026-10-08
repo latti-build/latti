@@ -2,15 +2,13 @@
 {-# LANGUAGE RankNTypes #-}
 
 -- | Utilities to implement cabal @v2-sdist@.
-module Distribution.Client.SrcDist
-  ( allPackageSourceFiles
-  , packageDirToSdist
-  ) where
+module Distribution.Client.SrcDist (
+    allPackageSourceFiles,
+    packageDirToSdist,
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Pretty (prettyShow)
 import Distribution.Verbosity (Verbosity)
-import Prelude ()
 
 import Control.Monad.State.Lazy (StateT, evalStateT, gets, modify)
 import Control.Monad.Trans (liftIO)
@@ -24,16 +22,19 @@ import Distribution.Simple.PreProcess (knownSuffixHandlers)
 import Distribution.Simple.SrcDist (listPackageSourcesWithDie)
 import Distribution.Simple.Utils (dieWithException, ordNub)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription)
-import Distribution.Utils.Path
-  ( getSymbolicPath
-  , makeSymbolicPath
-  )
+import Distribution.Utils.Path (
+    getSymbolicPath,
+    makeSymbolicPath,
+ )
 
 import qualified Codec.Archive.Tar as Tar
 import qualified Codec.Archive.Tar.Entry as Tar
 import qualified Codec.Compression.GZip as GZip
+import Control.Monad (when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BSL
+import Data.Foldable (for_)
+import Data.List (sort)
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath)
 import System.FilePath
@@ -45,70 +46,70 @@ import System.FilePath
 -- TODO: when sandboxes are removed, move to ProjectBuilding.
 allPackageSourceFiles :: Verbosity -> FilePath -> IO [FilePath]
 allPackageSourceFiles verbosity packageDir = do
-  let err = "Error reading source files of package."
-  gpd <- tryReadAddSourcePackageDesc verbosity packageDir err
-  let pd = flattenPackageDescription gpd
-  srcs <-
-    listPackageSourcesWithDie
-      verbosity
-      (\_ _ -> return [])
-      (Just $ makeSymbolicPath packageDir)
-      pd
-      knownSuffixHandlers
-  return $ map getSymbolicPath srcs
+    let err = "Error reading source files of package."
+    gpd <- tryReadAddSourcePackageDesc verbosity packageDir err
+    let pd = flattenPackageDescription gpd
+    srcs <-
+        listPackageSourcesWithDie
+            verbosity
+            (\_ _ -> return [])
+            (Just $ makeSymbolicPath packageDir)
+            pd
+            knownSuffixHandlers
+    return $ map getSymbolicPath srcs
 
 -- | Create a tarball for a package in a directory
-packageDirToSdist
-  :: Verbosity
-  -> GenericPackageDescription
-  -- ^ read in GPD
-  -> FilePath
-  -- ^ directory containing that GPD
-  -> IO BSL.ByteString
-  -- ^ resulting sdist tarball
+packageDirToSdist ::
+    Verbosity ->
+    -- | read in GPD
+    GenericPackageDescription ->
+    -- | directory containing that GPD
+    FilePath ->
+    -- | resulting sdist tarball
+    IO BSL.ByteString
 packageDirToSdist verbosity gpd dir = do
-  -- let thisDie :: Verbosity -> String -> IO a
-  --    thisDie v s = die' v $ "sdist of " <> prettyShow (packageId gpd) ++ ": " ++ s
-  absDir <- canonicalizePath dir
-  files' <- listPackageSourcesWithDie verbosity dieWithException (Just $ makeSymbolicPath absDir) (flattenPackageDescription gpd) knownSuffixHandlers
-  let files :: [FilePath]
-      files = ordNub $ sort $ map (normalise . getSymbolicPath) files'
+    -- let thisDie :: Verbosity -> String -> IO a
+    --    thisDie v s = die' v $ "sdist of " <> prettyShow (packageId gpd) ++ ": " ++ s
+    absDir <- canonicalizePath dir
+    files' <- listPackageSourcesWithDie verbosity dieWithException (Just $ makeSymbolicPath absDir) (flattenPackageDescription gpd) knownSuffixHandlers
+    let files :: [FilePath]
+        files = ordNub $ sort $ map (normalise . getSymbolicPath) files'
 
-  let entriesM :: StateT (Set.Set FilePath) (WriterT [Tar.Entry] IO) ()
-      entriesM = do
-        let prefix = prettyShow (packageId gpd)
-        modify (Set.insert prefix)
-        case Tar.toTarPath True prefix of
-          Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
-          Right path -> tell [Tar.directoryEntry path]
+    let entriesM :: StateT (Set.Set FilePath) (WriterT [Tar.Entry] IO) ()
+        entriesM = do
+            let prefix = prettyShow (packageId gpd)
+            modify (Set.insert prefix)
+            case Tar.toTarPath True prefix of
+                Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                Right path -> tell [Tar.directoryEntry path]
 
-        for_ files $ \file -> do
-          let fileDir = takeDirectory (prefix </> file)
-          needsEntry <- gets (Set.notMember fileDir)
+            for_ files $ \file -> do
+                let fileDir = takeDirectory (prefix </> file)
+                needsEntry <- gets (Set.notMember fileDir)
 
-          when needsEntry $ do
-            modify (Set.insert fileDir)
-            case Tar.toTarPath True fileDir of
-              Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
-              Right path -> tell [Tar.directoryEntry path]
+                when needsEntry $ do
+                    modify (Set.insert fileDir)
+                    case Tar.toTarPath True fileDir of
+                        Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                        Right path -> tell [Tar.directoryEntry path]
 
-          contents <- liftIO . fmap BSL.fromStrict . BS.readFile $ dir </> file
-          case Tar.toTarPath False (prefix </> file) of
-            Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
-            Right path -> tell [(Tar.fileEntry path contents){Tar.entryPermissions = Tar.ordinaryFilePermissions}]
+                contents <- liftIO . fmap BSL.fromStrict . BS.readFile $ dir </> file
+                case Tar.toTarPath False (prefix </> file) of
+                    Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                    Right path -> tell [(Tar.fileEntry path contents){Tar.entryPermissions = Tar.ordinaryFilePermissions}]
 
-  entries <- execWriterT (evalStateT entriesM mempty)
-  let
-    -- Pretend our GZip file is made on Unix.
-    normalize bs = BSL.concat [pfx, "\x03", rest']
-      where
-        (pfx, rest) = BSL.splitAt 9 bs
-        rest' = BSL.tail rest
-    -- The Unix epoch, which is the default value, is
-    -- unsuitable because it causes unpacking problems on
-    -- Windows; we need a post-1980 date. One gigasecond
-    -- after the epoch is during 2001-09-09, so that does
-    -- nicely. See #5596.
-    setModTime :: Tar.Entry -> Tar.Entry
-    setModTime entry = entry{Tar.entryTime = 1000000000}
-  return . normalize . GZip.compress . Tar.write $ fmap setModTime entries
+    entries <- execWriterT (evalStateT entriesM mempty)
+    let
+        -- Pretend our GZip file is made on Unix.
+        normalize bs = BSL.concat [pfx, "\x03", rest']
+          where
+            (pfx, rest) = BSL.splitAt 9 bs
+            rest' = BSL.tail rest
+        -- The Unix epoch, which is the default value, is
+        -- unsuitable because it causes unpacking problems on
+        -- Windows; we need a post-1980 date. One gigasecond
+        -- after the epoch is during 2001-09-09, so that does
+        -- nicely. See #5596.
+        setModTime :: Tar.Entry -> Tar.Entry
+        setModTime entry = entry{Tar.entryTime = 1000000000}
+    return . normalize . GZip.compress . Tar.write $ fmap setModTime entries

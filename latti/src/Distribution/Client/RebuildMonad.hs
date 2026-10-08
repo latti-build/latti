@@ -10,58 +10,56 @@
 --
 -- It's a convenient interface to the "Distribution.Client.FileMonitor"
 -- functions.
-module Distribution.Client.RebuildMonad
-  ( -- * Rebuild monad
-    Rebuild
-  , runRebuild
-  , execRebuild
-  , askRoot
+module Distribution.Client.RebuildMonad (
+    -- * Rebuild monad
+    Rebuild,
+    runRebuild,
+    execRebuild,
+    askRoot,
 
     -- * Setting up file monitoring
-  , monitorFiles
-  , MonitorFilePath
-  , monitorFile
-  , monitorFileHashed
-  , monitorNonExistentFile
-  , monitorDirectory
-  , monitorNonExistentDirectory
-  , monitorDirectoryExistence
-  , monitorFileOrDirectory
-  , monitorFileSearchPath
-  , monitorFileHashedSearchPath
+    monitorFiles,
+    MonitorFilePath,
+    monitorFile,
+    monitorFileHashed,
+    monitorNonExistentFile,
+    monitorDirectory,
+    monitorNonExistentDirectory,
+    monitorDirectoryExistence,
+    monitorFileOrDirectory,
+    monitorFileSearchPath,
+    monitorFileHashedSearchPath,
 
     -- ** Monitoring file globs
-  , monitorFileGlob
-  , monitorFileGlobExistence
-  , RootedGlob (..)
-  , FilePathRoot (..)
-  , Glob (..)
-  , GlobPiece (..)
+    monitorFileGlob,
+    monitorFileGlobExistence,
+    RootedGlob (..),
+    FilePathRoot (..),
+    Glob (..),
+    GlobPiece (..),
 
     -- * Using a file monitor
-  , FileMonitor (..)
-  , newFileMonitor
-  , rerunIfChanged
-  , rerunConcurrentlyIfChanged
+    FileMonitor (..),
+    newFileMonitor,
+    rerunIfChanged,
+    rerunConcurrentlyIfChanged,
 
     -- * Utils
-  , delayInitSharedResource
-  , delayInitSharedResources
-  , matchFileGlob
-  , getDirectoryContentsMonitored
-  , createDirectoryMonitored
-  , monitorDirectoryStatus
-  , doesFileExistMonitored
-  , need
-  , needIfExists
-  , findFileWithExtensionMonitored
-  , findFirstFileMonitored
-  , findFileMonitored
-  ) where
+    delayInitSharedResource,
+    delayInitSharedResources,
+    matchFileGlob,
+    getDirectoryContentsMonitored,
+    createDirectoryMonitored,
+    monitorDirectoryStatus,
+    doesFileExistMonitored,
+    need,
+    needIfExists,
+    findFileWithExtensionMonitored,
+    findFirstFileMonitored,
+    findFileMonitored,
+) where
 
-import Distribution.Compat.Prelude
 import Distribution.Verbosity (Verbosity)
-import Prelude ()
 
 import Distribution.Client.FileMonitor
 import Distribution.Client.Glob hiding (matchFileGlob)
@@ -75,7 +73,10 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
 import Control.Monad
 import Control.Monad.Reader as Reader
 import Control.Monad.State as State
+import Data.Binary (Binary)
+import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Distribution.Utils.Structured (Structured)
 import System.Directory
 import System.FilePath
 
@@ -83,7 +84,7 @@ import System.FilePath
 -- input files and values they depend on change. The crucial operations are
 -- 'rerunIfChanged' and 'monitorFiles'.
 newtype Rebuild a = Rebuild (ReaderT FilePath (StateT [MonitorFilePath] IO) a)
-  deriving (Functor, Applicative, Monad, MonadIO)
+    deriving (Applicative, Functor, Monad, MonadIO)
 
 -- | Use this within the body action of 'rerunIfChanged' to declare that the
 -- action depends on the given files. This can be based on what the action
@@ -119,68 +120,68 @@ askRoot = Rebuild Reader.ask
 -- The result is still in the 'Rebuild' monad, so these can be nested.
 --
 -- Do not share 'FileMonitor's between different uses of 'rerunIfChanged'.
-rerunIfChanged
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => Verbosity
-  -> FileMonitor a b
-  -> a
-  -> Rebuild b
-  -> Rebuild b
+rerunIfChanged ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    Verbosity ->
+    FileMonitor a b ->
+    a ->
+    Rebuild b ->
+    Rebuild b
 rerunIfChanged verbosity monitor key action = do
-  -- rerunIfChanged is implemented in terms of rerunConcurrentlyIfChanged, but
-  -- nothing concurrent will happen since the list of concurrent actions has a
-  -- single value that will be waited for alone.
-  rerunConcurrentlyIfChanged verbosity newSerialJobControl [(monitor, key, action)] >>= \case
-    [x] -> return x
-    _ -> error "rerunIfChanged: impossible!"
+    -- rerunIfChanged is implemented in terms of rerunConcurrentlyIfChanged, but
+    -- nothing concurrent will happen since the list of concurrent actions has a
+    -- single value that will be waited for alone.
+    rerunConcurrentlyIfChanged verbosity newSerialJobControl [(monitor, key, action)] >>= \case
+        [x] -> return x
+        _ -> error "rerunIfChanged: impossible!"
 
 -- | Like 'rerunIfChanged' meets 'mapConcurrently': For when we want multiple actions
 -- that need to do be re-run-if-changed asynchronously. The function returns
 -- when all values have finished computing.
-rerunConcurrentlyIfChanged
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => Verbosity
-  -> IO (JobControl IO (b, [MonitorFilePath]))
-  -> [(FileMonitor a b, a, Rebuild b)]
-  -> Rebuild [b]
+rerunConcurrentlyIfChanged ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    Verbosity ->
+    IO (JobControl IO (b, [MonitorFilePath])) ->
+    [(FileMonitor a b, a, Rebuild b)] ->
+    Rebuild [b]
 rerunConcurrentlyIfChanged verbosity mkJobControl triples = do
-  rootDir <- askRoot
-  dacts <- forM triples $ \(monitor, key, action) -> do
-    let monitorName = takeFileName (fileMonitorCacheFile monitor)
-    changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
-    case changed of
-      MonitorUnchanged result files -> do
-        liftIO $
-          debug verbosity $
-            "File monitor '"
-              ++ monitorName
-              ++ "' unchanged."
-        monitorFiles files
-        return (return (result, []))
-      MonitorChanged reason -> do
-        liftIO $
-          debug verbosity $
-            "File monitor '"
-              ++ monitorName
-              ++ "' changed: "
-              ++ showReason reason
-        return $ do
-          startTime <- beginUpdateFileMonitor
-          (result, files) <- unRebuild rootDir action
-          updateFileMonitor
-            monitor
-            rootDir
-            (Just startTime)
-            files
-            key
-            result
-          return (result, files)
+    rootDir <- askRoot
+    dacts <- forM triples $ \(monitor, key, action) -> do
+        let monitorName = takeFileName (fileMonitorCacheFile monitor)
+        changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
+        case changed of
+            MonitorUnchanged result files -> do
+                liftIO
+                    $ debug verbosity
+                    $ "File monitor '"
+                        ++ monitorName
+                        ++ "' unchanged."
+                monitorFiles files
+                return (return (result, []))
+            MonitorChanged reason -> do
+                liftIO
+                    $ debug verbosity
+                    $ "File monitor '"
+                        ++ monitorName
+                        ++ "' changed: "
+                        ++ showReason reason
+                return $ do
+                    startTime <- beginUpdateFileMonitor
+                    (result, files) <- unRebuild rootDir action
+                    updateFileMonitor
+                        monitor
+                        rootDir
+                        (Just startTime)
+                        files
+                        key
+                        result
+                    return (result, files)
 
-  (results, files) <- liftIO $
-    withJobControl mkJobControl $ \jobControl -> do
-      unzip <$> mapConcurrentWithJobs jobControl id dacts
-  monitorFiles (concat files)
-  return results
+    (results, files) <- liftIO $
+        withJobControl mkJobControl $ \jobControl -> do
+            unzip <$> mapConcurrentWithJobs jobControl id dacts
+    monitorFiles (concat files)
+    return results
   where
     showReason (MonitoredFileChanged file) = "file " ++ file
     showReason (MonitoredValueChanged _) = "monitor value changed"
@@ -216,16 +217,16 @@ rerunConcurrentlyIfChanged verbosity mkJobControl triples = do
 -- >   | ... ]
 delayInitSharedResource :: forall a. IO a -> Rebuild (Rebuild a)
 delayInitSharedResource action = do
-  var <- liftIO (newMVar Nothing)
-  return (liftIO (getOrInitResource var))
+    var <- liftIO (newMVar Nothing)
+    return (liftIO (getOrInitResource var))
   where
     getOrInitResource :: MVar (Maybe a) -> IO a
     getOrInitResource var =
-      modifyMVar var $ \case
-        Just x -> return (Just x, x)
-        Nothing -> do
-          x <- action
-          return (Just x, x)
+        modifyMVar var $ \case
+            Just x -> return (Just x, x)
+            Nothing -> do
+                x <- action
+                return (Just x, x)
 
 -- | Much like 'delayInitSharedResource' but for a keyed set of resources.
 --
@@ -235,24 +236,24 @@ delayInitSharedResource action = do
 -- >       resource <- getResource key
 -- >       ... -- use the resource
 -- >   | ... ]
-delayInitSharedResources
-  :: forall k v
-   . Ord k
-  => (k -> IO v)
-  -> Rebuild (k -> Rebuild v)
+delayInitSharedResources ::
+    forall k v.
+    Ord k =>
+    (k -> IO v) ->
+    Rebuild (k -> Rebuild v)
 delayInitSharedResources action = do
-  var <- liftIO (newMVar Map.empty)
-  return (liftIO . getOrInitResource var)
+    var <- liftIO (newMVar Map.empty)
+    return (liftIO . getOrInitResource var)
   where
     getOrInitResource :: MVar (Map k v) -> k -> IO v
     getOrInitResource var k =
-      modifyMVar var $ \m ->
-        case Map.lookup k m of
-          Just x -> return (m, x)
-          Nothing -> do
-            x <- action k
-            let !m' = Map.insert k x m
-            return (m', x)
+        modifyMVar var $ \m ->
+            case Map.lookup k m of
+                Just x -> return (m, x)
+                Nothing -> do
+                    x <- action k
+                    let !m' = Map.insert k x m
+                    return (m', x)
 
 -- | Utility to match a file glob against the file system, starting from a
 -- given root directory. The results are all relative to the given root.
@@ -261,46 +262,46 @@ delayInitSharedResources action = do
 -- for changes.
 matchFileGlob :: RootedGlob -> Rebuild [FilePath]
 matchFileGlob glob = do
-  root <- askRoot
-  monitorFiles [monitorFileGlobExistence glob]
-  liftIO $ Glob.matchFileGlob root glob
+    root <- askRoot
+    monitorFiles [monitorFileGlobExistence glob]
+    liftIO $ Glob.matchFileGlob root glob
 
 getDirectoryContentsMonitored :: FilePath -> Rebuild [FilePath]
 getDirectoryContentsMonitored dir = do
-  exists <- monitorDirectoryStatus dir
-  if exists
-    then liftIO $ listDirectory dir
-    else return []
+    exists <- monitorDirectoryStatus dir
+    if exists
+        then liftIO $ listDirectory dir
+        else return []
 
 createDirectoryMonitored :: Bool -> FilePath -> Rebuild ()
 createDirectoryMonitored createParents dir = do
-  monitorFiles [monitorDirectoryExistence dir]
-  liftIO $ createDirectoryIfMissing createParents dir
+    monitorFiles [monitorDirectoryExistence dir]
+    liftIO $ createDirectoryIfMissing createParents dir
 
 -- | Monitor a directory as in 'monitorDirectory' if it currently exists or
 -- as 'monitorNonExistentDirectory' if it does not.
 monitorDirectoryStatus :: FilePath -> Rebuild Bool
 monitorDirectoryStatus dir = do
-  exists <- liftIO $ doesDirectoryExist dir
-  monitorFiles
-    [ if exists
-        then monitorDirectory dir
-        else monitorNonExistentDirectory dir
-    ]
-  return exists
+    exists <- liftIO $ doesDirectoryExist dir
+    monitorFiles
+        [ if exists
+            then monitorDirectory dir
+            else monitorNonExistentDirectory dir
+        ]
+    return exists
 
 -- | Like 'doesFileExist', but in the 'Rebuild' monad.  This does
 -- NOT track the contents of 'FilePath'; use 'need' in that case.
 doesFileExistMonitored :: FilePath -> Rebuild Bool
 doesFileExistMonitored f = do
-  root <- askRoot
-  exists <- liftIO $ doesFileExist (root </> f)
-  monitorFiles
-    [ if exists
-        then monitorFileExistence f
-        else monitorNonExistentFile f
-    ]
-  return exists
+    root <- askRoot
+    exists <- liftIO $ doesFileExist (root </> f)
+    monitorFiles
+        [ if exists
+            then monitorFileExistence f
+            else monitorNonExistentFile f
+        ]
+    return exists
 
 -- | Monitor a single file
 need :: FilePath -> Rebuild ()
@@ -313,27 +314,27 @@ need f = monitorFiles [monitorFileHashed f]
 -- need'ed a non-existent file).
 needIfExists :: FilePath -> Rebuild ()
 needIfExists f = do
-  root <- askRoot
-  exists <- liftIO $ doesFileExist (root </> f)
-  monitorFiles
-    [ if exists
-        then monitorFileHashed f
-        else monitorNonExistentFile f
-    ]
+    root <- askRoot
+    exists <- liftIO $ doesFileExist (root </> f)
+    monitorFiles
+        [ if exists
+            then monitorFileHashed f
+            else monitorNonExistentFile f
+        ]
 
 -- | Like 'findFileWithExtension', but in the 'Rebuild' monad.
-findFileWithExtensionMonitored
-  :: [Suffix]
-  -> [FilePath]
-  -> FilePath
-  -> Rebuild (Maybe FilePath)
+findFileWithExtensionMonitored ::
+    [Suffix] ->
+    [FilePath] ->
+    FilePath ->
+    Rebuild (Maybe FilePath)
 findFileWithExtensionMonitored extensions searchPath baseName =
-  findFirstFileMonitored
-    id
-    [ path </> baseName <.> ext
-    | path <- ordNub searchPath
-    , Suffix ext <- ordNub extensions
-    ]
+    findFirstFileMonitored
+        id
+        [ path </> baseName <.> ext
+        | path <- ordNub searchPath
+        , Suffix ext <- ordNub extensions
+        ]
 
 -- | Like 'findFirstFile', but in the 'Rebuild' monad.
 findFirstFileMonitored :: forall a. (a -> FilePath) -> [a] -> Rebuild (Maybe a)
@@ -342,16 +343,16 @@ findFirstFileMonitored file = findFirst
     findFirst :: [a] -> Rebuild (Maybe a)
     findFirst [] = return Nothing
     findFirst (x : xs) = do
-      exists <- doesFileExistMonitored (file x)
-      if exists
-        then return (Just x)
-        else findFirst xs
+        exists <- doesFileExistMonitored (file x)
+        if exists
+            then return (Just x)
+            else findFirst xs
 
 -- | Like 'findFile', but in the 'Rebuild' monad.
 findFileMonitored :: [FilePath] -> FilePath -> Rebuild (Maybe FilePath)
 findFileMonitored searchPath fileName =
-  findFirstFileMonitored
-    id
-    [ path </> fileName
-    | path <- ordNub searchPath
-    ]
+    findFirstFileMonitored
+        id
+        [ path </> fileName
+        | path <- ordNub searchPath
+        ]

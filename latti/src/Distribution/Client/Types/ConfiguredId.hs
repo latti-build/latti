@@ -1,21 +1,21 @@
 {-# LANGUAGE DeriveGeneric #-}
 
-module Distribution.Client.Types.ConfiguredId
-  ( InstalledPackageId
-  , ConfiguredId (..)
-  , annotatedIdToConfiguredId
-  , HasConfiguredId (..)
-  ) where
+module Distribution.Client.Types.ConfiguredId (
+    InstalledPackageId,
+    ConfiguredId (..),
+    annotatedIdToConfiguredId,
+    HasConfiguredId (..),
+) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
-
+import Data.Binary (Binary)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo, installedComponentId, sourceComponentName)
 import Distribution.Package (Package (..))
 import Distribution.Types.AnnotatedId (AnnotatedId (..))
 import Distribution.Types.ComponentId (ComponentId)
 import Distribution.Types.ComponentName (ComponentName)
 import Distribution.Types.PackageId (PackageId)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 -------------------------------------------------------------------------------
 -- InstalledPackageId
@@ -46,41 +46,41 @@ type InstalledPackageId = ComponentId
 -- An already installed package of course is also "configured" (all its
 -- configuration parameters and dependencies have been specified).
 data ConfiguredId = ConfiguredId
-  { confSrcId :: PackageId
-  , confCompName :: Maybe ComponentName
-  , confInstId :: ComponentId
-  }
-  deriving (Eq, Ord, Generic)
+    { confSrcId :: PackageId
+    , confCompName :: Maybe ComponentName
+    , confInstId :: ComponentId
+    }
+    deriving (Eq, Generic, Ord)
 
 annotatedIdToConfiguredId :: AnnotatedId ComponentId -> ConfiguredId
 annotatedIdToConfiguredId aid =
-  ConfiguredId
-    { confSrcId = ann_pid aid
-    , confCompName = Just (ann_cname aid)
-    , confInstId = ann_id aid
-    }
+    ConfiguredId
+        { confSrcId = ann_pid aid
+        , confCompName = Just (ann_cname aid)
+        , confInstId = ann_id aid
+        }
 
 instance Binary ConfiguredId
 instance Structured ConfiguredId
 
 instance Show ConfiguredId where
-  show cid = show (confInstId cid)
+    show cid = show (confInstId cid)
 
 instance Package ConfiguredId where
-  packageId = confSrcId
+    packageId = confSrcId
 
 -------------------------------------------------------------------------------
 -- HasConfiguredId class
 -------------------------------------------------------------------------------
 
 class HasConfiguredId a where
-  configuredId :: a -> ConfiguredId
+    configuredId :: a -> ConfiguredId
 
 -- NB: This instance is slightly dangerous, in that you'll lose
 -- information about the specific UnitId you depended on.
 instance HasConfiguredId InstalledPackageInfo where
-  configuredId ipkg =
-    ConfiguredId
-      (packageId ipkg)
-      (Just (sourceComponentName ipkg))
-      (installedComponentId ipkg)
+    configuredId ipkg =
+        ConfiguredId
+            (packageId ipkg)
+            (Just (sourceComponentName ipkg))
+            (installedComponentId ipkg)

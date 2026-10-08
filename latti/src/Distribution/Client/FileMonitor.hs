@@ -9,29 +9,27 @@
 
 -- | An abstraction to help with re-running actions when files or other
 -- input values they depend on have changed.
-module Distribution.Client.FileMonitor
-  ( -- * Declaring files to monitor
-      module Distribution.Simple.FileMonitor.Types
+module Distribution.Client.FileMonitor (
+    -- * Declaring files to monitor
+    module Distribution.Simple.FileMonitor.Types,
 
     -- * Creating and checking sets of monitored files
-  , FileMonitor (..)
-  , newFileMonitor
-  , MonitorChanged (..)
-  , MonitorChangedReason (..)
-  , checkFileMonitorChanged
-  , updateFileMonitor
-  , MonitorTimestamp
-  , beginUpdateFileMonitor
+    FileMonitor (..),
+    newFileMonitor,
+    MonitorChanged (..),
+    MonitorChangedReason (..),
+    checkFileMonitorChanged,
+    updateFileMonitor,
+    MonitorTimestamp,
+    beginUpdateFileMonitor,
 
     -- * Internal
-  , MonitorStateFileSet
-  , MonitorStateFile
-  , MonitorStateGlob
-  ) where
+    MonitorStateFileSet,
+    MonitorStateFile,
+    MonitorStateGlob,
+) where
 
-import Distribution.Compat.Prelude
 import qualified Distribution.Compat.Binary as Binary
-import Prelude ()
 
 import Data.Binary.Get (runGetOrFail)
 import qualified Data.ByteString.Lazy as BS
@@ -39,12 +37,12 @@ import qualified Data.Map.Strict as Map
 
 import Control.Exception
 import Control.Monad
-import Control.Monad.Except
-  ( ExceptT
-  , runExceptT
-  , throwError
-  , withExceptT
-  )
+import Control.Monad.Except (
+    ExceptT,
+    runExceptT,
+    throwError,
+    withExceptT,
+ )
 import Control.Monad.State (StateT, mapStateT)
 import qualified Control.Monad.State as State
 import Control.Monad.Trans (MonadIO, liftIO)
@@ -55,8 +53,14 @@ import Distribution.Client.Utils (MergeResult (..), mergeBy)
 import Distribution.Compat.Time
 import Distribution.Simple.FileMonitor.Types
 import Distribution.Simple.Utils (handleDoesNotExist, writeFileAtomic)
-import Distribution.Utils.Structured (Tag (..), structuredEncode)
+import Distribution.Utils.Structured (Structured, Tag (..), structuredEncode)
 
+import Data.Binary (Binary)
+import Data.Foldable (for_, traverse_)
+import Data.List (sort)
+import Data.Map.Strict (Map)
+import Data.Traversable (for)
+import GHC.Generics (Generic)
 import System.Directory
 import System.FilePath
 import System.IO
@@ -70,15 +74,15 @@ import System.IO
 -- files to be monitored (index by their path), and a list of
 -- globs, which monitor may files at once.
 data MonitorStateFileSet
-  = MonitorStateFileSet
-      ![MonitorStateFile]
-      ![MonitorStateGlob]
-  -- Morally this is not actually a set but a bag (represented by lists).
-  -- There is no principled reason to use a bag here rather than a set, but
-  -- there is also no particular gain either. That said, we do preserve the
-  -- order of the lists just to reduce confusion (and have predictable I/O
-  -- patterns).
-  deriving (Show, Generic)
+    = MonitorStateFileSet
+        ![MonitorStateFile]
+        ![MonitorStateGlob]
+    -- Morally this is not actually a set but a bag (represented by lists).
+    -- There is no principled reason to use a bag here rather than a set, but
+    -- there is also no particular gain either. That said, we do preserve the
+    -- order of the lists just to reduce confusion (and have predictable I/O
+    -- patterns).
+    deriving (Generic, Show)
 
 instance Binary MonitorStateFileSet
 instance Structured MonitorStateFileSet
@@ -93,25 +97,25 @@ instance Structured MonitorStateFileSet
 -- did the snapshot (i.e. too new, changed since start of update process) or it
 -- no longer exists at all.
 data MonitorStateFile
-  = MonitorStateFile
-      !MonitorKindFile
-      !MonitorKindDir
-      !FilePath
-      !MonitorStateFileStatus
-  deriving (Show, Generic)
+    = MonitorStateFile
+        !MonitorKindFile
+        !MonitorKindDir
+        !FilePath
+        !MonitorStateFileStatus
+    deriving (Generic, Show)
 
 data MonitorStateFileStatus
-  = MonitorStateFileExists
-  | -- | cached file mtime
-    MonitorStateFileModTime !ModTime
-  | -- | cached mtime and content hash
-    MonitorStateFileHashed !ModTime !HashValue
-  | MonitorStateDirExists
-  | -- | cached dir mtime
-    MonitorStateDirModTime !ModTime
-  | MonitorStateNonExistent
-  | MonitorStateAlreadyChanged
-  deriving (Show, Generic)
+    = MonitorStateFileExists
+    | -- | cached file mtime
+      MonitorStateFileModTime !ModTime
+    | -- | cached mtime and content hash
+      MonitorStateFileHashed !ModTime !HashValue
+    | MonitorStateDirExists
+    | -- | cached dir mtime
+      MonitorStateDirModTime !ModTime
+    | MonitorStateNonExistent
+    | MonitorStateAlreadyChanged
+    deriving (Generic, Show)
 
 instance Binary MonitorStateFile
 instance Binary MonitorStateFileStatus
@@ -121,55 +125,54 @@ instance Structured MonitorStateFileStatus
 -- | The state necessary to determine whether the files matched by a globbing
 -- match have changed.
 data MonitorStateGlob
-  = MonitorStateGlob
-      !MonitorKindFile
-      !MonitorKindDir
-      !FilePathRoot
-      !MonitorStateGlobRel
-  deriving (Show, Generic)
+    = MonitorStateGlob
+        !MonitorKindFile
+        !MonitorKindDir
+        !FilePathRoot
+        !MonitorStateGlobRel
+    deriving (Generic, Show)
 
 -- | Monitoring state for a 'Glob'. Constructors mirror those of Glob
 data MonitorStateGlobRel
-  = -- | Monitoring state for 'GlobDir'
-    MonitorStateGlobDirs
-      !GlobPieces
-      -- ^ Glob matching on subdirectory in current directory
-      !Glob
-      -- ^ Glob tail matching on anything below subdirectory
-      !ModTime
-      -- ^ Cached directory modification time
-      ![(FilePath, MonitorStateGlobRel)]
-      -- ^ Per-file monitoring state.
-      -- Invariant: sorted
-  | -- | Monitoring state for 'GlobFile'
-    MonitorStateGlobFiles
-      !GlobPieces
-      -- ^ Glob matching on file in current directory
-      !ModTime
-      -- ^ Cached directory modification time
-      ![(FilePath, MonitorStateFileStatus)] -- invariant: sorted
-
-      -- ^ Per-file monitoring state.
-      -- Invariant: sorted
-  | -- | Monitoring state for 'GlobDirRecursive'
-    MonitorStateGlobRecursive
-      !GlobPieces
-      -- ^ Glob matching on file in current directory subtree (current
-      -- directory and all of its descendants).
-      !ModTime
-      -- ^ Cached directory modification time
-      ![(FilePath, MonitorStateFileStatus)]
-      -- ^ Per-file monitoring state for files immediately below the current
-      -- directory.
-      -- Invariant: sorted
-      ![(FilePath, MonitorStateGlobRel)]
-      -- ^ Monitoring state for immediate subdirectories. Transient
-      -- subdirectories are represented recursively within these.
-      -- Invariant: sorted
-  | -- | Monitoring state for 'GlobDirTrailing'
-    -- (Trivial, because there is no data in 'GlobDirTrailing')
-    MonitorStateGlobDirTrailing
-  deriving (Show, Generic)
+    = -- | Monitoring state for 'GlobDir'
+      MonitorStateGlobDirs
+        -- | Glob matching on subdirectory in current directory
+        !GlobPieces
+        -- | Glob tail matching on anything below subdirectory
+        !Glob
+        -- | Cached directory modification time
+        !ModTime
+        -- | Per-file monitoring state.
+        -- Invariant: sorted
+        ![(FilePath, MonitorStateGlobRel)]
+    | -- | Monitoring state for 'GlobFile'
+      MonitorStateGlobFiles
+        -- | Glob matching on file in current directory
+        !GlobPieces
+        -- | Cached directory modification time
+        !ModTime
+        -- | Per-file monitoring state.
+        -- Invariant: sorted
+        ![(FilePath, MonitorStateFileStatus)] -- invariant: sorted
+    | -- | Monitoring state for 'GlobDirRecursive'
+      MonitorStateGlobRecursive
+        -- | Glob matching on file in current directory subtree (current
+        -- directory and all of its descendants).
+        !GlobPieces
+        -- | Cached directory modification time
+        !ModTime
+        -- | Per-file monitoring state for files immediately below the current
+        -- directory.
+        -- Invariant: sorted
+        ![(FilePath, MonitorStateFileStatus)]
+        -- | Monitoring state for immediate subdirectories. Transient
+        -- subdirectories are represented recursively within these.
+        -- Invariant: sorted
+        ![(FilePath, MonitorStateGlobRel)]
+    | -- | Monitoring state for 'GlobDirTrailing'
+      -- (Trivial, because there is no data in 'GlobDirTrailing')
+      MonitorStateGlobDirTrailing
+    deriving (Generic, Show)
 
 instance Binary MonitorStateGlob
 instance Binary MonitorStateGlobRel
@@ -182,28 +185,28 @@ instance Structured MonitorStateGlobRel
 -- direction by just forgetting the extra info.
 reconstructMonitorFilePaths :: MonitorStateFileSet -> [MonitorFilePath]
 reconstructMonitorFilePaths (MonitorStateFileSet singlePaths globPaths) =
-  map getSinglePath singlePaths ++ map getGlobPath globPaths
+    map getSinglePath singlePaths ++ map getGlobPath globPaths
   where
     getSinglePath :: MonitorStateFile -> MonitorFilePath
     getSinglePath (MonitorStateFile kindfile kinddir filepath _) =
-      MonitorFile kindfile kinddir filepath
+        MonitorFile kindfile kinddir filepath
 
     getGlobPath :: MonitorStateGlob -> MonitorFilePath
     getGlobPath (MonitorStateGlob kindfile kinddir root gstate) =
-      MonitorFileGlob kindfile kinddir $
-        RootedGlob root $
-          monitorStateGlobRelGlob gstate
+        MonitorFileGlob kindfile kinddir
+            $ RootedGlob root
+            $ monitorStateGlobRelGlob gstate
 
 -- | Reconstruct a 'Glob' from a 'MonitorStateGlobRel'. This simply erases the
 -- additional information in 'MonitorStateGlobRel' added via
 -- 'buildMonitorStateGlobRel'.
 monitorStateGlobRelGlob :: MonitorStateGlobRel -> Glob
 monitorStateGlobRelGlob gstate =
-  case gstate of
-    MonitorStateGlobDirs glob globs _ _ -> GlobDir glob globs
-    MonitorStateGlobFiles glob _ _ -> GlobFile glob
-    MonitorStateGlobRecursive glob _ _ _ -> GlobDirRecursive glob
-    MonitorStateGlobDirTrailing -> GlobDirTrailing
+    case gstate of
+        MonitorStateGlobDirs glob globs _ _ -> GlobDir glob globs
+        MonitorStateGlobFiles glob _ _ -> GlobFile glob
+        MonitorStateGlobRecursive glob _ _ _ -> GlobDirRecursive glob
+        MonitorStateGlobDirTrailing -> GlobDirTrailing
 
 ------------------------------------------------------------------------------
 -- Checking the status of monitored files
@@ -236,23 +239,23 @@ monitorStateGlobRelGlob gstate =
 -- and the 'Rebuild' monad. More complicated cases may need to use
 -- 'checkFileMonitorChanged' and 'updateFileMonitor' directly.
 data FileMonitor a b = FileMonitor
-  { fileMonitorCacheFile :: FilePath
-  -- ^ The file where this 'FileMonitor' should store its state.
-  , fileMonitorKeyValid :: a -> a -> Bool
-  -- ^ Compares a new cache key with old one to determine if a
-  -- corresponding cached value is still valid.
-  --
-  -- Typically this is just an equality test, but in some
-  -- circumstances it can make sense to do things like subset
-  -- comparisons.
-  --
-  -- The first arg is the new value, the second is the old cached value.
-  , fileMonitorCheckIfOnlyValueChanged :: Bool
-  -- ^ When this mode is enabled, if 'checkFileMonitorChanged' returns
-  -- 'MonitoredValueChanged' then we have the guarantee that no files
-  -- changed, that the value change was the only change. In the default
-  -- mode no such guarantee is provided which is slightly faster.
-  }
+    { fileMonitorCacheFile :: FilePath
+    -- ^ The file where this 'FileMonitor' should store its state.
+    , fileMonitorKeyValid :: a -> a -> Bool
+    -- ^ Compares a new cache key with old one to determine if a
+    -- corresponding cached value is still valid.
+    --
+    -- Typically this is just an equality test, but in some
+    -- circumstances it can make sense to do things like subset
+    -- comparisons.
+    --
+    -- The first arg is the new value, the second is the old cached value.
+    , fileMonitorCheckIfOnlyValueChanged :: Bool
+    -- ^ When this mode is enabled, if 'checkFileMonitorChanged' returns
+    -- 'MonitoredValueChanged' then we have the guarantee that no files
+    -- changed, that the value change was the only change. In the default
+    -- mode no such guarantee is provided which is slightly faster.
+    }
 
 -- | Define a new file monitor.
 --
@@ -262,141 +265,141 @@ data FileMonitor a b = FileMonitor
 --
 -- The path of the file monitor itself must be unique because it keeps state
 -- on disk and these would clash.
-newFileMonitor
-  :: Eq a
-  => FilePath
-  -- ^ The file to cache the state of the
-  -- file monitor. Must be unique.
-  -> FileMonitor a b
+newFileMonitor ::
+    Eq a =>
+    -- | The file to cache the state of the
+    -- file monitor. Must be unique.
+    FilePath ->
+    FileMonitor a b
 newFileMonitor path = FileMonitor path (==) False
 
 -- | The result of 'checkFileMonitorChanged': either the monitored files or
 -- value changed (and it tells us which it was) or nothing changed and we get
 -- the cached result.
 data MonitorChanged a b
-  = -- | The monitored files and value did not change. The cached result is
-    -- @b@.
-    --
-    -- The set of monitored files is also returned. This is useful
-    -- for composing or nesting 'FileMonitor's.
-    MonitorUnchanged b [MonitorFilePath]
-  | -- | The monitor found that something changed. The reason is given.
-    MonitorChanged (MonitorChangedReason a)
-  deriving (Show)
+    = -- | The monitored files and value did not change. The cached result is
+      -- @b@.
+      --
+      -- The set of monitored files is also returned. This is useful
+      -- for composing or nesting 'FileMonitor's.
+      MonitorUnchanged b [MonitorFilePath]
+    | -- | The monitor found that something changed. The reason is given.
+      MonitorChanged (MonitorChangedReason a)
+    deriving Show
 
 -- | What kind of change 'checkFileMonitorChanged' detected.
 data MonitorChangedReason a
-  = -- | One of the files changed (existence, file type, mtime or file
-    -- content, depending on the 'MonitorFilePath' in question)
-    MonitoredFileChanged FilePath
-  | -- | The pure input value changed.
-    --
-    -- The previous cached key value is also returned. This is sometimes
-    -- useful when using a 'fileMonitorKeyValid' function that is not simply
-    -- '(==)', when invalidation can be partial. In such cases it can make
-    -- sense to 'updateFileMonitor' with a key value that's a combination of
-    -- the new and old (e.g. set union).
-    MonitoredValueChanged a
-  | -- | There was no saved monitor state, cached value etc. Ie the file
-    -- for the 'FileMonitor' does not exist.
-    MonitorFirstRun
-  | -- | There was existing state, but we could not read it. This typically
-    -- happens when the code has changed compared to an existing 'FileMonitor'
-    -- cache file and type of the input value or cached value has changed such
-    -- that we cannot decode the values. This is completely benign as we can
-    -- treat is just as if there were no cache file and re-run.
-    MonitorCorruptCache
-  deriving (Eq, Show, Functor)
+    = -- | One of the files changed (existence, file type, mtime or file
+      -- content, depending on the 'MonitorFilePath' in question)
+      MonitoredFileChanged FilePath
+    | -- | The pure input value changed.
+      --
+      -- The previous cached key value is also returned. This is sometimes
+      -- useful when using a 'fileMonitorKeyValid' function that is not simply
+      -- '(==)', when invalidation can be partial. In such cases it can make
+      -- sense to 'updateFileMonitor' with a key value that's a combination of
+      -- the new and old (e.g. set union).
+      MonitoredValueChanged a
+    | -- | There was no saved monitor state, cached value etc. Ie the file
+      -- for the 'FileMonitor' does not exist.
+      MonitorFirstRun
+    | -- | There was existing state, but we could not read it. This typically
+      -- happens when the code has changed compared to an existing 'FileMonitor'
+      -- cache file and type of the input value or cached value has changed such
+      -- that we cannot decode the values. This is completely benign as we can
+      -- treat is just as if there were no cache file and re-run.
+      MonitorCorruptCache
+    deriving (Eq, Functor, Show)
 
 -- | Test if the input value or files monitored by the 'FileMonitor' have
 -- changed. If not, return the cached value.
 --
 -- See 'FileMonitor' for a full explanation.
+checkFileMonitorChanged ::
+    forall a b.
+    (Binary a, Binary b, Structured a, Structured b) =>
+    -- | cache file path
+    FileMonitor a b ->
+    -- | root directory
+    FilePath ->
+    -- | guard or key value
+    a ->
+    -- | did the key or any paths change?
+    IO (MonitorChanged a b)
 checkFileMonitorChanged
-  :: forall a b
-   . (Binary a, Structured a, Binary b, Structured b)
-  => FileMonitor a b
-  -- ^ cache file path
-  -> FilePath
-  -- ^ root directory
-  -> a
-  -- ^ guard or key value
-  -> IO (MonitorChanged a b)
-  -- ^ did the key or any paths change?
-checkFileMonitorChanged
-  monitor@FileMonitor
-    { fileMonitorKeyValid
-    , fileMonitorCheckIfOnlyValueChanged
-    }
-  root
-  currentKey =
-    -- Consider it a change if the cache file does not exist,
-    -- or we cannot decode it. Sadly ErrorCall can still happen, despite
-    -- using decodeFileOrFail, e.g. Data.Char.chr errors
+    monitor@FileMonitor
+        { fileMonitorKeyValid
+        , fileMonitorCheckIfOnlyValueChanged
+        }
+    root
+    currentKey =
+        -- Consider it a change if the cache file does not exist,
+        -- or we cannot decode it. Sadly ErrorCall can still happen, despite
+        -- using decodeFileOrFail, e.g. Data.Char.chr errors
 
-    handleDoesNotExist (MonitorChanged MonitorFirstRun) $
-      handleErrorCall (MonitorChanged MonitorCorruptCache) $
-        withCacheFile monitor $
-          either
-            (\_ -> return (MonitorChanged MonitorCorruptCache))
-            checkStatusCache
-    where
-      checkStatusCache :: (MonitorStateFileSet, a, Either String b) -> IO (MonitorChanged a b)
-      checkStatusCache (cachedFileStatus, cachedKey, cachedResult) = do
-        change <- checkForChanges
-        case change of
-          Just reason -> return (MonitorChanged reason)
-          Nothing -> case cachedResult of
-            Left _ -> pure (MonitorChanged MonitorCorruptCache)
-            Right cr -> return (MonitorUnchanged cr monitorFiles)
-            where
-              monitorFiles = reconstructMonitorFilePaths cachedFileStatus
-        where
-          -- In fileMonitorCheckIfOnlyValueChanged mode we want to guarantee that
-          -- if we return MonitoredValueChanged that only the value changed.
-          -- We do that by checking for file changes first. Otherwise it makes
-          -- more sense to do the cheaper test first.
-          checkForChanges :: IO (Maybe (MonitorChangedReason a))
-          checkForChanges
-            | fileMonitorCheckIfOnlyValueChanged =
-                checkFileChange cachedFileStatus cachedKey cachedResult
-                  `mplusMaybeT` checkValueChange cachedKey
+        handleDoesNotExist (MonitorChanged MonitorFirstRun)
+            $ handleErrorCall (MonitorChanged MonitorCorruptCache)
+            $ withCacheFile monitor
+            $ either
+                (\_ -> return (MonitorChanged MonitorCorruptCache))
+                checkStatusCache
+      where
+        checkStatusCache :: (MonitorStateFileSet, a, Either String b) -> IO (MonitorChanged a b)
+        checkStatusCache (cachedFileStatus, cachedKey, cachedResult) = do
+            change <- checkForChanges
+            case change of
+                Just reason -> return (MonitorChanged reason)
+                Nothing -> case cachedResult of
+                    Left _ -> pure (MonitorChanged MonitorCorruptCache)
+                    Right cr -> return (MonitorUnchanged cr monitorFiles)
+                  where
+                    monitorFiles = reconstructMonitorFilePaths cachedFileStatus
+          where
+            -- In fileMonitorCheckIfOnlyValueChanged mode we want to guarantee that
+            -- if we return MonitoredValueChanged that only the value changed.
+            -- We do that by checking for file changes first. Otherwise it makes
+            -- more sense to do the cheaper test first.
+            checkForChanges :: IO (Maybe (MonitorChangedReason a))
+            checkForChanges
+                | fileMonitorCheckIfOnlyValueChanged =
+                    checkFileChange cachedFileStatus cachedKey cachedResult
+                        `mplusMaybeT` checkValueChange cachedKey
+                | otherwise =
+                    checkValueChange cachedKey
+                        `mplusMaybeT` checkFileChange cachedFileStatus cachedKey cachedResult
+
+        mplusMaybeT :: Monad m => m (Maybe a1) -> m (Maybe a1) -> m (Maybe a1)
+        mplusMaybeT ma mb = do
+            mx <- ma
+            case mx of
+                Nothing -> mb
+                Just x -> return (Just x)
+
+        -- Check if the guard value has changed
+        checkValueChange :: a -> IO (Maybe (MonitorChangedReason a))
+        checkValueChange cachedKey
+            | not (fileMonitorKeyValid currentKey cachedKey) =
+                return (Just (MonitoredValueChanged cachedKey))
             | otherwise =
-                checkValueChange cachedKey
-                  `mplusMaybeT` checkFileChange cachedFileStatus cachedKey cachedResult
+                return Nothing
 
-      mplusMaybeT :: Monad m => m (Maybe a1) -> m (Maybe a1) -> m (Maybe a1)
-      mplusMaybeT ma mb = do
-        mx <- ma
-        case mx of
-          Nothing -> mb
-          Just x -> return (Just x)
+        -- Check if any file has changed
+        checkFileChange :: MonitorStateFileSet -> a -> Either String b -> IO (Maybe (MonitorChangedReason a))
+        checkFileChange cachedFileStatus cachedKey cachedResult = do
+            res <- probeFileSystem root cachedFileStatus
+            case res of
+                -- Some monitored file has changed
+                Left changedPath ->
+                    return (Just (MonitoredFileChanged (normalise changedPath)))
+                -- No monitored file has changed
+                Right (cachedFileStatus', cacheStatus) -> do
+                    -- But we might still want to update the cache
+                    whenCacheChanged cacheStatus $
+                        case cachedResult of
+                            Left _ -> pure ()
+                            Right cr -> rewriteCacheFile monitor cachedFileStatus' cachedKey cr
 
-      -- Check if the guard value has changed
-      checkValueChange :: a -> IO (Maybe (MonitorChangedReason a))
-      checkValueChange cachedKey
-        | not (fileMonitorKeyValid currentKey cachedKey) =
-            return (Just (MonitoredValueChanged cachedKey))
-        | otherwise =
-            return Nothing
-
-      -- Check if any file has changed
-      checkFileChange :: MonitorStateFileSet -> a -> Either String b -> IO (Maybe (MonitorChangedReason a))
-      checkFileChange cachedFileStatus cachedKey cachedResult = do
-        res <- probeFileSystem root cachedFileStatus
-        case res of
-          -- Some monitored file has changed
-          Left changedPath ->
-            return (Just (MonitoredFileChanged (normalise changedPath)))
-          -- No monitored file has changed
-          Right (cachedFileStatus', cacheStatus) -> do
-            -- But we might still want to update the cache
-            whenCacheChanged cacheStatus $
-              case cachedResult of
-                Left _ -> pure ()
-                Right cr -> rewriteCacheFile monitor cachedFileStatus' cachedKey cr
-
-            return Nothing
+                    return Nothing
 
 -- | Lazily decode a triple, parsing the first two fields strictly and
 -- returning a lazy value containing either the last one or an error.
@@ -407,50 +410,50 @@ checkFileMonitorChanged
 -- cost of the decode of stale cache data. This lives here rather than
 -- Distribution.Utils.Structured because it depends on a newer version of
 -- binary than supported in the Cabal library proper.
-structuredDecodeTriple
-  :: forall a b c
-   . (Structured a, Structured b, Structured c, Binary.Binary a, Binary.Binary b, Binary.Binary c)
-  => BS.ByteString
-  -> Either String (a, b, Either String c)
+structuredDecodeTriple ::
+    forall a b c.
+    (Binary.Binary a, Binary.Binary b, Binary.Binary c, Structured a, Structured b, Structured c) =>
+    BS.ByteString ->
+    Either String (a, b, Either String c)
 structuredDecodeTriple lbs =
-  let partialDecode =
-        (`runGetOrFail` lbs) $ do
-          (_ :: Tag (a, b, c)) <- Binary.get
-          (a :: a) <- Binary.get
-          (b :: b) <- Binary.get
-          pure (a, b)
-      cleanEither (Left (_, pos, msg)) = Left ("Data.Binary.Get.runGet at position " ++ show pos ++ ": " ++ msg)
-      cleanEither (Right (_, _, v)) = Right v
-   in case partialDecode of
-        Left (_, pos, msg) -> Left ("Data.Binary.Get.runGet at position " ++ show pos ++ ": " ++ msg)
-        Right (lbs', _, (x, y)) -> Right (x, y, cleanEither $ runGetOrFail (Binary.get :: Binary.Get c) lbs')
+    let partialDecode =
+            (`runGetOrFail` lbs) $ do
+                (_ :: Tag (a, b, c)) <- Binary.get
+                (a :: a) <- Binary.get
+                (b :: b) <- Binary.get
+                pure (a, b)
+        cleanEither (Left (_, pos, msg)) = Left ("Data.Binary.Get.runGet at position " ++ show pos ++ ": " ++ msg)
+        cleanEither (Right (_, _, v)) = Right v
+     in case partialDecode of
+            Left (_, pos, msg) -> Left ("Data.Binary.Get.runGet at position " ++ show pos ++ ": " ++ msg)
+            Right (lbs', _, (x, y)) -> Right (x, y, cleanEither $ runGetOrFail (Binary.get :: Binary.Get c) lbs')
 
 -- | Helper for reading the cache file.
 --
 -- This determines the type and format of the binary cache file.
-withCacheFile
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => FileMonitor a b
-  -> (Either String (MonitorStateFileSet, a, Either String b) -> IO r)
-  -> IO r
+withCacheFile ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    FileMonitor a b ->
+    (Either String (MonitorStateFileSet, a, Either String b) -> IO r) ->
+    IO r
 withCacheFile (FileMonitor{fileMonitorCacheFile}) k =
-  withBinaryFile fileMonitorCacheFile ReadMode $ \hnd -> do
-    contents <- structuredDecodeTriple <$> BS.hGetContents hnd
-    k contents
+    withBinaryFile fileMonitorCacheFile ReadMode $ \hnd -> do
+        contents <- structuredDecodeTriple <$> BS.hGetContents hnd
+        k contents
 
 -- | Helper for writing the cache file.
 --
 -- This determines the type and format of the binary cache file.
-rewriteCacheFile
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => FileMonitor a b
-  -> MonitorStateFileSet
-  -> a
-  -> b
-  -> IO ()
+rewriteCacheFile ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    FileMonitor a b ->
+    MonitorStateFileSet ->
+    a ->
+    b ->
+    IO ()
 rewriteCacheFile FileMonitor{fileMonitorCacheFile} fileset key result =
-  writeFileAtomic fileMonitorCacheFile $
-    structuredEncode (fileset, key, result)
+    writeFileAtomic fileMonitorCacheFile $
+        structuredEncode (fileset, key, result)
 
 -- | Probe the file system to see if any of the monitored files have changed.
 --
@@ -466,23 +469,23 @@ rewriteCacheFile FileMonitor{fileMonitorCacheFile} fileset key result =
 -- we want to update the cache despite no changes in our relevant file set.
 -- Specifically, we should add an mtime for this directory so we can avoid
 -- re-traversing the directory in future runs.
-probeFileSystem
-  :: FilePath
-  -> MonitorStateFileSet
-  -> IO (Either FilePath (MonitorStateFileSet, CacheChanged))
+probeFileSystem ::
+    FilePath ->
+    MonitorStateFileSet ->
+    IO (Either FilePath (MonitorStateFileSet, CacheChanged))
 probeFileSystem root (MonitorStateFileSet singlePaths globPaths) =
-  runChangedM $ do
-    sequence_
-      [ probeMonitorStateFileStatus root file status
-      | MonitorStateFile _ _ file status <- singlePaths
-      ]
-    -- The glob monitors can require state changes
-    globPaths' <-
-      sequence
-        [ probeMonitorStateGlob root globPath
-        | globPath <- globPaths
-        ]
-    return (MonitorStateFileSet singlePaths globPaths')
+    runChangedM $ do
+        sequence_
+            [ probeMonitorStateFileStatus root file status
+            | MonitorStateFile _ _ file status <- singlePaths
+            ]
+        -- The glob monitors can require state changes
+        globPaths' <-
+            sequence
+                [ probeMonitorStateGlob root globPath
+                | globPath <- globPaths
+                ]
+        return (MonitorStateFileSet singlePaths globPaths')
 
 -----------------------------------------------
 -- Monad for checking for file system changes
@@ -494,11 +497,11 @@ probeFileSystem root (MonitorStateFileSet singlePaths globPaths) =
 -- we can avoid rewriting the state file.
 
 newtype ChangedM a = ChangedM (StateT CacheChanged (ExceptT FilePath IO) a)
-  deriving (Functor, Applicative, Monad, MonadIO)
+    deriving (Applicative, Functor, Monad, MonadIO)
 
 runChangedM :: ChangedM a -> IO (Either FilePath (a, CacheChanged))
 runChangedM (ChangedM action) =
-  runExceptT $ State.runStateT action CacheUnchanged
+    runExceptT $ State.runStateT action CacheUnchanged
 
 somethingChanged :: FilePath -> ChangedM a
 somethingChanged path = ChangedM $ throwError path
@@ -508,7 +511,7 @@ cacheChanged = ChangedM $ State.put CacheChanged
 
 mapChangedFile :: (FilePath -> FilePath) -> ChangedM a -> ChangedM a
 mapChangedFile adjust (ChangedM a) =
-  ChangedM (mapStateT (withExceptT adjust) a)
+    ChangedM (mapStateT (withExceptT adjust) a)
 
 data CacheChanged = CacheChanged | CacheUnchanged
 
@@ -519,333 +522,333 @@ whenCacheChanged CacheUnchanged _ = return ()
 ----------------------
 
 -- | Probe the file system to see if a single monitored file has changed.
-probeMonitorStateFileStatus
-  :: FilePath
-  -> FilePath
-  -> MonitorStateFileStatus
-  -> ChangedM ()
+probeMonitorStateFileStatus ::
+    FilePath ->
+    FilePath ->
+    MonitorStateFileStatus ->
+    ChangedM ()
 probeMonitorStateFileStatus root file status =
-  case status of
-    MonitorStateFileExists ->
-      probeFileExistence root file
-    MonitorStateFileModTime mtime ->
-      probeFileModificationTime root file mtime
-    MonitorStateFileHashed mtime hash ->
-      probeFileModificationTimeAndHash root file mtime hash
-    MonitorStateDirExists ->
-      probeDirExistence root file
-    MonitorStateDirModTime mtime ->
-      probeFileModificationTime root file mtime
-    MonitorStateNonExistent ->
-      probeFileNonExistence root file
-    MonitorStateAlreadyChanged ->
-      somethingChanged file
+    case status of
+        MonitorStateFileExists ->
+            probeFileExistence root file
+        MonitorStateFileModTime mtime ->
+            probeFileModificationTime root file mtime
+        MonitorStateFileHashed mtime hash ->
+            probeFileModificationTimeAndHash root file mtime hash
+        MonitorStateDirExists ->
+            probeDirExistence root file
+        MonitorStateDirModTime mtime ->
+            probeFileModificationTime root file mtime
+        MonitorStateNonExistent ->
+            probeFileNonExistence root file
+        MonitorStateAlreadyChanged ->
+            somethingChanged file
 
 -- | Probe the file system to see if a monitored file glob has changed.
+probeMonitorStateGlob ::
+    -- | root path
+    FilePath ->
+    MonitorStateGlob ->
+    ChangedM MonitorStateGlob
 probeMonitorStateGlob
-  :: FilePath
-  -- ^ root path
-  -> MonitorStateGlob
-  -> ChangedM MonitorStateGlob
-probeMonitorStateGlob
-  relroot
-  (MonitorStateGlob kindfile kinddir globroot glob) = do
-    root <- liftIO $ getFilePathRootDirectory globroot relroot
-    case globroot of
-      FilePathRelative ->
-        MonitorStateGlob kindfile kinddir globroot
-          <$> probeMonitorStateGlobRel kindfile kinddir root "." glob
-      -- for absolute cases, make the changed file we report absolute too
-      _ ->
-        mapChangedFile (root </>) $
-          MonitorStateGlob kindfile kinddir globroot
-            <$> probeMonitorStateGlobRel kindfile kinddir root "" glob
+    relroot
+    (MonitorStateGlob kindfile kinddir globroot glob) = do
+        root <- liftIO $ getFilePathRootDirectory globroot relroot
+        case globroot of
+            FilePathRelative ->
+                MonitorStateGlob kindfile kinddir globroot
+                    <$> probeMonitorStateGlobRel kindfile kinddir root "." glob
+            -- for absolute cases, make the changed file we report absolute too
+            _ ->
+                mapChangedFile (root </>) $
+                    MonitorStateGlob kindfile kinddir globroot
+                        <$> probeMonitorStateGlobRel kindfile kinddir root "" glob
 
+probeMonitorStateFiles ::
+    -- | root path
+    FilePath ->
+    -- | path of the directory we are
+    --   looking in relative to @root@
+    FilePath ->
+    -- | file glob to filter monitored files
+    GlobPieces ->
+    -- | cached directory modification time
+    ModTime ->
+    [(FilePath, MonitorStateFileStatus)] ->
+    ChangedM (ModTime, [(FilePath, MonitorStateFileStatus)])
 probeMonitorStateFiles
-  :: FilePath
-  -- ^ root path
-  -> FilePath
-  -- ^ path of the directory we are
-  --   looking in relative to @root@
-  -> GlobPieces
-  -- ^ file glob to filter monitored files
-  -> ModTime
-  -- ^ cached directory modification time
-  -> [(FilePath, MonitorStateFileStatus)]
-  -> ChangedM (ModTime, [(FilePath, MonitorStateFileStatus)])
-probeMonitorStateFiles
-  root
-  dirName
-  glob
-  mtime
-  children = do
-    change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
-    mtime' <- case change of
-      Nothing -> return mtime
-      Just mtime' -> do
-        -- directory modification time changed:
-        -- a matching file may have been added or deleted
-        matches <-
-          return . filter (matchGlobPieces glob)
-            =<< liftIO (listDirectory (root </> dirName))
+    root
+    dirName
+    glob
+    mtime
+    children = do
+        change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
+        mtime' <- case change of
+            Nothing -> return mtime
+            Just mtime' -> do
+                -- directory modification time changed:
+                -- a matching file may have been added or deleted
+                matches <-
+                    return . filter (matchGlobPieces glob)
+                        =<< liftIO (listDirectory (root </> dirName))
 
-        traverse_ probeMergeResult $
-          mergeBy
-            (\(path1, _) path2 -> compare path1 path2)
-            children
-            (sort matches)
-        return mtime'
+                traverse_ probeMergeResult $
+                    mergeBy
+                        (\(path1, _) path2 -> compare path1 path2)
+                        children
+                        (sort matches)
+                return mtime'
 
-    -- Check that none of the children have changed
-    for_ children $ \(file, status) ->
-      probeMonitorStateFileStatus root (dirName </> file) status
+        -- Check that none of the children have changed
+        for_ children $ \(file, status) ->
+            probeMonitorStateFileStatus root (dirName </> file) status
 
-    return (mtime', children)
-    where
-      -- Again, we don't force a cache rewrite with 'cacheChanged', but we do use
-      -- the new mtime' if any.
+        return (mtime', children)
+      where
+        -- Again, we don't force a cache rewrite with 'cacheChanged', but we do use
+        -- the new mtime' if any.
 
-      probeMergeResult
-        :: MergeResult (FilePath, MonitorStateFileStatus) FilePath
-        -> ChangedM ()
-      probeMergeResult mr = case mr of
-        InBoth _ _ -> return ()
-        -- this is just to be able to accurately report which file changed:
-        OnlyInLeft (path, _) -> somethingChanged (dirName </> path)
-        OnlyInRight path -> somethingChanged (dirName </> path)
+        probeMergeResult ::
+            MergeResult (FilePath, MonitorStateFileStatus) FilePath ->
+            ChangedM ()
+        probeMergeResult mr = case mr of
+            InBoth _ _ -> return ()
+            -- this is just to be able to accurately report which file changed:
+            OnlyInLeft (path, _) -> somethingChanged (dirName </> path)
+            OnlyInRight path -> somethingChanged (dirName </> path)
 
+probeMonitorStateDirs ::
+    MonitorKindFile ->
+    MonitorKindDir ->
+    -- | root path
+    FilePath ->
+    -- | path of the directory we are
+    --   looking in relative to @root@
+    FilePath ->
+    -- | optional glob to filter filenames by
+    Maybe GlobPieces ->
+    -- | glob to filter subdirectories by
+    Glob ->
+    -- | cached directory modification time
+    ModTime ->
+    [(FilePath, MonitorStateGlobRel)] ->
+    ChangedM (ModTime, [(FilePath, MonitorStateGlobRel)])
 probeMonitorStateDirs
-  :: MonitorKindFile
-  -> MonitorKindDir
-  -> FilePath
-  -- ^ root path
-  -> FilePath
-  -- ^ path of the directory we are
-  --   looking in relative to @root@
-  -> Maybe GlobPieces
-  -- ^ optional glob to filter filenames by
-  -> Glob
-  -- ^ glob to filter subdirectories by
-  -> ModTime
-  -- ^ cached directory modification time
-  -> [(FilePath, MonitorStateGlobRel)]
-  -> ChangedM (ModTime, [(FilePath, MonitorStateGlobRel)])
-probeMonitorStateDirs
-  kindfile
-  kinddir
-  root
-  dirName
-  globMaybe
-  globPath
-  mtime
-  children = do
-    change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
-    case change of
-      Nothing -> do
-        children' <-
-          sequence
-            [ do
-              fstate' <-
+    kindfile
+    kinddir
+    root
+    dirName
+    globMaybe
+    globPath
+    mtime
+    children = do
+        change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
+        case change of
+            Nothing -> do
+                children' <-
+                    sequence
+                        [ do
+                            fstate' <-
+                                probeMonitorStateGlobRel
+                                    kindfile
+                                    kinddir
+                                    root
+                                    (dirName </> fname)
+                                    fstate
+                            return (fname, fstate')
+                        | (fname, fstate) <- children
+                        ]
+                return $! (mtime, children')
+            Just mtime' -> do
+                -- directory modification time changed:
+                -- a matching subdir may have been added or deleted
+                matches <-
+                    filterM
+                        ( \entry ->
+                            let subdir = root </> dirName </> entry
+                             in liftIO $ doesDirectoryExist subdir
+                        )
+                        . maybe id (filter . matchGlobPieces) globMaybe
+                        =<< liftIO (listDirectory (root </> dirName))
+
+                children' <-
+                    traverse probeMergeResult $
+                        mergeBy
+                            (\(path1, _) path2 -> compare path1 path2)
+                            children
+                            (sort matches)
+                return $! (mtime', children')
+      where
+        -- Note that just because the directory has changed, we don't force
+        -- a cache rewrite with 'cacheChanged' since that has some cost, and
+        -- all we're saving is scanning the directory. But we do rebuild the
+        -- cache with the new mtime', so that if the cache is rewritten for
+        -- some other reason, we'll take advantage of that.
+
+        probeMergeResult ::
+            MergeResult (FilePath, MonitorStateGlobRel) FilePath ->
+            ChangedM (FilePath, MonitorStateGlobRel)
+
+        -- Only in cached (directory deleted)
+        probeMergeResult (OnlyInLeft (path, fstate)) = do
+            case allMatchingFiles (dirName </> path) fstate of
+                [] -> return (path, fstate)
+                -- Strictly speaking we should be returning 'CacheChanged' above
+                -- as we should prune the now-missing 'MonitorStateGlobRel'. However
+                -- we currently just leave these now-redundant entries in the
+                -- cache as they cost no IO and keeping them allows us to avoid
+                -- rewriting the cache.
+                (file : _) -> somethingChanged file
+
+        -- Only in current filesystem state (directory added)
+        probeMergeResult (OnlyInRight path) = do
+            fstate <-
+                liftIO $
+                    buildMonitorStateGlobRel
+                        Nothing
+                        Map.empty
+                        kindfile
+                        kinddir
+                        root
+                        (dirName </> path)
+                        globPath
+            case allMatchingFiles (dirName </> path) fstate of
+                (file : _) -> somethingChanged file
+                -- This is the only case where we use 'cacheChanged' because we can
+                -- have a whole new dir subtree (of unbounded size and cost), so we
+                -- need to save the state of that new subtree in the cache.
+                [] -> cacheChanged >> return (path, fstate)
+
+        -- Found in path
+        probeMergeResult (InBoth (path, fstate) _) = do
+            fstate' <-
                 probeMonitorStateGlobRel
-                  kindfile
-                  kinddir
-                  root
-                  (dirName </> fname)
-                  fstate
-              return (fname, fstate')
-            | (fname, fstate) <- children
+                    kindfile
+                    kinddir
+                    root
+                    (dirName </> path)
+                    fstate
+            return (path, fstate')
+
+        allMatchingFilesFromGlobFiles :: FilePath -> [(FilePath, a)] -> [FilePath]
+        allMatchingFilesFromGlobFiles dir entries =
+            [dir </> fname | (fname, _) <- entries]
+
+        allMatchingFilesFromGlobDirs :: FilePath -> [(FilePath, MonitorStateGlobRel)] -> [FilePath]
+        allMatchingFilesFromGlobDirs dir entries =
+            [ res
+            | (subdir, fstate) <- entries
+            , res <- allMatchingFiles (dir </> subdir) fstate
             ]
-        return $! (mtime, children')
-      Just mtime' -> do
-        -- directory modification time changed:
-        -- a matching subdir may have been added or deleted
-        matches <-
-          filterM
-            ( \entry ->
-                let subdir = root </> dirName </> entry
-                 in liftIO $ doesDirectoryExist subdir
-            )
-            . maybe id (filter . matchGlobPieces) globMaybe
-            =<< liftIO (listDirectory (root </> dirName))
 
-        children' <-
-          traverse probeMergeResult $
-            mergeBy
-              (\(path1, _) path2 -> compare path1 path2)
-              children
-              (sort matches)
-        return $! (mtime', children')
-    where
-      -- Note that just because the directory has changed, we don't force
-      -- a cache rewrite with 'cacheChanged' since that has some cost, and
-      -- all we're saving is scanning the directory. But we do rebuild the
-      -- cache with the new mtime', so that if the cache is rewritten for
-      -- some other reason, we'll take advantage of that.
+        -- \| Does a 'MonitorStateGlob' have any relevant files within it?
+        allMatchingFiles :: FilePath -> MonitorStateGlobRel -> [FilePath]
+        allMatchingFiles dir (MonitorStateGlobFiles _ _ entries) =
+            allMatchingFilesFromGlobFiles dir entries
+        allMatchingFiles dir (MonitorStateGlobDirs _ _ _ entries) =
+            allMatchingFilesFromGlobDirs dir entries
+        allMatchingFiles dir (MonitorStateGlobRecursive _ _ fileEntries dirEntries) =
+            allMatchingFilesFromGlobFiles dir fileEntries
+                ++ allMatchingFilesFromGlobDirs dir dirEntries
+        allMatchingFiles dir MonitorStateGlobDirTrailing =
+            [dir]
 
-      probeMergeResult
-        :: MergeResult (FilePath, MonitorStateGlobRel) FilePath
-        -> ChangedM (FilePath, MonitorStateGlobRel)
-
-      -- Only in cached (directory deleted)
-      probeMergeResult (OnlyInLeft (path, fstate)) = do
-        case allMatchingFiles (dirName </> path) fstate of
-          [] -> return (path, fstate)
-          -- Strictly speaking we should be returning 'CacheChanged' above
-          -- as we should prune the now-missing 'MonitorStateGlobRel'. However
-          -- we currently just leave these now-redundant entries in the
-          -- cache as they cost no IO and keeping them allows us to avoid
-          -- rewriting the cache.
-          (file : _) -> somethingChanged file
-
-      -- Only in current filesystem state (directory added)
-      probeMergeResult (OnlyInRight path) = do
-        fstate <-
-          liftIO $
-            buildMonitorStateGlobRel
-              Nothing
-              Map.empty
-              kindfile
-              kinddir
-              root
-              (dirName </> path)
-              globPath
-        case allMatchingFiles (dirName </> path) fstate of
-          (file : _) -> somethingChanged file
-          -- This is the only case where we use 'cacheChanged' because we can
-          -- have a whole new dir subtree (of unbounded size and cost), so we
-          -- need to save the state of that new subtree in the cache.
-          [] -> cacheChanged >> return (path, fstate)
-
-      -- Found in path
-      probeMergeResult (InBoth (path, fstate) _) = do
-        fstate' <-
-          probeMonitorStateGlobRel
-            kindfile
-            kinddir
-            root
-            (dirName </> path)
-            fstate
-        return (path, fstate')
-
-      allMatchingFilesFromGlobFiles :: FilePath -> [(FilePath, a)] -> [FilePath]
-      allMatchingFilesFromGlobFiles dir entries =
-        [dir </> fname | (fname, _) <- entries]
-
-      allMatchingFilesFromGlobDirs :: FilePath -> [(FilePath, MonitorStateGlobRel)] -> [FilePath]
-      allMatchingFilesFromGlobDirs dir entries =
-        [ res
-        | (subdir, fstate) <- entries
-        , res <- allMatchingFiles (dir </> subdir) fstate
-        ]
-
-      -- \| Does a 'MonitorStateGlob' have any relevant files within it?
-      allMatchingFiles :: FilePath -> MonitorStateGlobRel -> [FilePath]
-      allMatchingFiles dir (MonitorStateGlobFiles _ _ entries) =
-        allMatchingFilesFromGlobFiles dir entries
-      allMatchingFiles dir (MonitorStateGlobDirs _ _ _ entries) =
-        allMatchingFilesFromGlobDirs dir entries
-      allMatchingFiles dir (MonitorStateGlobRecursive _ _ fileEntries dirEntries) =
-        allMatchingFilesFromGlobFiles dir fileEntries
-          ++ allMatchingFilesFromGlobDirs dir dirEntries
-      allMatchingFiles dir MonitorStateGlobDirTrailing =
-        [dir]
-
+probeMonitorStateGlobRel ::
+    MonitorKindFile ->
+    MonitorKindDir ->
+    -- | root path
+    FilePath ->
+    -- | path of the directory we are
+    --   looking in relative to @root@
+    FilePath ->
+    MonitorStateGlobRel ->
+    ChangedM MonitorStateGlobRel
 probeMonitorStateGlobRel
-  :: MonitorKindFile
-  -> MonitorKindDir
-  -> FilePath
-  -- ^ root path
-  -> FilePath
-  -- ^ path of the directory we are
-  --   looking in relative to @root@
-  -> MonitorStateGlobRel
-  -> ChangedM MonitorStateGlobRel
+    kindfile
+    kinddir
+    root
+    dirName
+    (MonitorStateGlobDirs glob globPath mtime children) = do
+        (mtime', children') <-
+            probeMonitorStateDirs
+                kindfile
+                kinddir
+                root
+                dirName
+                (Just glob)
+                globPath
+                mtime
+                children
+        return $! MonitorStateGlobDirs glob globPath mtime' children'
 probeMonitorStateGlobRel
-  kindfile
-  kinddir
-  root
-  dirName
-  (MonitorStateGlobDirs glob globPath mtime children) = do
-    (mtime', children') <-
-      probeMonitorStateDirs
-        kindfile
-        kinddir
-        root
-        dirName
-        (Just glob)
-        globPath
-        mtime
-        children
-    return $! MonitorStateGlobDirs glob globPath mtime' children'
+    _
+    _
+    root
+    dirName
+    (MonitorStateGlobFiles glob mtime children) = do
+        change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
+        mtime' <- case change of
+            Nothing -> return mtime
+            Just mtime' -> do
+                -- directory modification time changed:
+                -- a matching file may have been added or deleted
+                matches <-
+                    return . filter (matchGlobPieces glob)
+                        =<< liftIO (listDirectory (root </> dirName))
+
+                traverse_ probeMergeResult $
+                    mergeBy
+                        (\(path1, _) path2 -> compare path1 path2)
+                        children
+                        (sort matches)
+                return mtime'
+
+        -- Check that none of the children have changed
+        for_ children $ \(file, status) ->
+            probeMonitorStateFileStatus root (dirName </> file) status
+
+        return (MonitorStateGlobFiles glob mtime' children)
+      where
+        -- Again, we don't force a cache rewrite with 'cacheChanged', but we do use
+        -- the new mtime' if any.
+
+        probeMergeResult ::
+            MergeResult (FilePath, MonitorStateFileStatus) FilePath ->
+            ChangedM ()
+        probeMergeResult mr = case mr of
+            InBoth _ _ -> return ()
+            -- this is just to be able to accurately report which file changed:
+            OnlyInLeft (path, _) -> somethingChanged (dirName </> path)
+            OnlyInRight path -> somethingChanged (dirName </> path)
 probeMonitorStateGlobRel
-  _
-  _
-  root
-  dirName
-  (MonitorStateGlobFiles glob mtime children) = do
-    change <- liftIO $ checkDirectoryModificationTime (root </> dirName) mtime
-    mtime' <- case change of
-      Nothing -> return mtime
-      Just mtime' -> do
-        -- directory modification time changed:
-        -- a matching file may have been added or deleted
-        matches <-
-          return . filter (matchGlobPieces glob)
-            =<< liftIO (listDirectory (root </> dirName))
-
-        traverse_ probeMergeResult $
-          mergeBy
-            (\(path1, _) path2 -> compare path1 path2)
-            children
-            (sort matches)
-        return mtime'
-
-    -- Check that none of the children have changed
-    for_ children $ \(file, status) ->
-      probeMonitorStateFileStatus root (dirName </> file) status
-
-    return (MonitorStateGlobFiles glob mtime' children)
-    where
-      -- Again, we don't force a cache rewrite with 'cacheChanged', but we do use
-      -- the new mtime' if any.
-
-      probeMergeResult
-        :: MergeResult (FilePath, MonitorStateFileStatus) FilePath
-        -> ChangedM ()
-      probeMergeResult mr = case mr of
-        InBoth _ _ -> return ()
-        -- this is just to be able to accurately report which file changed:
-        OnlyInLeft (path, _) -> somethingChanged (dirName </> path)
-        OnlyInRight path -> somethingChanged (dirName </> path)
-probeMonitorStateGlobRel
-  kindfile
-  kinddir
-  root
-  dirName
-  (MonitorStateGlobRecursive glob mtime fileChildren dirChildren) = do
-    -- For recursive globs, we check the file children first, then recurse
-    -- into subdirectories, applying the same logic as 'MonitorStateGlobFiles'
-    -- and 'MonitorStateGlobDirs', respectively.
-    (_, fileChildren') <-
-      probeMonitorStateFiles
-        root
-        dirName
-        glob
-        mtime
-        fileChildren
-    (mtime', dirChildren') <-
-      probeMonitorStateDirs
-        kindfile
-        kinddir
-        root
-        dirName
-        Nothing
-        (GlobDirRecursive glob)
-        mtime
-        dirChildren
-    return $! MonitorStateGlobRecursive glob mtime' fileChildren' dirChildren'
+    kindfile
+    kinddir
+    root
+    dirName
+    (MonitorStateGlobRecursive glob mtime fileChildren dirChildren) = do
+        -- For recursive globs, we check the file children first, then recurse
+        -- into subdirectories, applying the same logic as 'MonitorStateGlobFiles'
+        -- and 'MonitorStateGlobDirs', respectively.
+        (_, fileChildren') <-
+            probeMonitorStateFiles
+                root
+                dirName
+                glob
+                mtime
+                fileChildren
+        (mtime', dirChildren') <-
+            probeMonitorStateDirs
+                kindfile
+                kinddir
+                root
+                dirName
+                Nothing
+                (GlobDirRecursive glob)
+                mtime
+                dirChildren
+        return $! MonitorStateGlobRecursive glob mtime' fileChildren' dirChildren'
 probeMonitorStateGlobRel _ _ _ _ MonitorStateGlobDirTrailing =
-  return MonitorStateGlobDirTrailing
+    return MonitorStateGlobDirTrailing
 
 ------------------------------------------------------------------------------
 
@@ -874,31 +877,31 @@ probeMonitorStateGlobRel _ _ _ _ MonitorStateGlobDirTrailing =
 -- 'beginUpdateFileMonitor' to get a timestamp and pass that. Alternatively,
 -- if you take the snapshot in advance of the action, or you're not monitoring
 -- any files then you can use @Nothing@ for the timestamp parameter.
+updateFileMonitor ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    -- | cache file path
+    FileMonitor a b ->
+    -- | root directory
+    FilePath ->
+    -- | timestamp when the update action started
+    Maybe MonitorTimestamp ->
+    -- | files of interest relative to root
+    [MonitorFilePath] ->
+    -- | the current key value
+    a ->
+    -- | the current result value
+    b ->
+    IO ()
 updateFileMonitor
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => FileMonitor a b
-  -- ^ cache file path
-  -> FilePath
-  -- ^ root directory
-  -> Maybe MonitorTimestamp
-  -- ^ timestamp when the update action started
-  -> [MonitorFilePath]
-  -- ^ files of interest relative to root
-  -> a
-  -- ^ the current key value
-  -> b
-  -- ^ the current result value
-  -> IO ()
-updateFileMonitor
-  monitor
-  root
-  startTime
-  monitorFiles
-  cachedKey
-  cachedResult = do
-    hashcache <- readCacheFileHashes monitor
-    msfs <- buildMonitorStateFileSet startTime hashcache root monitorFiles
-    rewriteCacheFile monitor msfs cachedKey cachedResult
+    monitor
+    root
+    startTime
+    monitorFiles
+    cachedKey
+    cachedResult = do
+        hashcache <- readCacheFileHashes monitor
+        msfs <- buildMonitorStateFileSet startTime hashcache root monitorFiles
+        rewriteCacheFile monitor msfs cachedKey cachedResult
 
 -- | A timestamp to help with the problem of file changes during actions.
 -- See 'updateFileMonitor' for details.
@@ -914,110 +917,110 @@ beginUpdateFileMonitor = MonitorTimestamp <$> getCurTime
 -- specification of the set of files we need to monitor, inspect the state
 -- of the file system now and collect the information we'll need later to
 -- determine if anything has changed.
-buildMonitorStateFileSet
-  :: Maybe MonitorTimestamp
-  -- ^ optional: timestamp
-  -- of the start of the action
-  -> FileHashCache
-  -- ^ existing file hashes
-  -> FilePath
-  -- ^ root directory
-  -> [MonitorFilePath]
-  -- ^ patterns of interest
-  --   relative to root
-  -> IO MonitorStateFileSet
+buildMonitorStateFileSet ::
+    -- | optional: timestamp
+    -- of the start of the action
+    Maybe MonitorTimestamp ->
+    -- | existing file hashes
+    FileHashCache ->
+    -- | root directory
+    FilePath ->
+    -- | patterns of interest
+    --   relative to root
+    [MonitorFilePath] ->
+    IO MonitorStateFileSet
 buildMonitorStateFileSet mstartTime hashcache root =
-  go [] []
+    go [] []
   where
-    go
-      :: [MonitorStateFile]
-      -> [MonitorStateGlob]
-      -> [MonitorFilePath]
-      -> IO MonitorStateFileSet
+    go ::
+        [MonitorStateFile] ->
+        [MonitorStateGlob] ->
+        [MonitorFilePath] ->
+        IO MonitorStateFileSet
     go !singlePaths !globPaths [] =
-      return (MonitorStateFileSet (reverse singlePaths) (reverse globPaths))
+        return (MonitorStateFileSet (reverse singlePaths) (reverse globPaths))
     go
-      !singlePaths
-      !globPaths
-      (MonitorFile kindfile kinddir path : monitors) = do
-        monitorState <-
-          MonitorStateFile kindfile kinddir path
-            <$> buildMonitorStateFile
-              mstartTime
-              hashcache
-              kindfile
-              kinddir
-              root
-              path
-        go (monitorState : singlePaths) globPaths monitors
+        !singlePaths
+        !globPaths
+        (MonitorFile kindfile kinddir path : monitors) = do
+            monitorState <-
+                MonitorStateFile kindfile kinddir path
+                    <$> buildMonitorStateFile
+                        mstartTime
+                        hashcache
+                        kindfile
+                        kinddir
+                        root
+                        path
+            go (monitorState : singlePaths) globPaths monitors
     go
-      !singlePaths
-      !globPaths
-      (MonitorFileGlob kindfile kinddir globPath : monitors) = do
-        monitorState <-
-          buildMonitorStateGlob
-            mstartTime
-            hashcache
-            kindfile
-            kinddir
-            root
-            globPath
-        go singlePaths (monitorState : globPaths) monitors
+        !singlePaths
+        !globPaths
+        (MonitorFileGlob kindfile kinddir globPath : monitors) = do
+            monitorState <-
+                buildMonitorStateGlob
+                    mstartTime
+                    hashcache
+                    kindfile
+                    kinddir
+                    root
+                    globPath
+            go singlePaths (monitorState : globPaths) monitors
 
-buildMonitorStateFile
-  :: Maybe MonitorTimestamp
-  -- ^ start time of update
-  -> FileHashCache
-  -- ^ existing file hashes
-  -> MonitorKindFile
-  -> MonitorKindDir
-  -> FilePath
-  -- ^ the root directory
-  -> FilePath
-  -> IO MonitorStateFileStatus
+buildMonitorStateFile ::
+    -- | start time of update
+    Maybe MonitorTimestamp ->
+    -- | existing file hashes
+    FileHashCache ->
+    MonitorKindFile ->
+    MonitorKindDir ->
+    -- | the root directory
+    FilePath ->
+    FilePath ->
+    IO MonitorStateFileStatus
 buildMonitorStateFile mstartTime hashcache kindfile kinddir root path = do
-  let abspath = root </> path
-  isFile <- doesFileExist abspath
-  isDir <- doesDirectoryExist abspath
-  case (isFile, kindfile, isDir, kinddir) of
-    (_, FileNotExists, _, DirNotExists) ->
-      -- we don't need to care if it exists now, since we check at probe time
-      return MonitorStateNonExistent
-    (False, _, False, _) ->
-      return MonitorStateAlreadyChanged
-    (True, FileExists, _, _) ->
-      return MonitorStateFileExists
-    (True, FileModTime, _, _) ->
-      handleIOException MonitorStateAlreadyChanged $ do
-        mtime <- getModTime abspath
-        if changedDuringUpdate mstartTime mtime
-          then return MonitorStateAlreadyChanged
-          else return (MonitorStateFileModTime mtime)
-    (True, FileHashed, _, _) ->
-      handleIOException MonitorStateAlreadyChanged $ do
-        mtime <- getModTime abspath
-        if changedDuringUpdate mstartTime mtime
-          then return MonitorStateAlreadyChanged
-          else do
-            hash <- getFileHash hashcache abspath abspath mtime
-            return (MonitorStateFileHashed mtime hash)
-    (_, _, True, DirExists) ->
-      return MonitorStateDirExists
-    (_, _, True, DirModTime) ->
-      handleIOException MonitorStateAlreadyChanged $ do
-        mtime <- getModTime abspath
-        if changedDuringUpdate mstartTime mtime
-          then return MonitorStateAlreadyChanged
-          else return (MonitorStateDirModTime mtime)
-    (False, _, True, DirNotExists) -> return MonitorStateAlreadyChanged
-    (True, FileNotExists, False, _) -> return MonitorStateAlreadyChanged
+    let abspath = root </> path
+    isFile <- doesFileExist abspath
+    isDir <- doesDirectoryExist abspath
+    case (isFile, kindfile, isDir, kinddir) of
+        (_, FileNotExists, _, DirNotExists) ->
+            -- we don't need to care if it exists now, since we check at probe time
+            return MonitorStateNonExistent
+        (False, _, False, _) ->
+            return MonitorStateAlreadyChanged
+        (True, FileExists, _, _) ->
+            return MonitorStateFileExists
+        (True, FileModTime, _, _) ->
+            handleIOException MonitorStateAlreadyChanged $ do
+                mtime <- getModTime abspath
+                if changedDuringUpdate mstartTime mtime
+                    then return MonitorStateAlreadyChanged
+                    else return (MonitorStateFileModTime mtime)
+        (True, FileHashed, _, _) ->
+            handleIOException MonitorStateAlreadyChanged $ do
+                mtime <- getModTime abspath
+                if changedDuringUpdate mstartTime mtime
+                    then return MonitorStateAlreadyChanged
+                    else do
+                        hash <- getFileHash hashcache abspath abspath mtime
+                        return (MonitorStateFileHashed mtime hash)
+        (_, _, True, DirExists) ->
+            return MonitorStateDirExists
+        (_, _, True, DirModTime) ->
+            handleIOException MonitorStateAlreadyChanged $ do
+                mtime <- getModTime abspath
+                if changedDuringUpdate mstartTime mtime
+                    then return MonitorStateAlreadyChanged
+                    else return (MonitorStateDirModTime mtime)
+        (False, _, True, DirNotExists) -> return MonitorStateAlreadyChanged
+        (True, FileNotExists, False, _) -> return MonitorStateAlreadyChanged
 
 -- | If we have a timestamp for the beginning of the update, then any file
 -- mtime later than this means that it changed during the update and we ought
 -- to consider the file as already changed.
 changedDuringUpdate :: Maybe MonitorTimestamp -> ModTime -> Bool
 changedDuringUpdate (Just (MonitorTimestamp startTime)) mtime =
-  mtime > startTime
+    mtime > startTime
 changedDuringUpdate _ _ = False
 
 -- | Much like 'buildMonitorStateFileSet' but for the somewhat complicated case
@@ -1026,127 +1029,127 @@ changedDuringUpdate _ _ = False
 -- This gets used both by 'buildMonitorStateFileSet' when we're taking the
 -- file system snapshot, but also by 'probeGlobStatus' as part of checking
 -- the monitored (globed) files for changes when we find a whole new subtree.
+buildMonitorStateGlob ::
+    -- | start time of update
+    Maybe MonitorTimestamp ->
+    -- | existing file hashes
+    FileHashCache ->
+    MonitorKindFile ->
+    MonitorKindDir ->
+    -- | the root directory
+    FilePath ->
+    -- | the matching glob
+    RootedGlob ->
+    IO MonitorStateGlob
 buildMonitorStateGlob
-  :: Maybe MonitorTimestamp
-  -- ^ start time of update
-  -> FileHashCache
-  -- ^ existing file hashes
-  -> MonitorKindFile
-  -> MonitorKindDir
-  -> FilePath
-  -- ^ the root directory
-  -> RootedGlob
-  -- ^ the matching glob
-  -> IO MonitorStateGlob
-buildMonitorStateGlob
-  mstartTime
-  hashcache
-  kindfile
-  kinddir
-  relroot
-  (RootedGlob globroot globPath) = do
-    root <- liftIO $ getFilePathRootDirectory globroot relroot
-    MonitorStateGlob kindfile kinddir globroot
-      <$> buildMonitorStateGlobRel
-        mstartTime
-        hashcache
-        kindfile
-        kinddir
-        root
-        "."
-        globPath
-
-buildMonitorStateGlobRel
-  :: Maybe MonitorTimestamp
-  -- ^ start time of update
-  -> FileHashCache
-  -- ^ existing file hashes
-  -> MonitorKindFile
-  -> MonitorKindDir
-  -> FilePath
-  -- ^ the root directory
-  -> FilePath
-  -- ^ directory we are examining
-  --   relative to the root
-  -> Glob
-  -- ^ the matching glob
-  -> IO MonitorStateGlobRel
-buildMonitorStateGlobRel
-  mstartTime
-  hashcache
-  kindfile
-  kinddir
-  root
-  dir
-  globPath = do
-    let absdir = root </> dir
-    dirEntries <- listDirectory absdir
-    dirMTime <- getModTime absdir
-    case globPath of
-      GlobDirRecursive glob -> do
-        -- evaluate globPath' over the current directory
-        let files = filter (matchGlobPieces glob) dirEntries
-        filesStates <-
-          for (sort files) $ \file -> do
-            fstate <-
-              buildMonitorStateFile
+    mstartTime
+    hashcache
+    kindfile
+    kinddir
+    relroot
+    (RootedGlob globroot globPath) = do
+        root <- liftIO $ getFilePathRootDirectory globroot relroot
+        MonitorStateGlob kindfile kinddir globroot
+            <$> buildMonitorStateGlobRel
                 mstartTime
                 hashcache
                 kindfile
                 kinddir
                 root
-                (dir </> file)
-            return (file, fstate)
-        -- evaluate globPath' over every subdirectory
-        subdirs <-
-          filterM (\subdir -> doesDirectoryExist (absdir </> subdir)) dirEntries
-        subdirStates <-
-          for (sort subdirs) $ \subdir -> do
-            fstate <-
-              buildMonitorStateGlobRel
-                mstartTime
-                hashcache
-                kindfile
-                kinddir
-                root
-                (dir </> subdir)
+                "."
                 globPath
-            return (subdir, fstate)
 
-        return $! MonitorStateGlobRecursive glob dirMTime filesStates subdirStates
-      GlobDir glob globPath' -> do
-        subdirs <-
-          filterM (\subdir -> doesDirectoryExist (absdir </> subdir)) $
-            filter (matchGlobPieces glob) dirEntries
-        subdirStates <-
-          for (sort subdirs) $ \subdir -> do
-            fstate <-
-              buildMonitorStateGlobRel
-                mstartTime
-                hashcache
-                kindfile
-                kinddir
-                root
-                (dir </> subdir)
-                globPath'
-            return (subdir, fstate)
-        return $! MonitorStateGlobDirs glob globPath' dirMTime subdirStates
-      GlobFile glob -> do
-        let files = filter (matchGlobPieces glob) dirEntries
-        filesStates <-
-          for (sort files) $ \file -> do
-            fstate <-
-              buildMonitorStateFile
-                mstartTime
-                hashcache
-                kindfile
-                kinddir
-                root
-                (dir </> file)
-            return (file, fstate)
-        return $! MonitorStateGlobFiles glob dirMTime filesStates
-      GlobDirTrailing ->
-        return MonitorStateGlobDirTrailing
+buildMonitorStateGlobRel ::
+    -- | start time of update
+    Maybe MonitorTimestamp ->
+    -- | existing file hashes
+    FileHashCache ->
+    MonitorKindFile ->
+    MonitorKindDir ->
+    -- | the root directory
+    FilePath ->
+    -- | directory we are examining
+    --   relative to the root
+    FilePath ->
+    -- | the matching glob
+    Glob ->
+    IO MonitorStateGlobRel
+buildMonitorStateGlobRel
+    mstartTime
+    hashcache
+    kindfile
+    kinddir
+    root
+    dir
+    globPath = do
+        let absdir = root </> dir
+        dirEntries <- listDirectory absdir
+        dirMTime <- getModTime absdir
+        case globPath of
+            GlobDirRecursive glob -> do
+                -- evaluate globPath' over the current directory
+                let files = filter (matchGlobPieces glob) dirEntries
+                filesStates <-
+                    for (sort files) $ \file -> do
+                        fstate <-
+                            buildMonitorStateFile
+                                mstartTime
+                                hashcache
+                                kindfile
+                                kinddir
+                                root
+                                (dir </> file)
+                        return (file, fstate)
+                -- evaluate globPath' over every subdirectory
+                subdirs <-
+                    filterM (\subdir -> doesDirectoryExist (absdir </> subdir)) dirEntries
+                subdirStates <-
+                    for (sort subdirs) $ \subdir -> do
+                        fstate <-
+                            buildMonitorStateGlobRel
+                                mstartTime
+                                hashcache
+                                kindfile
+                                kinddir
+                                root
+                                (dir </> subdir)
+                                globPath
+                        return (subdir, fstate)
+
+                return $! MonitorStateGlobRecursive glob dirMTime filesStates subdirStates
+            GlobDir glob globPath' -> do
+                subdirs <-
+                    filterM (\subdir -> doesDirectoryExist (absdir </> subdir)) $
+                        filter (matchGlobPieces glob) dirEntries
+                subdirStates <-
+                    for (sort subdirs) $ \subdir -> do
+                        fstate <-
+                            buildMonitorStateGlobRel
+                                mstartTime
+                                hashcache
+                                kindfile
+                                kinddir
+                                root
+                                (dir </> subdir)
+                                globPath'
+                        return (subdir, fstate)
+                return $! MonitorStateGlobDirs glob globPath' dirMTime subdirStates
+            GlobFile glob -> do
+                let files = filter (matchGlobPieces glob) dirEntries
+                filesStates <-
+                    for (sort files) $ \file -> do
+                        fstate <-
+                            buildMonitorStateFile
+                                mstartTime
+                                hashcache
+                                kindfile
+                                kinddir
+                                root
+                                (dir </> file)
+                        return (file, fstate)
+                return $! MonitorStateGlobFiles glob dirMTime filesStates
+            GlobDirTrailing ->
+                return MonitorStateGlobDirTrailing
 
 -- | We really want to avoid re-hashing files all the time. We already make
 -- the assumption that if a file mtime has not changed then we don't need to
@@ -1160,80 +1163,80 @@ type FileHashCache = Map FilePath (ModTime, HashValue)
 -- | We declare it a cache hit if the mtime of a file is the same as before.
 lookupFileHashCache :: FileHashCache -> FilePath -> ModTime -> Maybe HashValue
 lookupFileHashCache hashcache file mtime = do
-  (mtime', hash) <- Map.lookup file hashcache
-  guard (mtime' == mtime)
-  return hash
+    (mtime', hash) <- Map.lookup file hashcache
+    guard (mtime' == mtime)
+    return hash
 
 -- | Either get it from the cache or go read the file
 getFileHash :: FileHashCache -> FilePath -> FilePath -> ModTime -> IO HashValue
 getFileHash hashcache relfile absfile mtime =
-  case lookupFileHashCache hashcache relfile mtime of
-    Just hash -> return hash
-    Nothing -> readFileHashValue absfile
+    case lookupFileHashCache hashcache relfile mtime of
+        Just hash -> return hash
+        Nothing -> readFileHashValue absfile
 
 -- | Build a 'FileHashCache' from the previous 'MonitorStateFileSet'. While
 -- in principle we could preserve the structure of the previous state, given
 -- that the set of files to monitor can change then it's simpler just to throw
 -- away the structure and use a finite map.
-readCacheFileHashes
-  :: (Binary a, Structured a, Binary b, Structured b)
-  => FileMonitor a b
-  -> IO FileHashCache
+readCacheFileHashes ::
+    (Binary a, Binary b, Structured a, Structured b) =>
+    FileMonitor a b ->
+    IO FileHashCache
 readCacheFileHashes monitor =
-  handleDoesNotExist Map.empty $
-    handleErrorCall Map.empty $
-      withCacheFile monitor $ \case
-        Left _ -> return Map.empty
-        Right (msfs, _, _) -> return (mkFileHashCache msfs)
+    handleDoesNotExist Map.empty $
+        handleErrorCall Map.empty $
+            withCacheFile monitor $ \case
+                Left _ -> return Map.empty
+                Right (msfs, _, _) -> return (mkFileHashCache msfs)
   where
     mkFileHashCache :: MonitorStateFileSet -> FileHashCache
     mkFileHashCache (MonitorStateFileSet singlePaths globPaths) =
-      collectAllFileHashes singlePaths
-        `Map.union` collectAllGlobHashes globPaths
+        collectAllFileHashes singlePaths
+            `Map.union` collectAllGlobHashes globPaths
 
     collectAllFileHashes :: [MonitorStateFile] -> Map FilePath (ModTime, HashValue)
     collectAllFileHashes singlePaths =
-      Map.fromList
-        [ (fpath, (mtime, hash))
-        | MonitorStateFile
-            _
-            _
-            fpath
-            (MonitorStateFileHashed mtime hash) <-
-            singlePaths
-        ]
+        Map.fromList
+            [ (fpath, (mtime, hash))
+            | MonitorStateFile
+                _
+                _
+                fpath
+                (MonitorStateFileHashed mtime hash) <-
+                singlePaths
+            ]
 
     collectAllGlobHashes :: [MonitorStateGlob] -> Map FilePath (ModTime, HashValue)
     collectAllGlobHashes globPaths =
-      Map.fromList
-        [ (fpath, (mtime, hash))
-        | MonitorStateGlob _ _ _ gstate <- globPaths
-        , (fpath, (mtime, hash)) <- collectGlobHashes "" gstate
-        ]
+        Map.fromList
+            [ (fpath, (mtime, hash))
+            | MonitorStateGlob _ _ _ gstate <- globPaths
+            , (fpath, (mtime, hash)) <- collectGlobHashes "" gstate
+            ]
 
     collectDirHashes :: FilePath -> [(FilePath, MonitorStateGlobRel)] -> [(FilePath, (ModTime, HashValue))]
     collectDirHashes dir entries =
-      [ res
-      | (subdir, fstate) <- entries
-      , res <- collectGlobHashes (dir </> subdir) fstate
-      ]
+        [ res
+        | (subdir, fstate) <- entries
+        , res <- collectGlobHashes (dir </> subdir) fstate
+        ]
 
     collectFileHashes :: FilePath -> [(FilePath, MonitorStateFileStatus)] -> [(FilePath, (ModTime, HashValue))]
     collectFileHashes dir entries =
-      [ (dir </> fname, (mtime, hash))
-      | (fname, MonitorStateFileHashed mtime hash) <- entries
-      ]
+        [ (dir </> fname, (mtime, hash))
+        | (fname, MonitorStateFileHashed mtime hash) <- entries
+        ]
 
     collectGlobHashes :: FilePath -> MonitorStateGlobRel -> [(FilePath, (ModTime, HashValue))]
     collectGlobHashes dir (MonitorStateGlobDirs _ _ _ entries) =
-      collectDirHashes dir entries
+        collectDirHashes dir entries
     collectGlobHashes dir (MonitorStateGlobFiles _ _ entries) =
-      collectFileHashes dir entries
+        collectFileHashes dir entries
     collectGlobHashes dir (MonitorStateGlobRecursive _ _ fileEntries dirEntries) =
-      collectFileHashes dir fileEntries
-        ++ collectDirHashes dir dirEntries
+        collectFileHashes dir fileEntries
+            ++ collectDirHashes dir dirEntries
     collectGlobHashes _dir MonitorStateGlobDirTrailing =
-      []
+        []
 
 ------------------------------------------------------------------------------
 -- Utils
@@ -1243,84 +1246,84 @@ readCacheFileHashes monitor =
 -- the same as @mtime@, short-circuiting if it is different.
 probeFileModificationTime :: FilePath -> FilePath -> ModTime -> ChangedM ()
 probeFileModificationTime root file mtime = do
-  unchanged <- liftIO $ checkModificationTimeUnchanged root file mtime
-  unless unchanged (somethingChanged file)
+    unchanged <- liftIO $ checkModificationTimeUnchanged root file mtime
+    unless unchanged (somethingChanged file)
 
 -- | Within the @root@ directory, check if @file@ has its 'ModTime' and
 -- 'HashValue' is the same as @mtime@ and @hash@, short-circuiting if it is
 -- different.
-probeFileModificationTimeAndHash
-  :: FilePath
-  -> FilePath
-  -> ModTime
-  -> HashValue
-  -> ChangedM ()
+probeFileModificationTimeAndHash ::
+    FilePath ->
+    FilePath ->
+    ModTime ->
+    HashValue ->
+    ChangedM ()
 probeFileModificationTimeAndHash root file mtime hash = do
-  unchanged <-
-    liftIO $
-      checkFileModificationTimeAndHashUnchanged root file mtime hash
-  unless unchanged (somethingChanged file)
+    unchanged <-
+        liftIO $
+            checkFileModificationTimeAndHashUnchanged root file mtime hash
+    unless unchanged (somethingChanged file)
 
 -- | Within the @root@ directory, check if @file@ still exists as a file.
 -- If it *does not* exist, short-circuit.
 probeFileExistence :: FilePath -> FilePath -> ChangedM ()
 probeFileExistence root file = do
-  existsFile <- liftIO $ doesFileExist (root </> file)
-  unless existsFile (somethingChanged file)
+    existsFile <- liftIO $ doesFileExist (root </> file)
+    unless existsFile (somethingChanged file)
 
 -- | Within the @root@ directory, check if @dir@ still exists.
 -- If it *does not* exist, short-circuit.
 probeDirExistence :: FilePath -> FilePath -> ChangedM ()
 probeDirExistence root dir = do
-  existsDir <- liftIO $ doesDirectoryExist (root </> dir)
-  unless existsDir (somethingChanged dir)
+    existsDir <- liftIO $ doesDirectoryExist (root </> dir)
+    unless existsDir (somethingChanged dir)
 
 -- | Within the @root@ directory, check if @file@ still does not exist.
 -- If it *does* exist, short-circuit.
 probeFileNonExistence :: FilePath -> FilePath -> ChangedM ()
 probeFileNonExistence root file = do
-  existsFile <- liftIO $ doesFileExist (root </> file)
-  existsDir <- liftIO $ doesDirectoryExist (root </> file)
-  when (existsFile || existsDir) (somethingChanged file)
+    existsFile <- liftIO $ doesFileExist (root </> file)
+    existsDir <- liftIO $ doesDirectoryExist (root </> file)
+    when (existsFile || existsDir) (somethingChanged file)
 
 -- | Returns @True@ if, inside the @root@ directory, @file@ has the same
 -- 'ModTime' as @mtime@.
-checkModificationTimeUnchanged
-  :: FilePath
-  -> FilePath
-  -> ModTime
-  -> IO Bool
+checkModificationTimeUnchanged ::
+    FilePath ->
+    FilePath ->
+    ModTime ->
+    IO Bool
 checkModificationTimeUnchanged root file mtime =
-  handleIOException False $ do
-    mtime' <- getModTime (root </> file)
-    return (mtime == mtime')
+    handleIOException False $ do
+        mtime' <- getModTime (root </> file)
+        return (mtime == mtime')
 
 -- | Returns @True@ if, inside the @root@ directory, @file@ has the
 -- same 'ModTime' and 'HashValue' as @mtime and @chash@.
-checkFileModificationTimeAndHashUnchanged
-  :: FilePath
-  -> FilePath
-  -> ModTime
-  -> HashValue
-  -> IO Bool
+checkFileModificationTimeAndHashUnchanged ::
+    FilePath ->
+    FilePath ->
+    ModTime ->
+    HashValue ->
+    IO Bool
 checkFileModificationTimeAndHashUnchanged root file mtime chash =
-  handleIOException False $ do
-    mtime' <- getModTime (root </> file)
-    if mtime == mtime'
-      then return True
-      else do
-        chash' <- readFileHashValue (root </> file)
-        return (chash == chash')
+    handleIOException False $ do
+        mtime' <- getModTime (root </> file)
+        if mtime == mtime'
+            then return True
+            else do
+                chash' <- readFileHashValue (root </> file)
+                return (chash == chash')
 
 -- | Given a directory @dir@, return @Nothing@ if its 'ModTime'
 -- is the same as @mtime@, and the new 'ModTime' if it is not.
 checkDirectoryModificationTime :: FilePath -> ModTime -> IO (Maybe ModTime)
 checkDirectoryModificationTime dir mtime =
-  handleIOException Nothing $ do
-    mtime' <- getModTime dir
-    if mtime == mtime'
-      then return Nothing
-      else return (Just mtime')
+    handleIOException Nothing $ do
+        mtime' <- getModTime dir
+        if mtime == mtime'
+            then return Nothing
+            else return (Just mtime')
 
 -- | Run an IO computation, returning the first argument @e@ if there is an 'error'
 -- call. ('ErrorCall')
@@ -1337,7 +1340,7 @@ handleErrorCall e = handle handler
 -- that uses the file.
 handleIOException :: a -> IO a -> IO a
 handleIOException e =
-  handle (anyIOException e)
+    handle (anyIOException e)
   where
     anyIOException :: a -> IOException -> IO a
     anyIOException x _ = return x

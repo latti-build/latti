@@ -10,7 +10,6 @@
 {- FOURMOLU_DISABLE -}
 
 -----------------------------------------------------------------------------
-
 -- |
 -- Module      :  Distribution.Client.SetupWrapper
 -- Copyright   :  (c) The University of Glasgow 2006,
@@ -38,9 +37,9 @@ module Distribution.Client.SetupWrapper
   , externalSetupMethod
   ) where
 
-import Distribution.Compat.Prelude
+
 import Distribution.Pretty (prettyShow)
-import Prelude ()
+
 
 import qualified Distribution.Backpack as Backpack
 import Distribution.CabalSpecVersion (cabalSpecMinimumLibraryVersion)
@@ -173,7 +172,8 @@ import Distribution.Client.ProjectPlanning.Types
 
 import Control.Concurrent.STM (TVar, readTVarIO)
 import qualified Data.ByteString.Lazy as BS
-import Data.List (foldl1')
+import Data.List (foldl1', find)
+import Data.Traversable (for)
 import Data.Kind (Type, Constraint)
 import qualified Data.Map.Lazy as Map
 import System.Directory (doesFileExist)
@@ -182,6 +182,11 @@ import Data.Functor ((<&>))
 import System.IO (Handle, hPutStr)
 import System.Process (StdStream (..))
 import qualified System.Process as Process
+import Control.Monad (when, unless)
+import Data.Maybe (fromMaybe)
+import Data.Char (isSpace)
+import Control.Exception.Safe (catchIO)
+import Data.Ord (comparing)
 
 #ifdef mingw32_HOST_OS
 import Distribution.Simple.Utils

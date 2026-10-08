@@ -3,9 +3,6 @@
 
 module Distribution.Client.ProjectBuilding.PackageFileMonitor where
 
-import Distribution.Compat.Prelude
-import Prelude ()
-
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectPlanning
 import Distribution.Client.ProjectPlanning.Types
@@ -13,19 +10,22 @@ import Distribution.Client.RebuildMonad
 
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
-import Distribution.Client.Types hiding
-  ( BuildFailure (..)
-  , BuildOutcome
-  , BuildOutcomes
-  , BuildResult (..)
-  )
+import Distribution.Client.Types hiding (
+    BuildFailure (..),
+    BuildOutcome,
+    BuildOutcomes,
+    BuildResult (..),
+ )
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
-import Distribution.Simple.LocalBuildInfo
-  ( ComponentName (..)
-  )
+import Distribution.Simple.LocalBuildInfo (
+    ComponentName (..),
+ )
 import Distribution.Simple.Utils (removeFileForcibly)
 
+import Data.Function (on)
+import Data.Functor (void)
+import Data.Set (Set)
 import qualified Data.Set as Set
 
 -----------------------------
@@ -42,10 +42,10 @@ import qualified Data.Set as Set
 -- for other changes. This is the purpose of 'updatePackageConfigFileMonitor'
 -- and 'updatePackageBuildFileMonitor'.
 data PackageFileMonitor = PackageFileMonitor
-  { pkgFileMonitorConfig :: FileMonitor ElaboratedConfiguredPackage ()
-  , pkgFileMonitorBuild :: FileMonitor (Set ComponentName) BuildResultMisc
-  , pkgFileMonitorReg :: FileMonitor () (Maybe InstalledPackageInfo)
-  }
+    { pkgFileMonitorConfig :: FileMonitor ElaboratedConfiguredPackage ()
+    , pkgFileMonitorBuild :: FileMonitor (Set ComponentName) BuildResultMisc
+    , pkgFileMonitorReg :: FileMonitor () (Maybe InstalledPackageInfo)
+    }
 
 -- | This is all the components of the 'BuildResult' other than the
 -- @['InstalledPackageInfo']@.
@@ -54,43 +54,43 @@ data PackageFileMonitor = PackageFileMonitor
 -- at different times (or rather, when different things change).
 type BuildResultMisc = (DocsResult, TestsResult)
 
-newPackageFileMonitor
-  :: ElaboratedSharedConfig
-  -> DistDirLayout
-  -> DistDirParams
-  -> PackageFileMonitor
-newPackageFileMonitor
-  shared
-  DistDirLayout{distPackageCacheFile}
-  dparams =
+newPackageFileMonitor ::
+    ElaboratedSharedConfig ->
+    DistDirLayout ->
+    DistDirParams ->
     PackageFileMonitor
-      { pkgFileMonitorConfig =
-          FileMonitor
-            { fileMonitorCacheFile = distPackageCacheFile dparams "config"
-            , fileMonitorKeyValid = (==) `on` normaliseConfiguredPackage shared
-            , fileMonitorCheckIfOnlyValueChanged = False
+newPackageFileMonitor
+    shared
+    DistDirLayout{distPackageCacheFile}
+    dparams =
+        PackageFileMonitor
+            { pkgFileMonitorConfig =
+                FileMonitor
+                    { fileMonitorCacheFile = distPackageCacheFile dparams "config"
+                    , fileMonitorKeyValid = (==) `on` normaliseConfiguredPackage shared
+                    , fileMonitorCheckIfOnlyValueChanged = False
+                    }
+            , pkgFileMonitorBuild =
+                FileMonitor
+                    { fileMonitorCacheFile = distPackageCacheFile dparams "build"
+                    , fileMonitorKeyValid = \componentsToBuild componentsAlreadyBuilt ->
+                        componentsToBuild `Set.isSubsetOf` componentsAlreadyBuilt
+                    , fileMonitorCheckIfOnlyValueChanged = True
+                    }
+            , pkgFileMonitorReg =
+                newFileMonitor (distPackageCacheFile dparams "registration")
             }
-      , pkgFileMonitorBuild =
-          FileMonitor
-            { fileMonitorCacheFile = distPackageCacheFile dparams "build"
-            , fileMonitorKeyValid = \componentsToBuild componentsAlreadyBuilt ->
-                componentsToBuild `Set.isSubsetOf` componentsAlreadyBuilt
-            , fileMonitorCheckIfOnlyValueChanged = True
-            }
-      , pkgFileMonitorReg =
-          newFileMonitor (distPackageCacheFile dparams "registration")
-      }
 
 -- | Helper function for 'checkPackageFileMonitorChanged',
 -- 'updatePackageConfigFileMonitor' and 'updatePackageBuildFileMonitor'.
 --
 -- It selects the info from a 'ElaboratedConfiguredPackage' that are used by
 -- the 'FileMonitor's (in the 'PackageFileMonitor') to detect value changes.
-packageFileMonitorKeyValues
-  :: ElaboratedConfiguredPackage
-  -> (ElaboratedConfiguredPackage, Set ComponentName)
+packageFileMonitorKeyValues ::
+    ElaboratedConfiguredPackage ->
+    (ElaboratedConfiguredPackage, Set ComponentName)
 packageFileMonitorKeyValues elab =
-  (elab_config, buildComponents)
+    (elab_config, buildComponents)
   where
     -- The first part is the value used to guard (re)configuring the package.
     -- That is, if this value changes then we will reconfigure.
@@ -107,20 +107,20 @@ packageFileMonitorKeyValues elab =
 
     elab_config :: ElaboratedConfiguredPackage
     elab_config =
-      elab
-        { elabBuildTargets = []
-        , elabTestTargets = []
-        , elabBenchTargets = []
-        , elabReplTarget = []
-        , elabHaddockTargets = []
-        , elabBuildHaddocks = False
-        , elabTestMachineLog = Nothing
-        , elabTestHumanLog = Nothing
-        , elabTestShowDetails = Nothing
-        , elabTestKeepTix = False
-        , elabTestTestOptions = []
-        , elabBenchmarkOptions = []
-        }
+        elab
+            { elabBuildTargets = []
+            , elabTestTargets = []
+            , elabBenchTargets = []
+            , elabReplTarget = []
+            , elabHaddockTargets = []
+            , elabBuildHaddocks = False
+            , elabTestMachineLog = Nothing
+            , elabTestHumanLog = Nothing
+            , elabTestShowDetails = Nothing
+            , elabTestKeepTix = False
+            , elabTestTestOptions = []
+            , elabBenchmarkOptions = []
+            }
 
     -- The second part is the value used to guard the build step. So this is
     -- more or less the opposite of the first part, as it's just the info about
@@ -131,160 +131,160 @@ packageFileMonitorKeyValues elab =
 
 -- | Do all the checks on whether a package has changed and thus needs either
 -- rebuilding or reconfiguring and rebuilding.
+checkPackageFileMonitorChanged ::
+    PackageFileMonitor ->
+    ElaboratedConfiguredPackage ->
+    FilePath ->
+    [BuildStatus] ->
+    IO (Either BuildStatusRebuild BuildResult)
 checkPackageFileMonitorChanged
-  :: PackageFileMonitor
-  -> ElaboratedConfiguredPackage
-  -> FilePath
-  -> [BuildStatus]
-  -> IO (Either BuildStatusRebuild BuildResult)
-checkPackageFileMonitorChanged
-  PackageFileMonitor{..}
-  pkg
-  srcdir
-  depsBuildStatus = do
-    -- TODO: [nice to have] some debug-level message about file
-    -- changes, like rerunIfChanged
-    configChanged <-
-      checkFileMonitorChanged
-        pkgFileMonitorConfig
-        srcdir
-        pkgconfig
-    case configChanged of
-      MonitorChanged monitorReason ->
-        return (Left (BuildStatusConfigure $ void monitorReason))
-      MonitorUnchanged () _
-        -- The configChanged here includes the identity of the dependencies,
-        -- so depsBuildStatus is just needed for the changes in the content
-        -- of dependencies.
-        | any buildStatusRequiresBuild depsBuildStatus -> do
-            regChanged <- checkFileMonitorChanged pkgFileMonitorReg srcdir ()
-            let mreg = changedToMaybe regChanged
-            return (Left (BuildStatusBuild mreg BuildReasonDepsRebuilt))
-        | otherwise -> do
-            buildChanged <-
-              checkFileMonitorChanged
-                pkgFileMonitorBuild
+    PackageFileMonitor{..}
+    pkg
+    srcdir
+    depsBuildStatus = do
+        -- TODO: [nice to have] some debug-level message about file
+        -- changes, like rerunIfChanged
+        configChanged <-
+            checkFileMonitorChanged
+                pkgFileMonitorConfig
                 srcdir
-                buildComponents
-            regChanged <-
-              checkFileMonitorChanged
-                pkgFileMonitorReg
-                srcdir
-                ()
-            let mreg = changedToMaybe regChanged
-            case (buildChanged, regChanged) of
-              (MonitorChanged (MonitoredValueChanged prevBuildComponents), _) ->
-                return (Left (BuildStatusBuild mreg buildReason))
-                where
-                  buildReason = BuildReasonExtraTargets prevBuildComponents
-              (MonitorChanged monitorReason, _) ->
-                return (Left (BuildStatusBuild mreg buildReason))
-                where
-                  buildReason = BuildReasonFilesChanged $ void monitorReason
-              (MonitorUnchanged _ _, MonitorChanged monitorReason) ->
-                -- this should only happen if the file is corrupt or been
-                -- manually deleted. We don't want to bother with another
-                -- phase just for this, so we'll reregister by doing a build.
-                return (Left (BuildStatusBuild Nothing buildReason))
-                where
-                  buildReason = BuildReasonFilesChanged $ void monitorReason
-              (MonitorUnchanged _ _, MonitorUnchanged _ _)
-                | pkgHasEphemeralBuildTargets pkg ->
-                    return (Left (BuildStatusBuild mreg buildReason))
-                where
-                  buildReason = BuildReasonEphemeralTargets
-              (MonitorUnchanged buildResult _, MonitorUnchanged _ _) ->
-                return $
-                  Right
-                    BuildResult
-                      { buildResultDocs = docsResult
-                      , buildResultTests = testsResult
-                      , buildResultLogFile = Nothing
-                      }
-                where
-                  (docsResult, testsResult) = buildResult
-    where
-      (pkgconfig, buildComponents) = packageFileMonitorKeyValues pkg
-      changedToMaybe :: MonitorChanged a b -> Maybe b
-      changedToMaybe (MonitorChanged _) = Nothing
-      changedToMaybe (MonitorUnchanged x _) = Just x
+                pkgconfig
+        case configChanged of
+            MonitorChanged monitorReason ->
+                return (Left (BuildStatusConfigure $ void monitorReason))
+            MonitorUnchanged () _
+                -- The configChanged here includes the identity of the dependencies,
+                -- so depsBuildStatus is just needed for the changes in the content
+                -- of dependencies.
+                | any buildStatusRequiresBuild depsBuildStatus -> do
+                    regChanged <- checkFileMonitorChanged pkgFileMonitorReg srcdir ()
+                    let mreg = changedToMaybe regChanged
+                    return (Left (BuildStatusBuild mreg BuildReasonDepsRebuilt))
+                | otherwise -> do
+                    buildChanged <-
+                        checkFileMonitorChanged
+                            pkgFileMonitorBuild
+                            srcdir
+                            buildComponents
+                    regChanged <-
+                        checkFileMonitorChanged
+                            pkgFileMonitorReg
+                            srcdir
+                            ()
+                    let mreg = changedToMaybe regChanged
+                    case (buildChanged, regChanged) of
+                        (MonitorChanged (MonitoredValueChanged prevBuildComponents), _) ->
+                            return (Left (BuildStatusBuild mreg buildReason))
+                          where
+                            buildReason = BuildReasonExtraTargets prevBuildComponents
+                        (MonitorChanged monitorReason, _) ->
+                            return (Left (BuildStatusBuild mreg buildReason))
+                          where
+                            buildReason = BuildReasonFilesChanged $ void monitorReason
+                        (MonitorUnchanged _ _, MonitorChanged monitorReason) ->
+                            -- this should only happen if the file is corrupt or been
+                            -- manually deleted. We don't want to bother with another
+                            -- phase just for this, so we'll reregister by doing a build.
+                            return (Left (BuildStatusBuild Nothing buildReason))
+                          where
+                            buildReason = BuildReasonFilesChanged $ void monitorReason
+                        (MonitorUnchanged _ _, MonitorUnchanged _ _)
+                            | pkgHasEphemeralBuildTargets pkg ->
+                                return (Left (BuildStatusBuild mreg buildReason))
+                          where
+                            buildReason = BuildReasonEphemeralTargets
+                        (MonitorUnchanged buildResult _, MonitorUnchanged _ _) ->
+                            return $
+                                Right
+                                    BuildResult
+                                        { buildResultDocs = docsResult
+                                        , buildResultTests = testsResult
+                                        , buildResultLogFile = Nothing
+                                        }
+                          where
+                            (docsResult, testsResult) = buildResult
+      where
+        (pkgconfig, buildComponents) = packageFileMonitorKeyValues pkg
+        changedToMaybe :: MonitorChanged a b -> Maybe b
+        changedToMaybe (MonitorChanged _) = Nothing
+        changedToMaybe (MonitorUnchanged x _) = Just x
 
+updatePackageConfigFileMonitor ::
+    PackageFileMonitor ->
+    FilePath ->
+    ElaboratedConfiguredPackage ->
+    IO ()
 updatePackageConfigFileMonitor
-  :: PackageFileMonitor
-  -> FilePath
-  -> ElaboratedConfiguredPackage
-  -> IO ()
-updatePackageConfigFileMonitor
-  PackageFileMonitor{pkgFileMonitorConfig}
-  srcdir
-  pkg =
-    updateFileMonitor
-      pkgFileMonitorConfig
-      srcdir
-      Nothing
-      []
-      pkgconfig
-      ()
-    where
-      (pkgconfig, _buildComponents) = packageFileMonitorKeyValues pkg
+    PackageFileMonitor{pkgFileMonitorConfig}
+    srcdir
+    pkg =
+        updateFileMonitor
+            pkgFileMonitorConfig
+            srcdir
+            Nothing
+            []
+            pkgconfig
+            ()
+      where
+        (pkgconfig, _buildComponents) = packageFileMonitorKeyValues pkg
 
+updatePackageBuildFileMonitor ::
+    PackageFileMonitor ->
+    FilePath ->
+    MonitorTimestamp ->
+    ElaboratedConfiguredPackage ->
+    BuildStatusRebuild ->
+    [MonitorFilePath] ->
+    BuildResultMisc ->
+    IO ()
 updatePackageBuildFileMonitor
-  :: PackageFileMonitor
-  -> FilePath
-  -> MonitorTimestamp
-  -> ElaboratedConfiguredPackage
-  -> BuildStatusRebuild
-  -> [MonitorFilePath]
-  -> BuildResultMisc
-  -> IO ()
-updatePackageBuildFileMonitor
-  PackageFileMonitor{pkgFileMonitorBuild}
-  srcdir
-  timestamp
-  pkg
-  pkgBuildStatus
-  monitors
-  buildResult =
-    updateFileMonitor
-      pkgFileMonitorBuild
-      srcdir
-      (Just timestamp)
-      monitors
-      buildComponents'
-      buildResult
-    where
-      (_pkgconfig, buildComponents) = packageFileMonitorKeyValues pkg
+    PackageFileMonitor{pkgFileMonitorBuild}
+    srcdir
+    timestamp
+    pkg
+    pkgBuildStatus
+    monitors
+    buildResult =
+        updateFileMonitor
+            pkgFileMonitorBuild
+            srcdir
+            (Just timestamp)
+            monitors
+            buildComponents'
+            buildResult
+      where
+        (_pkgconfig, buildComponents) = packageFileMonitorKeyValues pkg
 
-      -- If the only thing that's changed is that we're now building extra
-      -- components, then we can avoid later unnecessary rebuilds by saving the
-      -- total set of components that have been built, namely the union of the
-      -- existing ones plus the new ones. If files also changed this would be
-      -- the wrong thing to do. Note that we rely on the
-      -- fileMonitorCheckIfOnlyValueChanged = True mode to get this guarantee
-      -- that it's /only/ the value that changed not any files that changed.
-      buildComponents' =
-        case pkgBuildStatus of
-          BuildStatusBuild _ (BuildReasonExtraTargets prevBuildComponents) ->
-            buildComponents `Set.union` prevBuildComponents
-          _ -> buildComponents
+        -- If the only thing that's changed is that we're now building extra
+        -- components, then we can avoid later unnecessary rebuilds by saving the
+        -- total set of components that have been built, namely the union of the
+        -- existing ones plus the new ones. If files also changed this would be
+        -- the wrong thing to do. Note that we rely on the
+        -- fileMonitorCheckIfOnlyValueChanged = True mode to get this guarantee
+        -- that it's /only/ the value that changed not any files that changed.
+        buildComponents' =
+            case pkgBuildStatus of
+                BuildStatusBuild _ (BuildReasonExtraTargets prevBuildComponents) ->
+                    buildComponents `Set.union` prevBuildComponents
+                _ -> buildComponents
 
+updatePackageRegFileMonitor ::
+    PackageFileMonitor ->
+    FilePath ->
+    Maybe InstalledPackageInfo ->
+    IO ()
 updatePackageRegFileMonitor
-  :: PackageFileMonitor
-  -> FilePath
-  -> Maybe InstalledPackageInfo
-  -> IO ()
-updatePackageRegFileMonitor
-  PackageFileMonitor{pkgFileMonitorReg}
-  srcdir
-  mipkg =
-    updateFileMonitor
-      pkgFileMonitorReg
-      srcdir
-      Nothing
-      []
-      ()
-      mipkg
+    PackageFileMonitor{pkgFileMonitorReg}
+    srcdir
+    mipkg =
+        updateFileMonitor
+            pkgFileMonitorReg
+            srcdir
+            Nothing
+            []
+            ()
+            mipkg
 
 invalidatePackageRegFileMonitor :: PackageFileMonitor -> IO ()
 invalidatePackageRegFileMonitor PackageFileMonitor{pkgFileMonitorReg} =
-  removeFileForcibly (fileMonitorCacheFile pkgFileMonitorReg)
+    removeFileForcibly (fileMonitorCacheFile pkgFileMonitorReg)

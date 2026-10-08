@@ -1,9 +1,9 @@
-module Distribution.Client.Types.Credentials
-  ( Auth
-  , Token (..)
-  , Username (..)
-  , Password (..)
-  ) where
+module Distribution.Client.Types.Credentials (
+    Auth,
+    Token (..),
+    Username (..),
+    Password (..),
+) where
 
 import Prelude (Either, String)
 

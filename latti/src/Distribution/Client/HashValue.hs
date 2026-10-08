@@ -1,17 +1,15 @@
 {-# LANGUAGE DeriveGeneric #-}
 
-module Distribution.Client.HashValue
-  ( HashValue
-  , hashValue
-  , truncateHash
-  , showHashValue
-  , readFileHashValue
-  , hashFromTUF
-  ) where
+module Distribution.Client.HashValue (
+    HashValue,
+    hashValue,
+    truncateHash,
+    showHashValue,
+    readFileHashValue,
+    hashFromTUF,
+) where
 
 import Control.Monad ((<=<))
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import qualified Hackage.Security.Client as Sec
 
@@ -20,6 +18,10 @@ import qualified Data.ByteString.Base16 as Base16
 import qualified Data.ByteString.Char8 as BS
 import qualified Data.ByteString.Lazy.Char8 as LBS
 
+import Control.Exception (evaluate)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 import System.IO (IOMode (..), withBinaryFile)
 
 -----------------------------------------------
@@ -37,7 +39,7 @@ import System.IO (IOMode (..), withBinaryFile)
 -- package ids.
 
 newtype HashValue = HashValue BS.ByteString
-  deriving (Eq, Generic, Show)
+    deriving (Eq, Generic, Show)
 
 -- Cannot do any sensible validation here. Although we use SHA256
 -- for stuff we hash ourselves, we can also get hashes from TUF
@@ -57,7 +59,7 @@ showHashValue (HashValue digest) = BS.unpack (Base16.encode digest)
 -- | Hash the content of a file. Uses SHA256.
 readFileHashValue :: FilePath -> IO HashValue
 readFileHashValue tarball =
-  withBinaryFile tarball ReadMode (evaluate . hashValue <=< LBS.hGetContents)
+    withBinaryFile tarball ReadMode (evaluate . hashValue <=< LBS.hGetContents)
 
 -- | Convert a hash from TUF metadata into a 'PackageSourceHash'.
 --
@@ -65,11 +67,11 @@ readFileHashValue tarball =
 -- support new algorithms in future.
 hashFromTUF :: Sec.Hash -> HashValue
 hashFromTUF (Sec.Hash hashstr) =
-  -- TODO: [code cleanup] either we should get TUF to use raw bytestrings or
-  -- perhaps we should also just use a base16 string as the internal rep.
-  case Base16.decode (BS.pack hashstr) of
-    Right hash -> HashValue hash
-    Left _ -> error "hashFromTUF: cannot decode base16"
+    -- TODO: [code cleanup] either we should get TUF to use raw bytestrings or
+    -- perhaps we should also just use a base16 string as the internal rep.
+    case Base16.decode (BS.pack hashstr) of
+        Right hash -> HashValue hash
+        Left _ -> error "hashFromTUF: cannot decode base16"
 
 -- | Truncate a 32 byte SHA256 hash to
 --
