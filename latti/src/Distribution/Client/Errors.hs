@@ -101,7 +101,6 @@ data CabalInstallException
     | UnableToParseRepo String
     | NullUnknownrepos [String] [String]
     | UpdateSetupScript
-    | InstalledCabalVersion PackageName VersionRange
     | FailNoConfigFile String
     | ParseFailedErr FilePath String String
     | ParseExtraLinesFailedErr String String
@@ -245,7 +244,6 @@ exceptionCodeCabalInstall e = case e of
     UnableToParseRepo{} -> 7080
     NullUnknownrepos{} -> 7081
     UpdateSetupScript{} -> 7082
-    InstalledCabalVersion{} -> 7083
     FailNoConfigFile{} -> 7084
     ParseFailedErr{} -> 7085
     ParseExtraLinesFailedErr{} -> 7087
@@ -440,12 +438,6 @@ exceptionMessageCabalInstall e = case e of
             ++ "\" can not be found in known remote repo(s): "
             ++ intercalate ", " remoteRepoNames
     UpdateSetupScript -> "Using 'build-type: Custom' but there is no Setup.hs or Setup.lhs script."
-    InstalledCabalVersion name verRange ->
-        "The package '"
-            ++ prettyShow name
-            ++ "' requires Cabal library version "
-            ++ prettyShow verRange
-            ++ " but no suitable version is installed."
     FailNoConfigFile msgNotFound ->
         unlines
             [ msgNotFound

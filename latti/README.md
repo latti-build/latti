@@ -123,6 +123,10 @@ and `test/`.
   `hackage-security` only;
 - `--only-download` and `--only-dependencies`, with the plan pruning and
   the error constructors that existed for the latter;
+- `SetupWrapper`'s fallback that searched the installed package index for
+  a Cabal library to compile a Setup script against. The planner always
+  decides that version: it adds a Cabal setup dependency to every Hooks
+  package, and fixes the spec version for everything else;
 - the `hooks-exe` dependency, and `echo`, `edit-distance`, `parsec`,
   `regex-*`, `text` and `unix`.
 

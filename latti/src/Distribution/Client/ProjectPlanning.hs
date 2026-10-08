@@ -3746,7 +3746,6 @@ setupHsScriptOptions
             , useCompiler = pkgConfigCompiler
             , usePlatform = pkgConfigPlatform
             , usePackageDB = elabPackageDBStack shared elab
-            , usePackageIndex = Nothing
             , useDependencies =
                 [ (uid, srcid)
                 | ConfiguredId srcid (Just (CLibName LMainLibName)) uid <-

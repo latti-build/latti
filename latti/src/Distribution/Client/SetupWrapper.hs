@@ -48,8 +48,6 @@ import Distribution.Package
   , PackageIdentifier (..)
   , mkPackageName
   , newSimpleUnitId
-  , packageName
-  , packageVersion
   , unsafeMkDefUnitId
   )
 import Distribution.PackageDescription
@@ -92,7 +90,6 @@ import Distribution.Version
   , intersectVersionRanges
   , mkVersion
   , orLaterVersion
-  , versionNumbers
   , withinRange
   )
 
@@ -101,27 +98,19 @@ import Latti.Directories
   )
 import Distribution.Client.FileMonitor
   ( MonitorFilePath )
-import Distribution.Client.IndexUtils
-  ( getInstalledPackages
-  )
-import Distribution.Client.Types.ConfiguredId
-    ( InstalledPackageId )
 import Distribution.Client.Utils
-  ( existsAndIsMoreRecentThan
-  , makeRelativeToDirS
+  ( makeRelativeToDirS
   , moreRecentFile
   , tryCanonicalizePath
   )
 import Distribution.Utils.Path
   hiding ( (</>), (<.>) )
 import qualified Distribution.Utils.Path as Cabal.Path
-import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Simple.Command
   ( CommandUI (..)
   , commandShowOptions
   )
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
-import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.Program.GHC
   ( GhcMode (..)
   , GhcOptions (..)
@@ -143,9 +132,6 @@ import Distribution.Simple.Utils
   , rewriteFileLBS
   , tryFindPackageDesc
   )
-import Distribution.Utils.Generic
-  ( safeHead
-  )
 
 import Distribution.Compat.Stack
 import Distribution.ReadE
@@ -165,7 +151,7 @@ import Distribution.Client.ProjectPlanning.Types
 import Control.Concurrent.MVar (MVar, withMVar)
 import Control.Concurrent.STM (TVar, readTVarIO)
 import qualified Data.ByteString.Lazy as BS
-import Data.List (foldl1', find)
+import Data.List (find)
 import Data.Traversable (for)
 import Data.Kind (Type, Constraint)
 import qualified Data.Map.Lazy as Map
@@ -176,10 +162,6 @@ import System.IO (Handle, hPutStr)
 import System.Process (StdStream (..))
 import qualified System.Process as Process
 import Control.Monad (when, unless)
-import Data.Maybe (fromMaybe)
-import Data.Char (isSpace)
-import Control.Exception.Safe (catchIO)
-import Data.Ord (comparing)
 
 --------------------------------------------------------------------------------
 
@@ -309,10 +291,6 @@ data SetupScriptOptions = SetupScriptOptions
   , useCompiler :: Compiler
   , usePlatform :: Platform
   , usePackageDB :: PackageDBStackCWD
-  , usePackageIndex :: Maybe InstalledPackageIndex
-  -- ^ The installed package index, once it has been read. The caller leaves
-  -- it 'Nothing'; the wrapper fills it in when a Setup script needs the
-  -- index to pick a Cabal library, so that it is read at most once.
   , useProgramDb :: ProgramDb
   , useDistPref :: SymbolicPath Pkg (Dir Dist)
   , useLoggingHandle :: Maybe Handle
@@ -756,8 +734,7 @@ compileExternalExe
   -> IO (Version, SetupMethod GeneralSetup, SetupScriptOptions)
 compileExternalExe verbosity options pkg bt = do
   createDirectoryIfMissingVerbose verbosity True $ i (setupDir options)
-  (cabalLibVersion, mCabalLibInstalledPkgId, options') <-
-    cabalLibVersionToUse verbosity options (package pkg) bt
+  cabalLibVersion <- cabalLibVersionToUse verbosity options bt
   debug verbosity $ "Using Cabal library version " ++ prettyShow cabalLibVersion
   exePath <-
     if useCachedSetupExecutable bt
@@ -767,18 +744,15 @@ compileExternalExe verbosity options pkg bt = do
           platform
           (package pkg)
           bt
-          options'
+          options
           cabalLibVersion
-          mCabalLibInstalledPkgId
       else
         compileSetupScript
           verbosity
           platform
           (package pkg)
           bt
-          options'
-          cabalLibVersion
-          mCabalLibInstalledPkgId
+          options
           False
 
   -- Since useWorkingDir can change the relative path, the path argument must
@@ -787,7 +761,7 @@ compileExternalExe verbosity options pkg bt = do
   -- working directory.
   exePath' <- tryCanonicalizePath exePath
 
-  return (cabalLibVersion, ExternalMethod exePath', options')
+  return (cabalLibVersion, ExternalMethod exePath', options)
   where
     mbWorkDir = Just (useWorkingDir options)
     -- See Note [Symbolic paths] in Distribution.Utils.Path
@@ -801,33 +775,31 @@ compileExternalExe verbosity options pkg bt = do
 -- setup-depends does not include a transitive Cabal dependency).
 cabalLibFromOptions
   :: SetupScriptOptions
-  -> Maybe (Version, Maybe ComponentId)
+  -> Maybe Version
 cabalLibFromOptions options =
   case find (isCabalPkgId . snd) (useDependencies options) of
-    Just (unitId, pkgId) -> Just (pkgVersion pkgId, Just unitId)
-    Nothing ->
-      case useCabalSpecVersion options of
-        Just version -> Just (version, Nothing)
-        Nothing      -> Nothing
+    Just (_, pkgId) -> Just (pkgVersion pkgId)
+    Nothing -> useCabalSpecVersion options
 
--- | Choose the version of Cabal to use if the setup script has a dependency
--- on Cabal. With v2 commands, 'cabalLibFromOptions' returns 'Just ...' and
--- we use that. With v1 commands, we fall back to a bunch of heuristics
--- (see 'v1CabalLibVersionToUse').
+-- | The version of Cabal the Setup script is compiled against.
+-- 'cabalLibFromOptions' always finds one: the planner
+-- gives every package but a Hooks package a 'useCabalSpecVersion', and adds
+-- a Cabal dependency to the setup dependencies of every Hooks package
+-- ('addCabalDepForHooks'). cabal-install's fallback, which searched the
+-- installed package index for a Cabal library, is not needed and was removed.
 cabalLibVersionToUse
   :: Verbosity
   -> SetupScriptOptions
-  -> PackageId
   -> BuildType
-  -> IO (Version, Maybe ComponentId, SetupScriptOptions)
-cabalLibVersionToUse verbosity options pkgId bt =
+  -> IO Version
+cabalLibVersionToUse verbosity options bt =
   case cabalLibFromOptions options of
-    Just (version, mUnitId) -> do
+    Just version -> do
       updateSetupScript verbosity options version bt
       writeSetupVersionFile version
-      return (version, mUnitId, options)
+      return version
     Nothing ->
-      v1CabalLibVersionToUse verbosity options pkgId bt
+      error "cabalLibVersionToUse: the planner gave the Setup script no Cabal dependency"
   where
     writeSetupVersionFile :: Version -> IO ()
     writeSetupVersionFile version =
@@ -885,35 +857,6 @@ buildTypeScript bt cabalLibVersion = "{-# LANGUAGE NoImplicitPrelude #-}\n" <> c
     -> error "buildTypeScript Hooks with Cabal < 3.13"
   Custom -> error "buildTypeScript Custom"
 
--- | The compiler and programs that compile the Setup script, which are the
--- project's. Whenever we need them, we also need the installed package
--- index, so it is read here and cached in the options.
-configureCompiler
-  :: Verbosity
-  -> SetupScriptOptions
-  -> IO (Compiler, ProgramDb, SetupScriptOptions)
-configureCompiler verbosity options' = do
-  let comp = useCompiler options'
-      progdb = useProgramDb options'
-  index <- maybeGetInstalledPackages verbosity options' comp progdb
-  return (comp, progdb, options'{usePackageIndex = Just index})
-
-maybeGetInstalledPackages
-  :: Verbosity
-  -> SetupScriptOptions
-  -> Compiler
-  -> ProgramDb
-  -> IO InstalledPackageIndex
-maybeGetInstalledPackages verbosity options' comp progdb =
-  case usePackageIndex options' of
-    Just index -> return index
-    Nothing ->
-      getInstalledPackages
-        verbosity
-        comp
-        (usePackageDB options')
-        progdb
-
 -- | Path to the setup exe cache directory and path to the cached setup
 -- executable.
 cachedSetupDirAndProg
@@ -952,7 +895,6 @@ getCachedSetupExecutable
   -> BuildType
   -> SetupScriptOptions
   -> Version
-  -> Maybe InstalledPackageId
   -> IO FilePath
 getCachedSetupExecutable
   verbosity
@@ -960,8 +902,7 @@ getCachedSetupExecutable
   pkgId
   bt
   options'
-  cabalLibVersion
-  maybeCabalLibInstalledPkgId = do
+  cabalLibVersion = do
     (setupCacheDir, cachedSetupProgFile) <-
       cachedSetupDirAndProg platform bt options' cabalLibVersion
     cachedSetupExists <- doesFileExist cachedSetupProgFile
@@ -985,8 +926,6 @@ getCachedSetupExecutable
                 pkgId
                 bt
                 options'
-                cabalLibVersion
-                maybeCabalLibInstalledPkgId
                 True
             createDirectoryIfMissingVerbose verbosity True setupCacheDir
             installExecutableFile verbosity src cachedSetupProgFile
@@ -1017,14 +956,12 @@ compileSetupScript
   -> PackageIdentifier
   -> BuildType
   -> SetupScriptOptions
-  -> Version
-  -> Maybe ComponentId
   -> Bool
   -> IO FilePath
-compileSetupScript verbosity platform pkgId bt opts ver mbCompId forceCompile =
+compileSetupScript verbosity platform pkgId bt opts forceCompile =
   compileSetupX "Setup"
     [setupHs opts] (setupProgFile opts)
-    verbosity platform pkgId bt opts ver mbCompId forceCompile
+    verbosity platform pkgId bt opts forceCompile
 
 setupDir :: SetupScriptOptions -> SymbolicPath Pkg (Dir setup)
 setupDir opts = useDistPref opts Cabal.Path.</> makeRelativePathEx "setup"
@@ -1044,8 +981,6 @@ compileSetupX
   -> PackageIdentifier
   -> BuildType
   -> SetupScriptOptions
-  -> Version
-  -> Maybe ComponentId
   -> Bool
   -> IO FilePath
 compileSetupX
@@ -1056,8 +991,6 @@ compileSetupX
   pkgId
   bt
   options'
-  cabalLibVersion
-  maybeCabalLibInstalledPkgId
   forceCompile = do
     setupXHsNewer <-
       or <$> for inPaths (\ inPath -> i inPath `moreRecentFile` i outPath)
@@ -1065,30 +998,18 @@ compileSetupX
     let outOfDate = setupXHsNewer || cabalVersionNewer
     when (outOfDate || forceCompile) $ do
       debug verbosity $ what ++ " executable needs to be updated, compiling..."
-      (compiler, progdb, options'') <- configureCompiler verbosity options'
-      pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options''))
-      let cabalPkgid = PackageIdentifier (mkPackageName "Cabal") cabalLibVersion
-          (program, extraOpts) =
+      let compiler = useCompiler options'
+          progdb = useProgramDb options'
+      pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options'))
+      let (program, extraOpts) =
             case compilerFlavor compiler of
               GHCJS -> (ghcjsProgram, ["-build-runner"])
               _ -> (ghcProgram, ["-threaded"])
-          cabalDep =
-            maybe
-              []
-              (\ipkgid -> [(ipkgid, cabalPkgid)])
-              maybeCabalLibInstalledPkgId
-
           -- The setup dependencies are exclusive: only the given ones can
-          -- be used. The one addition is a dependency on the Cabal library
-          -- for a Hooks package, which needs it to compile
-          -- @main = defaultMainWithSetupHooks setupHooks@, unless
-          -- 'useDependencies' already contains one.
-          selectedDeps
-            | bt /= Hooks
-            || any (isCabalPkgId . snd) (useDependencies options')
-            = useDependencies options'
-            | otherwise =
-                useDependencies options' ++ cabalDep
+          -- be used. The planner adds the Cabal library a Hooks package
+          -- needs for @main = defaultMainWithSetupHooks setupHooks@
+          -- ('addCabalDepForHooks'), so nothing is added here.
+          selectedDeps = useDependencies options'
           addRenaming (ipid, _) =
             -- Assert 'DefUnitId' invariant
             ( Backpack.DefiniteUnitId (unsafeMkDefUnitId (newSimpleUnitId ipid))
@@ -1157,155 +1078,3 @@ compileSetupX
 isCabalPkgId, isBasePkgId :: PackageIdentifier -> Bool
 isCabalPkgId (PackageIdentifier pname _) = pname == mkPackageName "Cabal"
 isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"
-
---------------------------------------------------------------------------------
--- THE FORSAKEN ZONE: v1-only logic
---
--- Hopefully we can get rid of all of this before long, simplifying this
--- annoyingly complex module.
---
--- The v1 code path corresponds to 'useDependencies' being unset
--- (no pre-computed dependencies by the solver).
-
--- | **v1-only**
---
--- Fallback logic to find which Cabal library version to use: try the previously
--- saved version first, then search for available versions in the installed
--- package index, picking a "best" option heuristically.
-v1CabalLibVersionToUse
-  :: Verbosity
-  -> SetupScriptOptions
-  -> PackageId
-  -> BuildType
-  -> IO (Version, Maybe ComponentId, SetupScriptOptions)
-v1CabalLibVersionToUse verbosity options pkgId bt = do
-  savedVer <- savedVersion
-  case savedVer of
-    Just version | version `withinRange` useCabalVersion options ->
-      do
-        updateSetupScript verbosity options version bt
-        -- Does the previously compiled setup executable
-        -- still exist and is it up-to date?
-        useExisting <- canUseExistingSetup version
-        if useExisting
-          then return (version, Nothing, options)
-          else installedVersion
-    _ -> installedVersion
-  where
-    platform = usePlatform options
-
-    i :: SymbolicPath Pkg File -> FilePath
-    i = interpretSymbolicPath (Just (useWorkingDir options))
-
-    writeSetupVersionFile :: Version -> IO ()
-    writeSetupVersionFile version =
-      writeFile (i (setupVersionFile options)) (show version ++ "\n")
-
-    savedVersion :: IO (Maybe Version)
-    savedVersion = do
-      versionString <- readFile (i (setupVersionFile options)) `catchIO` \_ -> return ""
-      case reads versionString of
-        [(version, s)] | all isSpace s -> return (Just version)
-        _ -> return Nothing
-
-    -- This check duplicates the checks in 'getCachedSetupExecutable' /
-    -- 'compileExe'. Unfortunately, we have to perform it twice because the
-    -- selected Cabal version may change as a result of this check.
-    canUseExistingSetup :: Version -> IO Bool
-    canUseExistingSetup version =
-      if useCachedSetupExecutable bt
-        then do
-          (_, cachedSetupProgFile) <- cachedSetupDirAndProg platform bt options version
-          doesFileExist cachedSetupProgFile
-        else
-          (&&)
-            <$> i (setupProgFile options) `existsAndIsMoreRecentThan` i (setupHs options)
-            <*> i (setupProgFile options) `existsAndIsMoreRecentThan` i (setupVersionFile options)
-
-    installedVersion :: IO (Version, Maybe ComponentId, SetupScriptOptions)
-    installedVersion = do
-      (comp, progdb, options') <- configureCompiler verbosity options
-      (version, mipkgid, options'') <-
-        installedCabalVersion verbosity pkgId bt options' comp progdb
-      updateSetupScript verbosity options version bt
-      writeSetupVersionFile version
-      return (version, mipkgid, options'')
-
--- | **v1-only**
---
--- Find the version of the installed @Cabal@ package that satisfies the
--- version range in 'useCabalVersion'.
-installedCabalVersion
-  :: Verbosity
-  -> PackageId
-  -> BuildType
-  -> SetupScriptOptions
-  -> Compiler
-  -> ProgramDb
-  -> IO
-      ( Version
-      , Maybe InstalledPackageId
-      , SetupScriptOptions
-      )
-installedCabalVersion _verbosity pkgId bt options' _ _
-  | packageName pkgId == mkPackageName "Cabal"
-      && bt == Custom =
-      return (packageVersion pkgId, Nothing, options')
-installedCabalVersion verbosity pkgId _bt options' compiler progdb = do
-  index <- maybeGetInstalledPackages verbosity options' compiler progdb
-  let cabalDepName = mkPackageName "Cabal"
-      cabalDepVersion = useCabalVersion options'
-      options'' = options'{usePackageIndex = Just index}
-  case PackageIndex.lookupDependency index cabalDepName cabalDepVersion of
-    [] ->
-      dieWithException verbosity $ InstalledCabalVersion (packageName pkgId) (useCabalVersion options')
-    pkgs ->
-      let ipkginfo = fromMaybe err $ safeHead . snd . bestVersion fst $ pkgs
-          err = error "Distribution.Client.installedCabalVersion: empty version list"
-       in return
-            ( packageVersion ipkginfo
-            , Just . IPI.installedComponentId $ ipkginfo
-            , options''
-            )
-
--- | **v1-only**
---
--- Pick the best version from a non-empty list, preferring the one that
--- matches or is closest to the currently running @cabal-install@\'s own
--- @Cabal@ library version.
-bestVersion :: (a -> Version) -> [a] -> a
-bestVersion f = firstMaximumBy (comparing (preference . f))
-  where
-    -- Like maximumBy, but picks the first maximum element instead of the
-    -- last. In general, we expect the preferred version to go first in the
-    -- list. For the default case, this has the effect of choosing the version
-    -- installed in the user package DB instead of the global one. See #1463.
-    --
-    -- Note: firstMaximumBy could be written as just
-    -- `maximumBy cmp . reverse`, but the problem is that the behaviour of
-    -- maximumBy is not fully specified in the case when there is not a single
-    -- greatest element.
-    firstMaximumBy :: (a -> a -> Ordering) -> [a] -> a
-    firstMaximumBy _ [] =
-      error "Distribution.Client.firstMaximumBy: empty list"
-    firstMaximumBy cmp xs = foldl1' maxBy xs
-      where
-        maxBy x y = case cmp x y of GT -> x; EQ -> x; LT -> y
-
-    preference version =
-      ( sameVersion
-      , sameMajorVersion
-      , stableVersion
-      , latestVersion
-      )
-      where
-        sameVersion = version == cabalVersion
-        sameMajorVersion = majorVersion version == majorVersion cabalVersion
-        majorVersion = take 2 . versionNumbers
-        stableVersion = case versionNumbers version of
-          (_ : x : _) -> even x
-          _ -> False
-        latestVersion = version
-
--- End of v1-only logic
---------------------------------------------------------------------------------
