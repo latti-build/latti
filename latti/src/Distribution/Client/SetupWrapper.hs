@@ -33,7 +33,6 @@ module Distribution.Client.SetupWrapper
   , RightFlagsForPhase
   , setupWrapper
   , SetupScriptOptions (..)
-  , defaultSetupScriptOptions
   , externalSetupMethod
   ) where
 
@@ -90,7 +89,6 @@ import Distribution.Types.ModuleRenaming (defaultRenaming)
 import Distribution.Version
   ( Version
   , VersionRange
-  , anyVersion
   , intersectVersionRanges
   , mkVersion
   , orLaterVersion
@@ -115,9 +113,6 @@ import Distribution.Client.Types.ConfiguredId
 import Distribution.Client.Utils
   ( existsAndIsMoreRecentThan
   , makeRelativeToDirS
-#ifdef mingw32_HOST_OS
-  , canonicalizePathNoThrow
-#endif
   , moreRecentFile
   , tryCanonicalizePath
   )
@@ -188,16 +183,6 @@ import Data.Maybe (fromMaybe)
 import Data.Char (isSpace)
 import Control.Exception.Safe (catchIO)
 import Data.Ord (comparing)
-
-#ifdef mingw32_HOST_OS
-import Distribution.Simple.Utils
-         ( withTempDirectory )
-
-import Control.Exception   ( bracket )
-import System.Directory    ( doesDirectoryExist )
-import System.FilePath     ( equalFilePath, takeDirectory, takeFileName )
-import qualified System.Win32 as Win32
-#endif
 
 --------------------------------------------------------------------------------
 
@@ -298,11 +283,18 @@ data SetupMethod (kind :: SetupKind) where
 
 -- | @SetupScriptOptions@ are options used to configure and run 'Setup', as
 -- opposed to options given to the Cabal command at runtime.
+--
+-- latti builds these in one place, 'setupHsScriptOptions', from a plan node
+-- and the shared configuration, so every field that cabal-install left
+-- optional for its other commands is plain here: the compiler, the platform
+-- and the working directory are always known, the setup dependencies are
+-- always exclusive (they come from the solver), and the setup cache is
+-- always shared between parallel builds.
 data SetupScriptOptions = SetupScriptOptions
   { useCabalVersion :: VersionRange
-  -- ^ The version of the Cabal library to use (if 'useDependenciesExclusive'
-  -- is not set). A suitable version of the Cabal library must be installed
-  -- (or for some build-types be the one cabal-install was built with).
+  -- ^ The version of the Cabal library to use. A suitable version of the
+  -- Cabal library must be installed (or for some build-types be the one
+  -- cabal-install was built with).
   --
   -- The version found also determines the version of the Cabal specification
   -- that we us for talking to the Setup.hs, unless overridden by
@@ -317,14 +309,19 @@ data SetupScriptOptions = SetupScriptOptions
   -- of the /spec/ we will use. Using this also avoids adding the Cabal
   -- library as an additional dependency, so add it to 'useDependencies'
   -- if needed.
-  , useCompiler :: Maybe Compiler
-  , usePlatform :: Maybe Platform
+  , useCompiler :: Compiler
+  , usePlatform :: Platform
   , usePackageDB :: PackageDBStackCWD
   , usePackageIndex :: Maybe InstalledPackageIndex
+  -- ^ The installed package index, once it has been read. The caller leaves
+  -- it 'Nothing'; the wrapper fills it in when a Setup script needs the
+  -- index to pick a Cabal library, so that it is read at most once.
   , useProgramDb :: ProgramDb
   , useDistPref :: SymbolicPath Pkg (Dir Dist)
   , useLoggingHandle :: Maybe Handle
-  , useWorkingDir :: Maybe (SymbolicPath CWD (Dir Pkg))
+  -- ^ Where the Setup script's output goes; 'Nothing' inherits ours.
+  , useWorkingDir :: SymbolicPath CWD (Dir Pkg)
+  -- ^ The package's source directory, which the Setup script runs in.
   , useExtraPathEnv :: [FilePath]
   -- ^ Extra things to add to PATH when invoking the setup script.
   , useExtraEnvOverrides :: [(String, Maybe FilePath)]
@@ -333,53 +330,27 @@ data SetupScriptOptions = SetupScriptOptions
   -- * @'Just' v@ means \"set the environment variable's value to @v@\".
   -- * 'Nothing' means \"unset the environment variable\".
   , useDependencies :: [(ComponentId, PackageId)]
-  -- ^ List of dependencies to use when building Setup.hs.
-  , useDependenciesExclusive :: Bool
-  -- ^ Is the list of setup dependencies exclusive?
-  --
-  -- When this is @False@, if we compile the Setup.hs script we do so with the
-  -- list in 'useDependencies' but all other packages in the environment are
-  -- also visible. A suitable version of @Cabal@ library (see
-  -- 'useCabalVersion') is also added to the list of dependencies, unless
-  -- 'useDependencies' already contains a Cabal dependency.
-  --
-  -- When @True@, only the 'useDependencies' packages are used, with other
-  -- packages in the environment hidden.
-  --
-  -- This feature is here to support the setup stanza in .cabal files that
-  -- specifies explicit (and exclusive) dependencies, as well as the old
-  -- style with no dependencies.
+  -- ^ The dependencies to use when building Setup.hs, and the only ones:
+  -- other packages in the environment are hidden. A suitable version of
+  -- the @Cabal@ library (see 'useCabalVersion') is added for a Hooks
+  -- package, which needs it to compile its @main@, unless the list already
+  -- contains one.
   , useVersionMacros :: Bool
   -- ^ Should we build the Setup.hs with CPP version macros available?
   -- We turn this on when we have a setup stanza in .cabal that declares
   -- explicit setup dependencies.
-  , -- Used only by 'cabal clean' on Windows.
-    --
-    -- Note: win32 clean hack
-    -------------------------
-    -- On Windows, running './dist/setup/setup clean' doesn't work because the
-    -- setup script will try to delete itself (which causes it to fail horribly,
-    -- unlike on Linux). So we have to move the setup exe out of the way first
-    -- and then delete it manually. This applies only to the external setup
-    -- method.
-    useWin32CleanHack :: Bool
-  , -- Used only when calling setupWrapper from parallel code to serialise
-    -- access to the setup cache; should be Nothing otherwise.
+  , -- Serialises access to the setup cache between parallel builds.
     --
     -- Note: setup exe cache
     ------------------------
-    -- When we are installing in parallel, we always use the external setup
-    -- method. Since compiling the setup script each time adds noticeable
-    -- overhead, we use a shared setup script cache
-    -- ('$XDG_CACHE_HOME/cabal/setup-exe-cache'). For each (compiler, platform, Cabal
-    -- version) combination the cache holds a compiled setup script
-    -- executable. This only affects the Simple build type; for the Custom
-    -- and Configure build types we always compile the setup script anew.
-    setupCacheLock :: Maybe Lock
-  , isInteractive :: Bool
-  -- ^ Is the task we are going to run an interactive foreground task,
-  -- or an non-interactive background task? Based on this flag we
-  -- decide whether or not to delegate ctrl+c to the spawned task
+    -- We always use the external setup method for Custom and Hooks
+    -- packages. Since compiling the setup script each time adds noticeable
+    -- overhead, we use a shared setup script cache under latti's cache
+    -- root. For each (compiler, platform, Cabal version) combination the
+    -- cache holds a compiled setup script executable. This only affects the
+    -- Simple and Configure build types; for the Custom and Hooks build
+    -- types we always compile the setup script anew.
+    setupCacheLock :: Lock
   , isMainLibOrExeComponent :: Bool
   -- ^ Let the setup script logic know if it is being run to build a main
   -- library or executable component.  This is used to determine if we should
@@ -388,37 +359,12 @@ data SetupScriptOptions = SetupScriptOptions
   -- support, and thus we can skip running configure for other components.
   }
 
-defaultSetupScriptOptions :: SetupScriptOptions
-defaultSetupScriptOptions =
-  SetupScriptOptions
-    { useCabalVersion = anyVersion
-    , useCabalSpecVersion = Nothing
-    , useCompiler = Nothing
-    , usePlatform = Nothing
-    , usePackageDB = [GlobalPackageDB, UserPackageDB]
-    , usePackageIndex = Nothing
-    , useDependencies = []
-    , useDependenciesExclusive = False
-    , useVersionMacros = False
-    , useProgramDb = emptyProgramDb
-    , useDistPref = defaultDistPref
-    , useLoggingHandle = Nothing
-    , useWorkingDir = Nothing
-    , useExtraPathEnv = []
-    , useExtraEnvOverrides = []
-    , useWin32CleanHack = False
-    , setupCacheLock = Nothing
-    , isInteractive = False
-    , isMainLibOrExeComponent = True
-    }
-
 workingDir :: SetupScriptOptions -> FilePath
-workingDir options = case useWorkingDir options of
-  Just dir
-    | let fp = getSymbolicPath dir
-    , not $ null fp
-    -> fp
-  _ -> "."
+workingDir options
+  | null fp = "."
+  | otherwise = fp
+  where
+    fp = getSymbolicPath (useWorkingDir options)
 
 -- | A @SetupRunner@ implements a 'SetupMethod'.
 type SetupRunner kind =
@@ -466,7 +412,7 @@ getSetup verbosity options mpkg allowInLibrary = do
           , setupPackage = pkg
           }
   where
-    mbWorkDir = useWorkingDir options
+    mbWorkDir = Just (useWorkingDir options)
     getPkg =
       (tryFindPackageDesc verbosity mbWorkDir >>= readGenericPackageDescription verbosity mbWorkDir . relativeSymbolicPath)
         <&> packageDescription
@@ -499,9 +445,6 @@ withSetupMethod verbosity options pkg buildType' allowInLibrary with
   where
     withExternalSetupMethod = do
       debug verbosity $ "Using external setup method with build-type " ++ show buildType'
-      debug verbosity $
-        "Using explicit dependencies: "
-          ++ show (useDependenciesExclusive options)
       with <$> compileExternalExe verbosity options pkg buildType'
 
 runSetupMethod :: WithCallStack (SetupMethod GeneralSetup -> SetupRunner UseGeneralSetup)
@@ -683,7 +626,7 @@ setupWrapper verbosity options mpkg cmd getCommonFlags getFlags getExtraArgs wra
                     lbi0
                       { LBI.withPrograms = progs1
                       }
-                  mbWorkDir = useWorkingDir options
+                  mbWorkDir = Just (useWorkingDir options)
                   distPref = useDistPref options
               -- Write the LocalBuildInfo to disk. This is needed, for instance, if we
               -- skip re-configuring; we retrieve the LocalBuildInfo stored on disk from
@@ -777,11 +720,13 @@ invoke verbosity path args options = do
   let loggingHandle = maybe Inherit UseHandle (useLoggingHandle options)
       cp =
         (proc path args)
-          { Process.cwd = fmap getSymbolicPath $ useWorkingDir options
+          { Process.cwd = Just (getSymbolicPath (useWorkingDir options))
           , Process.env = env
           , Process.std_out = loggingHandle
           , Process.std_err = loggingHandle
-          , Process.delegate_ctlc = isInteractive options
+          , -- Setup scripts are never interactive: they run as background
+            -- tasks of the build, so ctrl+c is ours to handle.
+            Process.delegate_ctlc = False
           }
   maybeExit $ rawSystemProc verbosity cp
 
@@ -791,44 +736,16 @@ invoke verbosity path args options = do
 
 -- ------------------------------------------------------------
 
+-- NB: cabal-install has a Windows-only workaround here for @setup clean@,
+-- which would otherwise delete its own executable. latti never runs
+-- @clean@ through Setup, so there is nothing to work around.
 externalSetupMethod :: WithCallStack (FilePath -> SetupRunner UseGeneralSetup)
 externalSetupMethod path verbosity options _ args NotInLibrary =
-#ifndef mingw32_HOST_OS
   invoke
     verbosity
     path
     args
     options
-#else
-    -- See 'Note: win32 clean hack' above.
-    if useWin32CleanHack options
-      then invokeWithWin32CleanHack path
-      else invoke' path
-  where
-    invoke' p = invoke verbosity p args options
-
-    invokeWithWin32CleanHack origPath = do
-      info verbosity $ "Using the Win32 clean hack."
-      -- Recursively removes the temp dir on exit.
-      withTempDirectory (workingDir options) "cabal-tmp" $ \tmpDir ->
-        bracket
-          (moveOutOfTheWay tmpDir origPath)
-          (\tmpPath -> maybeRestore origPath tmpPath)
-          (\tmpPath -> invoke' tmpPath)
-
-    moveOutOfTheWay tmpDir origPath = do
-      let tmpPath = tmpDir </> takeFileName origPath
-      Win32.moveFile origPath tmpPath
-      return tmpPath
-
-    maybeRestore origPath tmpPath = do
-      let origPathDir = takeDirectory origPath
-      origPathDirExists <- doesDirectoryExist origPathDir
-      -- 'setup clean' didn't complete, 'dist/setup' still exists.
-      when origPathDirExists $
-        Win32.moveFile tmpPath origPath
-
-#endif
 
 useCachedSetupExecutable :: BuildType -> Bool
 useCachedSetupExecutable bt =
@@ -873,26 +790,13 @@ compileExternalExe verbosity options pkg bt = do
   -- working directory.
   exePath' <- tryCanonicalizePath exePath
 
-  -- See 'Note: win32 clean hack' above.
-#ifdef mingw32_HOST_OS
-  -- setupProgFile may not exist if we're using a cached program
-  setupProgFile' <- canonicalizePathNoThrow $ i (setupProgFile options)
-  let win32CleanHackNeeded =
-        (useWin32CleanHack options)
-          -- Skip when a cached setup script is used.
-          && setupProgFile' `equalFilePath` exePath'
-#else
-  let win32CleanHackNeeded = False
-#endif
-  let options'' = options'{useWin32CleanHack = win32CleanHackNeeded}
-
-  return (cabalLibVersion, ExternalMethod exePath', options'')
+  return (cabalLibVersion, ExternalMethod exePath', options')
   where
-    mbWorkDir = useWorkingDir options
+    mbWorkDir = Just (useWorkingDir options)
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
     i = interpretSymbolicPath mbWorkDir
-    platform = fromMaybe buildPlatform (usePlatform options)
+    platform = usePlatform options
 
 -- | Extract the Cabal library version from 'SetupScriptOptions' if it is
 -- already determined: either by the solver via 'useDependencies', or directly
@@ -931,7 +835,7 @@ cabalLibVersionToUse verbosity options pkgId bt =
     writeSetupVersionFile :: Version -> IO ()
     writeSetupVersionFile version =
       writeFile
-        (interpretSymbolicPath (useWorkingDir options) (setupVersionFile options))
+        (interpretSymbolicPath (Just (useWorkingDir options)) (setupVersionFile options))
         (show version ++ "\n")
 
 -- | Update a Setup.hs script, creating it if necessary.
@@ -950,7 +854,7 @@ updateSetupScript verbosity options _ Custom = do
   where
     customSetupHs = workingDir options </> "Setup.hs"
     customSetupLhs = workingDir options </> "Setup.lhs"
-    i = interpretSymbolicPath (useWorkingDir options)
+    i = interpretSymbolicPath (Just (useWorkingDir options))
 updateSetupScript verbosity options cabalLibVersion Hooks = do
   let customSetupHooks = workingDir options </> "SetupHooks.hs"
   useHs <- doesFileExist customSetupHooks
@@ -959,11 +863,11 @@ updateSetupScript verbosity options cabalLibVersion Hooks = do
   copyFileVerbose verbosity customSetupHooks (i (setupHooks options))
   rewriteFileLBS verbosity (i (setupHs options)) (buildTypeScript Hooks cabalLibVersion)
   where
-    i = interpretSymbolicPath (useWorkingDir options)
+    i = interpretSymbolicPath (Just (useWorkingDir options))
 updateSetupScript verbosity options cabalLibVersion bt' =
   rewriteFileLBS verbosity (i (setupHs options)) (buildTypeScript bt' cabalLibVersion)
   where
-    i = interpretSymbolicPath (useWorkingDir options)
+    i = interpretSymbolicPath (Just (useWorkingDir options))
 
 -- | The source code for a non-Custom 'Setup' executable.
 buildTypeScript :: BuildType -> Version -> BS.ByteString
@@ -984,35 +888,18 @@ buildTypeScript bt cabalLibVersion = "{-# LANGUAGE NoImplicitPrelude #-}\n" <> c
     -> error "buildTypeScript Hooks with Cabal < 3.13"
   Custom -> error "buildTypeScript Custom"
 
--- | Figure out which compiler we are using to compile the Setup script.
+-- | The compiler and programs that compile the Setup script, which are the
+-- project's. Whenever we need them, we also need the installed package
+-- index, so it is read here and cached in the options.
 configureCompiler
   :: Verbosity
   -> SetupScriptOptions
   -> IO (Compiler, ProgramDb, SetupScriptOptions)
 configureCompiler verbosity options' = do
-  (comp, progdb) <- case useCompiler options' of
-    Just comp -> return (comp, useProgramDb options')
-    Nothing -> do
-      (comp, _, progdb) <-
-        configCompilerEx
-          (Just GHC)
-          Nothing
-          Nothing
-          (useProgramDb options')
-          verbosity
-      return (comp, progdb)
-  -- Whenever we need to call configureCompiler, we also need to access the
-  -- package index, so let's cache it in SetupScriptOptions.
+  let comp = useCompiler options'
+      progdb = useProgramDb options'
   index <- maybeGetInstalledPackages verbosity options' comp progdb
-  return
-    ( comp
-    , progdb
-    , options'
-        { useCompiler = Just comp
-        , usePackageIndex = Just index
-        , useProgramDb = progdb
-        }
-    )
+  return (comp, progdb, options'{usePackageIndex = Just index})
 
 maybeGetInstalledPackages
   :: Verbosity
@@ -1056,10 +943,7 @@ cachedSetupDirAndProg platform bt options' cabalLibVersion = do
   where
     buildTypeString = show bt
     cabalVersionString = "Cabal-" ++ prettyShow cabalLibVersion
-    compilerVersionString =
-      prettyShow $
-        maybe buildCompilerId compilerId $
-          useCompiler options'
+    compilerVersionString = prettyShow (compilerId (useCompiler options'))
     platformString = prettyShow platform
 
 -- | Look up the executable in the cache; update the cache if the executable
@@ -1110,7 +994,7 @@ getCachedSetupExecutable
             createDirectoryIfMissingVerbose verbosity True setupCacheDir
             installExecutableFile verbosity src cachedSetupProgFile
             -- Do not strip if we're using GHCJS, since the result may be a script
-            when (maybe True ((/= GHCJS) . compilerFlavor) $ useCompiler options') $ do
+            when (compilerFlavor (useCompiler options') /= GHCJS) $ do
               -- Add the relevant PATH overrides for the package to the
               -- program database.
               setupProgDb
@@ -1126,7 +1010,7 @@ getCachedSetupExecutable
                 cachedSetupProgFile
     return cachedSetupProgFile
     where
-      criticalSection' = maybe id criticalSection $ setupCacheLock options'
+      criticalSection' = criticalSection (setupCacheLock options')
 
 -- | If the Setup.hs is out of date wrt the executable then recompile it.
 -- Currently this is GHC/GHCJS only. It should really be generalised.
@@ -1197,14 +1081,13 @@ compileSetupX
               (\ipkgid -> [(ipkgid, cabalPkgid)])
               maybeCabalLibInstalledPkgId
 
-          -- With 'useDependenciesExclusive' and Custom build type,
-          -- we enforce the deps specified, so only the given ones can be used.
-          -- Otherwise we add on a dep on the Cabal library
-          -- (unless 'useDependencies' already contains one).
+          -- The setup dependencies are exclusive: only the given ones can
+          -- be used. The one addition is a dependency on the Cabal library
+          -- for a Hooks package, which needs it to compile
+          -- @main = defaultMainWithSetupHooks setupHooks@, unless
+          -- 'useDependencies' already contains one.
           selectedDeps
-            |  (useDependenciesExclusive options' && (bt /= Hooks))
-            -- NB: to compile build-type: Hooks packages, we need Cabal
-            -- in order to compile @main = defaultMainWithSetupHooks setupHooks@.
+            | bt /= Hooks
             || any (isCabalPkgId . snd) (useDependencies options')
             = useDependencies options'
             | otherwise =
@@ -1232,8 +1115,8 @@ compileSetupX
                   Hooks -> toNubListR [sameDirectory]
                   _ -> mempty
               , ghcOptPackageDBs = pkgDbs
-              , ghcOptHideAllPackages = Flag (useDependenciesExclusive options')
-              , ghcOptCabal = Flag (useDependenciesExclusive options')
+              , ghcOptHideAllPackages = Flag True
+              , ghcOptCabal = Flag True
               , ghcOptPackages = toNubListR $ map addRenaming selectedDeps
               -- With 'useVersionMacros', use a version CPP macros .h file.
               , ghcOptCppIncludes =
@@ -1269,7 +1152,7 @@ compileSetupX
           hPutStr logHandle output
     return $ i outPath
   where
-    mbWorkDir = useWorkingDir options'
+    mbWorkDir = Just (useWorkingDir options')
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
     i = interpretSymbolicPath mbWorkDir
@@ -1312,10 +1195,10 @@ v1CabalLibVersionToUse verbosity options pkgId bt = do
           else installedVersion
     _ -> installedVersion
   where
-    platform = fromMaybe buildPlatform (usePlatform options)
+    platform = usePlatform options
 
     i :: SymbolicPath Pkg File -> FilePath
-    i = interpretSymbolicPath (useWorkingDir options)
+    i = interpretSymbolicPath (Just (useWorkingDir options))
 
     writeSetupVersionFile :: Version -> IO ()
     writeSetupVersionFile version =

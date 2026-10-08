@@ -3807,8 +3807,8 @@ setupHsScriptOptions
                     --   - if we commit to a Cabal version, the logic in
                         Nothing
                     else Just cfgSetupScriptCliVersion
-            , useCompiler = Just pkgConfigCompiler
-            , usePlatform = Just pkgConfigPlatform
+            , useCompiler = pkgConfigCompiler
+            , usePlatform = pkgConfigPlatform
             , usePackageDB = elabPackageDBStack shared elab
             , usePackageIndex = Nothing
             , useDependencies =
@@ -3816,20 +3816,17 @@ setupHsScriptOptions
                 | ConfiguredId srcid (Just (CLibName LMainLibName)) uid <-
                     elabSetupDependencies elab
                 ]
-            , useDependenciesExclusive = True
             , useVersionMacros = cfgSetupScriptStyle == SetupCustomExplicitDeps
             , useProgramDb = pkgConfigCompilerProgs
             , useDistPref = builddir
             , useLoggingHandle = Nothing -- this gets set later
-            , useWorkingDir = Just srcdir
+            , useWorkingDir = srcdir
             , useExtraPathEnv = elabExeDependencyPaths elab ++ cfgProgramPathExtra
             , -- note that the above adds the extra-prog-path directly following the elaborated
               -- dep paths, so that it overrides the normal path, but _not_ the elaborated extensions
               -- for build-tools-depends.
               useExtraEnvOverrides = dataDirsEnvironmentForPlan distdir plan
-            , useWin32CleanHack = False -- TODO: [required eventually]
-            , setupCacheLock = Just cacheLock
-            , isInteractive = False
+            , setupCacheLock = cacheLock
             , isMainLibOrExeComponent = case elabPkgOrComp of
                 -- if it's a package, it's all together, so we have to assume it's
                 -- at least a library or executable.

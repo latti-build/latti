@@ -203,8 +203,12 @@ Run on 2026-10-08, after the planner was restructured:
   executable runs, so instantiated units work with derived install
   directories.
 - `cabal test` in this directory: 91 cases.
+- A minimal `build-type: Custom` package (a `Setup.hs` of `defaultMain`,
+  `setup-depends: base, Cabal`): latti compiles the Setup executable with
+  Cabal from the store, configures, builds and registers through it, and a
+  second run is "Up to date".
 
-Not checked: Windows, and `build-type: Custom` and `Hooks` packages.
+Not checked: Windows, and `build-type: Hooks` packages.
 
 ## Building
 

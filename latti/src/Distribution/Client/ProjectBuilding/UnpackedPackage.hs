@@ -310,7 +310,7 @@ buildAndRegisterUnpackedPackage
             | hasValidHaddockTargets pkg = action
             | otherwise = return ()
 
-        mbWorkDir = useWorkingDir scriptOptions
+        mbWorkDir = Just (useWorkingDir scriptOptions)
         commonFlags targets =
             setupHsCommonFlags verbosity mbWorkDir builddir targets buildSettingKeepTempFiles
 
