@@ -95,9 +95,11 @@ differences are deliberate:
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
 cabal-install is 90 modules and about 45,000 lines. latti keeps 58 of them,
-about 27,000 lines. 3 are byte-for-byte cabal-install's and 39 more differ
-only in their imports; module names are kept so that `diff` against upstream
-stays easy. latti adds 1,700 lines of its own: `Latti.*`, `app/` and `test/`.
+about 27,000 lines, under their cabal-install module names. They are not
+kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
+node type and its elaboration were restructured, see [The plan
+node](#the-plan-node). latti adds 1,700 lines of its own: `Latti.*`, `app/`
+and `test/`.
 
 **Removed:**
 
@@ -120,14 +122,15 @@ stays easy. latti adds 1,700 lines of its own: `Latti.*`, `app/` and `test/`.
 |---|---|
 | `ProjectConfig` | reads latti's project file; local and by-name packages only; `defaultProjectConfig` replaces the global config file |
 | `ProjectConfig.Types` | fields for removed features dropped |
-| `ProjectPlanning` | `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports removed |
+| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone |
 | `SetupWrapper`, `InLibrary` | Hooks never in-library; no `hooks-exe` |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, unchanged |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
 | `Tar` | `createTarGzFile` and `extractTarGzFile` from `Compat.Tar`, for `tar` 0.7 only |
 | `Types.Repo` | the `Binary` and `Structured` orphans for `URI`, from `Compat.Orphans` |
 | `Types.BuildResults` | no `Binary` or `Structured` for `BuildFailure`: nothing serialises it, and it needed an orphan `Binary SomeException` |
-| `DistDirLayout`, `IndexUtils`, `Errors`, `Version`, `ProjectPlanning.Types`, `UnpackedPackage` | imports and directory names only |
+| `DistDirLayout`, `IndexUtils`, `Errors`, `Version` | imports and directory names only |
 
 **New:**
 
@@ -139,6 +142,39 @@ stays easy. latti adds 1,700 lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
+
+## The plan node
+
+cabal-install's `ElaboratedConfiguredPackage` is one record of about ninety
+fields, built with seven of them set to `error` thunks, then updated at
+each later phase; its component id is a hash of the half-built record,
+which works only because the hash never reads the fields that are still
+bottoms. latti's node of the same name is instead assembled from layers,
+each computed once from the ones before it and never changed afterwards:
+
+| layer | holds | computed by |
+|---|---|---|
+| `SolvedPackage` | what the solver decided: id, description, source and its hash, flags, available stanzas | `solvedPackage` |
+| `PackageConfiguration` | the project configuration applied to it: finalised description, build options, programs, Setup policy, haddock and test settings | `configurePackage` |
+| `ElaboratedPackageOrComponent` | the dependencies, per component or for the whole package | `elaborateComponent`, `elaborateWholePackage` |
+| identity | component and unit id, module shape, Backpack instantiation | the same, after mix-in linking; `instantiateInstallPlan` adds the instantiated units |
+| `UnitTargets` | what one invocation asks: components to build, test and benchmark, and the optional stanzas a whole-package unit is configured with | `pruneInstallPlanToTargets` |
+
+`packageHashInputs` takes the first three layers, so the identity is a
+function of them and nothing refers back to the node. The build style is a
+field of the node (instantiation can change it); everything that depends on
+it, the install directories and the package db stacks, is a function of the
+node and the shared configuration rather than a stored field. The project-wide
+inputs live in an `ElaborationContext`, built once by `elaborationContext`,
+and `elaborateInstallPlan` is a short driver over the functions above.
+
+The refactoring was checked by an oracle: `plan.json`, the elaborated-plan
+dump and the pruned plan of a dry run were recorded before any change for
+three projects (a library, executable and test suite depending on `split`; a
+Backpack package with a signature, an implementation and an executable; this
+repository's three packages) and compared after every step. All three were
+byte identical throughout, so every unit hash is the same as cabal-install's
+planner computes.
 
 ## What has been checked
 
@@ -158,8 +194,17 @@ Each of these was run, not inferred, on Linux with GHC 9.12.4 on 2026-10-07:
   The resulting binary then ran `latti test` on the same project: the
   `projectfile`, `spec` and `cabal-install-solver` `unit-tests` suites pass.
 
-Not checked: Windows, `build-type: Custom` and `Hooks` packages, and
-Backpack.
+Run on 2026-10-08, after the planner was restructured:
+
+- The oracle described in [The plan node](#the-plan-node): byte-identical
+  plans on all three projects after each of the six steps.
+- The `split` project: `latti build`, `latti test` (the test passes) and a
+  third run that is "Up to date". The Backpack project builds and its
+  executable runs, so instantiated units work with derived install
+  directories.
+- `cabal test` in this directory: 91 cases.
+
+Not checked: Windows, and `build-type: Custom` and `Hooks` packages.
 
 ## Building
 

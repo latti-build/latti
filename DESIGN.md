@@ -578,11 +578,12 @@ are always enabled (§6); and every `.cabal` file goes through
 cabal-install.
 
 **Decided (2026-10-08).** The prototype is no longer kept diffable against
-cabal-install. Its planner is being reorganised so that each planning phase
-(solver output, project configuration, component dependencies, identity and
-linking, instantiation, the per-invocation targets) attaches its own data to
-the build graph when it becomes available, instead of filling one large
-record through knot-tying and later rewrites. Module names may still follow
+cabal-install. Its planner was reorganised (2026-10-08) so that each planning
+phase (solver output, project configuration, component dependencies,
+identity and linking, instantiation, the per-invocation targets) attaches
+its own data to the build graph when it becomes available, instead of
+filling one large record through knot-tying and later rewrites;
+`latti/README.md` describes the layers. Module names may still follow
 cabal-install, but no effort is spent on keeping `diff` against upstream
 small. Reason: the prototype is replaced piece by piece, and the staged
 shape is the one the target graph of §8 needs.
