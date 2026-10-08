@@ -79,7 +79,7 @@ library.
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
 | `differential/` | Runs `latti-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Links `Cabal` and `cabal-install-solver`. Module names follow cabal-install so upstream diffs stay easy. |
+| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Links `Cabal` and `cabal-install-solver`. Module names follow cabal-install, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
 
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
