@@ -929,27 +929,25 @@ getCachedSetupExecutable
                 True
             createDirectoryIfMissingVerbose verbosity True setupCacheDir
             installExecutableFile verbosity src cachedSetupProgFile
-            -- Do not strip if we're using GHCJS, since the result may be a script
-            when (compilerFlavor (useCompiler options') /= GHCJS) $ do
-              -- Add the relevant PATH overrides for the package to the
-              -- program database.
+            -- Add the relevant PATH overrides for the package to the
+            -- program database.
+            setupProgDb
+              <- prependProgramSearchPath verbosity
+                    (useExtraPathEnv options')
+                    (useExtraEnvOverrides options')
+                    (useProgramDb options')
+                   >>= configureAllKnownPrograms verbosity
+            Strip.stripExe
+              verbosity
+              platform
               setupProgDb
-                <- prependProgramSearchPath verbosity
-                      (useExtraPathEnv options')
-                      (useExtraEnvOverrides options')
-                      (useProgramDb options')
-                     >>= configureAllKnownPrograms verbosity
-              Strip.stripExe
-                verbosity
-                platform
-                setupProgDb
-                cachedSetupProgFile
+              cachedSetupProgFile
     return cachedSetupProgFile
     where
       criticalSection' = withMVar (setupCacheLock options') . const
 
 -- | If the Setup.hs is out of date wrt the executable then recompile it.
--- Currently this is GHC/GHCJS only. It should really be generalised.
+-- Currently this is GHC only. It should really be generalised.
 compileSetupScript
   :: Verbosity
   -> Platform
@@ -1001,10 +999,8 @@ compileSetupX
       let compiler = useCompiler options'
           progdb = useProgramDb options'
       pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options'))
-      let (program, extraOpts) =
-            case compilerFlavor compiler of
-              GHCJS -> (ghcjsProgram, ["-build-runner"])
-              _ -> (ghcProgram, ["-threaded"])
+      let program = ghcProgram
+          extraOpts = ["-threaded"]
           -- The setup dependencies are exclusive: only the given ones can
           -- be used. The planner adds the Cabal library a Hooks package
           -- needs for @main = defaultMainWithSetupHooks setupHooks@
