@@ -20,7 +20,7 @@ module Distribution.Client.ProjectBuilding.Types (
 ) where
 
 import Distribution.Client.FileMonitor (MonitorChangedReason (..))
-import Distribution.Client.Types (DocsResult, TestsResult)
+import Distribution.Client.Types.BuildResults ( DocsResult, TestsResult )
 
 import Control.Exception (Exception, SomeException)
 import Data.Map.Strict (Map)

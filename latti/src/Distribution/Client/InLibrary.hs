@@ -15,8 +15,9 @@ where
 
 import Distribution.Backpack.DescribeUnitId (setupMessage')
 import Distribution.Client.ProjectPlanning.Types
-import Distribution.Client.RebuildMonad
-import Distribution.Client.Types
+import Distribution.Client.FileMonitor ( MonitorFilePath )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage(ReadyPackage) )
 
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple (

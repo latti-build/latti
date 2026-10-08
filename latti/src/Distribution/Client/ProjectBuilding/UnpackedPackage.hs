@@ -31,11 +31,10 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Distribution.Verbosity ( Verbosity, setVerbosityHandles )
 
 import Distribution.Client.PackageHash (renderPackageHashInputs)
 import Distribution.Client.ProjectBuilding.Types
-import Distribution.Client.ProjectConfig
 import Distribution.Client.ProjectConfig.Types
 import Distribution.Client.ProjectPlanning
 import Distribution.Client.ProjectPlanning.Types
@@ -60,12 +59,8 @@ import Distribution.Client.SetupWrapper
 import Distribution.Client.SourceFiles
 import Distribution.Client.SrcDist (allPackageSourceFiles)
 import qualified Distribution.Client.Tar as Tar
-import Distribution.Client.Types hiding (
-    BuildFailure (..),
-    BuildOutcome,
-    BuildOutcomes,
-    BuildResult (..),
- )
+import Distribution.Client.Types.BuildResults ( DocsResult(..), TestsResult(..) )
+import Distribution.Client.Types.ReadyPackage ( GenericReadyPackage(ReadyPackage) )
 import Distribution.Client.Utils (
     ProgressPhase (..),
     progressMessage,
@@ -103,7 +98,6 @@ import Distribution.Utils.Path hiding (
     (<.>),
     (</>),
  )
-import Distribution.Verbosity (setVerbosityHandles)
 import Distribution.Version
 
 import Distribution.Client.ProjectBuilding.PackageFileMonitor

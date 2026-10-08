@@ -131,7 +131,21 @@ import Distribution.Client.ProjectPlanning.Types as Ty
 import Distribution.Client.RebuildMonad
 import Distribution.Client.SetupWrapper
 import Distribution.Client.Store
-import Distribution.Client.Types
+import Distribution.Client.Types.ConfiguredId
+    ( ConfiguredId(..),
+      HasConfiguredId(..),
+      annotatedIdToConfiguredId,
+      InstalledPackageId )
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(..), UnresolvedSourcePackage, UnresolvedPkgLoc )
+import Distribution.Client.Types.PackageSpecifier
+    ( pkgSpecifierTarget )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage(ReadyPackage) )
+import Distribution.Client.Types.Repo
+    ( Repo(RepoSecure), repoName )
+import Distribution.Client.Types.SourcePackageDb
+    ( SourcePackageDb )
 import Distribution.Client.UserConstraint (userToPackageConstraint)
 import Distribution.Client.Utils (concatMapM, duplicatesBy, incVersion)
 import Distribution.Simple.Setup

@@ -20,10 +20,8 @@ import Distribution.Utils.Generic
 import Distribution.Verbosity (Verbosity)
 
 import qualified Control.Exception as Exception
-import Distribution.Client.Types (
-    RemoteRepo (..),
-    unRepoName,
- )
+import Distribution.Client.Types.Repo ( RemoteRepo(..) )
+import Distribution.Client.Types.RepoName ( unRepoName )
 import Distribution.Client.Types.Credentials (Auth)
 import Distribution.Client.Utils (
     withTempFileName,

@@ -27,9 +27,8 @@ module Distribution.Client.PackageHash (
 import Distribution.Pretty (prettyShow)
 
 import Distribution.Client.HashValue
-import Distribution.Client.Types (
-    InstalledPackageId,
- )
+import Distribution.Client.Types.ConfiguredId
+    ( InstalledPackageId )
 import Distribution.Package (
     PackageId,
     PackageIdentifier (..),

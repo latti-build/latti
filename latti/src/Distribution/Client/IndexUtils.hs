@@ -60,7 +60,18 @@ import Distribution.Client.IndexUtils.ActiveRepos
 import Distribution.Client.IndexUtils.IndexState
 import Distribution.Client.IndexUtils.Timestamp
 import qualified Distribution.Client.Tar as Tar
-import Distribution.Client.Types
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(..),
+      UnresolvedSourcePackage )
+import Distribution.Client.Types.Repo
+    ( Repo(..),
+      LocalRepo(..),
+      RemoteRepo(..),
+      repoName,
+      isRepoRemote )
+import Distribution.Client.Types.RepoName ( RepoName(..) )
+import Distribution.Client.Types.SourcePackageDb
+    ( SourcePackageDb(..) )
 import Distribution.Parsec (simpleParsecBS)
 import Distribution.Verbosity
 

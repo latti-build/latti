@@ -73,22 +73,23 @@ import Distribution.Client.Dependency.Types (
  )
 import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
 import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
-import Distribution.Client.Types (
-    AllowNewer (..),
-    AllowOlder (..),
-    PackageSpecifier (..),
-    RelaxDepMod (..),
-    RelaxDepScope (..),
-    RelaxDepSubject (..),
-    RelaxDeps (..),
-    RelaxedDep (..),
-    SourcePackageDb (SourcePackageDb),
-    UnresolvedPkgLoc,
-    UnresolvedSourcePackage,
-    isRelaxDeps,
-    pkgSpecifierConstraints,
-    pkgSpecifierTarget,
- )
+import Distribution.Client.Types.AllowNewer
+    ( AllowNewer(..),
+      AllowOlder(..),
+      RelaxDepMod(..),
+      RelaxDepScope(..),
+      RelaxDepSubject(..),
+      RelaxDeps(..),
+      RelaxedDep(..),
+      isRelaxDeps )
+import Distribution.Client.Types.PackageLocation
+    ( UnresolvedPkgLoc, UnresolvedSourcePackage )
+import Distribution.Client.Types.PackageSpecifier
+    ( PackageSpecifier(..),
+      pkgSpecifierConstraints,
+      pkgSpecifierTarget )
+import Distribution.Client.Types.SourcePackageDb
+    ( SourcePackageDb(SourcePackageDb) )
 import Distribution.Client.Utils (
     MergeResult (..),
     duplicatesBy,

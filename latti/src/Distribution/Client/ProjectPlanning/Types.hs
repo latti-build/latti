@@ -76,7 +76,14 @@ import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.SolverInstallPlan (
     SolverInstallPlan,
  )
-import Distribution.Client.Types
+import Distribution.Client.Types.ConfiguredId
+    ( ConfiguredId(..),
+      HasConfiguredId(..),
+      InstalledPackageId )
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(..) )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage )
 
 import Distribution.Backpack
 import Distribution.Backpack.ModuleShape

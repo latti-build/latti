@@ -47,10 +47,7 @@ import Distribution.Verbosity (Verbosity)
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig
 import Distribution.Client.ProjectConfig.Types
-import Distribution.Client.ProjectPlanning
 import Distribution.Client.ProjectPlanning.Types
-import Distribution.Client.Store
-
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
 import Distribution.Client.GlobalFlags (RepoContext)
@@ -62,12 +59,12 @@ import Distribution.Client.InstallPlan (
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.JobControl
 import qualified Distribution.Client.Tar as Tar
-import Distribution.Client.Types hiding (
-    BuildFailure (..),
-    BuildOutcome,
-    BuildOutcomes,
-    BuildResult (..),
- )
+import Distribution.Client.Types.BuildResults
+    ( DocsResult(DocsNotTried), TestsResult(TestsNotTried) )
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(..) )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage(ReadyPackage) )
 
 import Distribution.Package
 import Distribution.Simple.Compiler

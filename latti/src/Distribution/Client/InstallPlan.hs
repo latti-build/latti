@@ -87,7 +87,14 @@ module Distribution.Client.InstallPlan (
 import Distribution.Compat.Stack (WithCallStack)
 import Distribution.Pretty (Pretty (..), defaultStyle, prettyShow)
 
-import Distribution.Client.Types hiding (BuildOutcomes)
+import Distribution.Client.Types.ConfiguredId
+    ( ConfiguredId(confInstId), HasConfiguredId(..) )
+import Distribution.Client.Types.ConfiguredPackage
+    ( ConfiguredPackage(..) )
+import Distribution.Client.Types.PackageLocation
+    ( UnresolvedPkgLoc )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage(..) )
 import qualified Distribution.PackageDescription as PD
 import qualified Distribution.Simple.Configure as Configure
 import qualified Distribution.Simple.Setup as Cabal

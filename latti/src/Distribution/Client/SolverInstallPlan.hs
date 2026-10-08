@@ -64,9 +64,8 @@ import Distribution.Package (
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.Flag (nullFlagAssignment)
 
-import Distribution.Client.Types (
-    UnresolvedPkgLoc,
- )
+import Distribution.Client.Types.PackageLocation
+    ( UnresolvedPkgLoc )
 import Distribution.Version (
     Version,
  )

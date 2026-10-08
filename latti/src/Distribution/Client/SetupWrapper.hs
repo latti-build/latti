@@ -110,7 +110,8 @@ import Distribution.Client.JobControl
   ( Lock
   , criticalSection
   )
-import Distribution.Client.Types
+import Distribution.Client.Types.ConfiguredId
+    ( InstalledPackageId )
 import Distribution.Client.Utils
   ( existsAndIsMoreRecentThan
   , makeRelativeToDirS

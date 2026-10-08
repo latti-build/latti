@@ -64,7 +64,7 @@ module Distribution.Client.ProjectConfig (
     maxNumFetchJobs,
 ) where
 
-import Distribution.Parsec (simpleParsec)
+import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
 import Distribution.Pretty (prettyShow)
 import Distribution.Verbosity (Verbosity)
 
@@ -84,7 +84,14 @@ import Distribution.Client.GlobalFlags (
  )
 import Distribution.Client.ProjectConfig.Types
 import Distribution.Client.RebuildMonad
-import Distribution.Client.Types
+import Distribution.Client.Types.AllowNewer
+    ( AllowNewer(AllowNewer), AllowOlder(AllowOlder), RelaxDeps )
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(LocalUnpackedPackage), UnresolvedPkgLoc )
+import Distribution.Client.Types.PackageSpecifier
+    ( PackageSpecifier(..) )
+import Distribution.Client.Types.Repo ( RemoteRepo(..) )
+import Distribution.Client.Types.RepoName ( RepoName(RepoName) )
 import Distribution.Client.UserConstraint (
     UserConstraint (UserConstraint),
     UserConstraintScope (UserAnySetupQualifier),
@@ -97,9 +104,6 @@ import Distribution.Fields.ParseResult
 import Distribution.Package
 import Distribution.PackageDescription.Flat (
     parseGenericPackageDescription,
- )
-import Distribution.Parsec (
-    showPWarningWithSource,
  )
 import Distribution.Parsec.Source
 import Distribution.Simple.Compiler (

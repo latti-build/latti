@@ -123,11 +123,12 @@ import Distribution.Client.ProjectPlanning.Types (
     elabPlanPackageName,
     showComponentTarget,
  )
-import Distribution.Client.Types (
-    GenericReadyPackage (..),
-    PackageSpecifier,
-    UnresolvedSourcePackage,
- )
+import Distribution.Client.Types.PackageLocation
+    ( UnresolvedSourcePackage )
+import Distribution.Client.Types.PackageSpecifier
+    ( PackageSpecifier )
+import Distribution.Client.Types.ReadyPackage
+    ( GenericReadyPackage(..) )
 
 import Latti.Targets
 

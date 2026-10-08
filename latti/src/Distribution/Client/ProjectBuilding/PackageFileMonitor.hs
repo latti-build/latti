@@ -6,16 +6,10 @@ module Distribution.Client.ProjectBuilding.PackageFileMonitor where
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectPlanning
 import Distribution.Client.ProjectPlanning.Types
-import Distribution.Client.RebuildMonad
-
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
-import Distribution.Client.Types hiding (
-    BuildFailure (..),
-    BuildOutcome,
-    BuildOutcomes,
-    BuildResult (..),
- )
+import Distribution.Client.Types.BuildResults
+    ( DocsResult, TestsResult )
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Simple.LocalBuildInfo (

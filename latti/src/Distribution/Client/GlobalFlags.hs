@@ -21,13 +21,9 @@ import Distribution.Client.HttpUtils (
     HttpTransport,
     configureTransport,
  )
-import Distribution.Client.Types (
-    LocalRepo (..),
-    RemoteRepo (..),
-    Repo (..),
-    localRepoCacheKey,
-    unRepoName,
- )
+import Distribution.Client.Types.Repo
+    ( LocalRepo(..), RemoteRepo(..), Repo(..), localRepoCacheKey )
+import Distribution.Client.Types.RepoName ( unRepoName )
 import Distribution.Simple.Setup (
     Flag,
     flagToMaybe,

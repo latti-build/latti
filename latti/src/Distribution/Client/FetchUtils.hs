@@ -37,7 +37,8 @@ module Distribution.Client.FetchUtils (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Distribution.Verbosity
+    ( Verbosity, modifyVerbosityFlags, verboseUnmarkOutput )
 
 import Distribution.Client.HttpUtils (
     DownloadResult (..),
@@ -47,7 +48,14 @@ import Distribution.Client.HttpUtils (
     remoteRepoCheckHttps,
     transportCheckHttps,
  )
-import Distribution.Client.Types
+import Distribution.Client.Types.PackageLocation
+    ( PackageLocation(..),
+      UnresolvedPkgLoc,
+      ResolvedPkgLoc )
+import Distribution.Client.Types.Repo
+    ( Repo(..),
+      LocalRepo(..),
+      RemoteRepo(..) )
 
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
@@ -68,11 +76,6 @@ import Distribution.Simple.Utils (
     notice,
     warn,
  )
-import Distribution.Verbosity (
-    modifyVerbosityFlags,
-    verboseUnmarkOutput,
- )
-
 import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import qualified Control.Exception.Safe as Safe
