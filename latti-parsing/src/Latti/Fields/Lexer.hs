@@ -7,7 +7,7 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Fields.Lexer
+-- Module      :  Latti.Fields.Lexer
 -- License     :  BSD3
 --
 -- Maintainer  :  cabal-devel@haskell.org
@@ -15,7 +15,7 @@
 --
 -- The cabal-file tokeniser, written directly as @flatparse@ parsers.
 --
--- The combinators come from "Distribution.Fields.FlatParse", a vendored
+-- The combinators come from "Latti.Fields.FlatParse", a vendored
 -- subset of the @flatparse@ package; see that module for why it is vendored
 -- rather than depended on.
 --
@@ -39,9 +39,9 @@
 --   input stream.
 --
 -- * Tokens carry a raw byte offset ('Pos') rather than a
---   'Distribution.Fields.Position.Position'. Positions are recovered in one
---   pass at the end; see "Distribution.Fields.LineMap" for why that is exact.
-module Distribution.Fields.Lexer
+--   'Latti.Fields.Position.Position'. Positions are recovered in one
+--   pass at the end; see "Latti.Fields.LineMap" for why that is exact.
+module Latti.Fields.Lexer
   ( -- * Tokens
     Token (..)
   , LToken (..)
@@ -84,10 +84,10 @@ import qualified Data.ByteString.Char8 as B8
 import Data.Foldable (traverse_)
 import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef)
 import Data.Word (Word8)
-import Distribution.Fields.FlatParse
-import Distribution.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
-import Distribution.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
-import Distribution.Fields.Position (Position)
+import Latti.Fields.FlatParse
+import Latti.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
+import Latti.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
+import Latti.Fields.Position (Position)
 
 -------------------------------------------------------------------------------
 -- Tokens
@@ -147,7 +147,7 @@ newtype Env s = Env {envEvents :: STRef s Events}
 type Events = (Int, [Event])
 
 -- | Something the lexer noticed, with its offset not yet resolved to a
--- 'Distribution.Fields.Position.Position'.
+-- 'Latti.Fields.Position.Position'.
 data Event
   = -- | a warning to report to the caller
     EWarning !LexWarningType !Pos
@@ -159,7 +159,7 @@ data Event
   deriving (Eq, Show)
 
 -- | The parser monad: the stateful parser of
--- "Distribution.Fields.FlatParse".
+-- "Latti.Fields.FlatParse".
 --
 -- The 'Int' state carries two things: the current lexer 'Mode' (an Alex start
 -- code, in the original) in the low 'modeBits' bits, and the number of

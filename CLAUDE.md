@@ -76,9 +76,9 @@ library.
 
 | directory | what it is |
 |---|---|
-| `cabal-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
+| `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
-| `differential/` | Runs `cabal-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
+| `differential/` | Runs `latti-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
 | `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Links `Cabal` and `cabal-install-solver`. Module names follow cabal-install so upstream diffs stay easy. |
 
 Each package has a README that explains what changed relative to the original
@@ -165,7 +165,7 @@ Observed in the existing code; follow them in new code.
   component imports the `warnings` common stanza (`-Wall -Widentities
   -Wcompat -Wincomplete-uni-patterns`). Libraries build with `-O2`.
 - Commit messages follow `type(scope): summary`, for example
-  `fix(cabal-parsing): add + to the $symbol' character class`. The body
+  `fix(latti-parsing): add + to the $symbol' character class`. The body
   explains the why.
 
 ## Version control

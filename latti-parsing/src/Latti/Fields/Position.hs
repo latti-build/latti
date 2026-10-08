@@ -1,11 +1,11 @@
 {-# LANGUAGE DeriveGeneric #-}
 
--- | Source positions used as the annotation on parsed 'Distribution.Fields.Field.Field's.
+-- | Source positions used as the annotation on parsed 'Latti.Fields.Field.Field's.
 --
 -- Positions are 1-indexed @(row, column)@ pairs. The lexer counts columns in
 -- bytes (with a correction for leading non-breaking spaces), so for non-ASCII
 -- input columns can be approximate — see @Cabal-fields/GRAMMAR.md@.
-module Distribution.Fields.Position
+module Latti.Fields.Position
   ( Position (..)
   , incPos
   , retPos

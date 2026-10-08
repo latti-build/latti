@@ -14,7 +14,7 @@
 --
 -- Any other field, and any section, is an error naming it and its line.
 --
--- The module works on the field layer of @cabal-parsing@ only. (latti also
+-- The module works on the field layer of @latti-parsing@ only. (latti also
 -- sees @Cabal-syntax@'s re-exports of @Cabal-fields@, whose modules have the
 -- same names; hence the package-qualified imports.) Values that
 -- need @Cabal-syntax@'s value parsers (constraints, version ranges) are
@@ -38,15 +38,15 @@ import Data.Char (isAlpha, isAlphaNum, isDigit, toLower)
 import Data.Either (partitionEithers)
 import Data.List (sortBy)
 import Data.Ord (comparing)
-import "cabal-parsing" Distribution.Fields.Field (fieldLinesToString, sectionArgsToString)
-import "cabal-parsing" Distribution.Fields.Parser (
+import "latti-parsing" Latti.Fields.Field (fieldLinesToString, sectionArgsToString)
+import "latti-parsing" Latti.Fields.Parser (
     Field (..),
     FieldLine (..),
     Name (..),
     ParseError (..),
     readFields,
  )
-import "cabal-parsing" Distribution.Fields.Position (Position (..))
+import "latti-parsing" Latti.Fields.Position (Position (..))
 
 -------------------------------------------------------------------------------
 -- Types
@@ -159,7 +159,7 @@ assemble items =
 
 -- | Read one top-level field or section.
 --
--- Names arrive lower-cased already ('Distribution.Fields.Field.mkName' is
+-- Names arrive lower-cased already ('Latti.Fields.Field.mkName' is
 -- applied by the parser); they are lower-cased again here so that matching
 -- does not rest on an invariant of another package.
 readField :: Field Position -> [Either ProjectFileError Item]

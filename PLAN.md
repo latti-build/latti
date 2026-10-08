@@ -104,7 +104,7 @@ store and materialisation a separate cheap step.
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
 
-**Done when** the spike builds `cabal-parsing` module by module, twice from
+**Done when** the spike builds `latti-parsing` module by module, twice from
 two clones sharing one store, and the second build compiles nothing. Both
 runs on Linux and Windows.
 
@@ -118,7 +118,7 @@ resolved (piece 7); library compiled and its package database entry written
 into the environment (pieces 2, 9); executable linked; test suite built and
 run (`DESIGN.md` §6). `latti build`, `latti test`, `latti run EXE`.
 
-**Done when** `cabal-parsing` builds and its golden suite passes under
+**Done when** `latti-parsing` builds and its golden suite passes under
 `latti`, with no `cabal` involved.
 
 ### M2. Dependencies from a snapshot

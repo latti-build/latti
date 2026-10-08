@@ -3,7 +3,7 @@
 A reimplementation of cabal's file parsers, from the `.cabal` byte stream up
 to a `GenericPackageDescription`, checked against the originals file by file.
 
-### [`cabal-parsing/`](cabal-parsing/README.md)
+### [`latti-parsing/`](latti-parsing/README.md)
 
 The field layer: the lexer and parser for the `.cabal` / `cabal.project`
 format, up to fields and sections. A reimplementation of
@@ -38,12 +38,12 @@ to reproduce it.
 depends on come from a sibling checkout of the cabal repository:
 
 ```
-<parent>/cabal-parsing   (this repository)
+<parent>/latti           (this repository)
 <parent>/cabal-fields    (a checkout of haskell/cabal)
 ```
 
 cabal solves a project as a whole, so that checkout is needed to build anything
-here -- `cabal-parsing` included, even though on its own it needs nothing
+here -- `latti-parsing` included, even though on its own it needs nothing
 outside GHC's boot libraries.
 
 ```console

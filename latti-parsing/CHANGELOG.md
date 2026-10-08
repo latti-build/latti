@@ -1,4 +1,4 @@
-# Revision history for cabal-parsing
+# Revision history for latti-parsing
 
 ## 0.1.0.0
 
@@ -7,9 +7,9 @@
   the lexer mode lives in the parser's `Int` state and positions are resolved
   from byte offsets at the end.
 * No dependency on `flatparse`: the slice of it that the lexer and parser use is
-  vendored as the internal module `Distribution.Fields.FlatParse`, so the
-  parsing layer needs only `base` and `bytestring` and the package stays
-  eligible to be a GHC boot package. That module is a narrowed transcription of
+  vendored as the internal module `Latti.Fields.FlatParse`, so the parsing
+  layer needs only `base` and `bytestring` and the package stays eligible to
+  be a GHC boot package. That module is a narrowed transcription of
   `flatparse-0.5.4.4` (© 2021 András Kovács, MIT), hence the second licence
   file.
 * Verified against the reference implementation on all 199,633 `.cabal` files in
@@ -18,9 +18,12 @@
   case. See `differential/`. The golden suite additionally pins one case per
   byte value, which is what caught `\+` missing from the transcription of
   Alex's `$symbol'` character class — a divergence none of the corpora reached.
+* The modules are named `Latti.Fields.*` where `Cabal-fields` has
+  `Distribution.Fields.*`.
 * `ParseError` is a local type rather than Parsec's; see README.md for the full
   list of API differences.
-* `Distribution.Fields.Lexer` is not exposed. `Cabal-fields` exposes it, but
-  nothing outside that package imports it, and exposing it here would mean
-  exposing the parser monad and its internals along with it. The exposed
-  modules are exactly the seven that `Cabal-syntax` and `cabal-install` import.
+* `Latti.Fields.Lexer` is not exposed. `Cabal-fields` exposes its counterpart,
+  but nothing outside that package imports it, and exposing the lexer here would
+  mean exposing the parser monad and its internals along with it. The exposed
+  modules are the counterparts of exactly the seven that `Cabal-syntax` and
+  `cabal-install` import.

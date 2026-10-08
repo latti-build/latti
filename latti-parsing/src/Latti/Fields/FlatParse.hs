@@ -9,14 +9,14 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Fields.FlatParse
+-- Module      :  Latti.Fields.FlatParse
 -- License     :  BSD3 (this module also MIT; see below)
 --
 -- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  non-portable (GHC extensions)
 --
 -- A minimal, self-contained reimplementation of the part of the @flatparse@
--- package that "Distribution.Fields.Lexer" and "Distribution.Fields.Parser"
+-- package that "Latti.Fields.Lexer" and "Latti.Fields.Parser"
 -- use — specifically the @FlatParse.Stateful@ parser and the two dozen
 -- combinators those modules import from it.
 --
@@ -43,7 +43,7 @@
 -- needed, so 'ParserST' is defined directly over @State#@. And nothing here
 -- uses @unsafeCoerce#@ to re-tag a failed result; the failure and error cases
 -- are rebuilt explicitly, which costs nothing after inlining.
-module Distribution.Fields.FlatParse
+module Latti.Fields.FlatParse
   ( -- * The parser
     ParserST
   , Result (..)

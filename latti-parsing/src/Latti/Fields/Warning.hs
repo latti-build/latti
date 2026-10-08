@@ -4,9 +4,9 @@
 -- | Non-fatal parser\/lexer warnings, their classification ('PWarnType'), and
 -- helpers to render them. See @Cabal-fields/GRAMMAR.md@ for which inputs trigger
 -- each warning; note that 'readFields'' returns lexer warnings as
--- 'Distribution.Fields.LexerMonad.LexWarning's, which are converted to these
--- 'PWarning's by 'Distribution.Fields.LexerMonad.toPWarnings'.
-module Distribution.Fields.Warning
+-- 'Latti.Fields.LexerMonad.LexWarning's, which are converted to these
+-- 'PWarning's by 'Latti.Fields.LexerMonad.toPWarnings'.
+module Latti.Fields.Warning
   ( PWarning (..)
   , PWarningWithSource (..)
   , PSource (..)
@@ -19,8 +19,8 @@ module Distribution.Fields.Warning
 import Data.Binary (Binary)
 import Control.DeepSeq (NFData)
 import GHC.Generics (Generic)
-import Distribution.Fields.Position
-import Distribution.Fields.Source
+import Latti.Fields.Position
+import Latti.Fields.Source
 import System.FilePath (normalise)
 
 -- | Type of parser warning. We do classify warnings.

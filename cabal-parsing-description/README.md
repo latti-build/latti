@@ -21,7 +21,7 @@ parseHookedBuildInfo                :: ByteString -> ParseResult src HookedBuild
 | step | where |
 |---|---|
 | quirk patching, UTF-8 repair, `cabal-version` scan | `Flat` |
-| bytes → fields | `cabal-parsing` |
+| bytes → fields | `latti-parsing` |
 | retype for `Cabal-syntax` | `Flat.Convert` |
 | pre-1.2 flat files → sections | `Flat.OldSyntax` |
 | header fields → `PackageDescription` | `Cabal-syntax`'s grammar |
@@ -100,7 +100,7 @@ transcription of Parsec's error machinery: `Cabal-syntax` reports at the last
 token it consumed, this one reports at the token it choked on.
 
 The same applies to a *field-layer* syntax error, which reaches the caller as
-`show` of a `ParseError` — and `cabal-parsing`'s `ParseError` is not Parsec's.
+`show` of a `ParseError` — and `latti-parsing`'s `ParseError` is not Parsec's.
 Hackage has no such files (it validates on upload), so none of the 199,633
 exercise this path.
 
@@ -123,7 +123,7 @@ which both implementations do identically. A faster field parser does not make
 Needs a sibling checkout of the cabal repository for `Cabal-syntax`:
 
 ```
-<parent>/cabal-parsing   (this repository)
+<parent>/latti           (this repository)
 <parent>/cabal-fields    (a checkout of haskell/cabal)
 ```
 

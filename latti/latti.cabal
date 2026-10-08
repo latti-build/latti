@@ -94,7 +94,7 @@ library
       , base >=4.17 && <5
       , Cabal ^>=3.18
       , Cabal-syntax ^>=3.18
-      , cabal-parsing
+      , latti-parsing
       , cabal-parsing-description
       , cabal-install-solver ^>=3.18
       , async      >= 2.0      && < 2.3

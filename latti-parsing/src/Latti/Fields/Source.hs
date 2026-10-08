@@ -4,7 +4,7 @@
 -- | The /provenance/ of parsed input: where a warning or error came from.
 -- Parametrised over a concrete source type so that different consumers
 -- (cabal files, installed-package info, …) can attach their own description.
-module Distribution.Fields.Source
+module Latti.Fields.Source
   ( PSource (..)
   , CabalFileSource (..)
   , InstalledPackageInfoSource (..)

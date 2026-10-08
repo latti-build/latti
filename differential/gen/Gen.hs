@@ -101,7 +101,7 @@ header =
     , ""
     , "import Control.Monad (unless)"
     , "import qualified Data.ByteString as B"
-    , "import Distribution.Fields.Parser (readFields')"
+    , "import Latti.Fields.Parser (readFields')"
     , "import System.Exit (exitFailure)"
     , ""
     , "-- | A label, an input, and what @Cabal-fields@ produces for it: either"

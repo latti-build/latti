@@ -1,7 +1,7 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Fields.LexerMonad
+-- Module      :  Latti.Fields.LexerMonad
 -- License     :  BSD3
 --
 -- Maintainer  :  cabal-devel@haskell.org
@@ -14,11 +14,11 @@
 -- code. This @flatparse@ implementation has no separate lexer pass — the
 -- warnings are accumulated in an 'Control.Monad.ST.ST' reference threaded
 -- through the parser's reader environment (see
--- "Distribution.Fields.Lexer") — so only the warning types survive here.
+-- "Latti.Fields.Lexer") — so only the warning types survive here.
 -- They are kept in this module, with the same names, so that code written
 -- against @Cabal-fields@ (notably @Cabal-syntax@ and @cabal-install@) keeps
 -- compiling unchanged.
-module Distribution.Fields.LexerMonad
+module Latti.Fields.LexerMonad
   ( InputStream
   , LexWarning (..)
   , LexWarningType (..)
@@ -30,8 +30,8 @@ import Data.List (intercalate)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
-import Distribution.Fields.Position (Position (..), positionRow, showPos)
-import Distribution.Fields.Warning (PWarnType (..), PWarning (..))
+import Latti.Fields.Position (Position (..), positionRow, showPos)
+import Latti.Fields.Warning (PWarnType (..), PWarning (..))
 
 -- | The lexer input: a strict 'B.ByteString' (raw bytes; see the encoding notes
 -- in @GRAMMAR.md@).
@@ -61,7 +61,7 @@ data LexWarning
 -- | Convert raw lexer warnings into public 'PWarning's. Warnings of the same
 -- type are coalesced into a single 'PWarning' listing all positions, and
 -- 'LexBraces' is dropped entirely (it is informational only). Note that
--- 'Distribution.Fields.Parser.readFields'' returns the raw 'LexWarning's, /not/
+-- 'Latti.Fields.Parser.readFields'' returns the raw 'LexWarning's, /not/
 -- the result of this conversion.
 toPWarnings :: [LexWarning] -> [PWarning]
 toPWarnings =

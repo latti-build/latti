@@ -51,7 +51,7 @@ import Data.Maybe (isNothing, listToMaybe)
 import qualified Data.Set as Set
 import Data.Word (Word8)
 
-import qualified "cabal-parsing" Distribution.Fields.Parser as Flat
+import qualified "latti-parsing" Latti.Fields.Parser as Flat
 
 import Distribution.CabalSpecVersion
 import Distribution.Compat.Newtype (unpack')

@@ -15,9 +15,9 @@ import System.FilePath ((</>))
 import qualified "Cabal-fields" Distribution.Fields.Field as RefF
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
 import qualified "Cabal-fields" Distribution.Fields.Position as RefP
-import qualified "cabal-parsing" Distribution.Fields.Field as NewF
-import qualified "cabal-parsing" Distribution.Fields.Parser as New
-import qualified "cabal-parsing" Distribution.Fields.Position as NewP
+import qualified "latti-parsing" Latti.Fields.Field as NewF
+import qualified "latti-parsing" Latti.Fields.Parser as New
+import qualified "latti-parsing" Latti.Fields.Position as NewP
 
 -- Enough forcing that neither side can leave work undone.
 refSize :: [RefF.Field RefP.Position] -> Int
@@ -53,7 +53,7 @@ main = do
     defaultMain
       [ bench "Cabal-fields (alex + parsec)" $
           nf (map (either (const 0) refSize . Ref.readFields)) corpus
-      , bench "cabal-parsing (flatparse)" $
+      , bench "latti-parsing (flatparse)" $
           nf (map (either (const 0) newSize . New.readFields)) corpus
       ]
 

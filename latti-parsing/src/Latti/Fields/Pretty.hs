@@ -11,7 +11,7 @@
 -- @Cabal-fields/GRAMMAR.md@ for the underlying grammar.
 --
 -- @since 3.0.0.0
-module Distribution.Fields.Pretty
+module Latti.Fields.Pretty
   ( -- * Fields
     CommentPosition (..)
   , PrettyField (..)
@@ -26,10 +26,10 @@ module Distribution.Fields.Pretty
   ) where
 
 import Data.Functor.Identity (Identity (..), runIdentity)
-import Distribution.Fields.Internal (showToken, fromUTF8BS)
-import Distribution.Fields.Field (FieldName)
+import Latti.Fields.Internal (showToken, fromUTF8BS)
+import Latti.Fields.Field (FieldName)
 
-import qualified Distribution.Fields.Parser as P
+import qualified Latti.Fields.Parser as P
 
 import qualified Data.ByteString as BS
 import qualified Text.PrettyPrint as PP

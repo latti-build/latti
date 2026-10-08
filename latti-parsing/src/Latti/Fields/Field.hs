@@ -5,10 +5,10 @@
 -- | Cabal-like file AST types: 'Field', 'Section' etc
 --
 -- These types are parameterized by an annotation (in practice a source 'Position').
--- They are the output of 'Distribution.Fields.Parser.readFields'; see
+-- They are the output of 'Latti.Fields.Parser.readFields'; see
 -- @Cabal-fields\/GRAMMAR.md@ for the full grammar and the invariants these types carry
 -- (e.g. lower-cased names, newline-free field lines).
-module Distribution.Fields.Field
+module Latti.Fields.Field
   ( -- * Cabal file
     Field (..)
   , fieldName
@@ -36,7 +36,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Char as Char
 import Data.List (intercalate)
-import Distribution.Fields.Internal (showTokenStr, fromUTF8BS)
+import Latti.Fields.Internal (showTokenStr, fromUTF8BS)
 #if MIN_VERSION_base(4,18,0)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Foldable1 as F1
@@ -51,10 +51,10 @@ import qualified Data.Foldable1 as F1
 
 -- | A single top-level element of a cabal-like file: either a /field/
 -- (@foo: bar@) or a /section/ (@library ... { ... }@). A whole file is a
--- @['Field' ann]@, as returned by 'Distribution.Fields.Parser.readFields'.
+-- @['Field' ann]@, as returned by 'Latti.Fields.Parser.readFields'.
 --
 -- The @ann@ type parameter is an annotation carried on every node. After
--- parsing it is a source 'Distribution.Fields.Position.Position'; the
+-- parsing it is a source 'Latti.Fields.Position.Position'; the
 -- 'Functor'\/'Foldable'\/'Traversable' instances let you map over or collect
 -- those annotations.
 data Field ann
@@ -179,7 +179,7 @@ nameAnn (Name ann _) = ann
 
 -- | Render section arguments back to a single space-separated 'String'.
 -- 'SecArgName' and 'SecArgStr' are quoted if they would otherwise be ambiguous
--- (see 'Distribution.Fields.Internal.showTokenStr'); 'SecArgOther' is emitted verbatim.
+-- (see 'Latti.Fields.Internal.showTokenStr'); 'SecArgOther' is emitted verbatim.
 -- Annotations are ignored.
 --
 -- >>> sectionArgsToString [SecArgName () "base", SecArgOther () ">=", SecArgName () "4"]

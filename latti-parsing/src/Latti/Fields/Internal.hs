@@ -1,6 +1,6 @@
 -- | Internal helpers copied from Distribution.Pretty and Distribution.Utils.Generic,
 -- so that Cabal-fields does not depend on those heavy modules.
-module Distribution.Fields.Internal
+module Latti.Fields.Internal
   ( showToken
   , showTokenStr
   , fromUTF8BS

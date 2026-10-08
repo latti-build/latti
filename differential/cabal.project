@@ -2,7 +2,7 @@
 -- project: they need the reference implementation, which lives in a sibling
 -- checkout of the cabal repository.
 --
---     <parent>/cabal-parsing   (this repository)
+--     <parent>/latti           (this repository)
 --     <parent>/cabal-fields    (a checkout of haskell/cabal)
 --
 -- Run from this directory:
@@ -14,5 +14,5 @@
 --     cabal run bench -- ../../cabal-fields           # benchmark
 packages:
   .
-  ../cabal-parsing
+  ../latti-parsing
   ../../cabal-fields/Cabal-fields

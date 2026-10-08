@@ -6,7 +6,7 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Fields.Parser
+-- Module      :  Latti.Fields.Parser
 -- License     :  BSD3
 --
 -- Maintainer  :  cabal-devel@haskell.org
@@ -19,12 +19,12 @@
 -- specified in full in @GRAMMAR.md@ — and so is the shape of the code: each
 -- grammar function here corresponds to the like-named function in the original.
 --
--- The combinators come from "Distribution.Fields.FlatParse", a vendored
+-- The combinators come from "Latti.Fields.FlatParse", a vendored
 -- subset of the @flatparse@ package; see that module for why it is vendored
 -- rather than depended on.
 --
 -- What changed is what sits underneath. There is no token stream: the functions
--- in "Distribution.Fields.Lexer" tokenise directly from the input bytes, so
+-- in "Latti.Fields.Lexer" tokenise directly from the input bytes, so
 -- @lexToken@ is called in place of Parsec's @uncons@ and the lexer mode is just
 -- @flatparse@'s 'Int' state.
 --
@@ -39,9 +39,9 @@
 --
 -- * Errors are 'ParseError' values from this module, not Parsec's. Parsec is
 --   not a dependency any more, so there is nothing to return; see 'ParseError'.
-module Distribution.Fields.Parser
+module Latti.Fields.Parser
   ( -- * Types
-    -- | The cabal-file AST, re-exported from "Distribution.Fields.Field" for
+    -- | The cabal-file AST, re-exported from "Latti.Fields.Field" for
     -- convenience so that reading fields needs only this one import.
     Field (..)
   , Name (..)
@@ -63,12 +63,12 @@ import Control.Monad.ST (ST, runST)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import Data.STRef (newSTRef, readSTRef)
-import Distribution.Fields.FlatParse
-import Distribution.Fields.Field
-import Distribution.Fields.Lexer
-import Distribution.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
-import Distribution.Fields.LineMap (LineMap)
-import Distribution.Fields.Position (Position (..), positionCol, showPos)
+import Latti.Fields.FlatParse
+import Latti.Fields.Field
+import Latti.Fields.Lexer
+import Latti.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
+import Latti.Fields.LineMap (LineMap)
+import Latti.Fields.Position (Position (..), positionCol, showPos)
 
 -- $setup
 -- >>> :set -XOverloadedStrings

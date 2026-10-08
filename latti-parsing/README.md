@@ -1,4 +1,4 @@
-# cabal-parsing
+# latti-parsing
 
 A reimplementation of [`Cabal-fields`][cabal-fields] — the lexer and parser for
 the `.cabal` / `cabal.project` file format, up to fields and sections — on top of
@@ -23,8 +23,8 @@ Parsec parser consumes them through a lazy, co-inductive stream — a design for
 by the fact that the *parser* has to drive the *lexer's* mode when it reaches a
 field value.
 
-Here there is one pass. `Distribution.Fields.Lexer` is a set of `flatparse`
-parsers over the raw bytes, and `Distribution.Fields.Parser` calls them directly,
+Here there is one pass. `Latti.Fields.Lexer` is a set of `flatparse`
+parsers over the raw bytes, and `Latti.Fields.Parser` calls them directly,
 so no token stream is ever materialised. Three things follow:
 
 * **The lexer mode is `flatparse`'s `Int` state.** The parser switches it exactly
@@ -33,7 +33,7 @@ so no token stream is ever materialised. Three things follow:
   the original got by hiding its lexer state inside Parsec's input stream.
 
 * **Positions are computed once, at the end.** Tokens carry raw byte offsets, and
-  `Distribution.Fields.LineMap` resolves them to `Position`s in one pass. Nothing
+  `Latti.Fields.LineMap` resolves them to `Position`s in one pass. Nothing
   about positions has to be threaded through, or backtracked with, the parser.
 
 * **Commitment is explicit.** `flatparse`'s `<|>` always backtracks, where Parsec
@@ -55,16 +55,19 @@ accumulating them unconditionally reports strictly more than the original does.
 
 | | `Cabal-fields` | here |
 |---|---|---|
+| module names | `Distribution.Fields.*` | `Latti.Fields.*` |
 | `ParseError` | Parsec's `Text.Parsec.Error.ParseError` | a local record: position, what was expected, what was found |
-| `Distribution.Fields.LexerMonad` | the `Lex` state monad plus the warning types | the warning types only (`LexWarning`, `LexWarningType`, `toPWarnings`) |
-| `Distribution.Fields.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
+| `.LexerMonad` | the `Lex` state monad plus the warning types | the warning types only (`LexWarning`, `LexWarningType`, `toPWarnings`) |
+| `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
 
-Code that only rendered a `ParseError` with `show` needs no change. Code that
-took it apart with `Text.Parsec.Error` does. Everything else —
-`Distribution.Fields.Field`, `.Position`, `.Pretty`, `.Source`, `.Warning`, and
-the `readFields` / `readFields'` entry points — is unchanged, and
-`Distribution.Fields.LexerMonad` still exports what `Cabal-syntax` and
-`cabal-install` import from it.
+Code moving over from `Cabal-fields` renames its imports from
+`Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
+rendered a `ParseError` with `show` needs no change; code that took it apart
+with `Text.Parsec.Error` does. Everything else — `Latti.Fields.Field`,
+`.Position`, `.Pretty`, `.Source`, `.Warning`, and the `readFields` /
+`readFields'` entry points — is unchanged, and `Latti.Fields.LexerMonad` still
+exports what `Cabal-syntax` and `cabal-install` import from its `Cabal-fields`
+counterpart.
 
 `Distribution.Fields.Lexer` is the one module that goes away. `Cabal-fields`
 exposes it, but nothing outside that package imports it — within the cabal
@@ -73,9 +76,9 @@ here would mean exposing a good deal more than the reference does, because
 there is no separate lexer pass to hide behind: `lexToken :: P s e LToken`
 cannot be named without also exposing the parser monad, its reader
 environment, the event log the warnings accumulate in, and the mode type. The
-exposed modules are therefore exactly the seven that `Cabal-syntax` and
-`cabal-install` import — enough to parse a cabal file and read the result, and
-nothing else.
+exposed modules are therefore the counterparts of exactly the seven that
+`Cabal-syntax` and `cabal-install` import — enough to parse a cabal file and
+read the result, and nothing else.
 
 Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
 them; the rest of the dependency set is unchanged.
@@ -86,7 +89,7 @@ them; the rest of the dependency set is unchanged.
 depend on other boot packages — so it cannot depend on `flatparse`, however
 small `flatparse` is.
 
-`Distribution.Fields.FlatParse` is therefore an internal module carrying just
+`Latti.Fields.FlatParse` is therefore an internal module carrying just
 the slice of `flatparse` that the lexer and the parser use: the
 `FlatParse.Stateful` parser specialised to `ST`, and the two dozen combinators
 imported from it. It is a narrowed transcription of `flatparse-0.5.4.4` (© 2021
@@ -124,7 +127,7 @@ fields and the warning lists exactly (via `Show`, which is derived and identical
 on both sides). It needs a checkout of the cabal repository next to this one:
 
 ```
-<parent>/cabal-parsing   (this package)
+<parent>/latti           (this repository)
 <parent>/cabal-fields    (a checkout of haskell/cabal)
 ```
 
@@ -183,7 +186,7 @@ full `[Field Position]`:
 
 ```
 Cabal-fields (alex + parsec)   7.4 ms
-cabal-parsing (vendored fp)    3.9 ms
+latti-parsing (vendored fp)    3.9 ms
 ```
 
 About 1.9× faster, and roughly 40% less allocation. Reproduce with

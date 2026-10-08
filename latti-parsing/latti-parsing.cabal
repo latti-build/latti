@@ -1,5 +1,5 @@
 cabal-version:   3.6
-name:            cabal-parsing
+name:            latti-parsing
 version:         0.1.0.0
 synopsis:        A flatparse-style reimplementation of Cabal-fields
 description:
@@ -15,10 +15,11 @@ description:
     The grammar is unchanged; see @GRAMMAR.md@.
 
 -- Six modules (Field, Internal, Position, Pretty, Source, Warning) and
--- GRAMMAR.md are taken verbatim from Cabal-fields, so this package carries
--- the Cabal project's licence and copyright alongside its own.
+-- GRAMMAR.md are taken from Cabal-fields, verbatim but for the module names,
+-- so this package carries the Cabal project's licence and copyright alongside
+-- its own.
 --
--- Distribution.Fields.FlatParse is a narrowed transcription of flatparse
+-- Latti.Fields.FlatParse is a narrowed transcription of flatparse
 -- (© 2021 András Kovács), which is MIT; hence the compound licence and the
 -- second licence file.
 license:         BSD-3-Clause AND MIT
@@ -49,18 +50,18 @@ library
     -- Cabal-fields also exposes Distribution.Fields.Lexer, but nothing outside
     -- the package imports it, and here it would leak the parser's internals.
     exposed-modules:
-        Distribution.Fields.Field
-        Distribution.Fields.LexerMonad
-        Distribution.Fields.Parser
-        Distribution.Fields.Position
-        Distribution.Fields.Pretty
-        Distribution.Fields.Source
-        Distribution.Fields.Warning
+        Latti.Fields.Field
+        Latti.Fields.LexerMonad
+        Latti.Fields.Parser
+        Latti.Fields.Position
+        Latti.Fields.Pretty
+        Latti.Fields.Source
+        Latti.Fields.Warning
     other-modules:
-        Distribution.Fields.FlatParse
-        Distribution.Fields.Internal
-        Distribution.Fields.Lexer
-        Distribution.Fields.LineMap
+        Latti.Fields.FlatParse
+        Latti.Fields.Internal
+        Latti.Fields.Lexer
+        Latti.Fields.LineMap
     build-depends:
         , array      >=0.5    && <0.6
         , base       >=4.17   && <5
@@ -72,7 +73,7 @@ library
         , pretty     >=1.1.1  && <1.2
         , text       >=2.0.2  && <2.2
 
-executable cabal-parsing
+executable latti-parsing
     import:           warnings
     hs-source-dirs:   app
     default-language: GHC2021
@@ -81,7 +82,7 @@ executable cabal-parsing
     build-depends:
         , base
         , bytestring
-        , cabal-parsing
+        , latti-parsing
 
 test-suite spec
     import:           warnings
@@ -92,4 +93,4 @@ test-suite spec
     build-depends:
         , base
         , bytestring
-        , cabal-parsing
+        , latti-parsing

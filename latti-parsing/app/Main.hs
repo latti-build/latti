@@ -3,7 +3,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as B
-import Distribution.Fields.Parser (readFields')
+import Latti.Fields.Parser (readFields')
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -11,7 +11,7 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [] -> putStrLn "usage: cabal-parsing FILE..." >> exitFailure
+    [] -> putStrLn "usage: latti-parsing FILE..." >> exitFailure
     files -> mapM_ report files
 
 report :: FilePath -> IO ()

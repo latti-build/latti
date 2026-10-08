@@ -2,7 +2,7 @@
 
 -- | Turning byte offsets into 1-indexed @row:column@ 'Position's.
 --
--- The @flatparse@ parser in "Distribution.Fields.Parser" annotates everything
+-- The @flatparse@ parser in "Latti.Fields.Parser" annotates everything
 -- it builds with a raw byte offset, and only converts those offsets to
 -- 'Position's once, at the end. This module holds the conversion.
 --
@@ -18,7 +18,7 @@
 -- Which runs of whitespace count as indentation is not decidable from the bytes
 -- alone — it depends on the lexer mode, and hence on the parse — so the parser
 -- reports them ('ColumnFix') and this module simply applies what it is told.
-module Distribution.Fields.LineMap
+module Latti.Fields.LineMap
   ( ColumnFix (..)
   , LineMap
   , mkLineMap
@@ -29,7 +29,7 @@ import Data.Array.Unboxed (UArray, bounds, listArray, (!))
 import qualified Data.ByteString as B
 import qualified Data.IntMap.Strict as IM
 import Data.Word (Word8)
-import Distribution.Fields.Position (Position (..))
+import Latti.Fields.Position (Position (..))
 
 -- | One run of leading whitespace that the lexer consumed as indentation and
 -- that contained at least one non-breaking space: where the run starts, where

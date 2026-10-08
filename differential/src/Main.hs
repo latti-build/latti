@@ -24,7 +24,7 @@ import System.Exit (exitFailure)
 import System.FilePath ((</>))
 
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
-import qualified "cabal-parsing" Distribution.Fields.Parser as New
+import qualified "latti-parsing" Latti.Fields.Parser as New
 
 data Outcome = Outcome
   { outFields :: Maybe String -- ^ Nothing on a parse error
