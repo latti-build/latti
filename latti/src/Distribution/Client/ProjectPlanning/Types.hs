@@ -17,6 +17,9 @@ module Distribution.Client.ProjectPlanning.Types (
     ElaboratedConfiguredPackage (..),
     showElaboratedInstallPlan,
     elabDistDirParams,
+    elabInstallDirs,
+    elabPackageDBStack,
+    storePackageInstallDirs,
     elabExeDependencyPaths,
     elabLibDependencies,
     elabOrderLibDependencies,
@@ -201,6 +204,16 @@ data ElaboratedSharedConfig = ElaboratedSharedConfig
     -- runghc) and toolchain programs (ar, ld, strip). Once constructed,
     -- only the 'configuredPrograms' are used.
     , pkgConfigReplOptions :: ReplOptions
+    , pkgConfigInstallDirTemplates :: InstallDirs.InstallDirTemplates
+    -- ^ The install directory templates for inplace builds: the compiler's
+    -- user defaults overridden by the project's @install-dirs@ settings.
+    -- Store builds ignore them; see 'storePackageInstallDirs'.
+    , pkgConfigStorePackageDBs :: PackageDBStackCWD
+    -- ^ The package databases every unit builds against: the global db, the
+    -- project's extra dbs, and the store db.
+    , pkgConfigInplacePackageDB :: PackageDBCWD
+    -- ^ The project's own package db, where inplace units register. See
+    -- 'elabPackageDBStack'.
     }
     deriving (Generic, Show)
 
@@ -274,12 +287,8 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     -- just happen not to have any tests.  (But perhaps we should
     -- warn if ALL local packages don't have any tests.)
     , elabPackageDbs :: [Maybe PackageDBCWD]
-    , elabSetupPackageDBStack :: PackageDBStackCWD
-    , elabBuildPackageDBStack :: PackageDBStackCWD
-    , elabRegisterPackageDBStack :: PackageDBStackCWD
-    , elabInplaceSetupPackageDBStack :: PackageDBStackCWD
-    , elabInplaceBuildPackageDBStack :: PackageDBStackCWD
-    , elabInplaceRegisterPackageDBStack :: PackageDBStackCWD
+    -- ^ The extra package dbs the project configuration asks for. Part of
+    -- the unit's hash. The stack actually used is 'elabPackageDBStack'.
     , elabPkgDescriptionOverride :: Maybe CabalFileText
     , -- TODO: make per-component variants of these flags
       elabBuildOptions :: LBC.BuildOptions
@@ -295,7 +304,6 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     , elabExtraIncludeDirs :: [FilePath]
     , elabProgPrefix :: Maybe PathTemplate
     , elabProgSuffix :: Maybe PathTemplate
-    , elabInstallDirs :: InstallDirs.InstallDirs FilePath
     , elabHaddockHoogle :: Bool
     , elabHaddockHtml :: Bool
     , elabHaddockHtmlLocation :: Maybe String
@@ -541,6 +549,97 @@ elabConfiguredName verbosity elab
             ++ prettyShow (packageId elab)
     | otherwise =
         prettyShow (elabUnitId elab)
+
+-- | The install directories of a unit in the store: a directory named by
+-- the unit id, with a fixed layout underneath.
+storePackageInstallDirs ::
+    StoreDirLayout ->
+    Compiler ->
+    UnitId ->
+    InstallDirs.InstallDirs FilePath
+storePackageInstallDirs
+    StoreDirLayout
+        { storePackageDirectory
+        , storeDirectory
+        }
+    compiler
+    unitid =
+        InstallDirs.InstallDirs
+            { InstallDirs.prefix = prefix
+            , InstallDirs.bindir = bindir
+            , InstallDirs.libdir = libdir
+            , InstallDirs.libsubdir = ""
+            , -- Note: on macOS, we place libraries into
+              --       @store/lib@ to work around the load
+              --       command size limit of macOSs mach-o linker.
+              --       See also @PackageHash.hashedInstalledPackageIdVeryShort@
+              InstallDirs.dynlibdir =
+                if buildOS == OSX then store </> "lib" else libdir
+            , InstallDirs.bytecodelibdir = libdir
+            , InstallDirs.flibdir = libdir
+            , InstallDirs.libexecdir = prefix </> "libexec"
+            , InstallDirs.libexecsubdir = ""
+            , InstallDirs.includedir = libdir </> "include"
+            , InstallDirs.datadir = datadir
+            , InstallDirs.datasubdir = ""
+            , InstallDirs.docdir = docdir
+            , InstallDirs.mandir = datadir </> "man"
+            , InstallDirs.htmldir = htmldir
+            , InstallDirs.haddockdir = htmldir
+            , InstallDirs.sysconfdir = prefix </> "etc"
+            }
+      where
+        store = storeDirectory compiler
+        prefix = storePackageDirectory compiler unitid
+        bindir = prefix </> "bin"
+        libdir = prefix </> "lib"
+        datadir = prefix </> "share"
+        docdir = datadir </> "doc"
+        htmldir = docdir </> "html"
+
+-- | Where a unit's files go once built: a store directory named by the unit
+-- id, or the project's install-dir templates for an inplace unit. A view of
+-- the unit and the layouts, not a field of the plan, so instantiation can
+-- change a unit's id or build style without rewriting anything else.
+elabInstallDirs ::
+    StoreDirLayout ->
+    ElaboratedSharedConfig ->
+    ElaboratedConfiguredPackage ->
+    InstallDirs.InstallDirs FilePath
+elabInstallDirs storeDirLayout elaboratedShared elab
+    | isInplaceBuildStyle (elabBuildStyle elab) =
+        -- use the ordinary default install dirs
+        ( InstallDirs.absoluteInstallDirs
+            (elabPkgSourceId elab)
+            (elabUnitId elab)
+            (compilerInfo (pkgConfigCompiler elaboratedShared))
+            InstallDirs.NoCopyDest
+            (pkgConfigPlatform elaboratedShared)
+            (pkgConfigInstallDirTemplates elaboratedShared)
+        )
+            { -- absoluteInstallDirs sets these as 'undefined' but we have
+              -- to use them as "Setup.hs configure" args
+              InstallDirs.libsubdir = ""
+            , InstallDirs.libexecsubdir = ""
+            , InstallDirs.datasubdir = ""
+            }
+    | otherwise =
+        -- use special simplified install dirs
+        storePackageInstallDirs
+            storeDirLayout
+            (pkgConfigCompiler elaboratedShared)
+            (elabUnitId elab)
+
+-- | The package db stack a unit is configured, built and registered with. A
+-- store unit sees the store dbs; an inplace unit sees those plus the
+-- project's own db. Derived from the build style rather than stored, so a
+-- unit whose build style changes (instantiation can make a store unit
+-- inplace) needs no other field rewritten.
+elabPackageDBStack :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> PackageDBStackCWD
+elabPackageDBStack shared elab
+    | isInplaceBuildStyle (elabBuildStyle elab) =
+        pkgConfigStorePackageDBs shared ++ [pkgConfigInplacePackageDB shared]
+    | otherwise = pkgConfigStorePackageDBs shared
 
 elabDistDirParams :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> DistDirParams
 elabDistDirParams shared elab =

@@ -162,6 +162,7 @@ data PackageBuildingPhase r where
 buildAndRegisterUnpackedPackage ::
     Verbosity ->
     DistDirLayout ->
+    StoreDirLayout ->
     -- | Whether to pass a semaphore to build process
     -- this is different to BuildTimeSettings because the
     -- name of the semaphore is created freshly each time.
@@ -184,6 +185,7 @@ buildAndRegisterUnpackedPackage ::
 buildAndRegisterUnpackedPackage
     verbosity
     distDirLayout@DistDirLayout{distTempDirectory}
+    storeDirLayout
     maybe_semaphore
     buildTimeSettings@BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
@@ -336,6 +338,7 @@ buildAndRegisterUnpackedPackage
             flip filterConfigureFlags v
                 <$> setupHsConfigureFlags
                     (fmap makeSymbolicPath . canonicalizePath)
+                    storeDirLayout
                     plan
                     rpkg
                     pkgshared
@@ -486,6 +489,7 @@ buildAndRegisterUnpackedPackage
 buildInplaceUnpackedPackage ::
     Verbosity ->
     DistDirLayout ->
+    StoreDirLayout ->
     Maybe SemaphoreIdentifier ->
     BuildTimeSettings ->
     Lock ->
@@ -504,6 +508,7 @@ buildInplaceUnpackedPackage
         { distPackageCacheDirectory
         , distDirectory
         }
+    storeDirLayout
     maybe_semaphore
     buildSettings
     registerLock
@@ -527,6 +532,7 @@ buildInplaceUnpackedPackage
         buildAndRegisterUnpackedPackage
             verbosity
             distDirLayout
+            storeDirLayout
             maybe_semaphore
             buildSettings
             registerLock
@@ -571,7 +577,7 @@ buildInplaceUnpackedPackage
                                 then do
                                     ipkg <-
                                         runRegister
-                                            (elabRegisterPackageDBStack pkg)
+                                            (elabPackageDBStack pkgshared pkg)
                                             Cabal.defaultRegisterOptions
                                     -- Keep the per-project running InstalledPackageIndex up to date.
                                     -- See (ProjIPI2) from Note [Per-project InstalledPackageIndex]
@@ -753,6 +759,7 @@ buildAndInstallUnpackedPackage
         buildAndRegisterUnpackedPackage
             verbosity
             distDirLayout
+            storeDirLayout
             maybe_semaphore
             buildSettings
             registerLock
@@ -790,13 +797,13 @@ buildAndInstallUnpackedPackage
                                         ++ prettyShow uid
                             | otherwise = do
                                 assert
-                                    ( elabRegisterPackageDBStack pkg
+                                    ( elabPackageDBStack pkgshared pkg
                                         == storePackageDBStack compiler (elabPackageDbs pkg)
                                     )
                                     (return ())
                                 ipkg <-
                                     runRegister
-                                        (elabRegisterPackageDBStack pkg)
+                                        (elabPackageDBStack pkgshared pkg)
                                         Cabal.defaultRegisterOptions
                                             { Cabal.registerMultiInstance = True
                                             , Cabal.registerSuppressFilesCheck = True
@@ -811,7 +818,7 @@ buildAndInstallUnpackedPackage
                             storeDirLayout
                             compiler
                             uid
-                            (copyPkgFiles verbosity pkgshared pkg runCopy)
+                            (copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy)
                             registerPkg
 
                     -- Keep the per-project running InstalledPackageIndex TVar up to date.
@@ -898,6 +905,7 @@ buildAndInstallUnpackedPackage
 -- | The copy part of the installation phase when doing build-and-install
 copyPkgFiles ::
     Verbosity ->
+    StoreDirLayout ->
     ElaboratedSharedConfig ->
     ElaboratedConfiguredPackage ->
     -- | The 'runCopy' function which invokes ./Setup copy for the
@@ -906,7 +914,7 @@ copyPkgFiles ::
     -- | The temporary dir file path
     FilePath ->
     IO (FilePath, [FilePath])
-copyPkgFiles verbosity pkgshared pkg runCopy tmpDir = do
+copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy tmpDir = do
     let tmpDirNormalised = normalise tmpDir
     runCopy tmpDirNormalised
     -- Note that the copy command has put the files into
@@ -914,7 +922,7 @@ copyPkgFiles verbosity pkgshared pkg runCopy tmpDir = do
     -- the store knows which dir will be the final store entry.
     let prefix =
             normalise $
-                dropDrive (InstallDirs.prefix (elabInstallDirs pkg))
+                dropDrive (InstallDirs.prefix (elabInstallDirs storeDirLayout pkgshared pkg))
         entryDir = tmpDirNormalised </> prefix
 
     -- if there weren't anything to build, it might be that directory is not created

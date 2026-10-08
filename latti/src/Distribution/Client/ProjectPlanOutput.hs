@@ -78,22 +78,24 @@ import Distribution.Client.Utils (readMaybe)
 -- This is for the benefit of debugging and external tools like editors.
 writePlanExternalRepresentation ::
     DistDirLayout ->
+    StoreDirLayout ->
     ElaboratedInstallPlan ->
     ElaboratedSharedConfig ->
     IO ()
 writePlanExternalRepresentation
     distDirLayout
+    storeDirLayout
     elaboratedInstallPlan
     elaboratedSharedConfig =
         writeFileAtomic (distProjectCacheFile distDirLayout "plan.json")
             $ BB.toLazyByteString
                 . J.encodeToBuilder
-            $ encodePlanAsJson distDirLayout elaboratedInstallPlan elaboratedSharedConfig
+            $ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSharedConfig
 
 -- | Renders a subset of the elaborated install plan in a semi-stable JSON
 -- format.
-encodePlanAsJson :: DistDirLayout -> ElaboratedInstallPlan -> ElaboratedSharedConfig -> J.Value
-encodePlanAsJson distDirLayout elaboratedInstallPlan elaboratedSharedConfig =
+encodePlanAsJson :: DistDirLayout -> StoreDirLayout -> ElaboratedInstallPlan -> ElaboratedSharedConfig -> J.Value
+encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSharedConfig =
     -- TODO: [nice to have] include all of the sharedPackageConfig and all of
     --      the parts of the elaboratedInstallPlan
     J.object
@@ -303,7 +305,7 @@ encodePlanAsJson distDirLayout elaboratedInstallPlan elaboratedSharedConfig =
             bin =
                 if isInplaceBuildStyle (elabBuildStyle elab)
                     then dist_dir </> "build" </> prettyShow s </> prettyShow s <.> exeExtension plat
-                    else InstallDirs.bindir (elabInstallDirs elab) </> prettyShow s <.> exeExtension plat
+                    else InstallDirs.bindir (elabInstallDirs storeDirLayout elaboratedSharedConfig elab) </> prettyShow s <.> exeExtension plat
 
         flib_file' :: Pretty a => a -> [J.Pair]
         flib_file' s =
@@ -312,7 +314,7 @@ encodePlanAsJson distDirLayout elaboratedInstallPlan elaboratedSharedConfig =
             bin =
                 if isInplaceBuildStyle (elabBuildStyle elab)
                     then dist_dir </> "build" </> prettyShow s </> ("lib" ++ prettyShow s) <.> dllExtension plat
-                    else InstallDirs.bindir (elabInstallDirs elab) </> ("lib" ++ prettyShow s) <.> dllExtension plat
+                    else InstallDirs.bindir (elabInstallDirs storeDirLayout elaboratedSharedConfig elab) </> ("lib" ++ prettyShow s) <.> dllExtension plat
 
     comp2str :: ComponentDeps.Component -> String
     comp2str = prettyShow
