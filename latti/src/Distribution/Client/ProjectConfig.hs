@@ -66,9 +66,10 @@ module Distribution.Client.ProjectConfig (
 
 import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Distribution.Verbosity
+    ( Verbosity, makeVerbose, modifyVerbosityFlags )
 
-import Distribution.Client.Dependency.Types (
+import Distribution.Client.Dependency (
     PreSolver (AlwaysModular),
  )
 import Distribution.Client.DistDirLayout (
@@ -152,10 +153,6 @@ import Distribution.Types.PackageVersionConstraint (
 import Distribution.Utils.NubList (
     fromNubList,
     toNubList,
- )
-import Distribution.Verbosity (
-    makeVerbose,
-    modifyVerbosityFlags,
  )
 import Distribution.Version
 

@@ -36,7 +36,6 @@ library
         Latti.Update
         Latti.ProjectFile
         Distribution.Client.Dependency
-        Distribution.Client.Dependency.Types
         Distribution.Client.DistDirLayout
         Distribution.Client.Errors
         Distribution.Client.Errors.Parser

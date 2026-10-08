@@ -26,8 +26,8 @@ module Distribution.Client.ProjectConfig.Types (
 
 import Distribution.Verbosity ( Verbosity, VerbosityFlags )
 
-import Distribution.Client.Dependency.Types (
-    PreSolver,
+import Distribution.Client.Dependency (
+    PreSolver
  )
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import Distribution.Client.Types.Repo (LocalRepo, RemoteRepo)
