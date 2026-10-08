@@ -34,14 +34,10 @@ module Distribution.Client.IndexUtils (
     Index (..),
     RepoIndexState (..),
     PackageEntry (..),
-    parsePackageIndex,
     updateRepoIndexCache,
     updatePackageIndexCacheFile,
     writeIndexTimestamp,
     currentIndexTimestamp,
-    BuildTreeRefType (..),
-    refTypeFromTypeCode,
-    typeCodeFromRefType,
 
     -- * preferred-versions utilities
     preferredVersions,
@@ -54,12 +50,10 @@ import Distribution.Parsec (eitherParsec, simpleParsec)
 import Distribution.Pretty (prettyShow)
 
 import qualified Codec.Archive.Tar as Tar
-import qualified Codec.Archive.Tar.Entry as Tar
 import qualified Codec.Archive.Tar.Index as Tar
 import Distribution.Client.IndexUtils.ActiveRepos
 import Distribution.Client.IndexUtils.IndexState
 import Distribution.Client.IndexUtils.Timestamp
-import qualified Distribution.Client.Tar as Tar
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..),
       UnresolvedSourcePackage )
@@ -72,7 +66,6 @@ import Distribution.Client.Types.Repo
 import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
-import Distribution.Parsec (simpleParsecBS)
 import Distribution.Verbosity
 
 import Distribution.Client.GlobalFlags (
@@ -86,9 +79,7 @@ import Distribution.Package (
     Package (..),
     PackageId,
     PackageIdentifier (..),
-    mkPackageName,
     packageName,
-    packageVersion,
  )
 import Distribution.PackageDescription (
     GenericPackageDescription (..),
@@ -143,20 +134,12 @@ import Data.Either (
 import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
-import Distribution.Client.GZipUtils (maybeDecompress)
-import Distribution.Client.Utils (
-    byteStringToFilePath,
-    tryReadAddSourcePackageDesc,
- )
 import Distribution.Compat.Time (getFileAge, getModTime)
 import Distribution.Utils.Generic (fstOf3)
 import Distribution.Utils.Structured (Structured (..), nominalStructure, structuredDecodeFileOrFail, structuredEncodeFile)
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory (doesFileExist, listDirectory)
 import System.FilePath (
-    normalise,
-    splitDirectories,
     takeDirectory,
-    takeExtension,
     takeFileName,
     (<.>),
     (</>),
@@ -170,10 +153,9 @@ import Control.DeepSeq (NFData (..), force)
 import Control.Exception.Safe (catchIO)
 import Control.Monad (unless, when)
 import Data.Binary (Binary (..), Word32)
-import Data.Char (isAlphaNum)
-import Data.Foldable (for_, toList)
+import Data.Foldable (for_)
 import Data.Map.Strict (Map)
-import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import Data.Traversable (for)
 import Data.Word (Word8)
 import Distribution.Client.Errors
@@ -206,7 +188,6 @@ indexBaseName repo = repoLocalDir repo </> fn
   where
     fn = case repo of
         RepoSecure{} -> "01-index"
-        RepoRemote{} -> "00-index"
         RepoLocalNoIndex{} -> "noindex"
 
 ------------------------------------------------------------------------
@@ -327,7 +308,6 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
         unless (idxState == IndexStateHead) $
             case r of
                 RepoLocalNoIndex{} -> warn verbosity "index-state ignored for file+noindex repositories"
-                RepoRemote{} -> warn verbosity ("index-state ignored for old-format (remote repository '" ++ unRepoName rname ++ "')")
                 RepoSecure{} -> pure ()
 
         let idxState' = case r of
@@ -507,26 +487,18 @@ readRepoIndex verbosity repoCtxt repo idxState =
             dieIfRequestedIdxIsNewer isi
         pure ret
   where
-    mkAvailablePackage pkgEntry =
+    mkAvailablePackage (NormalPackage pkgid pkgdesc pkgtxt _) =
         SourcePackage
             { srcpkgPackageId = pkgid
             , srcpkgDescription = pkgdesc
-            , srcpkgSource = case pkgEntry of
-                NormalPackage{} -> RepoTarballPackage repo pkgid Nothing
-                BuildTreeRef _ _ _ path _ -> LocalUnpackedPackage path
-            , srcpkgDescrOverride = case pkgEntry of
-                NormalPackage _ _ pkgtxt _ -> Just pkgtxt
-                _ -> Nothing
+            , srcpkgSource = RepoTarballPackage repo pkgid Nothing
+            , srcpkgDescrOverride = Just pkgtxt
             }
-      where
-        pkgdesc = packageDesc pkgEntry
-        pkgid = packageId pkgEntry
 
     handleNotFound action = catchIO action $ \e ->
         if isDoesNotExistError e
             then do
                 case repo of
-                    RepoRemote{..} -> warn verbosity $ exceptionMessageCabalInstall $ MissingPackageList repoRemote
                     RepoSecure{..} -> warn verbosity $ exceptionMessageCabalInstall $ MissingPackageList repoRemote
                     RepoLocalNoIndex local _ ->
                         warn verbosity $
@@ -541,7 +513,6 @@ readRepoIndex verbosity repoCtxt repo idxState =
     isOldThreshold = 15 -- days
     warnIfIndexIsOld dt = do
         when (dt >= isOldThreshold) $ case repo of
-            RepoRemote{..} -> warn verbosity $ warnOutdatedPackageList repoRemote dt
             RepoSecure{..} -> warn verbosity $ warnOutdatedPackageList repoRemote dt
             RepoLocalNoIndex{} -> return ()
 
@@ -551,7 +522,6 @@ readRepoIndex verbosity repoCtxt repo idxState =
                 IndexStateTime t -> when (t > latestTime) $ case repo of
                     RepoSecure{..} ->
                         dieWithException verbosity $ UnusableIndexState repoRemote latestTime t
-                    RepoRemote{} -> pure ()
                     RepoLocalNoIndex{} -> return ()
                 IndexStateHead -> pure ()
 
@@ -604,127 +574,13 @@ localNoIndex _ = False
 -- Reading the index file
 --
 
--- | An index entry is either a normal package, or a local build tree reference.
+-- | An index entry: a package, with its @.cabal@ file and the block of the
+-- index tarball it came from.
 data PackageEntry
     = NormalPackage PackageId GenericPackageDescription ByteString BlockNo
-    | BuildTreeRef
-        BuildTreeRefType
-        PackageId
-        GenericPackageDescription
-        FilePath
-        BlockNo
-
--- | A build tree reference is either a link or a snapshot.
-data BuildTreeRefType = SnapshotRef | LinkRef
-    deriving (Eq, Generic, Show)
-
-instance Binary BuildTreeRefType
-instance Structured BuildTreeRefType
-
-refTypeFromTypeCode :: Tar.TypeCode -> BuildTreeRefType
-refTypeFromTypeCode t
-    | t == Tar.buildTreeRefTypeCode = LinkRef
-    | t == Tar.buildTreeSnapshotTypeCode = SnapshotRef
-    | otherwise =
-        error "Distribution.Client.IndexUtils.refTypeFromTypeCode: unknown type code"
-
-typeCodeFromRefType :: BuildTreeRefType -> Tar.TypeCode
-typeCodeFromRefType LinkRef = Tar.buildTreeRefTypeCode
-typeCodeFromRefType SnapshotRef = Tar.buildTreeSnapshotTypeCode
 
 instance Package PackageEntry where
     packageId (NormalPackage pkgid _ _ _) = pkgid
-    packageId (BuildTreeRef _ pkgid _ _ _) = pkgid
-
-packageDesc :: PackageEntry -> GenericPackageDescription
-packageDesc (NormalPackage _ descr _ _) = descr
-packageDesc (BuildTreeRef _ _ descr _ _) = descr
-
--- | Parse an uncompressed \"00-index.tar\" repository index file represented
--- as a 'ByteString'.
-data PackageOrDep = Pkg PackageEntry | Dep Dependency
-
--- | Read @00-index.tar.gz@ and extract @.cabal@ and @preferred-versions@ files
---
--- We read the index using 'Tar.read', which gives us a lazily constructed
--- 'TarEntries'. We translate it to a list of entries using  'tarEntriesList',
--- which preserves the lazy nature of 'TarEntries', and finally 'concatMap' a
--- function over this to translate it to a list of IO actions returning
--- 'PackageOrDep's. We can use 'lazySequence' to turn this into a list of
--- 'PackageOrDep's, still maintaining the lazy nature of the original tar read.
-parsePackageIndex :: Verbosity -> ByteString -> [IO (Maybe PackageOrDep)]
-parsePackageIndex verbosity = concatMap (uncurry extract) . tarEntriesList . Tar.read
-  where
-    extract :: BlockNo -> Tar.Entry -> [IO (Maybe PackageOrDep)]
-    extract blockNo entry = tryExtractPkg ++ tryExtractPrefs
-      where
-        tryExtractPkg = do
-            mkPkgEntry <- toList $ extractPkg verbosity entry blockNo
-            return $ fmap (fmap Pkg) mkPkgEntry
-
-        tryExtractPrefs = do
-            prefs' <- toList $ extractPrefs entry
-            fmap (return . Just . Dep) prefs'
-
--- | Turn the 'Entries' data structure from the @tar@ package into a list,
--- and pair each entry with its block number.
---
--- NOTE: This preserves the lazy nature of 'Entries': the tar file is only read
--- as far as the list is evaluated.
-tarEntriesList :: Show e => Tar.Entries e -> [(BlockNo, Tar.Entry)]
-tarEntriesList = go 0
-  where
-    go !_ Tar.Done = []
-    go !_ (Tar.Fail e) = error ("tarEntriesList: " ++ show e)
-    go !n (Tar.Next e es') = (n, e) : go (Tar.nextEntryOffset e n) es'
-
-extractPkg :: Verbosity -> Tar.Entry -> BlockNo -> Maybe (IO (Maybe PackageEntry))
-extractPkg verbosity entry blockNo = case Tar.entryContent entry of
-    Tar.NormalFile content _
-        | takeExtension fileName == ".cabal" ->
-            case splitDirectories (normalise fileName) of
-                [pkgname, vers, _] -> case simpleParsec vers of
-                    Just ver -> Just . return $ Just (NormalPackage pkgid descr content blockNo)
-                      where
-                        pkgid = PackageIdentifier (mkPackageName pkgname) ver
-                        parsed = parseGenericPackageDescriptionMaybe (BS.toStrict content)
-                        descr = case parsed of
-                            Just d -> d
-                            Nothing ->
-                                error $
-                                    "Couldn't read cabal file "
-                                        ++ show fileName
-                    _ -> Nothing
-                _ -> Nothing
-    Tar.OtherEntryType typeCode content _
-        | Tar.isBuildTreeRefTypeCode typeCode ->
-            Just $ do
-                let path = byteStringToFilePath content
-                dirExists <- doesDirectoryExist path
-                if not dirExists
-                    then return Nothing
-                    else do
-                        descr <- tryReadAddSourcePackageDesc verbosity path "Error reading package index."
-                        return . Just $
-                            BuildTreeRef
-                                (refTypeFromTypeCode typeCode)
-                                (packageId descr)
-                                descr
-                                path
-                                blockNo
-    _ -> Nothing
-  where
-    fileName = Tar.entryPath entry
-
-extractPrefs :: Tar.Entry -> Maybe [Dependency]
-extractPrefs entry = case Tar.entryContent entry of
-    Tar.NormalFile content _
-        | isPreferredVersions entrypath ->
-            Just prefs
-      where
-        entrypath = Tar.entryPath entry
-        prefs = parsePreferredVersions content
-    _ -> Nothing
 
 ------------------------------------------------------------------------
 -- Filename and parsers for 'preferred-versions' file.
@@ -788,20 +644,6 @@ parsePreferredVersionsWarnings =
 -- Reading and updating the index cache
 --
 
--- | Variation on 'sequence' which evaluates the actions lazily
---
--- Pattern matching on the result list will execute just the first action;
--- more generally pattern matching on the first @n@ '(:)' nodes will execute
--- the first @n@ actions.
-lazySequence :: [IO a] -> IO [a]
-lazySequence = unsafeInterleaveIO . go
-  where
-    go [] = return []
-    go (x : xs) = do
-        x' <- x
-        xs' <- lazySequence xs
-        return (x' : xs')
-
 -- | A lazy unfolder for lookup operations which return the current
 -- value and (possibly) the next key
 lazyUnfold :: (k -> IO (v, Maybe k)) -> k -> IO [(k, v)]
@@ -828,13 +670,6 @@ cacheFile (RepoIndex _ctxt repo) = indexBaseName repo <.> "cache"
 
 timestampFile :: Index -> FilePath
 timestampFile (RepoIndex _ctxt repo) = indexBaseName repo <.> "timestamp"
-
--- | Return 'True' if 'Index' uses 01-index format (aka secure repo)
-is01Index :: Index -> Bool
-is01Index (RepoIndex _ repo) = case repo of
-    RepoSecure{} -> True
-    RepoRemote{} -> False
-    RepoLocalNoIndex{} -> True
 
 updatePackageIndexCacheFile :: Verbosity -> Index -> IO ()
 updatePackageIndexCacheFile verbosity index = do
@@ -1044,18 +879,6 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
                                 Right genericPackageDescription ->
                                     pure $ Just $ CacheGPD genericPackageDescription bytes
                         _ -> pure Nothing
-withIndexEntries verbosity index callback _ = do
-    -- non-secure repositories
-    withFile (indexFile index) ReadMode $ \h -> do
-        bs <- maybeDecompress `fmap` BS.hGetContents h
-        pkgsOrPrefs <- lazySequence $ parsePackageIndex verbosity bs
-        callback $ map toCache (catMaybes pkgsOrPrefs)
-  where
-    toCache :: PackageOrDep -> IndexCacheEntry
-    toCache (Pkg (NormalPackage pkgid _ _ blockNo)) = CachePackageId pkgid blockNo NoTimestamp
-    toCache (Pkg (BuildTreeRef refType _ _ _ blockNo)) = CacheBuildTreeRef refType blockNo
-    toCache (Dep d) = CachePreference d 0 NoTimestamp
-
 -- | Read package data from a repository.
 -- Throws IOException if any arise while accessing the index
 -- (unless the repo is local+no-index) and dies if the cache
@@ -1134,10 +957,10 @@ packageListFromCache ::
     Handle ->
     Cache ->
     IO ([pkg], [Dependency])
-packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty [] mempty cacheEntries
+packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
   where
-    accum !srcpkgs btrs !prefs [] = return (Map.elems srcpkgs ++ btrs, Map.elems prefs)
-    accum srcpkgs btrs prefs (CachePackageId pkgid blockno _ : entries) = do
+    accum !srcpkgs !prefs [] = return (Map.elems srcpkgs, Map.elems prefs)
+    accum srcpkgs prefs (CachePackageId pkgid blockno _ : entries) = do
         -- Given the cache entry, make a package index entry.
         -- The magic here is that we use lazy IO to read the .cabal file
         -- from the index tarball if it turns out that we need it.
@@ -1148,28 +971,15 @@ packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty [] mempty cach
             return (pkg, pkgtxt)
 
         let srcpkg = mkPkg (NormalPackage pkgid pkg pkgtxt blockno)
-        accum (Map.insert pkgid srcpkg srcpkgs) btrs prefs entries
-    accum srcpkgs btrs prefs (CacheBuildTreeRef refType blockno : entries) = do
-        -- We have to read the .cabal file eagerly here because we can't cache the
-        -- package id for build tree references - the user might edit the .cabal
-        -- file after the reference was added to the index.
-        path <- fmap byteStringToFilePath . getEntryContent $ blockno
-        pkg <- do
-            let err = "Error reading package index from cache."
-            tryReadAddSourcePackageDesc verbosity path err
-        let srcpkg = mkPkg (BuildTreeRef refType (packageId pkg) pkg path blockno)
-        accum srcpkgs (srcpkg : btrs) prefs entries
-    accum srcpkgs btrs prefs (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
-        accum srcpkgs btrs (Map.insert pn pref prefs) entries
+        accum (Map.insert pkgid srcpkg srcpkgs) prefs entries
+    accum srcpkgs prefs (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
+        accum srcpkgs (Map.insert pn pref prefs) entries
 
     getEntryContent :: BlockNo -> IO ByteString
     getEntryContent blockno = do
         entry <- Tar.hReadEntry hnd blockno
         case Tar.entryContent entry of
             Tar.NormalFile content _size -> return content
-            Tar.OtherEntryType typecode content _size
-                | Tar.isBuildTreeRefTypeCode typecode ->
-                    return content
             _ -> interror "unexpected tar entry type"
 
     readPackageDescription :: PackageIdentifier -> ByteString -> IO GenericPackageDescription
@@ -1261,11 +1071,7 @@ readNoIndexCache verbosity index = do
 -- | Read the 'Index' cache from the filesystem. Throws IO exceptions
 -- if any arise and returns Left on invalid input.
 readIndexCache' :: Index -> IO (Either String Cache)
-readIndexCache' index
-    | is01Index index =
-        structuredDecodeFileOrFail (cacheFile index)
-    | otherwise =
-        Right . read00IndexCache <$> BSS.readFile (cacheFile index)
+readIndexCache' index = structuredDecodeFileOrFail (cacheFile index)
 
 readNoIndexCache' :: Verbosity -> Index -> IO (Either String NoIndexCache)
 readNoIndexCache' verbosity index = do
@@ -1276,9 +1082,7 @@ readNoIndexCache' verbosity index = do
 
 -- | Write the 'Index' cache to the filesystem
 writeIndexCache :: Index -> Cache -> IO ()
-writeIndexCache index cache
-    | is01Index index = structuredEncodeFile (cacheFile index) cache
-    | otherwise = writeFile (cacheFile index) (show00IndexCache cache)
+writeIndexCache index cache = structuredEncodeFile (cacheFile index) cache
 
 writeNoIndexCache :: Verbosity -> Index -> NoIndexCache -> IO ()
 writeNoIndexCache verbosity index cache = do
@@ -1385,8 +1189,6 @@ type BlockNo = Word32 -- Tar.TarEntryOffset
 data IndexCacheEntry
     = CachePackageId PackageId !BlockNo !Timestamp
     | CachePreference Dependency !BlockNo !Timestamp
-    | CacheBuildTreeRef !BuildTreeRefType !BlockNo
-    -- NB: CacheBuildTreeRef is irrelevant for 01-index & v2-build
     deriving (Eq, Generic, Show)
 
 data NoIndexCacheEntry
@@ -1397,14 +1199,12 @@ data NoIndexCacheEntry
 instance NFData IndexCacheEntry where
     rnf (CachePackageId pkgid _ _) = rnf pkgid
     rnf (CachePreference dep _ _) = rnf dep
-    rnf (CacheBuildTreeRef _ _) = ()
 
 instance NFData NoIndexCacheEntry where
     rnf (CacheGPD gpd bs) = rnf gpd `seq` rnf bs
     rnf (NoIndexCachePreference dep) = rnf dep
 
 cacheEntryTimestamp :: IndexCacheEntry -> Timestamp
-cacheEntryTimestamp (CacheBuildTreeRef _ _) = NoTimestamp
 cacheEntryTimestamp (CachePreference _ _ ts) = ts
 cacheEntryTimestamp (CachePackageId _ _ ts) = ts
 
@@ -1443,95 +1243,3 @@ instance Binary NoIndexCacheEntry where
 instance Structured NoIndexCacheEntry where
     structure = nominalStructure
 
-----------------------------------------------------------------------------
--- legacy 00-index.cache format
-
-packageKey, blocknoKey, buildTreeRefKey, preferredVersionKey :: String
-packageKey = "pkg:"
-blocknoKey = "b#"
-buildTreeRefKey = "build-tree-ref:"
-preferredVersionKey = "pref-ver:"
-
--- legacy 00-index.cache format
-read00IndexCache :: BSS.ByteString -> Cache
-read00IndexCache bs =
-    Cache
-        { cacheHeadTs = NoTimestamp
-        , cacheEntries = mapMaybe read00IndexCacheEntry $ BSS.lines bs
-        }
-
-read00IndexCacheEntry :: BSS.ByteString -> Maybe IndexCacheEntry
-read00IndexCacheEntry = \line ->
-    case BSS.words line of
-        [key, pkgnamestr, pkgverstr, sep, blocknostr]
-            | key == BSS.pack packageKey && sep == BSS.pack blocknoKey ->
-                case ( parseName pkgnamestr
-                     , parseVer pkgverstr []
-                     , parseBlockNo blocknostr
-                     ) of
-                    (Just pkgname, Just pkgver, Just blockno) ->
-                        Just
-                            ( CachePackageId
-                                (PackageIdentifier pkgname pkgver)
-                                blockno
-                                NoTimestamp
-                            )
-                    _ -> Nothing
-        [key, typecodestr, blocknostr] | key == BSS.pack buildTreeRefKey ->
-            case (parseRefType typecodestr, parseBlockNo blocknostr) of
-                (Just refType, Just blockno) ->
-                    Just (CacheBuildTreeRef refType blockno)
-                _ -> Nothing
-        (key : remainder) | key == BSS.pack preferredVersionKey -> do
-            pref <- simpleParsecBS (BSS.unwords remainder)
-            return $ CachePreference pref 0 NoTimestamp
-        _ -> Nothing
-  where
-    parseName str
-        | BSS.all (\c -> isAlphaNum c || c == '-') str =
-            Just (mkPackageName (BSS.unpack str))
-        | otherwise = Nothing
-
-    parseVer str vs =
-        case BSS.readInt str of
-            Nothing -> Nothing
-            Just (v, str') -> case BSS.uncons str' of
-                Just ('.', str'') -> parseVer str'' (v : vs)
-                Just _ -> Nothing
-                Nothing -> Just (mkVersion (reverse (v : vs)))
-
-    parseBlockNo str =
-        case BSS.readInt str of
-            Just (blockno, remainder)
-                | BSS.null remainder -> Just (fromIntegral blockno)
-            _ -> Nothing
-
-    parseRefType str =
-        case BSS.uncons str of
-            Just (typeCode, remainder)
-                | BSS.null remainder && Tar.isBuildTreeRefTypeCode typeCode ->
-                    Just (refTypeFromTypeCode typeCode)
-            _ -> Nothing
-
--- legacy 00-index.cache format
-show00IndexCache :: Cache -> String
-show00IndexCache Cache{..} = unlines $ map show00IndexCacheEntry cacheEntries
-
-show00IndexCacheEntry :: IndexCacheEntry -> String
-show00IndexCacheEntry entry = unwords $ case entry of
-    CachePackageId pkgid b _ ->
-        [ packageKey
-        , prettyShow (packageName pkgid)
-        , prettyShow (packageVersion pkgid)
-        , blocknoKey
-        , show b
-        ]
-    CacheBuildTreeRef tr b ->
-        [ buildTreeRefKey
-        , [typeCodeFromRefType tr]
-        , show b
-        ]
-    CachePreference dep _ _ ->
-        [ preferredVersionKey
-        , prettyShow dep
-        ]

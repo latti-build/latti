@@ -9,9 +9,6 @@ module Distribution.Client.HttpUtils (
     HttpCode,
     downloadURI,
     transportCheckHttps,
-    remoteRepoCheckHttps,
-    remoteRepoTryUpgradeToHttps,
-    isOldHackageURI,
 ) where
 
 import Distribution.Parsec (explicitEitherParsec)
@@ -20,8 +17,6 @@ import Distribution.Utils.Generic
 import Distribution.Verbosity (Verbosity)
 
 import qualified Control.Exception as Exception
-import Distribution.Client.Types.Repo ( RemoteRepo(..) )
-import Distribution.Client.Types.RepoName ( unRepoName )
 import Distribution.Client.Types.Credentials (Auth)
 import Distribution.Client.Utils (
     withTempFileName,
@@ -99,9 +94,6 @@ import System.FilePath (
     takeDirectory,
     takeFileName,
     (<.>),
- )
-import qualified System.FilePath.Posix as FilePath.Posix (
-    splitDirectories,
  )
 import System.IO (
     IOMode (ReadMode),
@@ -252,13 +244,6 @@ downloadURI transport verbosity uri path = do
 -- Utilities for repo url management
 --
 
--- | If the remote repo is accessed over HTTPS, ensure that the transport
--- supports HTTPS.
-remoteRepoCheckHttps :: Verbosity -> HttpTransport -> RemoteRepo -> IO ()
-remoteRepoCheckHttps verbosity transport repo =
-    transportCheckHttpsWithError verbosity transport (remoteRepoURI repo) $
-        RemoteRepoCheckHttps (unRepoName (remoteRepoName repo)) requiresHttpsErrorMessage
-
 -- | If the URI scheme is HTTPS, ensure the transport supports HTTPS.
 transportCheckHttps :: Verbosity -> HttpTransport -> URI -> IO ()
 transportCheckHttps verbosity transport uri =
@@ -292,32 +277,6 @@ requiresHttpsErrorMessage =
         ++ ". One of these will be selected automatically if the corresponding "
         ++ "external program is available, or one can be selected specifically "
         ++ "with the global flag --http-transport="
-
-remoteRepoTryUpgradeToHttps :: Verbosity -> HttpTransport -> RemoteRepo -> IO RemoteRepo
-remoteRepoTryUpgradeToHttps verbosity transport repo
-    | remoteRepoShouldTryHttps repo
-    , isHttpURI (remoteRepoURI repo)
-    , not (transportSupportsHttps transport)
-    , not (transportManuallySelected transport) =
-        dieWithException verbosity $ TryUpgradeToHttps [name | (name, _, True, _) <- supportedTransports]
-    | remoteRepoShouldTryHttps repo
-    , isHttpURI (remoteRepoURI repo)
-    , transportSupportsHttps transport =
-        return
-            repo
-                { remoteRepoURI = (remoteRepoURI repo){uriScheme = "https:"}
-                }
-    | otherwise =
-        return repo
-
--- | Utility function for legacy support.
-isOldHackageURI :: URI -> Bool
-isOldHackageURI uri =
-    case uriAuthority uri of
-        Just (URIAuth{uriRegName = "hackage.haskell.org"}) ->
-            FilePath.Posix.splitDirectories (uriPath uri)
-                == ["/", "packages", "archive"]
-        _ -> False
 
 ------------------------------------------------------------------------------
 -- Setting up a HttpTransport

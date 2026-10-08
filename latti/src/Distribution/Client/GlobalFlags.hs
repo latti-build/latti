@@ -214,12 +214,12 @@ withRepoContext'
         secureRemoteRepos =
             [(remote, cacheDir) | RepoSecure remote cacheDir <- allRemoteRepos]
 
+        -- Every remote repository is a secure one.
         allRemoteRepos :: [Repo]
         allRemoteRepos =
-            [ (if isSecure then RepoSecure else RepoRemote) remote cacheDir
+            [ RepoSecure remote cacheDir
             | remote <- remoteRepos
             , let cacheDir = sharedCacheDir </> unRepoName (remoteRepoName remote)
-                  isSecure = remoteRepoSecure remote == Just True
             ]
 
         allLocalNoIndexRepos :: [Repo]
@@ -250,8 +250,6 @@ withRepoContext'
                 Nothing -> throwIO $ userError "repoContextWithSecureRepo: unknown repo"
 
 -- | Initialize the provided secure repositories
---
--- Assumed invariant: `remoteRepoSecure` should be set for all these repos.
 initSecureRepos ::
     forall a.
     Verbosity ->
@@ -277,7 +275,7 @@ initSecureRepos verbosity httpLib repos callback = go Map.empty repos
 initSecureRepo ::
     Verbosity ->
     Sec.HTTP.HttpLib ->
-    -- | Secure repo ('remoteRepoSecure' assumed)
+    -- | Secure repo
     RemoteRepo ->
     -- | Cache dir
     Sec.Path Sec.Absolute ->

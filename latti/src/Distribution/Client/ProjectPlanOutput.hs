@@ -256,11 +256,6 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                         [ "type" J..= J.String "local-repo-no-index"
                         , "path" J..= J.String repoLocalDir
                         ]
-                RepoRemote{..} ->
-                    J.object
-                        [ "type" J..= J.String "remote-repo"
-                        , "uri" J..= J.String (show (remoteRepoURI repoRemote))
-                        ]
                 RepoSecure{..} ->
                     J.object
                         [ "type" J..= J.String "secure-repo"

@@ -8,7 +8,6 @@ module Distribution.Client.Types.Repo (
     emptyRemoteRepo,
     remoteRepoKeyThresholdLens,
     remoteRepoRootKeysLens,
-    remoteRepoSecureLens,
     remoteRepoURILens,
 
     -- * Local repository (no-index)
@@ -60,24 +59,10 @@ import qualified System.FilePath.Windows as Windows
 data RemoteRepo = RemoteRepo
     { remoteRepoName :: RepoName
     , remoteRepoURI :: URI
-    , remoteRepoSecure :: Maybe Bool
-    -- ^ Enable secure access?
-    --
-    -- 'Nothing' here represents "whatever the default is"; this is important
-    -- to allow for a smooth transition from opt-in to opt-out security
-    -- (once we switch to opt-out, all access to the central Hackage
-    -- repository should be secure by default)
     , remoteRepoRootKeys :: [String]
     -- ^ Root key IDs (for bootstrapping)
     , remoteRepoKeyThreshold :: Int
     -- ^ Threshold for verification during bootstrapping
-    , remoteRepoShouldTryHttps :: Bool
-    -- ^ Normally a repo just specifies an HTTP or HTTPS URI, but as a
-    -- special case we may know a repo supports both and want to try HTTPS
-    -- if we can, but still allow falling back to HTTP.
-    --
-    -- This field is not currently stored in the config file, but is filled
-    -- in automagically for known repos.
     }
     deriving (Eq, Generic, Ord, Show)
 
@@ -122,23 +107,17 @@ instance Parsec RemoteRepo where
             RemoteRepo
                 { remoteRepoName = name
                 , remoteRepoURI = uri
-                , remoteRepoSecure = Nothing
                 , remoteRepoRootKeys = []
                 , remoteRepoKeyThreshold = 0
-                , remoteRepoShouldTryHttps = False
                 }
 
 -- | Construct a partial 'RemoteRepo' value to fold the field parser list over.
 emptyRemoteRepo :: RepoName -> RemoteRepo
-emptyRemoteRepo name = RemoteRepo name nullURI Nothing [] 0 False
+emptyRemoteRepo name = RemoteRepo name nullURI [] 0
 
 remoteRepoURILens :: Lens' RemoteRepo URI
 remoteRepoURILens f s = fmap (\x -> s{remoteRepoURI = x}) (f (remoteRepoURI s))
 {-# INLINE remoteRepoURILens #-}
-
-remoteRepoSecureLens :: Lens' RemoteRepo (Maybe Bool)
-remoteRepoSecureLens f s = fmap (\x -> s{remoteRepoSecure = x}) (f (remoteRepoSecure s))
-{-# INLINE remoteRepoSecureLens #-}
 
 remoteRepoRootKeysLens :: Lens' RemoteRepo [String]
 remoteRepoRootKeysLens f s = fmap (\x -> s{remoteRepoRootKeys = x}) (f (remoteRepoRootKeys s))
@@ -212,15 +191,9 @@ data Repo
         { repoLocal :: LocalRepo
         , repoLocalDir :: FilePath
         }
-    | -- | Standard (unsecured) remote repositories
-      RepoRemote
-        { repoRemote :: RemoteRepo
-        , repoLocalDir :: FilePath
-        }
-    | -- | Secure repositories
-      --
-      -- Although this contains the same fields as 'RepoRemote', we use a separate
-      -- constructor to avoid confusing the two.
+    | -- | Secure remote repositories, accessed through hackage-security.
+      -- The only kind of remote repository: cabal-install's unsecured
+      -- 00-index repositories are not supported.
       --
       -- TODO: Not all access to a secure repo goes through the hackage-security
       -- library currently; code paths that do not still make use of the
@@ -238,17 +211,15 @@ instance Structured Repo
 -- | Check if this is a remote repo
 isRepoRemote :: Repo -> Bool
 isRepoRemote RepoLocalNoIndex{} = False
-isRepoRemote _ = True
+isRepoRemote RepoSecure{} = True
 
 -- | Extract @RemoteRepo@ from @Repo@ if remote.
 maybeRepoRemote :: Repo -> Maybe RemoteRepo
 maybeRepoRemote (RepoLocalNoIndex _ _localDir) = Nothing
-maybeRepoRemote (RepoRemote r _localDir) = Just r
 maybeRepoRemote (RepoSecure r _localDir) = Just r
 
 repoName :: Repo -> RepoName
 repoName (RepoLocalNoIndex r _) = localRepoName r
-repoName (RepoRemote r _) = remoteRepoName r
 repoName (RepoSecure r _) = remoteRepoName r
 
 -------------------------------------------------------------------------------

@@ -31,9 +31,6 @@ module Distribution.Client.FetchUtils (
     asyncFetchPackages,
     waitAsyncFetchPackage,
     AsyncFetchMap,
-
-    -- * fetching other things
-    downloadIndex,
 ) where
 
 import Distribution.Pretty (prettyShow)
@@ -41,11 +38,7 @@ import Distribution.Verbosity
     ( Verbosity, modifyVerbosityFlags, verboseUnmarkOutput )
 
 import Distribution.Client.HttpUtils (
-    DownloadResult (..),
-    HttpTransport (..),
     downloadURI,
-    isOldHackageURI,
-    remoteRepoCheckHttps,
     transportCheckHttps,
  )
 import Distribution.Client.Types.PackageLocation
@@ -54,8 +47,7 @@ import Distribution.Client.Types.PackageLocation
       ResolvedPkgLoc )
 import Distribution.Client.Types.Repo
     ( Repo(..),
-      LocalRepo(..),
-      RemoteRepo(..) )
+      LocalRepo(..) )
 
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
@@ -80,9 +72,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import qualified Control.Exception.Safe as Safe
 import qualified Data.Map as Map
-import Network.URI (
-    URI (uriPath),
- )
+import Network.URI (URI)
 import System.Directory (
     createDirectoryIfMissing,
     doesFileExist,
@@ -92,10 +82,6 @@ import System.Directory (
 import System.FilePath (
     (<.>),
     (</>),
- )
-import qualified System.FilePath.Posix as FilePath.Posix (
-    combine,
-    joinPath,
  )
 import System.IO (
     hClose,
@@ -278,15 +264,6 @@ fetchRepoTarball verbosity' repoCtxt repo pkgid = do
     downloadRepoPackage :: IO FilePath
     downloadRepoPackage = case repo of
         RepoLocalNoIndex{} -> return (packageFile repo pkgid)
-        RepoRemote{..} -> do
-            transport <- repoContextGetTransport repoCtxt
-            remoteRepoCheckHttps verbosity transport repoRemote
-            let uri = packageURI repoRemote pkgid
-                dir = packageDir repo pkgid
-                path = packageFile repo pkgid
-            createDirectoryIfMissing True dir
-            _ <- downloadURI transport verbosity uri path
-            return path
         RepoSecure{} -> repoContextWithSecureRepo repoCtxt repo $ \rep -> do
             let dir = packageDir repo pkgid
                 path = packageFile repo pkgid
@@ -295,22 +272,6 @@ fetchRepoTarball verbosity' repoCtxt repo pkgid = do
                 info verbosity ("Writing " ++ path)
                 Sec.downloadPackage' rep pkgid path
             return path
-
--- | Downloads an index file to [config-dir/packages/serv-id] without
--- hackage-security. You probably don't want to call this directly;
--- use 'updateRepo' instead.
-downloadIndex :: HttpTransport -> Verbosity -> RemoteRepo -> FilePath -> IO DownloadResult
-downloadIndex transport verbosity remoteRepo cacheDir = do
-    remoteRepoCheckHttps verbosity transport remoteRepo
-    let uri =
-            (remoteRepoURI remoteRepo)
-                { uriPath =
-                    uriPath (remoteRepoURI remoteRepo)
-                        `FilePath.Posix.combine` "00-index.tar.gz"
-                }
-        path = cacheDir </> "00-index" <.> "tar.gz"
-    createDirectoryIfMissing True cacheDir
-    downloadURI transport verbosity uri path
 
 -- ------------------------------------------------------------
 
@@ -413,26 +374,3 @@ packageDir repo pkgid =
     repoLocalDir repo
         </> prettyShow (packageName pkgid)
         </> prettyShow (packageVersion pkgid)
-
--- | Generate the URI of the tarball for a given package.
-packageURI :: RemoteRepo -> PackageId -> URI
-packageURI repo pkgid
-    | isOldHackageURI (remoteRepoURI repo) =
-        (remoteRepoURI repo)
-            { uriPath =
-                FilePath.Posix.joinPath
-                    [ uriPath (remoteRepoURI repo)
-                    , prettyShow (packageName pkgid)
-                    , prettyShow (packageVersion pkgid)
-                    , prettyShow pkgid <.> "tar.gz"
-                    ]
-            }
-packageURI repo pkgid =
-    (remoteRepoURI repo)
-        { uriPath =
-            FilePath.Posix.joinPath
-                [ uriPath (remoteRepoURI repo)
-                , "package"
-                , prettyShow pkgid <.> "tar.gz"
-                ]
-        }

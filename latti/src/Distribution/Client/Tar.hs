@@ -21,9 +21,6 @@ module Distribution.Client.Tar (
     extractTarGzFile,
 
     -- * Other local utils
-    buildTreeRefTypeCode,
-    buildTreeSnapshotTypeCode,
-    isBuildTreeRefTypeCode,
     filterEntries,
     filterEntriesM,
     entriesToList,
@@ -31,7 +28,6 @@ module Distribution.Client.Tar (
 
 import qualified Codec.Archive.Tar as Tar
 import qualified Codec.Archive.Tar.Check as Tar
-import qualified Codec.Archive.Tar.Entry as Tar
 import qualified Codec.Compression.GZip as GZip
 import qualified Data.ByteString.Lazy as BS
 import qualified Distribution.Client.GZipUtils as GZipUtils
@@ -75,22 +71,6 @@ createTarGzFile ::
     IO ()
 createTarGzFile tar base dir =
     BS.writeFile tar . GZip.compress =<< Tar.write' =<< Tar.pack' base [dir]
-
--- | Type code for the local build tree reference entry type. We don't use the
--- symbolic link entry type because it allows only 100 ASCII characters for the
--- path.
-buildTreeRefTypeCode :: Tar.TypeCode
-buildTreeRefTypeCode = 'C'
-
--- | Type code for the local build tree snapshot entry type.
-buildTreeSnapshotTypeCode :: Tar.TypeCode
-buildTreeSnapshotTypeCode = 'S'
-
--- | Is this a type code for a build tree reference?
-isBuildTreeRefTypeCode :: Tar.TypeCode -> Bool
-isBuildTreeRefTypeCode typeCode
-    | typeCode == buildTreeRefTypeCode || typeCode == buildTreeSnapshotTypeCode = True
-    | otherwise = False
 
 filterEntries :: (Tar.Entry -> Bool) -> Tar.Entries e -> Tar.Entries e
 filterEntries p =

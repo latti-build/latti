@@ -131,13 +131,11 @@ data CabalInstallException
     | CannotParseURIFragment String String
     | MakeDownload URI ByteString ByteString
     | FailedToDownloadURI URI String
-    | RemoteRepoCheckHttps String String
     | TransportCheckHttps URI String
     | NoPostYet
     | WGetServerError FilePath String
     | Couldn'tEstablishHttpConnection
     | StatusParseFail URI String
-    | TryUpgradeToHttps [String]
     | UnknownHttpTransportSpecified String [String]
     | CmdHaddockReportTargetProblems [String]
     | FailedExtractingScriptBlock String
@@ -282,13 +280,11 @@ exceptionCodeCabalInstall e = case e of
     CannotParseURIFragment{} -> 7109
     MakeDownload{} -> 7110
     FailedToDownloadURI{} -> 7111
-    RemoteRepoCheckHttps{} -> 7112
     TransportCheckHttps{} -> 7113
     NoPostYet{} -> 7114
     WGetServerError{} -> 7115
     Couldn'tEstablishHttpConnection{} -> 7116
     StatusParseFail{} -> 7117
-    TryUpgradeToHttps{} -> 7118
     UnknownHttpTransportSpecified{} -> 7119
     CmdHaddockReportTargetProblems{} -> 7120
     FailedExtractingScriptBlock{} -> 7121
@@ -585,11 +581,6 @@ exceptionMessageCabalInstall e = case e of
             ++ show uri
             ++ " : HTTP code "
             ++ errCode
-    RemoteRepoCheckHttps unRepoName requiresHttpsErrorMessage ->
-        "The remote repository '"
-            ++ unRepoName
-            ++ "' specifies a URL that "
-            ++ requiresHttpsErrorMessage
     TransportCheckHttps uri requiresHttpsErrorMessage ->
         "The URL "
             ++ show uri
@@ -610,17 +601,6 @@ exceptionMessageCabalInstall e = case e of
             ++ " : "
             ++ "No Status Code could be parsed from response: "
             ++ r
-    TryUpgradeToHttps str ->
-        "The builtin HTTP implementation does not support HTTPS, but using "
-            ++ "HTTPS for authenticated uploads is recommended. "
-            ++ "The transport implementations with HTTPS support are "
-            ++ intercalate ", " str
-            ++ "but they require the corresponding external program to be "
-            ++ "available. You can either make one available or use plain HTTP by "
-            ++ "using the global flag --http-transport=plain-http (or putting the "
-            ++ "equivalent in the config file). With plain HTTP, your password "
-            ++ "is sent using HTTP digest authentication so it cannot be easily "
-            ++ "intercepted, but it is not as secure as using HTTPS."
     UnknownHttpTransportSpecified name str ->
         "Unknown HTTP transport specified: "
             ++ name

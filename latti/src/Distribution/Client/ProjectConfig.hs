@@ -529,10 +529,8 @@ hackageRepo =
     RemoteRepo
         { remoteRepoName = RepoName "hackage.haskell.org"
         , remoteRepoURI = URI "http:" (Just (URIAuth "" "hackage.haskell.org" "")) "/" "" ""
-        , remoteRepoSecure = Just True
         , remoteRepoRootKeys = hackageRootKeys
         , remoteRepoKeyThreshold = 3
-        , remoteRepoShouldTryHttps = True
         }
 
 -- | The hackage.haskell.org root keys cabal-install ships, copied from its
