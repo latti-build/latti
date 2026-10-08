@@ -207,8 +207,15 @@ Run on 2026-10-08, after the planner was restructured:
   `setup-depends: base, Cabal`): latti compiles the Setup executable with
   Cabal from the store, configures, builds and registers through it, and a
   second run is "Up to date".
+- A minimal `build-type: Hooks` package (`cabal-version: 3.14`, a
+  `SetupHooks.hs` of `noSetupHooks`, `setup-depends: base, Cabal-hooks`),
+  against an empty store: the solver adds `Cabal-syntax`, `Cabal` and
+  `Cabal-hooks` 3.18 as setup dependencies and latti builds them into the
+  store, copies `SetupHooks.hs` next to the generated Setup, compiles the
+  Setup executable against Cabal from the store, configures, builds and
+  registers through it, and a second run is "Up to date".
 
-Not checked: Windows, and `build-type: Hooks` packages.
+Not checked: Windows.
 
 ## Building
 
