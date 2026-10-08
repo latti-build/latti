@@ -142,7 +142,6 @@ data ProjectConfig = ProjectConfig
 data ProjectConfigBuildOnly = ProjectConfigBuildOnly
     { projectConfigVerbosity :: Flag VerbosityFlags
     , projectConfigDryRun :: Flag Bool
-    , projectConfigOnlyDeps :: Flag Bool
     , projectConfigSummaryFile :: NubList PathTemplate
     , projectConfigLogFile :: Flag PathTemplate
     , projectConfigNumJobs :: Flag (Maybe Int)
@@ -425,7 +424,6 @@ instance Structured SolverSettings
 -- applying defaults etc).
 data BuildTimeSettings = BuildTimeSettings
     { buildSettingDryRun :: Bool
-    , buildSettingOnlyDeps :: Bool
     , buildSettingSummaryFile :: [PathTemplate]
     , buildSettingLogFile ::
         Maybe

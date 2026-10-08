@@ -121,7 +121,8 @@ and `test/`.
   and its text cache, and the build-tree-ref index entries of
   `cabal sandbox add-source`: hackage.haskell.org is reached through
   `hackage-security` only;
-- `--only-download`;
+- `--only-download` and `--only-dependencies`, with the plan pruning and
+  the error constructors that existed for the latter;
 - the `hooks-exe` dependency, and `echo`, `edit-distance`, `parsec`,
   `regex-*`, `text` and `unix`.
 

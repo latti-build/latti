@@ -64,8 +64,6 @@ module Distribution.Client.ProjectPlanning (
     -- * Selecting a plan subset
     pruneInstallPlanToTargets,
     TargetAction (..),
-    pruneInstallPlanToDependencies,
-    CannotPruneDependencies (..),
 
     -- * Utils required for building
     pkgHasEphemeralBuildTargets,
@@ -3705,68 +3703,6 @@ mapConfiguredPackage f (InstallPlan.Installed pkg) =
     InstallPlan.Installed (f pkg)
 mapConfiguredPackage _ (InstallPlan.PreExisting pkg) =
     InstallPlan.PreExisting pkg
-
-------------------------------------
--- Support for --only-dependencies
---
-
--- | Try to remove the given targets from the install plan.
---
--- This is not always possible.
-pruneInstallPlanToDependencies ::
-    Set UnitId ->
-    ElaboratedInstallPlan ->
-    Either
-        CannotPruneDependencies
-        ElaboratedInstallPlan
-pruneInstallPlanToDependencies pkgTargets installPlan =
-    assert
-        ( all
-            (isJust . InstallPlan.lookup installPlan)
-            (Set.toList pkgTargets)
-        )
-        $ fmap (InstallPlan.new (InstallPlan.planIndepGoals installPlan))
-            . checkBrokenDeps
-            . Graph.fromDistinctList
-            . filter (\pkg -> installedUnitId pkg `Set.notMember` pkgTargets)
-            . InstallPlan.toList
-        $ installPlan
-  where
-    -- Our strategy is to remove the packages we don't want and then check
-    -- if the remaining graph is broken or not, ie any packages with dangling
-    -- dependencies. If there are then we cannot prune the given targets.
-    checkBrokenDeps ::
-        Graph.Graph ElaboratedPlanPackage ->
-        Either
-            CannotPruneDependencies
-            (Graph.Graph ElaboratedPlanPackage)
-    checkBrokenDeps graph =
-        case Graph.broken graph of
-            [] -> Right graph
-            brokenPackages ->
-                Left $
-                    CannotPruneDependencies
-                        [ (pkg, missingDeps)
-                        | (pkg, missingDepIds) <- brokenPackages
-                        , let missingDeps = mapMaybe lookupDep missingDepIds
-                        ]
-              where
-                -- lookup in the original unpruned graph
-                lookupDep = InstallPlan.lookup installPlan
-
--- | It is not always possible to prune to only the dependencies of a set of
--- targets. It may be the case that removing a package leaves something else
--- that still needed the pruned package.
---
--- This lists all the packages that would be broken, and their dependencies
--- that would be missing if we did prune.
-newtype CannotPruneDependencies
-    = CannotPruneDependencies
-        [ ( ElaboratedPlanPackage
-          , [ElaboratedPlanPackage]
-          )
-        ]
-    deriving Show
 
 -- The other aspects of our Setup.hs policy lives here where we decide on
 -- the 'SetupScriptOptions'.

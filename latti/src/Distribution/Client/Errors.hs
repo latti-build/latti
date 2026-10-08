@@ -69,7 +69,6 @@ data CabalInstallException
     | ErrorPackingSdist String
     | SdistException PackageIdentifier
     | SpecifyAnExecutable
-    | TestCommandDoesn'tSupport
     | ReportTargetProblems String
     | ListBinTargetException String
     | ResolveWithoutDependency String
@@ -93,13 +92,11 @@ data CabalInstallException
     | CheckTarget
     | FetchPackage
     | PlanPackages String
-    | NoSupportForRunCommand
     | RunPhaseReached
     | UnknownExecutable String UnitId
     | MultipleMatchingExecutables String [String]
     | CmdRunReportTargetProblems String
     | CleanAction [String]
-    | ReportCannotPruneDependencies String
     | GatherPkgInfo PackageName VersionRange
     | UnableToParseRepo String
     | NullUnknownrepos [String] [String]
@@ -111,7 +108,6 @@ data CabalInstallException
     | FetchPackageErr
     | ReportParseResult String FilePath String Doc
     | ReportSourceRepoProblems String
-    | BenchActionException
     | RenderBenchTargetProblem [String]
     | ReportUserTargetProblems [String]
     | ReportUserTargetNonexistentFile [String]
@@ -127,7 +123,6 @@ data CabalInstallException
     | FinalizePDFailed
     | ProjectTargetSelector String String
     | PhaseRunSolverErr String
-    | HaddockCommandDoesn'tSupport
     | CannotParseURIFragment String String
     | MakeDownload URI ByteString ByteString
     | FailedToDownloadURI URI String
@@ -218,7 +213,6 @@ exceptionCodeCabalInstall e = case e of
     ErrorPackingSdist{} -> 7039
     SdistException{} -> 7040
     SpecifyAnExecutable{} -> 7041
-    TestCommandDoesn'tSupport{} -> 7042
     ReportTargetProblems{} -> 7043
     ListBinTargetException{} -> 7044
     ResolveWithoutDependency{} -> 7045
@@ -242,13 +236,11 @@ exceptionCodeCabalInstall e = case e of
     CheckTarget{} -> 7063
     FetchPackage{} -> 7064
     PlanPackages{} -> 7065
-    NoSupportForRunCommand{} -> 7066
     RunPhaseReached{} -> 7067
     UnknownExecutable{} -> 7068
     MultipleMatchingExecutables{} -> 7069
     CmdRunReportTargetProblems{} -> 7070
     CleanAction{} -> 7071
-    ReportCannotPruneDependencies{} -> 7072
     GatherPkgInfo{} -> 7079
     UnableToParseRepo{} -> 7080
     NullUnknownrepos{} -> 7081
@@ -260,7 +252,6 @@ exceptionCodeCabalInstall e = case e of
     FetchPackageErr{} -> 7089
     ReportParseResult{} -> 7090
     ReportSourceRepoProblems{} -> 7091
-    BenchActionException{} -> 7092
     RenderBenchTargetProblem{} -> 7093
     ReportUserTargetProblems{} -> 7094
     ReportUserTargetNonexistentFile{} -> 7095
@@ -276,7 +267,6 @@ exceptionCodeCabalInstall e = case e of
     FinalizePDFailed{} -> 7105
     ProjectTargetSelector{} -> 7106
     PhaseRunSolverErr{} -> 7107
-    HaddockCommandDoesn'tSupport{} -> 7108
     CannotParseURIFragment{} -> 7109
     MakeDownload{} -> 7110
     FailedToDownloadURI{} -> 7111
@@ -380,10 +370,6 @@ exceptionMessageCabalInstall e = case e of
     ErrorPackingSdist err -> "Error packing sdist: " ++ err
     SdistException pkgIdentifier -> "sdist of " ++ prettyShow pkgIdentifier
     SpecifyAnExecutable -> "Please specify an executable to run"
-    TestCommandDoesn'tSupport ->
-        "The test command does not support '--only-dependencies'. "
-            ++ "You may wish to use 'build --only-dependencies' and then "
-            ++ "use 'test'."
     ReportTargetProblems problemsMsg -> problemsMsg
     ListBinTargetException errorStr -> errorStr
     ResolveWithoutDependency errorStr -> errorStr
@@ -425,10 +411,6 @@ exceptionMessageCabalInstall e = case e of
         "The 'fetch' command does not yet support remote "
             ++ "source repositories."
     PlanPackages errorStr -> errorStr
-    NoSupportForRunCommand ->
-        "The run command does not support '--only-dependencies'. "
-            ++ "You may wish to use 'build --only-dependencies' and then "
-            ++ "use 'run'."
     RunPhaseReached ->
         "No or multiple targets given, but the run "
             ++ "phase has been reached. This is a bug."
@@ -446,7 +428,6 @@ exceptionMessageCabalInstall e = case e of
     CleanAction notScripts ->
         "'clean' extra arguments should be script files: "
             ++ unwords notScripts
-    ReportCannotPruneDependencies renderCannotPruneDependencies -> renderCannotPruneDependencies
     GatherPkgInfo name verConstraint ->
         "There is no available version of "
             ++ prettyShow name
@@ -490,10 +471,6 @@ exceptionMessageCabalInstall e = case e of
                 , nest 1 $ text "-" <+> msg
                 ]
     ReportSourceRepoProblems errorStr -> errorStr
-    BenchActionException ->
-        "The bench command does not support '--only-dependencies'. "
-            ++ "You may wish to use 'build --only-dependencies' and then "
-            ++ "use 'bench'."
     RenderBenchTargetProblem errorStr -> unlines errorStr
     ReportUserTargetProblems target ->
         unlines
@@ -565,7 +542,6 @@ exceptionMessageCabalInstall e = case e of
     FinalizePDFailed -> "finalizePD failed"
     ProjectTargetSelector input err -> "Invalid package ID: " ++ input ++ "\n" ++ err
     PhaseRunSolverErr msg -> msg
-    HaddockCommandDoesn'tSupport -> "The haddock command does not support '--only-dependencies'."
     CannotParseURIFragment uriFrag err -> "Cannot parse URI fragment " ++ uriFrag ++ " " ++ err
     MakeDownload uri expected actual ->
         unwords

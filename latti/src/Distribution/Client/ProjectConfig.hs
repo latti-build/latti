@@ -369,7 +369,6 @@ resolveBuildTimeSettings
         BuildTimeSettings{..}
       where
         buildSettingDryRun = fromFlag projectConfigDryRun
-        buildSettingOnlyDeps = fromFlag projectConfigOnlyDeps
         buildSettingSummaryFile = fromNubList projectConfigSummaryFile
         -- buildSettingLogFile       -- defined below, more complicated
         -- buildSettingLogVerbosity  -- defined below, more complicated
@@ -391,7 +390,6 @@ resolveBuildTimeSettings
         defaults =
             mempty
                 { projectConfigDryRun = toFlag False
-                , projectConfigOnlyDeps = toFlag False
                 , projectConfigKeepGoing = toFlag False
                 , projectConfigOfflineMode = toFlag False
                 , projectConfigKeepTempFiles = toFlag False
