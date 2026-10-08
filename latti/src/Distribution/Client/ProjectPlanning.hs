@@ -113,7 +113,6 @@ import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
 import Distribution.Client.GlobalFlags (RepoContext (..))
 import Distribution.Client.HashValue
-import Distribution.Client.JobControl
 import Distribution.Client.PackageHash
 import Distribution.Client.ProjectConfig
 import Distribution.Client.ProjectPlanOutput
@@ -224,6 +223,7 @@ import qualified Distribution.Solver.Types.ComponentDeps as CD
 
 import qualified Distribution.Compat.Graph as Graph
 
+import Control.Concurrent.MVar (MVar)
 import Control.Exception (assert)
 import Control.Monad (liftM2, when)
 import Control.Monad.IO.Class (liftIO)
@@ -3785,7 +3785,7 @@ setupHsScriptOptions ::
     DistDirLayout ->
     SymbolicPath CWD (Dir Pkg) ->
     SymbolicPath Pkg (Dir Dist) ->
-    Lock ->
+    MVar () ->
     SetupScriptOptions
 -- TODO: Fix this so custom is a separate component.  Custom can ALWAYS
 -- be a separate component!!! See #9986.
@@ -4026,22 +4026,19 @@ setupHsCommonFlags verbosity mbWorkDir builddir targets keepTempFiles =
         }
 
 setupHsBuildFlags ::
-    Flag String ->
     ElaboratedConfiguredPackage ->
     ElaboratedSharedConfig ->
     Cabal.CommonSetupFlags ->
     Cabal.BuildFlags
-setupHsBuildFlags par_strat elab _ common =
+setupHsBuildFlags _ _ common =
     Cabal.BuildFlags
         { buildCommonFlags = common
         , buildProgramPaths = mempty -- unused, set at configure time
         , buildProgramArgs = mempty -- unused, set at configure time
         , buildNumJobs = mempty -- TODO: [nice to have] sometimes want to use toFlag (Just numBuildJobs),
-        , buildUseSemaphore =
-            if elabSetupScriptCliVersion elab >= mkVersion [3, 11, 0, 0]
-                then -- Cabal 3.11 is the first version that supports parallelism semaphores
-                    par_strat
-                else mempty
+        , -- latti parallelises over packages, not within a Setup build: no
+          -- GHC job semaphore is shared with the Setup script.
+          buildUseSemaphore = mempty
         }
 
 setupHsBuildArgs :: ElaboratedConfiguredPackage -> [String]

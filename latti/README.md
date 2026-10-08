@@ -112,7 +112,16 @@ and `test/`.
 - `Compat.Prelude`, `Compat.Orphans`, `Compat.Semaphore` and `Compat.Tar`.
   Modules import `Distribution.Compat.Prelude` from `Cabal-syntax`, plus
   `Distribution.Parsec`, `Distribution.Pretty` and `Distribution.Verbosity`
-  where they use them; `JobControl` uses `base`'s `QSem`;
+  where they use them;
+- `JobControl`, and with it `-jsem` and the `semaphore-compat` dependency.
+  `InstallPlan.execute` runs each package in an `async` thread under a
+  `QSem` of `-j` slots; the two locks around registration and the setup
+  executable cache are `MVar ()`;
+- the unsecured remote repositories (`RepoRemote`), the `00-index` format
+  and its text cache, and the build-tree-ref index entries of
+  `cabal sandbox add-source`: hackage.haskell.org is reached through
+  `hackage-security` only;
+- `--only-download`;
 - the `hooks-exe` dependency, and `echo`, `edit-distance`, `parsec`,
   `regex-*`, `text` and `unix`.
 

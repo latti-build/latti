@@ -42,7 +42,6 @@ module Distribution.Client.RebuildMonad (
     FileMonitor (..),
     newFileMonitor,
     rerunIfChanged,
-    rerunConcurrentlyIfChanged,
 
     -- * Utils
     delayInitSharedResource,
@@ -64,13 +63,11 @@ import Distribution.Verbosity (Verbosity)
 import Distribution.Client.FileMonitor
 import Distribution.Client.Glob hiding (matchFileGlob)
 import qualified Distribution.Client.Glob as Glob (matchFileGlob)
-import Distribution.Client.JobControl
 import Distribution.Simple.PreProcess.Types (Suffix (..))
 
 import Distribution.Simple.Utils (debug, ordNub)
 
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
-import Control.Monad
 import Control.Monad.Reader as Reader
 import Control.Monad.State as State
 import Data.Binary (Binary)
@@ -128,61 +125,39 @@ rerunIfChanged ::
     Rebuild b ->
     Rebuild b
 rerunIfChanged verbosity monitor key action = do
-    -- rerunIfChanged is implemented in terms of rerunConcurrentlyIfChanged, but
-    -- nothing concurrent will happen since the list of concurrent actions has a
-    -- single value that will be waited for alone.
-    rerunConcurrentlyIfChanged verbosity newSerialJobControl [(monitor, key, action)] >>= \case
-        [x] -> return x
-        _ -> error "rerunIfChanged: impossible!"
-
--- | Like 'rerunIfChanged' meets 'mapConcurrently': For when we want multiple actions
--- that need to do be re-run-if-changed asynchronously. The function returns
--- when all values have finished computing.
-rerunConcurrentlyIfChanged ::
-    (Binary a, Binary b, Structured a, Structured b) =>
-    Verbosity ->
-    IO (JobControl IO (b, [MonitorFilePath])) ->
-    [(FileMonitor a b, a, Rebuild b)] ->
-    Rebuild [b]
-rerunConcurrentlyIfChanged verbosity mkJobControl triples = do
     rootDir <- askRoot
-    dacts <- forM triples $ \(monitor, key, action) -> do
-        let monitorName = takeFileName (fileMonitorCacheFile monitor)
-        changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
-        case changed of
-            MonitorUnchanged result files -> do
-                liftIO
-                    $ debug verbosity
-                    $ "File monitor '"
-                        ++ monitorName
-                        ++ "' unchanged."
-                monitorFiles files
-                return (return (result, []))
-            MonitorChanged reason -> do
-                liftIO
-                    $ debug verbosity
-                    $ "File monitor '"
-                        ++ monitorName
-                        ++ "' changed: "
-                        ++ showReason reason
-                return $ do
-                    startTime <- beginUpdateFileMonitor
-                    (result, files) <- unRebuild rootDir action
-                    updateFileMonitor
-                        monitor
-                        rootDir
-                        (Just startTime)
-                        files
-                        key
-                        result
-                    return (result, files)
-
-    (results, files) <- liftIO $
-        withJobControl mkJobControl $ \jobControl -> do
-            unzip <$> mapConcurrentWithJobs jobControl id dacts
-    monitorFiles (concat files)
-    return results
+    changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
+    case changed of
+        MonitorUnchanged result files -> do
+            liftIO
+                $ debug verbosity
+                $ "File monitor '"
+                    ++ monitorName
+                    ++ "' unchanged."
+            monitorFiles files
+            return result
+        MonitorChanged reason -> do
+            liftIO
+                $ debug verbosity
+                $ "File monitor '"
+                    ++ monitorName
+                    ++ "' changed: "
+                    ++ showReason reason
+            (result, files) <- liftIO $ do
+                startTime <- beginUpdateFileMonitor
+                (result, files) <- unRebuild rootDir action
+                updateFileMonitor
+                    monitor
+                    rootDir
+                    (Just startTime)
+                    files
+                    key
+                    result
+                return (result, files)
+            monitorFiles files
+            return result
   where
+    monitorName = takeFileName (fileMonitorCacheFile monitor)
     showReason (MonitoredFileChanged file) = "file " ++ file
     showReason (MonitoredValueChanged _) = "monitor value changed"
     showReason MonitorFirstRun = "first run"

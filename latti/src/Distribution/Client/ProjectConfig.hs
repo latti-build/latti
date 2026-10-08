@@ -54,7 +54,6 @@ module Distribution.Client.ProjectConfig (
     resolveSolverSettings,
     BuildTimeSettings (..),
     resolveBuildTimeSettings,
-    resolveNumJobsSetting,
 
     -- * Checking configuration
     checkBadPerPackageCompilerPaths,
@@ -123,7 +122,6 @@ import Distribution.Simple.Program (
     ConfiguredProgram (..),
  )
 import Distribution.Simple.Setup (
-    Flag,
     TestFlags (..),
     defaultTestFlags,
     flagToMaybe,
@@ -372,11 +370,10 @@ resolveBuildTimeSettings
       where
         buildSettingDryRun = fromFlag projectConfigDryRun
         buildSettingOnlyDeps = fromFlag projectConfigOnlyDeps
-        buildSettingOnlyDownload = fromFlag projectConfigOnlyDownload
         buildSettingSummaryFile = fromNubList projectConfigSummaryFile
         -- buildSettingLogFile       -- defined below, more complicated
         -- buildSettingLogVerbosity  -- defined below, more complicated
-        buildSettingNumJobs = resolveNumJobsSetting projectConfigUseSemaphore projectConfigNumJobs
+        buildSettingNumJobs = determineNumJobs projectConfigNumJobs
         buildSettingKeepGoing = fromFlag projectConfigKeepGoing
         buildSettingOfflineMode = fromFlag projectConfigOfflineMode
         buildSettingKeepTempFiles = fromFlag projectConfigKeepTempFiles
@@ -395,12 +392,10 @@ resolveBuildTimeSettings
             mempty
                 { projectConfigDryRun = toFlag False
                 , projectConfigOnlyDeps = toFlag False
-                , projectConfigOnlyDownload = toFlag False
                 , projectConfigKeepGoing = toFlag False
                 , projectConfigOfflineMode = toFlag False
                 , projectConfigKeepTempFiles = toFlag False
                 , projectConfigIgnoreExpiry = toFlag False
-                , projectConfigUseSemaphore = toFlag False
                 }
 
         -- The logging logic: what log file to use and what verbosity.
@@ -430,7 +425,7 @@ resolveBuildTimeSettings
 
         useDefaultTemplate
             | isJust givenTemplate = False
-            | isParallelBuild buildSettingNumJobs = True
+            | buildSettingNumJobs > 1 = True
             | otherwise = False
 
         substLogFileName ::
@@ -455,20 +450,6 @@ resolveBuildTimeSettings
         buildSettingLogVerbosity
             | isJust givenTemplate = modifyVerbosityFlags makeVerbose verbosity
             | otherwise = verbosity
-
--- | Determine the number of jobs (ParStrat) from the project config
-resolveNumJobsSetting ::
-    -- | Whether to use a semaphore (-jsem)
-    Flag Bool ->
-    -- | The number of jobs to run concurrently
-    Flag (Maybe Int) ->
-    ParStratX Int
-resolveNumJobsSetting projectConfigUseSemaphore projectConfigNumJobs =
-    if fromFlagOrDefault False projectConfigUseSemaphore
-        then UseSem (determineNumJobs projectConfigNumJobs)
-        else case determineNumJobs projectConfigNumJobs of
-            1 -> Serial
-            n -> NumJobs (Just n)
 
 ---------------------------------------------
 -- Defaults

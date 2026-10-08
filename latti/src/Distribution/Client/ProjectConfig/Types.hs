@@ -15,9 +15,6 @@ module Distribution.Client.ProjectConfig.Types (
     -- * Resolving configuration
     SolverSettings (..),
     BuildTimeSettings (..),
-    ParStratX (..),
-    isParallelBuild,
-    ParStrat,
 
     -- * Extra useful Monoids
     MapLast (..),
@@ -90,7 +87,6 @@ import qualified Data.Map as Map
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath)
-import Distribution.Types.ParStrat
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (
     Generic,
@@ -147,12 +143,10 @@ data ProjectConfigBuildOnly = ProjectConfigBuildOnly
     { projectConfigVerbosity :: Flag VerbosityFlags
     , projectConfigDryRun :: Flag Bool
     , projectConfigOnlyDeps :: Flag Bool
-    , projectConfigOnlyDownload :: Flag Bool
     , projectConfigSummaryFile :: NubList PathTemplate
     , projectConfigLogFile :: Flag PathTemplate
     , projectConfigNumJobs :: Flag (Maybe Int)
     -- ^ Use 'Just n' for number of jobs, 'Nothing' for number of jobs equal to the number of CPUs and 'NoFlag' if flag is not given.
-    , projectConfigUseSemaphore :: Flag Bool
     , projectConfigKeepGoing :: Flag Bool
     , projectConfigOfflineMode :: Flag Bool
     , projectConfigKeepTempFiles :: Flag Bool
@@ -432,7 +426,6 @@ instance Structured SolverSettings
 data BuildTimeSettings = BuildTimeSettings
     { buildSettingDryRun :: Bool
     , buildSettingOnlyDeps :: Bool
-    , buildSettingOnlyDownload :: Bool
     , buildSettingSummaryFile :: [PathTemplate]
     , buildSettingLogFile ::
         Maybe
@@ -443,7 +436,8 @@ data BuildTimeSettings = BuildTimeSettings
               FilePath
             )
     , buildSettingLogVerbosity :: Verbosity
-    , buildSettingNumJobs :: ParStratInstall
+    , buildSettingNumJobs :: Int
+    -- ^ How many packages may build at once; at least one.
     , buildSettingKeepGoing :: Bool
     , buildSettingOfflineMode :: Bool
     , buildSettingKeepTempFiles :: Bool

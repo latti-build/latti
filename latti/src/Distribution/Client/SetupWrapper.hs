@@ -104,10 +104,6 @@ import Distribution.Client.FileMonitor
 import Distribution.Client.IndexUtils
   ( getInstalledPackages
   )
-import Distribution.Client.JobControl
-  ( Lock
-  , criticalSection
-  )
 import Distribution.Client.Types.ConfiguredId
     ( InstalledPackageId )
 import Distribution.Client.Utils
@@ -166,6 +162,7 @@ import Distribution.Client.Errors
 import qualified Distribution.Client.InLibrary as InLibrary
 import Distribution.Client.ProjectPlanning.Types
 
+import Control.Concurrent.MVar (MVar, withMVar)
 import Control.Concurrent.STM (TVar, readTVarIO)
 import qualified Data.ByteString.Lazy as BS
 import Data.List (foldl1', find)
@@ -350,7 +347,7 @@ data SetupScriptOptions = SetupScriptOptions
     -- cache holds a compiled setup script executable. This only affects the
     -- Simple and Configure build types; for the Custom and Hooks build
     -- types we always compile the setup script anew.
-    setupCacheLock :: Lock
+    setupCacheLock :: MVar ()
   , isMainLibOrExeComponent :: Bool
   -- ^ Let the setup script logic know if it is being run to build a main
   -- library or executable component.  This is used to determine if we should
@@ -1010,7 +1007,7 @@ getCachedSetupExecutable
                 cachedSetupProgFile
     return cachedSetupProgFile
     where
-      criticalSection' = criticalSection (setupCacheLock options')
+      criticalSection' = withMVar (setupCacheLock options') . const
 
 -- | If the Setup.hs is out of date wrt the executable then recompile it.
 -- Currently this is GHC/GHCJS only. It should really be generalised.

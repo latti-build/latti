@@ -52,7 +52,6 @@ library
         Distribution.Client.IndexUtils.IndexState
         Distribution.Client.IndexUtils.Timestamp
         Distribution.Client.InstallPlan
-        Distribution.Client.JobControl
         Distribution.Client.PackageHash
         Distribution.Client.ProjectBuilding
         Distribution.Client.ProjectBuilding.PackageFileMonitor
@@ -119,7 +118,6 @@ library
       , zlib       >= 0.6      && < 0.8
       , hackage-security >= 0.6.2.0 && < 0.7
       , safe-exceptions >= 0.1.7.0 && < 0.2
-      , semaphore-compat >= 2.0.0 && < 2.1
     if os(windows)
       build-depends: Win32
 

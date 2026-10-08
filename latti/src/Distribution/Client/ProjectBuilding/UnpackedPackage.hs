@@ -43,7 +43,6 @@ import Distribution.Client.Store
 
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
-import Distribution.Client.JobControl
 import Distribution.Client.SetupCompat (
     filterBenchmarkFlags,
     filterBuildFlags,
@@ -106,13 +105,13 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Lazy.Char8 as LBS.Char8
 import qualified Data.List.NonEmpty as NE
 
+import Control.Concurrent.MVar (MVar, withMVar)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, assert, catches, onException, throwIO)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.FilePath (dropDrive, normalise, takeDirectory, (<.>), (</>))
 import System.IO (Handle, IOMode (AppendMode), withFile)
-import System.Semaphore (SemaphoreIdentifier)
 
 import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
@@ -160,13 +159,11 @@ buildAndRegisterUnpackedPackage ::
     Verbosity ->
     DistDirLayout ->
     StoreDirLayout ->
-    -- | Whether to pass a semaphore to build process
-    -- this is different to BuildTimeSettings because the
-    -- name of the semaphore is created freshly each time.
-    Maybe SemaphoreIdentifier ->
     BuildTimeSettings ->
-    Lock ->
-    Lock ->
+    -- | Serialises registration
+    MVar () ->
+    -- | Serialises access to the setup executable cache
+    MVar () ->
     ElaboratedSharedConfig ->
     ElaboratedInstallPlan ->
     ElaboratedReadyPackage ->
@@ -183,7 +180,6 @@ buildAndRegisterUnpackedPackage
     verbosity
     distDirLayout@DistDirLayout{distTempDirectory}
     storeDirLayout
-    maybe_semaphore
     buildTimeSettings@BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
     cacheLock
@@ -253,7 +249,7 @@ buildAndRegisterUnpackedPackage
                     annotateFailure mlogFile InstallFailed $ do
                         -- We register ourselves, rather than via Setup.hs.
                         ipkg <- getIpkg
-                        criticalSection registerLock $
+                        withMVar registerLock $ \() ->
                             Cabal.registerPackage
                                 verbosity
                                 compiler
@@ -294,10 +290,6 @@ buildAndRegisterUnpackedPackage
       where
         uid = installedUnitId rpkg
 
-        comp_par_strat = case maybe_semaphore of
-            Just sem_ident -> Cabal.toFlag sem_ident
-            _ -> Cabal.NoFlag
-
         whenTest action
             | null (elabTestTargets pkg) = return ()
             | otherwise = action
@@ -330,7 +322,6 @@ buildAndRegisterUnpackedPackage
         buildFlags v =
             flip filterBuildFlags v $
                 setupHsBuildFlags
-                    comp_par_strat
                     pkg
                     pkgshared
                     (commonFlags $ buildArgs v)
@@ -448,10 +439,9 @@ buildInplaceUnpackedPackage ::
     Verbosity ->
     DistDirLayout ->
     StoreDirLayout ->
-    Maybe SemaphoreIdentifier ->
     BuildTimeSettings ->
-    Lock ->
-    Lock ->
+    MVar () ->
+    MVar () ->
     ElaboratedSharedConfig ->
     ElaboratedInstallPlan ->
     ElaboratedReadyPackage ->
@@ -467,7 +457,6 @@ buildInplaceUnpackedPackage
         , distDirectory
         }
     storeDirLayout
-    maybe_semaphore
     buildSettings
     registerLock
     cacheLock
@@ -491,7 +480,6 @@ buildInplaceUnpackedPackage
             verbosity
             distDirLayout
             storeDirLayout
-            maybe_semaphore
             buildSettings
             registerLock
             cacheLock
@@ -664,13 +652,9 @@ buildAndInstallUnpackedPackage ::
     Verbosity ->
     DistDirLayout ->
     StoreDirLayout ->
-    -- | Whether to pass a semaphore to build process
-    -- this is different to BuildTimeSettings because the
-    -- name of the semaphore is created freshly each time.
-    Maybe SemaphoreIdentifier ->
     BuildTimeSettings ->
-    Lock ->
-    Lock ->
+    MVar () ->
+    MVar () ->
     ElaboratedSharedConfig ->
     ElaboratedInstallPlan ->
     ElaboratedReadyPackage ->
@@ -684,7 +668,6 @@ buildAndInstallUnpackedPackage
     storeDirLayout@StoreDirLayout
         { storePackageDBStack
         }
-    maybe_semaphore
     buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
     registerLock
     cacheLock
@@ -716,7 +699,6 @@ buildAndInstallUnpackedPackage
             verbosity
             distDirLayout
             storeDirLayout
-            maybe_semaphore
             buildSettings
             registerLock
             cacheLock
@@ -839,7 +821,7 @@ buildAndInstallUnpackedPackage
 
         noticeProgress :: ProgressPhase -> IO ()
         noticeProgress phase =
-            when (isParallelBuild buildSettingNumJobs) $
+            when (buildSettingNumJobs > 1) $
                 progressMessage verbosity phase dispname
 
         mlogFile :: Maybe FilePath

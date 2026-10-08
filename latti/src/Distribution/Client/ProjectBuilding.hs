@@ -46,7 +46,6 @@ import Distribution.Verbosity (Verbosity)
 
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig
-import Distribution.Client.ProjectConfig.Types
 import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
@@ -57,10 +56,7 @@ import Distribution.Client.InstallPlan (
     IsUnit,
  )
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.JobControl
 import qualified Distribution.Client.Tar as Tar
-import Distribution.Client.Types.BuildResults
-    ( DocsResult(DocsNotTried), TestsResult(TestsNotTried) )
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..) )
 import Distribution.Client.Types.ReadyPackage
@@ -84,20 +80,19 @@ import qualified Data.Set as Set
 
 import qualified Text.PrettyPrint as Disp
 
+import Control.Concurrent.MVar (MVar, newMVar)
 import Control.Concurrent.STM (TVar, newTVarIO)
 import Control.Exception (assert, handle)
 import qualified Distribution.Client.IndexUtils as IndexUtils
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import System.Directory (doesDirectoryExist, doesFileExist, renameDirectory)
 import System.FilePath (makeRelative, normalise, takeDirectory, (<.>), (</>))
-import System.Semaphore (SemaphoreIdentifier)
 
 import Distribution.Client.Errors
 import Distribution.Simple.Flag (fromFlagOrDefault)
 
 import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
-import Data.Functor (void)
 import Data.Map.Strict (Map)
 import Distribution.Client.ProjectBuilding.PackageFileMonitor
 import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog, buildAndInstallUnpackedPackage, buildInplaceUnpackedPackage)
@@ -357,15 +352,14 @@ rebuildTargets
         }
         | fromFlagOrDefault False (projectConfigOfflineMode config) && not (null packagesToDownload) = return offlineError
         | otherwise = do
-            registerLock <- newLock -- serialise registration
-            cacheLock <- newLock -- serialise access to setup exe cache
+            registerLock <- newMVar () -- serialise registration
+            cacheLock <- newMVar () -- serialise access to setup exe cache
             -- TODO: [code cleanup] eliminate setup exe cache
             info verbosity $
                 "Executing install plan "
-                    ++ case buildSettingNumJobs of
-                        NumJobs n -> "in parallel using " ++ show n ++ " threads."
-                        UseSem n -> "in parallel using a semaphore with " ++ show n ++ " slots."
-                        Serial -> "serially."
+                    ++ if buildSettingNumJobs > 1
+                        then "in parallel using " ++ show buildSettingNumJobs ++ " threads."
+                        else "serially."
 
             createDirectoryIfMissingVerbose verbosity True distBuildRootDirectory
             createDirectoryIfMissingVerbose verbosity True distTempDirectory
@@ -384,43 +378,39 @@ rebuildTargets
                     else IndexUtils.getInstalledPackages verbosity compiler packageDBsToUse progdb
             ipiTVar <- newTVarIO initialIPI
 
-            -- Concurrency control: create the job controller and concurrency limits
-            -- for downloading, building and installing.
-            withJobControl (newJobControlFromParStrat verbosity (Just compiler) buildSettingNumJobs Nothing) $ \jobControl -> do
-                -- Before traversing the install plan, preemptively find all packages that
-                -- will need to be downloaded and start downloading them.
-                asyncDownloadPackages
-                    verbosity
-                    withRepoCtx
-                    installPlan
-                    pkgsBuildStatus
-                    $ \downloadMap ->
-                        -- For each package in the plan, in dependency order, but in parallel...
-                        InstallPlan.execute
-                            jobControl
-                            keepGoing
-                            (BuildFailure Nothing . DependentFailed . packageId)
-                            installPlan
-                            $ \pkg ->
-                                -- TODO: review exception handling
-                                handle (\(e :: BuildFailure) -> return (Left e)) $ fmap Right $ do
-                                    let uid = installedUnitId pkg
-                                        pkgBuildStatus = Map.findWithDefault (error "rebuildTargets") uid pkgsBuildStatus
+            -- Before traversing the install plan, preemptively find all packages that
+            -- will need to be downloaded and start downloading them.
+            asyncDownloadPackages
+                verbosity
+                withRepoCtx
+                installPlan
+                pkgsBuildStatus
+                $ \downloadMap ->
+                    -- For each package in the plan, in dependency order, but in parallel...
+                    InstallPlan.execute
+                        buildSettingNumJobs
+                        keepGoing
+                        (BuildFailure Nothing . DependentFailed . packageId)
+                        installPlan
+                        $ \pkg ->
+                            -- TODO: review exception handling
+                            handle (\(e :: BuildFailure) -> return (Left e)) $ fmap Right $ do
+                                let uid = installedUnitId pkg
+                                    pkgBuildStatus = Map.findWithDefault (error "rebuildTargets") uid pkgsBuildStatus
 
-                                    rebuildTarget
-                                        verbosity
-                                        distDirLayout
-                                        storeDirLayout
-                                        (jobControlSemaphore jobControl)
-                                        buildSettings
-                                        downloadMap
-                                        registerLock
-                                        cacheLock
-                                        sharedPackageConfig
-                                        installPlan
-                                        ipiTVar
-                                        pkg
-                                        pkgBuildStatus
+                                rebuildTarget
+                                    verbosity
+                                    distDirLayout
+                                    storeDirLayout
+                                    buildSettings
+                                    downloadMap
+                                    registerLock
+                                    cacheLock
+                                    sharedPackageConfig
+                                    installPlan
+                                    ipiTVar
+                                    pkg
+                                    pkgBuildStatus
       where
         keepGoing = buildSettingKeepGoing
         withRepoCtx =
@@ -522,11 +512,10 @@ rebuildTarget ::
     Verbosity ->
     DistDirLayout ->
     StoreDirLayout ->
-    Maybe SemaphoreIdentifier ->
     BuildTimeSettings ->
     AsyncFetchMap ->
-    Lock ->
-    Lock ->
+    MVar () ->
+    MVar () ->
     ElaboratedSharedConfig ->
     ElaboratedInstallPlan ->
     TVar InstalledPackageIndex ->
@@ -537,7 +526,6 @@ rebuildTarget
     verbosity
     distDirLayout@DistDirLayout{distBuildDirectory}
     storeDirLayout
-    semaphoreName
     buildSettings
     downloadMap
     registerLock
@@ -546,22 +534,7 @@ rebuildTarget
     plan
     ipiTVar
     rpkg@(ReadyPackage pkg)
-    pkgBuildStatus
-        -- Technically, doing the --only-download filtering only in this function is
-        -- not perfect. We could also prune the plan at an earlier stage, like it's
-        -- done with --only-dependencies. But...
-        --   * the benefit would be minimal (practically just avoiding to print the
-        --     "requires build" parts of the plan)
-        --   * we currently don't have easy access to the BuildStatus of packages
-        --     in the pruning phase
-        --   * we still have to check it here to avoid performing successive phases
-        | buildSettingOnlyDownload buildSettings = do
-            case pkgBuildStatus of
-                BuildStatusDownload ->
-                    void $ waitAsyncPackageDownload verbosity downloadMap pkg
-                _ -> return ()
-            return $ BuildResult DocsNotTried TestsNotTried Nothing
-        | otherwise =
+    pkgBuildStatus =
             -- We rely on the 'BuildStatus' to decide which phase to start from:
             case pkgBuildStatus of
                 BuildStatusDownload -> downloadPhase
@@ -624,7 +597,6 @@ rebuildTarget
                 verbosity
                 distDirLayout
                 storeDirLayout
-                semaphoreName
                 buildSettings
                 registerLock
                 cacheLock
@@ -642,7 +614,6 @@ rebuildTarget
                 verbosity
                 distDirLayout
                 storeDirLayout
-                semaphoreName
                 buildSettings
                 registerLock
                 cacheLock

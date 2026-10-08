@@ -99,7 +99,6 @@ import qualified Distribution.PackageDescription as PD
 import qualified Distribution.Simple.Configure as Configure
 import qualified Distribution.Simple.Setup as Cabal
 
-import Distribution.Client.JobControl
 import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
 import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
 import Distribution.InstalledPackageInfo (
@@ -127,8 +126,15 @@ import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 
 import Control.Exception (
     assert,
+    bracket_,
+    fromException,
+    throwIO,
  )
-import Control.Monad (foldM, when)
+import Control.Concurrent.Async (Async, AsyncCancelled (..), async, cancel, waitAnyCatch)
+import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
+import Control.Monad (foldM, unless)
+import Data.Foldable (traverse_)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Binary (Binary (..))
 import qualified Data.Foldable as Foldable (all, toList)
 import Data.List (intercalate)
@@ -880,8 +886,8 @@ processingInvariant plan (Processing processingSet completedSet failedSet) =
 -- the order in which they would be processed when the plan is executed. This
 -- can be used for simulations or presenting execution dry-runs.
 --
--- It is guaranteed to give the same order as using 'execute' (with a serial
--- in-order 'JobControl'), which is a reverse topological orderings of the
+-- It is guaranteed to give the same order as using 'execute' with one job,
+-- which is a reverse topological orderings of the
 -- source packages in the dependency graph, albeit not necessarily exactly the
 -- same ordering as that produced by 'reverseTopologicalOrder'.
 executionOrder ::
@@ -922,101 +928,93 @@ lookupBuildOutcome = Map.lookup . installedUnitId
 -- Executing each individual package can fail and if so all dependents fail
 -- too. The result for each package is collected as a 'BuildOutcomes' map.
 --
--- Visiting each package happens with optional parallelism, as determined by
--- the 'JobControl'. By default, after any failure we stop as soon as possible
--- (using the 'JobControl' to try to cancel in-progress tasks). This behaviour
--- can be reversed to keep going and build as many packages as possible.
+-- Each package runs in its own thread, with at most the given number running
+-- at once. By default, after any failure we stop as soon as possible: the
+-- packages that have not started yet are cancelled, and those that have are
+-- left to finish. This behaviour can be reversed to keep going and build as
+-- many packages as possible.
 --
 -- Note that the 'BuildOutcomes' is /not/ guaranteed to cover all the packages
 -- in the plan. In particular in the default mode where we stop as soon as
 -- possible after a failure then there may be packages which are skipped and
 -- these will have no 'BuildOutcome'.
 execute ::
-    forall m ipkg srcpkg result failure.
+    forall ipkg srcpkg result failure.
     ( IsUnit ipkg
     , IsUnit srcpkg
-    , Monad m
     ) =>
-    JobControl m (UnitId, Either failure result) ->
+    -- | How many packages may build at once
+    Int ->
     -- | Keep going after failure
     Bool ->
     -- | Value for dependents of failed packages
     (srcpkg -> failure) ->
     GenericInstallPlan ipkg srcpkg ->
-    (GenericReadyPackage srcpkg -> m (Either failure result)) ->
-    m (BuildOutcomes failure result)
-execute jobCtl keepGoing depFailure plan installPkg =
+    (GenericReadyPackage srcpkg -> IO (Either failure result)) ->
+    IO (BuildOutcomes failure result)
+execute numJobs keepGoing depFailure plan installPkg = do
+    slots <- newQSem (max 1 numJobs)
     let (newpkgs, processing) = ready plan
-     in tryNewTasks Map.empty False False processing newpkgs
+    loop slots Map.empty False processing [] newpkgs
   where
-    tryNewTasks ::
+    -- A job is the thread building one package, and whether it has taken a
+    -- slot yet. Only jobs that have not are cancelled after a failure.
+    loop ::
+        QSem ->
         BuildOutcomes failure result ->
         Bool ->
-        Bool ->
         Processing ->
+        [(Async (UnitId, Either failure result), IORef Bool)] ->
         [GenericReadyPackage srcpkg] ->
-        m (BuildOutcomes failure result)
+        IO (BuildOutcomes failure result)
+    loop slots !results tasksFailed !processing running newpkgs = do
+        spawned <-
+            if tasksFailed && not keepGoing
+                then return []
+                else traverse (spawn slots) newpkgs
+        let running' = running ++ spawned
+        if null running'
+            then return results
+            else do
+                (done, outcome) <- waitAnyCatch (map fst running')
+                let running'' = filter ((/= done) . fst) running'
+                case outcome of
+                    Left e
+                        | Just AsyncCancelled <- fromException e ->
+                            -- a job we cancelled: it has no outcome
+                            loop slots results tasksFailed processing running'' []
+                        | otherwise -> throwIO e
+                    Right (pkgid, result@(Right _success)) ->
+                        let (nextpkgs, processing') = completed plan processing pkgid
+                         in loop slots (Map.insert pkgid result results) tasksFailed processing' running'' nextpkgs
+                    Right (pkgid, result@(Left _failure)) -> do
+                        -- if this is the first failure and we're not trying to keep
+                        -- going then cancel the jobs that have not started
+                        unless (tasksFailed || keepGoing) $
+                            traverse_ cancelUnlessStarted running''
+                        let (depsfailed, processing') = failed plan processing pkgid
+                            results' =
+                                Map.insert pkgid result results
+                                    `Map.union` Map.fromList
+                                        [ (nodeKey deppkg, Left (depFailure deppkg))
+                                        | deppkg <- depsfailed
+                                        ]
+                        loop slots results' True processing' running'' []
 
-    tryNewTasks !results tasksFailed tasksRemaining !processing newpkgs
-        -- we were in the process of cancelling and now we're finished
-        | tasksFailed && not keepGoing && not tasksRemaining =
-            return results
-        -- we are still in the process of cancelling, wait for remaining tasks
-        | tasksFailed && not keepGoing && tasksRemaining =
-            waitForTasks results tasksFailed processing
-        -- no new tasks to do and all tasks are done so we're finished
-        | null newpkgs && not tasksRemaining =
-            return results
-        -- no new tasks to do, remaining tasks to wait for
-        | null newpkgs =
-            waitForTasks results tasksFailed processing
-        -- new tasks to do, spawn them, then wait for tasks to complete
-        | otherwise =
-            do
-                sequence_
-                    [ spawnJob jobCtl $ do
-                        result <- installPkg pkg
-                        return (nodeKey pkg, result)
-                    | pkg <- newpkgs
-                    ]
-                waitForTasks results tasksFailed processing
+    spawn :: QSem -> GenericReadyPackage srcpkg -> IO (Async (UnitId, Either failure result), IORef Bool)
+    spawn slots pkg = do
+        started <- newIORef False
+        job <-
+            async $
+                bracket_ (waitQSem slots >> writeIORef started True) (signalQSem slots) $ do
+                    result <- installPkg pkg
+                    return (nodeKey pkg, result)
+        return (job, started)
 
-    waitForTasks ::
-        BuildOutcomes failure result ->
-        Bool ->
-        Processing ->
-        m (BuildOutcomes failure result)
-    waitForTasks !results tasksFailed !processing = do
-        (pkgid, result) <- collectJob jobCtl
-
-        case result of
-            Right _success -> do
-                tasksRemaining <- remainingJobs jobCtl
-                tryNewTasks
-                    results'
-                    tasksFailed
-                    tasksRemaining
-                    processing'
-                    nextpkgs
-              where
-                results' = Map.insert pkgid result results
-                (nextpkgs, processing') = completed plan processing pkgid
-            Left _failure -> do
-                -- if this is the first failure and we're not trying to keep going
-                -- then try to cancel as many of the remaining jobs as possible
-                when (not tasksFailed && not keepGoing) $
-                    cancelJobs jobCtl
-
-                tasksRemaining <- remainingJobs jobCtl
-                tryNewTasks results' True tasksRemaining processing' []
-              where
-                (depsfailed, processing') = failed plan processing pkgid
-                results' = Map.insert pkgid result results `Map.union` depResults
-                depResults =
-                    Map.fromList
-                        [ (nodeKey deppkg, Left (depFailure deppkg))
-                        | deppkg <- depsfailed
-                        ]
+    cancelUnlessStarted :: (Async a, IORef Bool) -> IO ()
+    cancelUnlessStarted (job, started) = do
+        hasStarted <- readIORef started
+        unless hasStarted (cancel job)
 
 -- ------------------------------------------------------------
 
