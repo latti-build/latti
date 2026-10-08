@@ -69,10 +69,9 @@ this repository:
 
 ## Repository layout
 
-Four Haskell packages. The first two form one cabal project (`cabal.project`
-at the root); the other two have their own projects, `differential/` because
-it needs the reference implementation and `latti/` because it links the Cabal
-library.
+Four Haskell packages. Three form one cabal project (`cabal.project` at the
+root). `differential/` has its own project because it needs `Cabal-fields`,
+which is unreleased and comes from the sibling `cabal-fields` checkout.
 
 | directory | what it is |
 |---|---|
@@ -91,15 +90,18 @@ inputs. Paths are relative to the parent of this repository.
 
 | directory | what it is |
 |---|---|
-| `cabal-fields/` | A checkout of `haskell/cabal`. Supplies `Cabal-syntax` 3.17 and `Cabal-fields`, needed to build anything here (see below). |
+| `cabal-fields/` | A checkout of `haskell/cabal`. Supplies `Cabal-fields`, the unreleased reference field parser that `differential/` runs against, and the corpus of `.cabal` files the differential tests take as an argument. Not needed to build the root project. |
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. This is how Lattice will obtain module graphs. |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
 
 ## Building and testing
 
-`Cabal-syntax` 3.17 is not on Hackage, so it and `Cabal-fields` come from the
-sibling `cabal-fields` checkout. The layout is fixed:
+`Cabal`, `Cabal-syntax` and `cabal-install-solver` 3.18 come from Hackage,
+so the root project builds on its own. `Cabal-fields` has never been
+released: `differential/` takes it from the sibling `cabal-fields` checkout,
+which also serves as a corpus for the differential tests. That layout is
+fixed:
 
 ```
 <parent>/latti          (this repository)
@@ -110,9 +112,9 @@ Toolchain: GHC 9.12.4 and cabal from ghcup. `mise.toml` only sets an
 environment variable for the Hindsight memory bank.
 
 ```console
-# from the repository root
+# from the repository root: latti-parsing, cabal-parsing-description, latti
 cabal build all
-cabal test all                 # golden suite; no reference needed
+cabal test all                 # golden suites and latti's project-file suite; no reference needed
 
 # field-layer differential tests and benchmark
 cd differential
@@ -122,10 +124,9 @@ cabal run differential -- --fuzz 200000
 cabal run differential -- --fuzz-lines 500000
 cabal run bench -- ../../cabal-fields
 
-# the latti prototype (its own project)
-cd latti
-cabal build all
-cabal test all
+# the latti prototype, from the repository root
+cabal build latti
+cabal test latti
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
 
 # GenericPackageDescription differential test
