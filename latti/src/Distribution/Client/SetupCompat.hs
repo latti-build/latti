@@ -9,10 +9,6 @@ module Distribution.Client.SetupCompat (
     filterConfigureFlags,
     filterBuildFlags,
     filterTestFlags,
-    filterReplFlags,
-    filterBenchmarkFlags,
-    filterHaddockArgs,
-    filterHaddockFlags,
     filterRegisterFlags,
     filterCopyFlags,
 ) where
@@ -328,82 +324,6 @@ filterTestFlags' flags cabalLibVersion
         flags_latest
             { -- Cabal < 3.0 doesn't know about --test-wrapper
               Cabal.testWrapper = NoFlag
-            }
-
--- | Given some 'ReplFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
--- @Cabal@ that we want to pass these flags to, convert the
--- flags into a form that will be accepted by the older
--- @Setup@ script.  Generally speaking, this just means filtering
--- out flags that the old @Cabal@ library doesn't understand, but
--- in some cases it may also mean "emulating" a feature using
--- some more legacy flags.
-filterReplFlags :: ReplFlags -> Version -> ReplFlags
-filterReplFlags flags cabalLibVersion =
-    flags
-        { replCommonFlags =
-            (filterCommonFlags (replCommonFlags flags) cabalLibVersion)
-                { -- `cabal repl` knew about `--keep-temp-files` before other commands did.
-                  setupKeepTempFiles = setupKeepTempFiles (replCommonFlags flags)
-                }
-        }
-
--- | Given some 'BenchmarkFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
--- @Cabal@ that we want to pass these flags to, convert the
--- flags into a form that will be accepted by the older
--- @Setup@ script.  Generally speaking, this just means filtering
--- out flags that the old @Cabal@ library doesn't understand, but
--- in some cases it may also mean "emulating" a feature using
--- some more legacy flags.
-filterBenchmarkFlags :: BenchmarkFlags -> Version -> BenchmarkFlags
-filterBenchmarkFlags flags cabalLibVersion =
-    flags
-        { benchmarkCommonFlags =
-            filterCommonFlags (benchmarkCommonFlags flags) cabalLibVersion
-        }
-
-filterHaddockArgs :: [String] -> Version -> [String]
-filterHaddockArgs args cabalLibVersion
-    | cabalLibVersion >= mkVersion [2, 3, 0] = args_latest
-    | cabalLibVersion < mkVersion [2, 3, 0] = args_2_3_0
-    | otherwise = args_latest
-  where
-    args_latest = args
-
-    -- Cabal < 2.3 doesn't know about per-component haddock
-    args_2_3_0 = []
-
--- | Given some 'HaddockFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
--- @Cabal@ that we want to pass these flags to, convert the
--- flags into a form that will be accepted by the older
--- @Setup@ script.  Generally speaking, this just means filtering
--- out flags that the old @Cabal@ library doesn't understand, but
--- in some cases it may also mean "emulating" a feature using
--- some more legacy flags.
-filterHaddockFlags :: HaddockFlags -> Version -> HaddockFlags
-filterHaddockFlags flags cabalLibVersion
-    | cabalLibVersion >= mkVersion [2, 3, 0] = flags_latest
-    | cabalLibVersion < mkVersion [2, 3, 0] = flags_2_3_0
-    | otherwise = flags_latest
-  where
-    flags_latest =
-        flags
-            { haddockCommonFlags =
-                (filterCommonFlags (haddockCommonFlags flags) cabalLibVersion)
-                    { -- `cabal haddock` knew about `--keep-temp-files` before other commands did.
-                      setupKeepTempFiles = setupKeepTempFiles (haddockCommonFlags flags)
-                    }
-            }
-
-    flags_2_3_0 =
-        flags_latest
-            { -- Cabal < 2.3 doesn't know about per-component haddock
-              haddockCommonFlags =
-                (haddockCommonFlags flags_latest)
-                    { setupTargets = []
-                    }
             }
 
 -- | Given some 'RegisterFlags' for the version of @Cabal@ that

@@ -44,19 +44,15 @@ import Distribution.Client.Store
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
 import Distribution.Client.SetupCompat (
-    filterBenchmarkFlags,
     filterBuildFlags,
     filterConfigureFlags,
     filterCopyFlags,
-    filterHaddockArgs,
-    filterHaddockFlags,
     filterRegisterFlags,
     filterTestFlags,
  )
 import Distribution.Client.SetupWrapper
 import Distribution.Client.SourceFiles
 import Distribution.Client.SrcDist (allPackageSourceFiles)
-import qualified Distribution.Client.Tar as Tar
 import Distribution.Client.Types.BuildResults ( DocsResult(..), TestsResult(..) )
 import Distribution.Client.Types.ReadyPackage ( GenericReadyPackage(ReadyPackage) )
 import Distribution.Client.Utils (
@@ -64,12 +60,10 @@ import Distribution.Client.Utils (
     progressMessage,
  )
 
-import Distribution.Compat.Lens
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
-import Distribution.Simple.BuildPaths (haddockDirName)
 import Distribution.Simple.Command (CommandUI)
 import Distribution.Simple.Compiler (
     PackageDBStackCWD,
@@ -77,10 +71,6 @@ import Distribution.Simple.Compiler (
  )
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.InstallDirs as InstallDirs
-import Distribution.Simple.LocalBuildInfo (
-    ComponentName (..),
-    LibraryName (..),
- )
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as PackageIndex
@@ -88,7 +78,6 @@ import Distribution.Simple.Program
 import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Types.BuildType
-import Distribution.Types.PackageDescription.Lens (componentModules)
 
 import Distribution.Client.Errors
 import Distribution.Simple.Utils
@@ -110,7 +99,7 @@ import Control.Concurrent.STM (TVar, atomically, modifyTVar)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, assert, catches, onException, throwIO)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, listDirectory)
-import System.FilePath (dropDrive, normalise, takeDirectory, (<.>), (</>))
+import System.FilePath (dropDrive, normalise, takeDirectory, (</>))
 import System.IO (Handle, IOMode (AppendMode), withFile)
 
 import Control.Monad (unless, when)
@@ -124,11 +113,9 @@ import GHC.Stack
 --
 -- * Configure phase
 -- * Build phase
--- * Haddock phase
 -- * Install phase (copy + register)
 -- * Register phase
 -- * Test phase
--- * Bench phase
 --
 -- Depending on whether we are installing the package or building it inplace,
 -- the phases will be carried out differently. For example, when installing,
@@ -136,7 +123,6 @@ import GHC.Stack
 data PackageBuildingPhase r where
     PBConfigurePhase :: {runConfigure :: IO InLibraryLBI} -> PackageBuildingPhase InLibraryLBI
     PBBuildPhase :: {runBuild :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
-    PBHaddockPhase :: {runHaddock :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
     PBInstallPhase ::
         { runCopy :: FilePath -> IO ()
         , runRegister ::
@@ -149,7 +135,6 @@ data PackageBuildingPhase r where
         } ->
         PackageBuildingPhase ()
     PBTestPhase :: {runTest :: IO ()} -> PackageBuildingPhase ()
-    PBBenchPhase :: {runBench :: IO ()} -> PackageBuildingPhase ()
 
 -- | Structures the phases of building and registering a package amongst others
 -- (see t'PackageBuildingPhase'). Delegates logic specific to a certain
@@ -180,7 +165,7 @@ buildAndRegisterUnpackedPackage
     verbosity
     distDirLayout@DistDirLayout{distTempDirectory}
     storeDirLayout
-    buildTimeSettings@BuildTimeSettings{buildSettingKeepTempFiles}
+    BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
     cacheLock
     pkgshared@ElaboratedSharedConfig
@@ -216,18 +201,6 @@ buildAndRegisterUnpackedPackage
                         (return . buildFlags)
                         buildArgs
                         (InLibraryPostConfigureArgs SBuildPhase mbLBI)
-
-        -- Haddock phase
-        whenHaddock $
-            delegate $
-                PBHaddockPhase $
-                    annotateFailure mlogFile HaddocksFailed $ do
-                        setup
-                            haddockCommand
-                            Cabal.haddockCommonFlags
-                            (return . haddockFlags)
-                            haddockArgs
-                            (InLibraryPostConfigureArgs SHaddockPhase mbLBI)
 
         -- Install phase
         let getIpkg = do
@@ -274,18 +247,6 @@ buildAndRegisterUnpackedPackage
                 testArgs
                 (InLibraryPostConfigureArgs STestPhase mbLBI)
 
-        -- Bench phase
-        whenBench
-            $ delegate
-            $ PBBenchPhase
-            $ annotateFailure mlogFile BenchFailed
-            $ setup
-                benchCommand
-                Cabal.benchmarkCommonFlags
-                (return . benchFlags)
-                benchArgs
-                (InLibraryPostConfigureArgs SBenchPhase mbLBI)
-
         return ()
       where
         uid = installedUnitId rpkg
@@ -293,14 +254,6 @@ buildAndRegisterUnpackedPackage
         whenTest action
             | null (elabTestTargets pkg) = return ()
             | otherwise = action
-
-        whenBench action
-            | null (elabBenchTargets pkg) = return ()
-            | otherwise = action
-
-        whenHaddock action
-            | hasValidHaddockTargets pkg = action
-            | otherwise = return ()
 
         mbWorkDir = Just (useWorkingDir scriptOptions)
         commonFlags targets =
@@ -345,27 +298,6 @@ buildAndRegisterUnpackedPackage
                     pkg
                     (commonFlags $ testArgs v)
         testArgs _ = setupHsTestArgs pkg
-
-        benchCommand = Cabal.benchmarkCommand
-        benchFlags v =
-            flip filterBenchmarkFlags v $
-                setupHsBenchFlags
-                    pkg
-                    pkgshared
-                    (commonFlags $ benchArgs v)
-        benchArgs _ = setupHsBenchArgs pkg
-
-        haddockCommand = Cabal.haddockCommand
-        haddockFlags v =
-            flip filterHaddockFlags v $
-                setupHsHaddockFlags
-                    pkg
-                    pkgshared
-                    buildTimeSettings
-                    (commonFlags $ haddockArgs v)
-        haddockArgs v =
-            flip filterHaddockArgs v $
-                setupHsHaddockArgs pkg
 
         scriptOptions =
             setupHsScriptOptions
@@ -452,10 +384,7 @@ buildInplaceUnpackedPackage ::
     IO BuildResult
 buildInplaceUnpackedPackage
     verbosity
-    distDirLayout@DistDirLayout
-        { distPackageCacheDirectory
-        , distDirectory
-        }
+    distDirLayout@DistDirLayout{distPackageCacheDirectory}
     storeDirLayout
     buildSettings
     registerLock
@@ -499,18 +428,6 @@ buildInplaceUnpackedPackage
                         return mbLBI
                 PBBuildPhase{runBuild} ->
                     whenRebuild $ withFileMonitor runBuild
-                PBHaddockPhase{runHaddock} -> do
-                    withFileMonitor runHaddock
-                    let haddockTarget = elabHaddockForHackage pkg
-                    when (haddockTarget == Cabal.ForHackage) $ do
-                        let dest = distDirectory </> name <.> "tar.gz"
-                            name = haddockDirName haddockTarget (elabPkgDescription pkg)
-                            docDir =
-                                distBuildDirectory distDirLayout dparams
-                                    </> "doc"
-                                    </> "html"
-                        Tar.createTarGzFile dest docDir name
-                        notice verbosity $ "Documentation tarball created: " ++ dest
                 PBInstallPhase{runCopy = _runCopy, runRegister} -> do
                     -- PURPOSELY omitted: no copy!
 
@@ -532,7 +449,6 @@ buildInplaceUnpackedPackage
 
                         updatePackageRegFileMonitor packageFileMonitor (getSymbolicPath srcdir) mipkg
                 PBTestPhase{runTest} -> runTest
-                PBBenchPhase{runBench} -> runBench
 
         return
             BuildResult
@@ -717,10 +633,6 @@ buildAndInstallUnpackedPackage
                     noticeProgress ProgressBuilding
                     _monitors <- runBuild
                     return ()
-                PBHaddockPhase{runHaddock} -> do
-                    noticeProgress ProgressHaddock
-                    _monitors <- runHaddock
-                    return ()
                 PBInstallPhase{runCopy, runRegister, getInstalledPackageInfo} -> do
                     noticeProgress ProgressInstalling
 
@@ -775,8 +687,6 @@ buildAndInstallUnpackedPackage
 
                 -- No tests on install
                 PBTestPhase{} -> return ()
-                -- No bench on install
-                PBBenchPhase{} -> return ()
 
         -- TODO: [nice to have] we currently rely on Setup.hs copy to do the right
         -- thing. Although we do copy into an image dir and do the move into the
@@ -939,29 +849,6 @@ annotateFailure mlogFile annotate action =
 -- * Other Utils
 --------------------------------------------------------------------------------
 
-hasValidHaddockTargets :: ElaboratedConfiguredPackage -> Bool
-hasValidHaddockTargets elab@ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}}
-  | not cfgBuildHaddocks = False
-  | otherwise = any componentHasHaddocks components
-  where
-    components :: [ComponentTarget]
-    components =
-      elabBuildTargets elab
-        ++ elabTestTargets elab
-        ++ elabBenchTargets elab
-
-    componentHasHaddocks :: ComponentTarget -> Bool
-    componentHasHaddocks (ComponentTarget name _) =
-      case name of
-        CLibName LMainLibName -> hasHaddocks
-        CLibName (LSubLibName _) -> cfgHaddockInternal && hasHaddocks
-        CFLibName _ -> cfgHaddockForeignLibs && hasHaddocks
-        CExeName _ -> cfgHaddockExecutables && hasHaddocks
-        CTestName _ -> cfgHaddockTestSuites && hasHaddocks
-        CBenchName _ -> cfgHaddockBenchmarks && hasHaddocks
-      where
-        hasHaddocks = not (null (cfgPkgDescription ^. componentModules name))
-
 withTempInstalledPackageInfoFile
   :: Verbosity
   -> FilePath
@@ -993,4 +880,3 @@ withTempInstalledPackageInfoFile verbosity tempdir action =
           unlines warns
 
       return ipkg
-

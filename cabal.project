@@ -1,6 +1,6 @@
--- Three of the four packages of this repository, in one project. Cabal,
--- Cabal-syntax and cabal-install-solver come from Hackage, so nothing outside
--- the repository is needed to build these.
+-- Three of the four packages of this repository, in one project.
+-- Cabal-syntax comes from Hackage, so nothing outside the repository is
+-- needed to build these.
 --
 -- differential/ is kept apart: it needs Cabal-fields, which is unreleased and
 -- comes from a sibling checkout of the cabal repository (see its own

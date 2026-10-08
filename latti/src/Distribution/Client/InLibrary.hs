@@ -1,15 +1,13 @@
 {-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE LambdaCase #-}
 
 module Distribution.Client.InLibrary (
     libraryConfigureInputsFromElabPackage,
     configure,
     build,
-    haddock,
     copy,
     register,
-    repl,
     test,
-    bench,
 )
 where
 
@@ -20,15 +18,12 @@ import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(ReadyPackage) )
 
 import qualified Distribution.PackageDescription as PD
-import Distribution.Simple (
-    Compiler,
-    PackageDBStackCWD,
-    autoconfSetupHooks,
- )
-import qualified Distribution.Simple.Bench as Cabal
-import Distribution.Simple.Build (build_setupHooks, builtinPreBuildHooks, repl_setupHooks)
+import Distribution.Simple.Compiler (Compiler, PackageDBStackCWD)
+import Distribution.Simple.ConfigureScript (runConfigureScript)
+import Distribution.Simple.PackageDescription (readHookedBuildInfo)
+import Distribution.Types.Component (componentName)
+import Distribution.Simple.Build (build_setupHooks, builtinPreBuildHooks)
 import qualified Distribution.Simple.Configure as Cabal
-import Distribution.Simple.Haddock (haddock_setupHooks)
 import Distribution.Simple.Install (install_setupHooks)
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PreProcess as Cabal
@@ -44,15 +39,23 @@ import Distribution.Types.ComponentRequestedSpec
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.LocalBuildInfo
 import Distribution.Utils.Path (
+    getSymbolicPath,
+    makeRelativePathEx,
     makeSymbolicPath,
     relativeSymbolicPath,
+    (</>),
  )
 import Distribution.Verbosity (
+    Verbosity,
     VerbosityHandles,
+    defaultVerbosityHandles,
     mkVerbosity,
  )
 
-import Distribution.Types.HookedBuildInfo (emptyHookedBuildInfo)
+import Distribution.Simple.Errors (CabalException (..))
+import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo)
+
+import Data.List ((\\))
 import System.Directory (canonicalizePath)
 
 --------------------------------------------------------------------------------
@@ -212,7 +215,6 @@ configure
             Cabal.configureFinal
                 verbHandles
                 confHooks
-                emptyHookedBuildInfo
                 cfg
                 lbc1
                 (gpkgDescr, pkgDescr)
@@ -257,38 +259,6 @@ build verbHandles flags lbi _args =
 --------------------------------------------------------------------------------
 -- Haddock
 
-haddock ::
-    VerbosityHandles ->
-    Cabal.HaddockFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO [MonitorFilePath]
-haddock verbHandles flags lbi _args =
-    haddock_setupHooks preBuildHook verbHandles pkgDescr lbi Cabal.knownSuffixHandlers flags
-  where
-    preBuildHook = builtinPreBuildHooks bt
-    pkgDescr = localPkgDescr lbi
-    bt = PD.buildType pkgDescr
-
---------------------------------------------------------------------------------
--- Repl
-
-repl ::
-    VerbosityHandles ->
-    Cabal.ReplFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO [MonitorFilePath]
-repl verbHandles flags lbi _args =
-    repl_setupHooks preBuildHook verbHandles pkgDescr lbi flags Cabal.knownSuffixHandlers []
-  where
-    preBuildHook = builtinPreBuildHooks bt
-    pkgDescr = localPkgDescr lbi
-    bt = PD.buildType pkgDescr
-
---------------------------------------------------------------------------------
--- Copy
-
 copy ::
     VerbosityHandles ->
     Cabal.CopyFlags ->
@@ -318,17 +288,6 @@ test verb flags lbi args =
   where
     pkgDescr = localPkgDescr lbi
 
-bench ::
-    VerbosityHandles ->
-    Cabal.BenchmarkFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO ()
-bench verb flags lbi args =
-    Cabal.bench args verb pkgDescr lbi flags
-  where
-    pkgDescr = localPkgDescr lbi
-
 register ::
     Cabal.RegisterFlags ->
     LocalBuildInfo ->
@@ -352,3 +311,72 @@ buildTypeSetupHooks :: BuildType -> SetupHooks
 buildTypeSetupHooks bt = case bt of
     Configure -> autoconfSetupHooks
     _ -> noSetupHooks
+
+-- | The hooks of @build-type: Configure@: run the package's @configure@
+-- script once the package is configured, and feed the @.buildinfo@ it
+-- writes into each component. Cabal's 'Distribution.Simple.autoconfSetupHooks'.
+autoconfSetupHooks :: SetupHooks
+autoconfSetupHooks =
+    noSetupHooks
+        { configureHooks =
+            noConfigureHooks
+                { postConfPackageHook = Just postConfPackage
+                , preConfComponentHook = Just preConfComponent
+                }
+        }
+  where
+    postConfPackage :: PostConfPackageInputs -> IO ()
+    postConfPackage
+        PostConfPackageInputs
+            { localBuildConfig = LBC.LocalBuildConfig{LBC.withPrograms = progs}
+            , packageBuildDescr =
+                LBC.PackageBuildDescr
+                    { LBC.configFlags = cfg
+                    , LBC.flagAssignment = flags
+                    , LBC.hostPlatform = plat
+                    }
+            } =
+            runConfigureScript defaultVerbosityHandles cfg flags progs plat
+
+    preConfComponent :: PreConfComponentInputs -> IO PreConfComponentOutputs
+    preConfComponent
+        PreConfComponentInputs
+            { packageBuildDescr =
+                LBC.PackageBuildDescr
+                    { LBC.configFlags = cfg
+                    , LBC.localPkgDescr = pkgDescr
+                    }
+            , component = comp
+            } = do
+            let verbosity = mkVerbosity defaultVerbosityHandles (Cabal.fromFlag $ Cabal.configVerbosity cfg)
+                mbWorkDir = Cabal.flagToMaybe $ Cabal.configWorkingDir cfg
+            distDir <- Cabal.findDistPrefOrDefault (Cabal.configDistPref cfg)
+            -- Read the .buildinfo file, if the configure script wrote one,
+            -- and apply it to the main library and the executables.
+            let buildInfoDir = distDir </> makeRelativePathEx "build"
+            hbi <-
+                findHookedPackageDesc verbosity mbWorkDir buildInfoDir >>= \case
+                    Nothing -> return emptyHookedBuildInfo
+                    Just infoFile -> do
+                        info verbosity $ "Reading parameters from " ++ getSymbolicPath infoFile
+                        readHookedBuildInfo verbosity mbWorkDir infoFile
+            sanityCheckHookedBuildInfo verbosity pkgDescr hbi
+            let compName = componentName comp
+            diff <- case hookedBuildInfoComponentDiff_maybe hbi compName of
+                Nothing -> return $ emptyComponentDiff compName
+                Just doDiff -> doDiff
+            return PreConfComponentOutputs{componentDiff = diff}
+
+-- | A @.buildinfo@ file may only mention a library the package has and
+-- executables it declares. Cabal's 'Distribution.Simple.sanityCheckHookedBuildInfo'.
+sanityCheckHookedBuildInfo :: Verbosity -> PD.PackageDescription -> HookedBuildInfo -> IO ()
+sanityCheckHookedBuildInfo verbosity PD.PackageDescription{PD.library = Nothing} (Just _, _) =
+    dieWithException verbosity NoLibraryForPackage
+sanityCheckHookedBuildInfo verbosity pkgDescr (_, hookExes)
+    | exe1 : _ <- nonExistent =
+        dieWithException verbosity $ SanityCheckHookedBuildInfo exe1
+  where
+    pkgExeNames = ordNub (map PD.exeName (PD.executables pkgDescr))
+    hookExeNames = ordNub (map fst hookExes)
+    nonExistent = hookExeNames \\ pkgExeNames
+sanityCheckHookedBuildInfo _ _ _ = return ()

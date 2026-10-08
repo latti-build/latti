@@ -79,12 +79,8 @@ module Distribution.Client.ProjectPlanning (
     setupHsBuildArgs,
     setupHsTestFlags,
     setupHsTestArgs,
-    setupHsBenchFlags,
-    setupHsBenchArgs,
     setupHsCopyFlags,
     setupHsRegisterFlags,
-    setupHsHaddockFlags,
-    setupHsHaddockArgs,
     packageHashInputs,
     elabPackageHashInputs,
 
@@ -3997,21 +3993,6 @@ setupHsTestArgs :: ElaboratedConfiguredPackage -> [String]
 setupHsTestArgs elab =
     mapMaybe (showTestComponentTarget (packageId elab)) (elabTestTargets elab)
 
-setupHsBenchFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    Cabal.BenchmarkFlags
-setupHsBenchFlags ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}} _ common =
-    Cabal.BenchmarkFlags
-        { benchmarkCommonFlags = common
-        , benchmarkOptions = cfgBenchmarkOptions
-        }
-
-setupHsBenchArgs :: ElaboratedConfiguredPackage -> [String]
-setupHsBenchArgs elab =
-    mapMaybe (showBenchComponentTarget (packageId elab)) (elabBenchTargets elab)
-
 setupHsCopyFlags ::
     ElaboratedConfiguredPackage ->
     ElaboratedSharedConfig ->
@@ -4045,99 +4026,6 @@ setupHsRegisterFlags
                 BuildAndInstall -> toFlag False
             , regPrintId = mempty -- never use
             }
-
-setupHsHaddockFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    BuildTimeSettings ->
-    Cabal.CommonSetupFlags ->
-    Cabal.HaddockFlags
-setupHsHaddockFlags
-    ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}}
-    (ElaboratedSharedConfig{..})
-    _buildTimeSettings
-    common =
-        Cabal.HaddockFlags
-            { haddockCommonFlags = common
-            , haddockProgramPaths =
-                case lookupProgram haddockProgram pkgConfigCompilerProgs of
-                    Nothing -> mempty
-                    Just prg ->
-                        [
-                            ( programName haddockProgram
-                            , locationPath (programLocation prg)
-                            )
-                        ]
-            , haddockProgramArgs = mempty -- unused, set at configure time
-            , haddockHoogle = toFlag cfgHaddockHoogle
-            , haddockHtml = toFlag cfgHaddockHtml
-            , haddockHtmlLocation = maybeToFlag cfgHaddockHtmlLocation
-            , haddockForHackage = toFlag cfgHaddockForHackage
-            , haddockForeignLibs = toFlag cfgHaddockForeignLibs
-            , haddockExecutables = toFlag cfgHaddockExecutables
-            , haddockTestSuites = toFlag cfgHaddockTestSuites
-            , haddockBenchmarks = toFlag cfgHaddockBenchmarks
-            , haddockInternal = toFlag cfgHaddockInternal
-            , haddockCss = maybeToFlag cfgHaddockCss
-            , haddockLinkedSource = toFlag cfgHaddockLinkedSource
-            , haddockQuickJump = toFlag cfgHaddockQuickJump
-            , haddockHscolourCss = maybeToFlag cfgHaddockHscolourCss
-            , haddockContents = maybeToFlag cfgHaddockContents
-            , haddockIndex = maybe mempty toFlag cfgHaddockIndex
-            , haddockBaseUrl = maybe mempty toFlag cfgHaddockBaseUrl
-            , haddockResourcesDir = maybe mempty toFlag cfgHaddockResourcesDir
-            , haddockOutputDir = maybe mempty toFlag cfgHaddockOutputDir
-            , haddockUseUnicode = toFlag cfgHaddockUseUnicode
-            }
-
--- | latti has no haddock command; documentation is built for every
--- component when @documentation: True@, so Setup haddock gets no targets.
-setupHsHaddockArgs :: ElaboratedConfiguredPackage -> [String]
-setupHsHaddockArgs _ = []
-
-------------------------------------------------------------------------------
-
--- * Sharing installed packages
-
-------------------------------------------------------------------------------
-
---
--- Nix style store management for tarball packages
---
--- So here's our strategy:
---
--- We use a per-user nix-style hashed store, but /only/ for tarball packages.
--- So that includes packages from hackage repos (and other http and local
--- tarballs). For packages in local directories we do not register them into
--- the shared store by default, we just build them locally inplace.
---
--- The reason we do it like this is that it's easy to make stable hashes for
--- tarball packages, and these packages benefit most from sharing. By contrast
--- unpacked dir packages are harder to hash and they tend to change more
--- frequently so there's less benefit to sharing them.
---
--- When using the nix store approach we have to run the solver *without*
--- looking at the packages installed in the store, just at the source packages
--- (plus core\/global installed packages). Then we do a post-processing pass
--- to replace configured packages in the plan with pre-existing ones, where
--- possible. Where possible of course means where the nix-style package hash
--- equals one that's already in the store.
---
--- One extra wrinkle is that unless we know package tarball hashes upfront, we
--- will have to download the tarballs to find their hashes. So we have two
--- options: delay replacing source with pre-existing installed packages until
--- the point during the execution of the install plan where we have the
--- tarball, or try to do as much up-front as possible and then check again
--- during plan execution. The former isn't great because we would end up
--- telling users we're going to re-install loads of packages when in fact we
--- would just share them. It'd be better to give as accurate a prediction as
--- we can. The latter is better for users, but we do still have to check
--- during plan execution because it's important that we don't replace existing
--- installed packages even if they have the same package hash, because we
--- don't guarantee ABI stability.
-
--- TODO: [required eventually] for safety of concurrent installs, we must make sure we register but
--- not replace installed packages with ghc-pkg.
 
 -- | The inputs to a unit's hash: the layers that precede its identity. What
 -- the solver decided, the configuration applied to it, and its

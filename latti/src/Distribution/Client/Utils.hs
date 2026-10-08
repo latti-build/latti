@@ -392,7 +392,6 @@ data ProgressPhase
     | ProgressDownloaded
     | ProgressStarting
     | ProgressBuilding
-    | ProgressHaddock
     | ProgressInstalling
     | ProgressCompleted
 
@@ -409,8 +408,6 @@ progressMessage verbosity phase subject = do
             "Starting     "
         ProgressBuilding ->
             "Building     "
-        ProgressHaddock ->
-            "Haddock      "
         ProgressInstalling ->
             "Installing   "
         ProgressCompleted ->

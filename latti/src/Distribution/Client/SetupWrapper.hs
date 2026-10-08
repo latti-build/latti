@@ -44,7 +44,7 @@ import Distribution.PackageDescription
   , PackageDescription (..)
   , buildType
   )
-import qualified Distribution.Simple as Simple
+import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 import Distribution.Simple.Build.Macros
   ( generatePackageVersionMacros
   )
@@ -142,11 +142,9 @@ import Control.Monad (when, unless)
 -- | The phases after configure, each with the type of its flags.
 data SPostConfigurePhase (flags :: Type) where
   SBuildPhase    :: SPostConfigurePhase BuildFlags
-  SHaddockPhase  :: SPostConfigurePhase HaddockFlags
   SCopyPhase     :: SPostConfigurePhase CopyFlags
   SRegisterPhase :: SPostConfigurePhase RegisterFlags
   STestPhase     :: SPostConfigurePhase TestFlags
-  SBenchPhase    :: SPostConfigurePhase BenchmarkFlags
 
 -- | What the configure phase produced: the 'LocalBuildInfo' when it ran
 -- in-library, nothing when it ran through a Setup executable. The later
@@ -285,11 +283,9 @@ setupWrapper verbosity options pkg cmd getCommonFlags getFlags getExtraArgs libA
         InLibraryPostConfigureArgs sPhase _ ->
           case sPhase of
             SBuildPhase    -> []
-            SHaddockPhase  -> []
             SCopyPhase     -> ()
             SRegisterPhase -> ()
             STestPhase     -> ()
-            SBenchPhase    -> ()
     LibraryMethod ->
       runInLibrary verbosity options bt flags extraArgs libArgs
 
@@ -401,10 +397,8 @@ runInLibrary verbosity options bt flags extraArgs libArgs =
         InLibraryLBI lbi ->
           case sPhase of
             SBuildPhase    -> InLibrary.build    verbHandles flags lbi extraArgs
-            SHaddockPhase  -> InLibrary.haddock  verbHandles flags lbi extraArgs
             SCopyPhase     -> InLibrary.copy     verbHandles flags lbi extraArgs
             STestPhase     -> InLibrary.test     verbHandles flags lbi extraArgs
-            SBenchPhase    -> InLibrary.bench    verbHandles flags lbi extraArgs
             SRegisterPhase -> InLibrary.register             flags lbi extraArgs
   where
     verbHandles = verbosityHandles verbosity
@@ -740,12 +734,12 @@ compileSetupScript verbosity pkgId bt options forceCompile = do
                     ]
               , ghcOptExtra = ["-threaded"]
               , ghcOptExtensions = toNubListR $
-                  [ Simple.DisableExtension Simple.ImplicitPrelude
+                  [ DisableExtension ImplicitPrelude
                   | not $ bt == Custom || any (isBasePkgId . snd) deps
                   ]
                   -- Pass -WNoImplicitPrelude to avoid depending on base
                   -- when compiling a simple Setup.hs file.
-              , ghcOptExtensionMap = Map.fromList . Simple.compilerExtensions $ compiler
+              , ghcOptExtensionMap = Map.fromList . compilerExtensions $ compiler
               }
           ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
       when (useVersionMacros options) $

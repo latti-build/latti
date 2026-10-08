@@ -78,7 +78,7 @@ which is unreleased and comes from the sibling `cabal-fields` checkout.
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
 | `differential/` | Runs `latti-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Links `Cabal` and `cabal-install-solver`. Module names follow cabal-install, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
+| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and all of `cabal-install-solver` as source, cut down the same way; depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
 
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
@@ -97,8 +97,8 @@ inputs. Paths are relative to the parent of this repository.
 
 ## Building and testing
 
-`Cabal`, `Cabal-syntax` and `cabal-install-solver` 3.18 come from Hackage,
-so the root project builds on its own. `Cabal-fields` has never been
+`Cabal-syntax` 3.18 comes from Hackage, so the root project builds on its
+own. `Cabal-fields` has never been
 released: `differential/` takes it from the sibling `cabal-fields` checkout,
 which also serves as a corpus for the differential tests. That layout is
 fixed:

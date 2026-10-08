@@ -564,8 +564,8 @@ matters in teams where some members use cabal.
 **Decided (2026-10-07).** The repository holds a prototype `latti`, built
 from cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of
 cabal-install cut away. It is a temporary exception to this document, not a
-change to it. It knowingly departs from §1 and §7 (it links `Cabal` and
-`cabal-install-solver`), §9 (local packages build into a per-project
+change to it. It knowingly departs from §1 and §7 (it carries and runs
+`Cabal`'s build code and `cabal-install-solver`, see below), §9 (local packages build into a per-project
 `dist-latti/`, and the store is cabal's unit-level store, kept under latti's
 own cache root) and §10 (it builds through the `Setup` interface, so `ghc
 --make` runs per component). The decisions above stand. The prototype is a
@@ -592,6 +592,19 @@ shape is the one the target graph of §8 needs.
 repl targets, the in-memory build style, the multi-repl pruning and the
 promised-dependency flags that exist only for it. `repl` stays proposed in
 §13 and will be built on the new layers, not on this code.
+
+**Decided (2026-10-09).** The prototype no longer depends on the `Cabal`
+and `cabal-install-solver` packages. The modules it runs from them are
+source in `latti/`, under their original names, cut down the same way the
+cabal-install modules were: no other compilers, no `defaultMain`, no
+package checker, no haddock, bench or sdist (`latti/README.md` lists what
+was removed). The solver came along because it links `Cabal` itself and
+its types have to agree with the builder's. The prototype's only dependency
+from the Cabal family is `Cabal-syntax`. The departure from §1 and §7 is
+therefore that the prototype *contains and runs* Cabal's build code, not
+that it links the package. Reason: the whole build path is now in one place
+and can be replaced function by function as the milestones land, instead
+of behind a package boundary.
 
 ## References
 

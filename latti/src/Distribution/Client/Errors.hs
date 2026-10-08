@@ -28,7 +28,7 @@ import qualified Distribution.Client.Types.RepoName as RepoName
 
 import Distribution.Package
 import Distribution.Pretty
-import Distribution.Simple (VersionRange)
+import Distribution.Version (VersionRange)
 import Distribution.Simple.Utils
 import Network.URI
 import Text.PrettyPrint hiding (render, (<>))

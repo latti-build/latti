@@ -62,7 +62,6 @@ import Distribution.Simple.Utils (
     die',
     notice,
     noticeNoWrap,
-    warn,
  )
 import Distribution.Solver.Types.OptionalStanza (showStanzas)
 import Distribution.Types.Flag (
@@ -358,15 +357,13 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
 -- one paragraph: which component of which package, which phase, the exit code
 -- or exception when it adds anything, and the build log when there is one.
 -- Units skipped because a dependency failed are only counted, unless
--- verbose. Exits with 'die'' if anything failed, except that documentation
--- failures alone are only a warning (as in cabal-install).
+-- verbose. Exits with 'die'' if anything failed.
 --
 -- Dropped relative to cabal-install: printing the build log inline, the
 -- "simple case" that prints nothing, POSIX signal names, build reports.
 reportBuildFailures :: Verbosity -> ElaboratedInstallPlan -> BuildOutcomes -> IO ()
 reportBuildFailures verbosity plan buildOutcomes
     | null failures = pure ()
-    | all (isHaddockFailure . buildFailureReason . snd) failures = warn verbosity message
     | otherwise = dieNoWrap verbosity message
   where
     failures :: [(ElaboratedConfiguredPackage, BuildFailure)]
@@ -401,9 +398,7 @@ reportBuildFailures verbosity plan buildOutcomes
             UnpackFailed e -> failed "Failed to unpack " e
             ConfigureFailed e -> failed "Failed to configure " e
             BuildFailed e -> failed "Failed to build " e
-            HaddocksFailed e -> failed "Failed to build documentation for " e
             TestsFailed e -> failed "Tests failed for " e
-            BenchFailed e -> failed "Benchmarks failed for " e
             InstallFailed e -> failed "Failed to install " e
       where
         name = elabConfiguredName verbosity elab
@@ -445,6 +440,3 @@ reportBuildFailures verbosity plan buildOutcomes
 
     isDependentFailure DependentFailed{} = True
     isDependentFailure _ = False
-
-    isHaddockFailure HaddocksFailed{} = True
-    isHaddockFailure _ = False

@@ -25,8 +25,9 @@ needs the reference implementation.
 ### [`latti/`](latti/README.md)
 
 A prototype `latti` (`build`, `test`, `update`) built on cabal-install's
-planner and builder, with the rest of cabal-install cut away. It links the
-Cabal library, so it has its own project.
+planner and builder, and the parts of the Cabal library and of
+cabal-install-solver they run, carried as source; the rest was cut away. It
+depends on `Cabal-syntax` only.
 
 The parsing packages are each verified against the implementation they replace on all 199,633
 `.cabal` files in the Hackage index; see its README for what that means and how

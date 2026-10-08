@@ -1,14 +1,17 @@
 # latti (prototype)
 
 A command-line build tool built around cabal-install's planner and builder,
-`Distribution.Client.ProjectPlanning` and `Distribution.Client.ProjectBuilding`.
-Everything else in cabal-install was cut away or replaced with something
-smaller.
+`Distribution.Client.ProjectPlanning` and `Distribution.Client.ProjectBuilding`,
+and the parts of the `Cabal` library and of `cabal-install-solver` they run.
+Everything else in those three packages was cut away or replaced with
+something smaller. All of it is source in this package: the only package of
+the Cabal family it depends on is `Cabal-syntax`.
 
 This package is a **prototype**, and it contradicts several decisions in
 [`DESIGN.md`](../DESIGN.md) on purpose:
 
-- it links the `Cabal` library and `cabal-install-solver` (§1, §7);
+- it carries the `Cabal` library's build code and `cabal-install-solver` as
+  source, and runs them (§1, §7);
 - it builds through Cabal's `Setup` interface, so `ghc --make` runs per
   component (§10);
 - local packages build into a per-project `dist-latti/` directory (§9).
@@ -94,8 +97,8 @@ differences are deliberate:
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
-cabal-install is 90 modules and about 45,000 lines. latti keeps 58 of them,
-about 27,000 lines, under their cabal-install module names. They are not
+cabal-install is 90 modules and about 45,000 lines. latti keeps 54 of them,
+about 25,000 lines, under their cabal-install module names. They are not
 kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
 node type and its elaboration were restructured, see [The plan
 node](#the-plan-node). latti adds 1,700 lines of its own: `Latti.*`, `app/`
@@ -141,7 +144,7 @@ and `test/`.
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone |
 | `SetupWrapper`, `InLibrary` | one entry point, `setupWrapper`, for the phases latti runs, always on a plan node; the Cabal version of a Setup is the planner's choice, never searched for; Hooks never in-library; no `hooks-exe` |
-| `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, unchanged |
+| `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
 | `Tar` | `createTarGzFile` and `extractTarGzFile` from `Compat.Tar`, for `tar` 0.7 only |
 | `Types.Repo` | the `Binary` and `Structured` orphans for `URI`, from `Compat.Orphans` |
@@ -158,6 +161,59 @@ and `test/`.
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
+
+## What was taken from Cabal and cabal-install-solver, and what changed
+
+The import closure of the modules above in Cabal 3.18.1.0 is 145 of its 147
+modules, about 53,000 lines, plus all 51 modules of cabal-install-solver
+3.18.1.0, about 8,000 lines: the solver links Cabal too, so it had to come
+along for its types to agree with the builder's. latti keeps 129 Cabal
+modules, about 40,000 lines, and the whole solver, under their original
+module names and in their original formatting (2026-10-09). The `Cabal` and
+`cabal-install-solver` packages are no longer in the build plan.
+
+**Removed from Cabal:**
+
+- `Distribution.Simple` (`defaultMain` and the `UserHooks` interface) and
+  `Distribution.Simple.UserHooks`. latti calls each phase directly through
+  `Distribution.Client.InLibrary`, where `autoconfSetupHooks` now lives;
+- GHCJS and UHC: `Distribution.Simple.GHCJS`, `Distribution.Simple.UHC` and
+  the dispatch on compiler flavour in `Build`, `Configure`, `Install` and
+  `Register`, which now know GHC only;
+- the package checker, `Distribution.PackageDescription.Check.*`, 5,000
+  lines. Cabal runs it at the end of configure and refuses a package it
+  finds impossible to build; latti's configure does not run it;
+- `Distribution.Simple.Haddock` and `Distribution.Simple.Bench`, with the
+  haddock and bench phases of the builder and their flag filters and flag
+  builders in `SetupCompat` and `ProjectPlanning`. latti has no `haddock`
+  or `bench` command. The haddock and benchmark *settings* stay in the plan
+  node because they are hash inputs;
+- the repl entry points left in `Distribution.Simple.Build` and
+  `Distribution.Simple.GHC`, and `InLibrary.repl`;
+- `sdist`: `Distribution.Simple.SrcDist` keeps only `listPackageSources`,
+  which the file monitor uses; the `Clean`, `SDist` and `Hscolour` flag
+  modules go with it;
+- `Distribution.Simple.Configure.configure` and `preConfigurePackage`, the
+  `Setup.hs` entry point that rediscovers the compiler and re-solves the
+  package. latti enters at `configureFinal`, as cabal-install does;
+- `cabalGitInfo`, `cabalCompilerInfo` and the `Paths_Cabal` dependency.
+  `cabalVersion` is the constant 3.18.1.0, the release this code comes from;
+  the planner uses it for every in-library Setup and as the lower bound of
+  the Cabal it picks for an external Setup.
+
+**Removed from cabal-install-solver:** the `debug-tracetree` and
+`debug-expensive-assertions` build modes, and the `edit-distance`
+dependency; its one use, a Levenshtein distance for "did you mean"
+suggestions, is a ten-line function in `MessageUtils`.
+
+**Unchanged:** everything else, including the Backpack modules, the program
+database, `GHC` and its `Build.*` modules, `Register`, `Install`, `Test`,
+the `SetupHooks` rules machinery and the `Setup.*` flag types.
+
+The plan is unaffected: `plan.json` of a dry run is byte identical to the
+one the previous latti produced on all four projects under `test/projects`.
+The behaviour differences are the two above: configure does not run Cabal's
+package checks, and GHC is the only compiler.
 
 ## The plan node
 
@@ -226,17 +282,37 @@ Run on 2026-10-08, after the planner was restructured:
   builds them into the store, and builds through its Setup. Each is up to
   date on a rerun.
 
+Run on 2026-10-09, after the Cabal library and the solver were brought in as
+source:
+
+- `cabal build all` from a clean `latti` build directory: zero warnings.
+- `cabal test all`: the `projectfile` suite, 91 cases, and `latti-parsing`'s
+  `spec`, 293 cases.
+- `plan.json` of `latti build --dry-run` on each project under
+  `test/projects`, byte identical to the one the previous latti wrote in the
+  same directory and store. The other files under `dist-latti/cache` are
+  file-monitor state with timestamps and differ between two runs of one
+  binary, so they are not an oracle.
+- `cabal run latti-projects` against an empty store: all four projects pass,
+  including the Custom and Hooks packages whose Setup is compiled against
+  Cabal from the store. One caveat: the runner reads the last line of
+  stdout and stderr together, and latti and `cabal` 3.18 regenerate cabal's
+  shared `01-index.cache` with different structured hashes whenever the
+  other has written it. A `cabal` command running at the same time makes
+  latti print that warning after "Up to date" and fails an up-to-date
+  check. This predates the import.
+
 Not checked: Windows.
 
 ## Building
 
-latti has its own `cabal.project`, so the `Cabal` library stays out of the
-repository's main project. It needs the sibling `cabal-fields` checkout for
-`Cabal`, `Cabal-syntax`, `Cabal-fields` and `cabal-install-solver` 3.17:
+latti is part of the repository's root `cabal.project`. Its only dependency
+from the Cabal family is `Cabal-syntax` 3.18 from Hackage; nothing comes
+from a sibling checkout:
 
 ```console
-cd latti
-cabal build all
-cabal test all
+cabal build latti
+cabal test latti
 cabal run latti -- --help
+cabal run latti-projects
 ```

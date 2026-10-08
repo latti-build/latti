@@ -8,12 +8,13 @@ description:
     command line, a reader for a subset of @cabal.project@, and this
     repository's own @.cabal@ parser. See README.md.
 
-    This is a prototype. It links the Cabal library, which Lattice proper
-    will not; see DESIGN.md.
+    This is a prototype. It carries the build code of the Cabal library and
+    cabal-install-solver as source and runs it, which Lattice proper will
+    not; see DESIGN.md.
 
 license:       BSD-3-Clause
 license-file:  LICENSE
-copyright:     2003-2025, Cabal Development Team (cabal-install); 2026, Andrea Bedini
+copyright:     2003-2025, Cabal Development Team (Cabal, cabal-install-solver, cabal-install); 2026, Andrea Bedini
 author:        Cabal Development Team, Andrea Bedini
 maintainer:    andrea@bedini.au
 build-type:    Simple
@@ -32,9 +33,10 @@ library
     exposed-modules:
         Latti.Directories
         Latti.Orchestration
+        Latti.ProjectFile
         Latti.Targets
         Latti.Update
-        Latti.ProjectFile
+
         Distribution.Client.Dependency
         Distribution.Client.DistDirLayout
         Distribution.Client.Errors
@@ -73,7 +75,6 @@ library
         Distribution.Client.SrcDist
         Distribution.Client.Store
         Distribution.Client.Tar
-        Distribution.Client.UserConstraint
         Distribution.Client.Types.AllowNewer
         Distribution.Client.Types.BuildResults
         Distribution.Client.Types.ConfiguredId
@@ -86,16 +87,198 @@ library
         Distribution.Client.Types.RepoName
         Distribution.Client.Types.SourcePackageDb
         Distribution.Client.Types.SourceRepo
+        Distribution.Client.UserConstraint
         Distribution.Client.Utils
+        Distribution.Client.Utils.Assertion
         Distribution.Client.Utils.Json
         Distribution.Client.Version
+
+        Distribution.Solver.Compat.Prelude
+        Distribution.Solver.Modular
+        Distribution.Solver.Modular.Assignment
+        Distribution.Solver.Modular.Builder
+        Distribution.Solver.Modular.Configured
+        Distribution.Solver.Modular.ConfiguredConversion
+        Distribution.Solver.Modular.ConflictSet
+        Distribution.Solver.Modular.Cycles
+        Distribution.Solver.Modular.Dependency
+        Distribution.Solver.Modular.Explore
+        Distribution.Solver.Modular.Flag
+        Distribution.Solver.Modular.Index
+        Distribution.Solver.Modular.IndexConversion
+        Distribution.Solver.Modular.LabeledGraph
+        Distribution.Solver.Modular.Linking
+        Distribution.Solver.Modular.Log
+        Distribution.Solver.Modular.Message
+        Distribution.Solver.Modular.MessageUtils
+        Distribution.Solver.Modular.PSQ
+        Distribution.Solver.Modular.Package
+        Distribution.Solver.Modular.Preference
+        Distribution.Solver.Modular.RetryLog
+        Distribution.Solver.Modular.Solver
+        Distribution.Solver.Modular.Tree
+        Distribution.Solver.Modular.Validate
+        Distribution.Solver.Modular.Var
+        Distribution.Solver.Modular.Version
+        Distribution.Solver.Modular.WeightedPSQ
+        Distribution.Solver.Types.ComponentDeps
+        Distribution.Solver.Types.ConstraintSource
+        Distribution.Solver.Types.DependencyResolver
+        Distribution.Solver.Types.Flag
+        Distribution.Solver.Types.InstSolverPackage
+        Distribution.Solver.Types.InstalledPreference
+        Distribution.Solver.Types.LabeledPackageConstraint
+        Distribution.Solver.Types.OptionalStanza
+        Distribution.Solver.Types.PackageConstraint
+        Distribution.Solver.Types.PackageFixedDeps
+        Distribution.Solver.Types.PackageIndex
+        Distribution.Solver.Types.PackagePath
+        Distribution.Solver.Types.PackagePreferences
+        Distribution.Solver.Types.PkgConfigDb
+        Distribution.Solver.Types.Progress
+        Distribution.Solver.Types.ProjectConfigPath
+        Distribution.Solver.Types.ResolverPackage
+        Distribution.Solver.Types.Settings
+        Distribution.Solver.Types.SolverId
+        Distribution.Solver.Types.SolverPackage
+        Distribution.Solver.Types.SourcePackage
+        Distribution.Solver.Types.SummarizedMessage
+        Distribution.Solver.Types.Variable
+
+        Distribution.Backpack.ComponentsGraph
+        Distribution.Backpack.Configure
+        Distribution.Backpack.ConfiguredComponent
+        Distribution.Backpack.DescribeUnitId
+        Distribution.Backpack.FullUnitId
+        Distribution.Backpack.Id
+        Distribution.Backpack.LinkedComponent
+        Distribution.Backpack.MixLink
+        Distribution.Backpack.ModSubst
+        Distribution.Backpack.ModuleScope
+        Distribution.Backpack.ModuleShape
+        Distribution.Backpack.PreExistingComponent
+        Distribution.Backpack.PreModuleShape
+        Distribution.Backpack.ReadyComponent
+        Distribution.Backpack.UnifyM
+        Distribution.Compat.Async
+        Distribution.Compat.CopyFile
+        Distribution.Compat.Environment
+        Distribution.Compat.GetShortPathName
+        Distribution.Compat.Internal.TempFile
+        Distribution.Compat.Prelude.Internal
+        Distribution.Compat.Process
+        Distribution.Compat.ResponseFile
+        Distribution.Compat.Stack
+        Distribution.Compat.SysInfo
+        Distribution.Compat.Time
+        Distribution.GetOpt
+        Distribution.Lex
+        Distribution.ReadE
+        Distribution.Simple.Build
+        Distribution.Simple.Build.Inputs
+        Distribution.Simple.Build.Macros
+        Distribution.Simple.Build.Macros.Z
+        Distribution.Simple.Build.PackageInfoModule
+        Distribution.Simple.Build.PackageInfoModule.Z
+        Distribution.Simple.Build.PathsModule
+        Distribution.Simple.Build.PathsModule.Z
+        Distribution.Simple.BuildPaths
+        Distribution.Simple.BuildTarget
+        Distribution.Simple.BuildToolDepends
+        Distribution.Simple.BuildWay
+        Distribution.Simple.CCompiler
+        Distribution.Simple.Command
+        Distribution.Simple.Compiler
+        Distribution.Simple.Configure
+        Distribution.Simple.ConfigureScript
+        Distribution.Simple.Errors
+        Distribution.Simple.FileMonitor.Types
+        Distribution.Simple.Flag
+        Distribution.Simple.GHC
+        Distribution.Simple.GHC.Build
+        Distribution.Simple.GHC.Build.ExtraSources
+        Distribution.Simple.GHC.Build.Link
+        Distribution.Simple.GHC.Build.Modules
+        Distribution.Simple.GHC.Build.Utils
+        Distribution.Simple.GHC.EnvironmentParser
+        Distribution.Simple.GHC.ImplInfo
+        Distribution.Simple.GHC.Internal
+        Distribution.Simple.Glob
+        Distribution.Simple.Glob.Internal
+        Distribution.Simple.Hpc
+        Distribution.Simple.Install
+        Distribution.Simple.InstallDirs
+        Distribution.Simple.InstallDirs.Internal
+        Distribution.Simple.LocalBuildInfo
+        Distribution.Simple.PackageDescription
+        Distribution.Simple.PackageIndex
+        Distribution.Simple.PreProcess
+        Distribution.Simple.PreProcess.Types
+        Distribution.Simple.PreProcess.Unlit
+        Distribution.Simple.Program
+        Distribution.Simple.Program.Ar
+        Distribution.Simple.Program.Builtin
+        Distribution.Simple.Program.Db
+        Distribution.Simple.Program.Find
+        Distribution.Simple.Program.GHC
+        Distribution.Simple.Program.HcPkg
+        Distribution.Simple.Program.Hpc
+        Distribution.Simple.Program.Internal
+        Distribution.Simple.Program.Ld
+        Distribution.Simple.Program.ResponseFile
+        Distribution.Simple.Program.Run
+        Distribution.Simple.Program.Script
+        Distribution.Simple.Program.Strip
+        Distribution.Simple.Program.Types
+        Distribution.Simple.Register
+        Distribution.Simple.Setup
+        Distribution.Simple.Setup.Benchmark
+        Distribution.Simple.Setup.Build
+        Distribution.Simple.Setup.Common
+        Distribution.Simple.Setup.Config
+        Distribution.Simple.Setup.Copy
+        Distribution.Simple.Setup.Global
+        Distribution.Simple.Setup.Haddock
+        Distribution.Simple.Setup.Install
+        Distribution.Simple.Setup.Register
+        Distribution.Simple.Setup.Repl
+        Distribution.Simple.Setup.Test
+        Distribution.Simple.SetupHooks.Errors
+        Distribution.Simple.SetupHooks.Internal
+        Distribution.Simple.SetupHooks.Rule
+        Distribution.Simple.ShowBuildInfo
+        Distribution.Simple.SrcDist
+        Distribution.Simple.Test
+        Distribution.Simple.Test.ExeV10
+        Distribution.Simple.Test.LibV09
+        Distribution.Simple.Test.Log
+        Distribution.Simple.Utils
+        Distribution.TestSuite
+        Distribution.Types.AnnotatedId
+        Distribution.Types.ComponentInclude
+        Distribution.Types.ComponentLocalBuildInfo
+        Distribution.Types.DumpBuildInfo
+        Distribution.Types.GivenComponent
+        Distribution.Types.LocalBuildConfig
+        Distribution.Types.LocalBuildInfo
+        Distribution.Types.PackageName.Magic
+        Distribution.Types.ParStrat
+        Distribution.Types.TargetInfo
+        Distribution.Utils.IOData
+        Distribution.Utils.Json
+        Distribution.Utils.LogProgress
+        Distribution.Utils.MapAccum
+        Distribution.Utils.NubList
+        Distribution.Utils.Progress
+        Distribution.Utils.UnionFind
+        Distribution.Verbosity
+        Distribution.Verbosity.Internal
+        Distribution.ZinzaPrelude
     build-depends:
       , base >=4.17 && <5
-      , Cabal ^>=3.18
       , Cabal-syntax ^>=3.18
       , latti-parsing
       , cabal-parsing-description
-      , cabal-install-solver ^>=3.18
       , async      >= 2.0      && < 2.3
       , array      >= 0.4      && < 0.6
       , base16-bytestring >= 1.0 && < 1.1
@@ -108,18 +291,23 @@ library
       , filepath   >= 1.4.0.0  && < 1.6
       , HTTP       >= 4000.1.5 && < 4000.6
       , mtl        >= 2.0      && < 2.4
+      , parsec     >= 3.1.13.0 && < 3.2
       , network-uri >= 2.6.2.0 && < 2.7
       , pretty     >= 1.1      && < 1.2
       , process    >= 1.6.15.0 && < 1.7
       , random     >= 1.2      && < 1.4
       , stm        >= 2.0      && < 2.6
+      , text       >= 1.2.3.0  && < 2.2
+      , transformers >= 0.5.6  && < 0.7
       , tar        >= 0.7      && < 0.8
       , time       >= 1.5.0.1  && < 1.17
       , zlib       >= 0.6      && < 0.8
       , hackage-security >= 0.6.2.0 && < 0.7
       , safe-exceptions >= 0.1.7.0 && < 0.2
     if os(windows)
-      build-depends: Win32
+      build-depends: Win32 >= 2.4.0.0 && < 2.15
+    else
+      build-depends: unix >= 2.8.6.0 && < 2.9
 
 executable latti
     import:           warnings
@@ -129,7 +317,6 @@ executable latti
     ghc-options:      -threaded -rtsopts
     build-depends:
       , base
-      , Cabal
       , Cabal-syntax
       , latti
 
