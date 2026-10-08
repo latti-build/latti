@@ -19,7 +19,7 @@ the dependencies it lacks. It is not part of `cabal test`.
 | `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a store build, an inplace build, and running a test |
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan` |
 | `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against Cabal from the store |
-| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, and Cabal chosen from the installed package index |
+| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, and the Cabal dependency the planner adds to every Hooks package, so the Setup compiles against Cabal from the store |
 
 Known and not asserted: a `latti build` right after a `latti test` rebuilds
 the test-suite component once. `test` builds it as a test target, but the
