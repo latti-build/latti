@@ -24,14 +24,13 @@ module Distribution.Client.ProjectConfig.Types (
     MapMappend (..),
 ) where
 
-import Distribution.Verbosity (Verbosity)
+import Distribution.Verbosity ( Verbosity, VerbosityFlags )
 
 import Distribution.Client.Dependency.Types (
     PreSolver,
  )
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import Distribution.Client.Types.Repo (LocalRepo, RemoteRepo)
-import Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy (WriteGhcEnvironmentFilesPolicy)
 import Distribution.Client.UserConstraint (
     UserConstraint,
  )
@@ -93,7 +92,6 @@ import Data.Set (Set)
 import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath)
 import Distribution.Types.ParStrat
 import Distribution.Utils.Structured (Structured)
-import Distribution.Verbosity (VerbosityFlags)
 import GHC.Generics (
     Generic,
     Generically (..),
@@ -195,8 +193,6 @@ data ProjectConfigShared = ProjectConfigShared
     , projectConfigSolver :: Flag PreSolver
     , projectConfigAllowOlder :: Maybe AllowOlder
     , projectConfigAllowNewer :: Maybe AllowNewer
-    , projectConfigWriteGhcEnvironmentFilesPolicy ::
-        Flag WriteGhcEnvironmentFilesPolicy
     , projectConfigMaxBackjumps :: Flag Int
     , projectConfigReorderGoals :: Flag ReorderGoals
     , projectConfigCountConflicts :: Flag CountConflicts

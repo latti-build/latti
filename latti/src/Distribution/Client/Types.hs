@@ -26,7 +26,6 @@ module Distribution.Client.Types (
     module Distribution.Client.Types.Repo,
     module Distribution.Client.Types.RepoName,
     module Distribution.Client.Types.SourcePackageDb,
-    module Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy,
 ) where
 
 import Distribution.Client.Types.AllowNewer
@@ -39,4 +38,3 @@ import Distribution.Client.Types.ReadyPackage
 import Distribution.Client.Types.Repo
 import Distribution.Client.Types.RepoName
 import Distribution.Client.Types.SourcePackageDb
-import Distribution.Client.Types.WriteGhcEnvironmentFilesPolicy
