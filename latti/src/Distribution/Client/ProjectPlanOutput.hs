@@ -186,7 +186,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                                 J.object $
                                     [ comp2str c
                                         J..= J.object
-                                            ( [ "depends" J..= map ((jdisplay . confInstId) . fst) ldeps
+                                            ( [ "depends" J..= map (jdisplay . confInstId) ldeps
                                               , "exe-depends" J..= map (jdisplay . confInstId) edeps
                                               ]
                                                 ++ bin_file c
@@ -199,7 +199,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                                     ]
                          in ["components" J..= components]
                     ElabComponent comp ->
-                        [ "depends" J..= map ((jdisplay . confInstId) . fst) (elabLibDependencies elab)
+                        [ "depends" J..= map (jdisplay . confInstId) (elabLibDependencies elab)
                         , "exe-depends" J..= map jdisplay (elabExeDependencies elab)
                         , "component-name" J..= J.String (comp2str (compSolverName comp))
                         ]
@@ -321,8 +321,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
 
     style2str :: Bool -> BuildStyle -> String
     style2str True _ = "local"
-    style2str False (BuildInplaceOnly OnDisk) = "inplace"
-    style2str False (BuildInplaceOnly InMemory) = "interactive"
+    style2str False BuildInplaceOnly = "inplace"
     style2str False BuildAndInstall = "global"
 
     jdisplay :: Pretty a => a -> J.Value
@@ -634,7 +633,7 @@ postBuildProjectStatus
                 ]
 
         elabLibDeps :: ElaboratedConfiguredPackage -> [UnitId]
-        elabLibDeps = map ((newSimpleUnitId . confInstId) . fst) . elabLibDependencies
+        elabLibDeps = map (newSimpleUnitId . confInstId) . elabLibDependencies
 
         -- Was a build was attempted for this package?
         -- If it doesn't have both a build status and outcome then the answer is no.

@@ -52,7 +52,6 @@ import Distribution.Client.SetupCompat (
     filterHaddockArgs,
     filterHaddockFlags,
     filterRegisterFlags,
-    filterReplFlags,
     filterTestFlags,
  )
 import Distribution.Client.SetupWrapper
@@ -131,16 +130,14 @@ import GHC.Stack
 -- * Register phase
 -- * Test phase
 -- * Bench phase
--- * Repl phase
 --
 -- Depending on whether we are installing the package or building it inplace,
 -- the phases will be carried out differently. For example, when installing,
--- the test, benchmark, and repl phase are ignored.
+-- the test and benchmark phases are ignored.
 data PackageBuildingPhase r where
     PBConfigurePhase :: {runConfigure :: IO InLibraryLBI} -> PackageBuildingPhase InLibraryLBI
     PBBuildPhase :: {runBuild :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
     PBHaddockPhase :: {runHaddock :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
-    PBReplPhase :: {runRepl :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
     PBInstallPhase ::
         { runCopy :: FilePath -> IO ()
         , runRegister ::
@@ -293,18 +290,6 @@ buildAndRegisterUnpackedPackage
                 benchArgs
                 (InLibraryArgs $ InLibraryPostConfigureArgs SBenchPhase mbLBI)
 
-        -- Repl phase
-        whenRepl
-            $ delegate
-            $ PBReplPhase
-            $ annotateFailure mlogFile ReplFailed
-            $ setupInteractive
-                replCommand
-                Cabal.replCommonFlags
-                (return . replFlags)
-                replArgs
-                (InLibraryArgs $ InLibraryPostConfigureArgs SReplPhase mbLBI)
-
         return ()
       where
         uid = installedUnitId rpkg
@@ -319,10 +304,6 @@ buildAndRegisterUnpackedPackage
 
         whenBench action
             | null (elabBenchTargets pkg) = return ()
-            | otherwise = action
-
-        whenRepl action
-            | null (elabReplTarget pkg) = return ()
             | otherwise = action
 
         whenHaddock action
@@ -383,15 +364,6 @@ buildAndRegisterUnpackedPackage
                     (commonFlags $ benchArgs v)
         benchArgs _ = setupHsBenchArgs pkg
 
-        replCommand = Cabal.replCommand defaultProgramDb
-        replFlags v =
-            flip filterReplFlags v $
-                setupHsReplFlags
-                    pkg
-                    pkgshared
-                    (commonFlags $ replArgs v)
-        replArgs _ = setupHsReplArgs pkg
-
         haddockCommand = Cabal.haddockCommand
         haddockFlags v =
             flip filterHaddockFlags v $
@@ -439,20 +411,6 @@ buildAndRegisterUnpackedPackage
                     flags
                     args
                     wrapperArgs
-
-        setupInteractive ::
-            RightFlagsForPhase flags setupSpec =>
-            CommandUI flags ->
-            (flags -> Cabal.CommonSetupFlags) ->
-            (Version -> IO flags) ->
-            (Version -> [String]) ->
-            SetupRunnerArgs setupSpec ->
-            IO (SetupRunnerRes setupSpec)
-        setupInteractive =
-            setupWrapper
-                verbosity
-                scriptOptions{isInteractive = True}
-                (Just (elabPkgDescription pkg))
 
         generateInstalledPackageInfo :: InLibraryLBI -> IO InstalledPackageInfo
         generateInstalledPackageInfo mbLBI =
@@ -553,8 +511,6 @@ buildInplaceUnpackedPackage
                         return mbLBI
                 PBBuildPhase{runBuild} ->
                     whenRebuild $ withFileMonitor runBuild
-                PBReplPhase{runRepl} ->
-                    withFileMonitor runRepl
                 PBHaddockPhase{runHaddock} -> do
                     withFileMonitor runHaddock
                     let haddockTarget = elabHaddockForHackage pkg
@@ -839,8 +795,6 @@ buildAndInstallUnpackedPackage
                 PBTestPhase{} -> return ()
                 -- No bench on install
                 PBBenchPhase{} -> return ()
-                -- No repl on install
-                PBReplPhase{} -> return ()
 
         -- TODO: [nice to have] we currently rely on Setup.hs copy to do the right
         -- thing. Although we do copy into an image dir and do the move into the
@@ -1013,7 +967,6 @@ hasValidHaddockTargets ElaboratedConfiguredPackage{..}
       elabBuildTargets
         ++ elabTestTargets
         ++ elabBenchTargets
-        ++ elabReplTarget
         ++ elabHaddockTargets
 
     componentHasHaddocks :: ComponentTarget -> Bool

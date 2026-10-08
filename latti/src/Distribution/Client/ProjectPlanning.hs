@@ -79,8 +79,6 @@ module Distribution.Client.ProjectPlanning (
     setupHsConfigureArgs,
     setupHsBuildFlags,
     setupHsBuildArgs,
-    setupHsReplFlags,
-    setupHsReplArgs,
     setupHsTestFlags,
     setupHsTestArgs,
     setupHsBenchFlags,
@@ -1552,7 +1550,6 @@ elaborateInstallPlan
                 { pkgConfigPlatform = platform
                 , pkgConfigCompiler = compiler
                 , pkgConfigCompilerProgs = compilerProgDb
-                , pkgConfigReplOptions = mempty
                 , pkgConfigInstallDirTemplates = defaultInstallDirs
                 , pkgConfigStorePackageDBs = corePackageDbs
                 , pkgConfigInplacePackageDB = distPackageDB (compilerId compiler)
@@ -1717,9 +1714,7 @@ elaborateInstallPlan
 
                 dep_pkgs = elaborateLibSolverId mapDep =<< CD.setupDeps deps0
 
-                compLibDependencies =
-                    -- MP: No idea what this function does
-                    map (\cid -> (configuredId cid, False)) dep_pkgs
+                compLibDependencies = map configuredId dep_pkgs
                 compLinkedLibDependencies = notImpl "compLinkedLibDependencies"
                 compOrderLibDependencies = notImpl "compOrderLibDependencies"
 
@@ -1767,15 +1762,12 @@ elaborateInstallPlan
                                 (Map.unionWith Map.union external_exe_cc_map cc_map)
                                 comp
 
-                        let do_ cid =
-                                let cid' = annotatedIdToConfiguredId . ci_ann_id $ cid
-                                 in (cid', False) -- filled in later in pruneInstallPlanPhase2)
-                                -- 2. Read out the dependencies from the ConfiguredComponent cc0
+                        -- 2. Read out the dependencies from the ConfiguredComponent cc0
                         let compLibDependencies =
                                 -- Nub because includes can show up multiple times
                                 ordNub
                                     ( map
-                                        (\cid -> do_ cid)
+                                        (annotatedIdToConfiguredId . ci_ann_id)
                                         (cc_includes cc0)
                                     )
                             compExeDependencies =
@@ -2035,7 +2027,7 @@ elaborateInstallPlan
                 filterExt' = filter (isExt . fst)
 
                 pkgLibDependencies =
-                    buildComponentDeps (filterExt' . compLibDependencies)
+                    buildComponentDeps (filterExt . compLibDependencies)
                 pkgExeDependencies =
                     buildComponentDeps (filterExt . compExeDependencies)
                 pkgExeDependencyPaths =
@@ -2154,7 +2146,6 @@ elaborateInstallPlan
                 elabBuildTargets = []
                 elabTestTargets = []
                 elabBenchTargets = []
-                elabReplTarget = []
                 elabHaddockTargets = []
 
                 elabBuildHaddocks =
@@ -2172,7 +2163,7 @@ elaborateInstallPlan
                 elabLocalToProject = isLocalToProject pkg
                 elabBuildStyle =
                     if shouldBuildInplaceOnly pkg
-                        then BuildInplaceOnly OnDisk
+                        then BuildInplaceOnly
                         else BuildAndInstall
                 elabPackageDbs = projectConfigPackageDBs sharedPackageConfig
 
@@ -3145,8 +3136,7 @@ nubComponentTargets =
 
 pkgHasEphemeralBuildTargets :: ElaboratedConfiguredPackage -> Bool
 pkgHasEphemeralBuildTargets elab =
-    (not . null) (elabReplTarget elab)
-        || (not . null) (elabTestTargets elab)
+    (not . null) (elabTestTargets elab)
         || (not . null) (elabBenchTargets elab)
         || (not . null) (elabHaddockTargets elab)
         || (not . null)
@@ -3170,11 +3160,10 @@ elabBuildTargetWholeComponents elab =
 ------------------------------------------------------------------------------
 
 -- | How 'pruneInstallPlanToTargets' should interpret the per-package
--- 'ComponentTarget's: as build, repl or haddock targets.
+-- 'ComponentTarget's: as build, test or haddock targets.
 data TargetAction
     = TargetActionConfigure
     | TargetActionBuild
-    | TargetActionRepl
     | TargetActionTest
     | TargetActionBench
     | TargetActionHaddock
@@ -3251,12 +3240,6 @@ setRootTargets targetAction perPkgTargetsMap =
             (Just tgts, TargetActionBuild) -> elab{elabBuildTargets = tgts}
             (Just tgts, TargetActionTest) -> elab{elabTestTargets = tgts}
             (Just tgts, TargetActionBench) -> elab{elabBenchTargets = tgts}
-            (Just tgts, TargetActionRepl) ->
-                elab
-                    { elabReplTarget = tgts
-                    , elabBuildHaddocks = False
-                    , elabBuildStyle = BuildInplaceOnly InMemory
-                    }
             (Just tgts, TargetActionHaddock) ->
                 foldr
                     setElabHaddockTargets
@@ -3286,12 +3269,7 @@ setRootTargets targetAction perPkgTargetsMap =
 pruneInstallPlanPass1 ::
     [ElaboratedPlanPackage] ->
     [ElaboratedPlanPackage]
-pruneInstallPlanPass1 pkgs
-    -- if there are repl targets, we need to do a bit more work
-    -- See Note [Pruning for Multi Repl]
-    | anyMultiReplTarget = graph_with_repl_targets
-    -- otherwise we'll do less
-    | otherwise = pruned_packages
+pruneInstallPlanPass1 pkgs = pruned_packages
   where
     pkgs' :: [InstallPlan.GenericPlanPackage IPI.InstalledPackageInfo PrunedPackage]
     pkgs' = map (mapConfiguredPackage prune) pkgs
@@ -3310,39 +3288,6 @@ pruneInstallPlanPass1 pkgs
     pruned_packages :: [ElaboratedPlanPackage]
     pruned_packages = maybe [] (map (mapConfiguredPackage fromPrunedPackage)) (Graph.closure graph roots)
 
-    closed_graph :: Graph.Graph ElaboratedPlanPackage
-    closed_graph = Graph.fromDistinctList pruned_packages
-
-    -- whether any package has repl targets enabled, and we need to use multi-repl.
-    anyMultiReplTarget :: Bool
-    anyMultiReplTarget = length repls > 1
-      where
-        repls = filter is_repl_gpp pkgs'
-        is_repl_gpp (InstallPlan.Configured pkg) = is_repl_pp pkg
-        is_repl_gpp _ = False
-
-        is_repl_pp (PrunedPackage elab _) = not (null (elabReplTarget elab))
-
-    -- Anything which is inplace and left after pruning could be a repl target, then just need to check the
-    -- reverse closure after calculating roots to capture dependencies which are on the path between roots.
-    -- In order to start a multi-repl session with all the desired targets we need to load all these components into
-    -- the repl at once to satisfy the closure property.
-    all_desired_repl_targets = Set.fromList [elabUnitId cp | InstallPlan.Configured cp <- fromMaybe [] $ Graph.revClosure closed_graph roots]
-
-    add_repl_target :: ElaboratedConfiguredPackage -> ElaboratedConfiguredPackage
-    add_repl_target ecp
-        | elabUnitId ecp `Set.member` all_desired_repl_targets =
-            ecp
-                { elabReplTarget = toList (ComponentTarget <$> elabComponentName ecp <*> pure WholeComponent)
-                , elabBuildStyle = BuildInplaceOnly InMemory
-                }
-        | otherwise = ecp
-
-    -- Add the repl target information to the ElaboratedPlanPackages
-    graph_with_repl_targets
-        | anyMultiReplTarget = map (mapConfiguredPackage add_repl_target) (Graph.toList closed_graph)
-        | otherwise = Graph.toList closed_graph
-
     is_root :: PrunedPackage -> Maybe UnitId
     is_root (PrunedPackage elab _) =
         if not $
@@ -3351,7 +3296,6 @@ pruneInstallPlanPass1 pkgs
                 , null (elabBuildTargets elab)
                 , null (elabTestTargets elab)
                 , null (elabBenchTargets elab)
-                , null (elabReplTarget elab)
                 , null (elabHaddockTargets elab)
                 ]
             then Just (installedUnitId elab)
@@ -3432,7 +3376,6 @@ pruneInstallPlanPass1 pkgs
                 elabBuildTargets pkg
                     ++ elabTestTargets pkg
                     ++ elabBenchTargets pkg
-                    ++ elabReplTarget pkg
                     ++ elabHaddockTargets pkg
             , stanza <-
                 toList
@@ -3445,31 +3388,6 @@ pruneInstallPlanPass1 pkgs
             [ installedUnitId pkg
             | InstallPlan.PreExisting pkg <- pkgs
             ]
-
-{-
-Note [Pruning for Multi Repl]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-For a multi-repl session, where we load more than one component into a GHCi repl,
-it is required to uphold the so-called *closure property*.
-This property, whose exact Note you can read in the GHC codebase, states
-roughly:
-
-\* If a component you want to load into a repl session transitively depends on a
-  component which transitively depends on another component you want to
-  load into the repl, then this component needs to be loaded
-  into the repl session as well.
-
-We make sure here, that this property is upheld, by calculating the
-graph of components that we need to load into the repl given the set of 'roots' which
-are the targets specified by the user.
-
-Practically, this is simply achieved by traversing all dependencies of
-our roots (graph closure), and then from this closed graph, we calculate
-the reverse closure, which gives us all components that depend on
-'roots'. Thus, the result is a list of components that we need to load
-into the repl to uphold the closure property.
--}
 
 -- | Given a set of already installed packages @availablePkgs@,
 -- determine the set of available optional stanzas from @pkg@
@@ -3560,30 +3478,18 @@ pruneInstallPlanPass2 pkgs =
                                     { pkgStanzasEnabled =
                                         stanzas
                                     , pkgLibDependencies =
-                                        CD.mapDeps (\_ -> map addInternal) $
-                                            CD.filterDeps keepNeeded (pkgLibDependencies pkg)
+                                        CD.filterDeps keepNeeded (pkgLibDependencies pkg)
                                     , pkgExeDependencies =
                                         CD.filterDeps keepNeeded (pkgExeDependencies pkg)
                                     , pkgExeDependencyPaths =
                                         CD.filterDeps keepNeeded (pkgExeDependencyPaths pkg)
                                     }
-                    ElabComponent comp ->
-                        ElabComponent $
-                            comp
-                                { compLibDependencies = map addInternal (compLibDependencies comp)
-                                }
+                    ElabComponent comp -> ElabComponent comp
             }
       where
-        -- We initially assume that all the dependencies are external (hence the boolean is always
-        -- False) and here we correct the dependencies so the right packages are marked promised.
-        addInternal (cid, _) = (cid, cid `Set.member` inMemoryTargets)
-
         libTargetsRequiredForRevDeps =
-            [ c
+            [ ComponentTarget (CLibName Cabal.defaultLibName) WholeComponent
             | installedUnitId elab `Set.member` hasReverseLibDeps
-            , let c = ComponentTarget (CLibName Cabal.defaultLibName) WholeComponent
-            , -- Don't enable building for anything which is being build in memory
-            elabBuildStyle elab /= BuildInplaceOnly InMemory
             ]
         exeTargetsRequiredForRevDeps =
             -- TODO: allow requesting executable with different name
@@ -3600,14 +3506,6 @@ pruneInstallPlanPass2 pkgs =
 
     availablePkgs :: Set UnitId
     availablePkgs = Set.fromList (map installedUnitId pkgs)
-
-    inMemoryTargets :: Set ConfiguredId
-    inMemoryTargets = do
-        Set.fromList
-            [ configuredId pkg
-            | InstallPlan.Configured pkg <- pkgs
-            , BuildInplaceOnly InMemory <- [elabBuildStyle pkg]
-            ]
 
     hasReverseLibDeps :: Set UnitId
     hasReverseLibDeps =
@@ -3743,7 +3641,7 @@ setupHsScriptOptions
             , usePackageIndex = Nothing
             , useDependencies =
                 [ (uid, srcid)
-                | (ConfiguredId srcid (Just (CLibName LMainLibName)) uid, _) <-
+                | ConfiguredId srcid (Just (CLibName LMainLibName)) uid <-
                     elabSetupDependencies elab
                 ]
             , useDependenciesExclusive = True
@@ -3883,23 +3781,17 @@ setupHsConfigureFlags
         -- dependencies which should NOT be fed in here (also you don't have
         -- enough info anyway)
         --
-        configDependencies =
-            [ cidToGivenComponent cid
-            | (cid, is_internal) <- elabLibDependencies elab
-            , not is_internal
-            ]
+        configDependencies = map cidToGivenComponent (elabLibDependencies elab)
 
-        configPromisedDependencies =
-            [ cidToPromisedComponent cid
-            | (cid, is_internal) <- elabLibDependencies elab
-            , is_internal
-            ]
+        -- Promised dependencies exist for the multi-repl, which latti does
+        -- not have: every dependency is built before its dependents.
+        configPromisedDependencies = []
 
         configConstraints =
             case elabPkgOrComp of
                 ElabPackage _ ->
                     [ thisPackageVersionConstraint srcid
-                    | (ConfiguredId srcid _ _uid, _) <- elabLibDependencies elab
+                    | ConfiguredId srcid _ _uid <- elabLibDependencies elab
                     ]
                 ElabComponent _ -> []
 
@@ -3928,15 +3820,6 @@ setupHsConfigureFlags
                 Nothing -> LMainLibName
 
         configCoverageFor = determineCoverageFor elab plan
-
-        cidToPromisedComponent :: ConfiguredId -> PromisedComponent
-        cidToPromisedComponent (ConfiguredId srcid mb_cn cid) =
-            PromisedComponent srcid ln cid
-          where
-            ln = case mb_cn of
-                Just (CLibName lname) -> lname
-                Just _ -> error "non-library dependency"
-                Nothing -> LMainLibName
 
 setupHsConfigureArgs ::
     ElaboratedConfiguredPackage ->
@@ -4031,24 +3914,6 @@ setupHsBenchFlags (ElaboratedConfiguredPackage{..}) _ common =
 setupHsBenchArgs :: ElaboratedConfiguredPackage -> [String]
 setupHsBenchArgs elab =
     mapMaybe (showBenchComponentTarget (packageId elab)) (elabBenchTargets elab)
-
-setupHsReplFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    Cabal.ReplFlags
-setupHsReplFlags _ sharedConfig common =
-    Cabal.ReplFlags
-        { replCommonFlags = common
-        , replProgramPaths = mempty -- unused, set at configure time
-        , replProgramArgs = mempty -- unused, set at configure time
-        , replReload = mempty -- only used as callback from repl
-        , replReplOptions = pkgConfigReplOptions sharedConfig -- runtime override for repl flags
-        }
-
-setupHsReplArgs :: ElaboratedConfiguredPackage -> [String]
-setupHsReplArgs elab =
-    map (\t -> showComponentTarget (packageId elab) t) (elabReplTarget elab)
 
 setupHsCopyFlags ::
     ElaboratedConfiguredPackage ->
@@ -4200,7 +4065,7 @@ packageHashInputs
                     ElabPackage (ElaboratedPackage{..}) ->
                         Set.fromList $
                             [ confInstId dep
-                            | (dep, _) <- CD.select relevantDeps pkgLibDependencies
+                            | dep <- CD.select relevantDeps pkgLibDependencies
                             ]
                                 ++ [ confInstId dep
                                    | dep <- CD.select relevantDeps pkgExeDependencies
@@ -4209,9 +4074,7 @@ packageHashInputs
                         Set.fromList
                             ( map
                                 confInstId
-                                ( map fst (compLibDependencies comp)
-                                    ++ compExeDependencies comp
-                                )
+                                (compLibDependencies comp ++ compExeDependencies comp)
                             )
             , pkgHashOtherConfig = packageHashConfigInputs pkgshared elab
             }
@@ -4378,7 +4241,7 @@ determineCoverageFor configuredPkg plan =
             -- the paths to their mix dirs. Furthermore, we do not install testsuites...
             && maybe False (\case CLibName{} -> True; CNotLibName{} -> False) (elabComponentName elab)
             -- We only want coverage for libraries which are dependencies of the given one
-            && pkgSID `elem` map (confSrcId . fst) libDeps
+            && pkgSID `elem` map confSrcId libDeps
 
     isIndefiniteOrInstantiation :: ModuleShape -> Bool
     isIndefiniteOrInstantiation = not . Set.null . modShapeRequires

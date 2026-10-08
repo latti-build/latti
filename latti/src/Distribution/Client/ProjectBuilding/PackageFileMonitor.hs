@@ -105,7 +105,6 @@ packageFileMonitorKeyValues elab =
             { elabBuildTargets = []
             , elabTestTargets = []
             , elabBenchTargets = []
-            , elabReplTarget = []
             , elabHaddockTargets = []
             , elabBuildHaddocks = False
             , elabTestMachineLog = Nothing

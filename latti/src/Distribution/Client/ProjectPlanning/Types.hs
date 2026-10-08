@@ -41,7 +41,6 @@ module Distribution.Client.ProjectPlanning.Types (
     ElaboratedSharedConfig (..),
     ElaboratedReadyPackage,
     BuildStyle (..),
-    MemoryOrDisk (..),
     isInplaceBuildStyle,
     CabalFileText,
     NotPerComponentReason (..),
@@ -109,7 +108,6 @@ import Distribution.Simple.Program
 import Distribution.Simple.Setup (
     DumpBuildInfo (..),
     HaddockTarget,
-    ReplOptions,
     TestShowDetails,
  )
 import Distribution.Simple.Utils (ordNub)
@@ -177,20 +175,15 @@ showElaboratedInstallPlan = InstallPlan.showInstallPlan_gen showNode
         herald =
             hsep
                 [ text (InstallPlan.showPlanPackageTag pkg)
-                , InstallPlan.foldPlanPackage (const mempty) in_mem pkg
                 , pretty (packageId pkg)
                 , parens (pretty (nodeKey pkg))
                 ]
-
-        in_mem elab = case elabBuildStyle elab of
-            BuildInplaceOnly InMemory -> parens (text "In Memory")
-            _ -> mempty
 
         deps = InstallPlan.foldPlanPackage installed_deps local_deps pkg
 
         installed_deps = map pretty . nodeNeighbors
 
-        local_deps cfg = [(if internal then text "+" else mempty) <> pretty (confInstId uid) | (uid, internal) <- elabLibDependencies cfg]
+        local_deps cfg = [pretty (confInstId uid) | uid <- elabLibDependencies cfg]
 
 -- TODO: [code cleanup] decide if we really need this, there's not much in it, and in principle
 --      even platform and compiler could be different if we're building things
@@ -203,7 +196,6 @@ data ElaboratedSharedConfig = ElaboratedSharedConfig
     -- (e.g. ghc & ghc-pkg) plus associated tools (hsc2hs, haddock, hpc,
     -- runghc) and toolchain programs (ar, ld, strip). Once constructed,
     -- only the 'configuredPrograms' are used.
-    , pkgConfigReplOptions :: ReplOptions
     , pkgConfigInstallDirTemplates :: InstallDirs.InstallDirTemplates
     -- ^ The install directory templates for inplace builds: the compiler's
     -- user defaults overridden by the project's @install-dirs@ settings.
@@ -349,7 +341,6 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     , elabBuildTargets :: [ComponentTarget]
     , elabTestTargets :: [ComponentTarget]
     , elabBenchTargets :: [ComponentTarget]
-    , elabReplTarget :: [ComponentTarget]
     , elabHaddockTargets :: [ComponentTarget]
     , elabBuildHaddocks :: Bool
     , -- pkgSourceDir ? -- currently passed in later because they can use temp locations
@@ -680,13 +671,13 @@ elabOrderLibDependencies elab =
         ElabPackage pkg ->
             map (newSimpleUnitId . confInstId)
                 $ ordNub
-                $ fold (map fst <$> pkgLibDependencies pkg)
+                $ fold (pkgLibDependencies pkg)
         ElabComponent comp -> compOrderLibDependencies comp
 
 -- | The library dependencies (i.e., the libraries we depend on, NOT
 -- the dependencies of the library), NOT including setup dependencies.
--- These are passed to the @Setup@ script via @--dependency@ or @--promised-dependency@.
-elabLibDependencies :: ElaboratedConfiguredPackage -> [(ConfiguredId, Bool)]
+-- These are passed to the @Setup@ script via @--dependency@.
+elabLibDependencies :: ElaboratedConfiguredPackage -> [ConfiguredId]
 elabLibDependencies elab =
     case elabPkgOrComp elab of
         ElabPackage pkg -> ordNub (CD.nonSetupDeps (pkgLibDependencies pkg))
@@ -720,7 +711,7 @@ elabExeDependencyPaths elab =
 -- | The setup dependencies (the library dependencies of the setup executable;
 -- note that it is not legal for setup scripts to have executable
 -- dependencies at the moment.)
-elabSetupDependencies :: ElaboratedConfiguredPackage -> [(ConfiguredId, Bool)]
+elabSetupDependencies :: ElaboratedConfiguredPackage -> [ConfiguredId]
 elabSetupDependencies elab =
     case elabPkgOrComp elab of
         ElabPackage pkg -> CD.setupDeps (pkgLibDependencies pkg)
@@ -780,10 +771,9 @@ data ElaboratedComponent = ElaboratedComponent
     , compComponentName :: Maybe ComponentName
     -- ^ The name of the component to be built.  Nothing if
     -- it's a setup dep.
-    , compLibDependencies :: [(ConfiguredId, Bool)]
+    , compLibDependencies :: [ConfiguredId]
     -- ^ The *external* library dependencies of this component.  We
-    -- pass this to the configure script. The Bool indicates whether the
-    -- dependency is a promised dependency (True) or not (False).
+    -- pass this to the configure script.
     , compLinkedLibDependencies :: [OpenUnitId]
     -- ^ In a component prior to instantiation, this list specifies
     -- the 'OpenUnitId's which, after instantiation, are the
@@ -827,10 +817,8 @@ compOrderExeDependencies = map (newSimpleUnitId . confInstId) . compExeDependenc
 
 data ElaboratedPackage = ElaboratedPackage
     { pkgInstalledId :: InstalledPackageId
-    , pkgLibDependencies :: ComponentDeps [(ConfiguredId, Bool)]
+    , pkgLibDependencies :: ComponentDeps [ConfiguredId]
     -- ^ The exact dependencies (on other plan packages)
-    -- The boolean value indicates whether the dependency is a promised dependency
-    -- or not.
     , pkgDependsOnSelfLib :: ComponentDeps [()]
     -- ^ Components which depend (transitively) on an internally
     -- defined library.  These are used by 'elabRequiresRegistration',
@@ -899,7 +887,7 @@ whyNotPerComponent = \case
 -- which can be useful in some circumstances.
 pkgOrderDependencies :: ElaboratedPackage -> ComponentDeps [UnitId]
 pkgOrderDependencies pkg =
-    fmap (map (newSimpleUnitId . confInstId)) (map fst <$> pkgLibDependencies pkg)
+    fmap (map (newSimpleUnitId . confInstId)) (pkgLibDependencies pkg)
         `Mon.mappend` fmap (map (newSimpleUnitId . confInstId)) (pkgExeDependencies pkg)
 
 -- | This is used in the install plan to indicate how the package will be
@@ -911,39 +899,22 @@ data BuildStyle
       -- If the package came from a tarball then it's built in a temp dir and
       -- the results discarded.
       BuildAndInstall
-    | -- | For 'OnDisk': The package is built, but the files are not installed anywhere,
+    | -- | The package is built, but the files are not installed anywhere,
       -- rather the build dir is kept and the package is registered inplace.
       --
       -- Such packages can still subsequently be installed.
       --
       -- Typically 'BuildAndInstall' packages will only depend on other
       -- 'BuildAndInstall' style packages and not on 'BuildInplaceOnly' ones.
-      --
-      -- For 'InMemory':  Built in-memory only using GHC multi-repl, they are not built or installed
-      -- anywhere on disk. BuildInMemory packages can't be depended on by BuildAndInstall nor BuildInplaceOnly packages
-      -- (because they don't exist on disk) but can depend on other BuildStyles.
-      --
-      -- At the moment @'BuildInplaceOnly' 'InMemory'@ is only used by the 'repl' command.
-      --
-      -- We use single constructor 'BuildInplaceOnly' as for most cases
-      -- inplace packages are handled similarly.
-      BuildInplaceOnly MemoryOrDisk
+      BuildInplaceOnly
     deriving (Eq, Generic, Ord, Show)
 
--- | How 'BuildInplaceOnly' component is built.
-data MemoryOrDisk
-    = OnDisk
-    | InMemory
-    deriving (Eq, Generic, Ord, Show)
-
--- Note: order of 'BuildStyle' and 'MemoryOrDisk' matters for 'Semigroup' / 'Monoid' instances
+-- Note: the order of the 'BuildStyle' constructors matters for the
+-- 'Semigroup' / 'Monoid' instances
 
 isInplaceBuildStyle :: BuildStyle -> Bool
-isInplaceBuildStyle (BuildInplaceOnly{}) = True
+isInplaceBuildStyle BuildInplaceOnly = True
 isInplaceBuildStyle BuildAndInstall = False
-
-instance Binary MemoryOrDisk
-instance Structured MemoryOrDisk
 
 instance Semigroup BuildStyle where
     -- 'BuildAndInstall' i.e. the smallest / first constructor is the unit.

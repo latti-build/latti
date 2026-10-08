@@ -397,7 +397,6 @@ reportBuildFailures verbosity plan buildOutcomes
             UnpackFailed e -> failed "Failed to unpack " e
             ConfigureFailed e -> failed "Failed to configure " e
             BuildFailed e -> failed "Failed to build " e
-            ReplFailed e -> failed "The repl failed for " e
             HaddocksFailed e -> failed "Failed to build documentation for " e
             TestsFailed e -> failed "Tests failed for " e
             BenchFailed e -> failed "Benchmarks failed for " e

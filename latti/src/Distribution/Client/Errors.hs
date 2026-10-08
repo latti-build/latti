@@ -100,10 +100,6 @@ data CabalInstallException
     | CmdRunReportTargetProblems String
     | CleanAction [String]
     | ReportCannotPruneDependencies String
-    | ReplCommandDoesn'tSupport
-    | ReplTakesNoArguments [String]
-    | ReplTakesSingleArgument [String]
-    | RenderReplTargetProblem [String]
     | GatherPkgInfo PackageName VersionRange
     | UnableToParseRepo String
     | NullUnknownrepos [String] [String]
@@ -255,10 +251,6 @@ exceptionCodeCabalInstall e = case e of
     CmdRunReportTargetProblems{} -> 7070
     CleanAction{} -> 7071
     ReportCannotPruneDependencies{} -> 7072
-    ReplCommandDoesn'tSupport{} -> 7073
-    ReplTakesNoArguments{} -> 7074
-    ReplTakesSingleArgument{} -> 7075
-    RenderReplTargetProblem{} -> 7076
     GatherPkgInfo{} -> 7079
     UnableToParseRepo{} -> 7080
     NullUnknownrepos{} -> 7081
@@ -459,13 +451,6 @@ exceptionMessageCabalInstall e = case e of
         "'clean' extra arguments should be script files: "
             ++ unwords notScripts
     ReportCannotPruneDependencies renderCannotPruneDependencies -> renderCannotPruneDependencies
-    ReplCommandDoesn'tSupport ->
-        "The repl command does not support '--only-dependencies'. "
-            ++ "You may wish to use 'build --only-dependencies' and then "
-            ++ "use 'repl'."
-    ReplTakesNoArguments targetStrings -> "'repl' takes no arguments or a script argument outside a project: " ++ unwords targetStrings
-    ReplTakesSingleArgument targetStrings -> "'repl' takes a single argument which should be a script: " ++ unwords targetStrings
-    RenderReplTargetProblem renderProblem -> unlines renderProblem
     GatherPkgInfo name verConstraint ->
         "There is no available version of "
             ++ prettyShow name

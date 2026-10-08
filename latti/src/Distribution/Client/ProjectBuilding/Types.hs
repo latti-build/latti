@@ -166,7 +166,6 @@ data BuildFailureReason
     | UnpackFailed SomeException
     | ConfigureFailed SomeException
     | BuildFailed SomeException
-    | ReplFailed SomeException
     | HaddocksFailed SomeException
     | TestsFailed SomeException
     | BenchFailed SomeException
