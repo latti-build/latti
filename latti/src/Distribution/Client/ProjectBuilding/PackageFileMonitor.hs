@@ -101,19 +101,24 @@ packageFileMonitorKeyValues elab =
 
     elab_config :: ElaboratedConfiguredPackage
     elab_config =
-        elab
-            { elabBuildTargets = []
-            , elabTestTargets = []
-            , elabBenchTargets = []
-            , elabHaddockTargets = []
-            , elabBuildHaddocks = False
-            , elabTestMachineLog = Nothing
-            , elabTestHumanLog = Nothing
-            , elabTestShowDetails = Nothing
-            , elabTestKeepTix = False
-            , elabTestTestOptions = []
-            , elabBenchmarkOptions = []
-            }
+        onConfiguration
+            ( \cfg ->
+                cfg
+                    { cfgBuildHaddocks = False
+                    , cfgTestMachineLog = Nothing
+                    , cfgTestHumanLog = Nothing
+                    , cfgTestShowDetails = Nothing
+                    , cfgTestKeepTix = False
+                    , cfgTestTestOptions = []
+                    , cfgBenchmarkOptions = []
+                    }
+            )
+            elab
+                { elabBuildTargets = []
+                , elabTestTargets = []
+                , elabBenchTargets = []
+                , elabHaddockTargets = []
+                }
 
     -- The second part is the value used to guard the build step. So this is
     -- more or less the opposite of the first part, as it's just the info about

@@ -885,7 +885,7 @@ copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy tmpDir = do
     createDirectoryIfMissingVerbose verbosity True entryDir
 
     let hashFileName = entryDir </> "cabal-hash.txt"
-        outPkgHashInputs = renderPackageHashInputs (packageHashInputs pkgshared pkg)
+        outPkgHashInputs = renderPackageHashInputs (elabPackageHashInputs pkgshared pkg)
 
     info verbosity $
         "creating file with the inputs used to compute the package hash: " ++ hashFileName
@@ -958,8 +958,8 @@ annotateFailure mlogFile annotate action =
 --------------------------------------------------------------------------------
 
 hasValidHaddockTargets :: ElaboratedConfiguredPackage -> Bool
-hasValidHaddockTargets ElaboratedConfiguredPackage{..}
-  | not elabBuildHaddocks = False
+hasValidHaddockTargets ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}, ..}
+  | not cfgBuildHaddocks = False
   | otherwise = any componentHasHaddocks components
   where
     components :: [ComponentTarget]
@@ -973,13 +973,13 @@ hasValidHaddockTargets ElaboratedConfiguredPackage{..}
     componentHasHaddocks (ComponentTarget name _) =
       case name of
         CLibName LMainLibName -> hasHaddocks
-        CLibName (LSubLibName _) -> elabHaddockInternal && hasHaddocks
-        CFLibName _ -> elabHaddockForeignLibs && hasHaddocks
-        CExeName _ -> elabHaddockExecutables && hasHaddocks
-        CTestName _ -> elabHaddockTestSuites && hasHaddocks
-        CBenchName _ -> elabHaddockBenchmarks && hasHaddocks
+        CLibName (LSubLibName _) -> cfgHaddockInternal && hasHaddocks
+        CFLibName _ -> cfgHaddockForeignLibs && hasHaddocks
+        CExeName _ -> cfgHaddockExecutables && hasHaddocks
+        CTestName _ -> cfgHaddockTestSuites && hasHaddocks
+        CBenchName _ -> cfgHaddockBenchmarks && hasHaddocks
       where
-        hasHaddocks = not (null (elabPkgDescription ^. componentModules name))
+        hasHaddocks = not (null (cfgPkgDescription ^. componentModules name))
 
 withTempInstalledPackageInfoFile
   :: Verbosity

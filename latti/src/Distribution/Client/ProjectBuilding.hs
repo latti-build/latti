@@ -442,7 +442,7 @@ rebuildTargets
             makeBuildOutcome
                 ElaboratedConfiguredPackage
                     { elabUnitId
-                    , elabPkgSourceId = PackageIdentifier{pkgName, pkgVersion}
+                    , elabPackage = SolvedPackage{solvedPkgId = PackageIdentifier{pkgName, pkgVersion}}
                     } =
                     ( elabUnitId
                     , Left

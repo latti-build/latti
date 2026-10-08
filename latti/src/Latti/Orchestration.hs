@@ -120,6 +120,8 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedReadyPackage,
     ElaboratedSharedConfig (..),
     elabConfiguredName,
+    elabFlagAssignment,
+    elabFlagDefaults,
     elabPlanPackageName,
     showComponentTarget,
  )

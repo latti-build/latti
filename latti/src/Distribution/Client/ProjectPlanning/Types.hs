@@ -13,9 +13,36 @@ module Distribution.Client.ProjectPlanning.Types (
 
     -- * Elaborated install plan types
     ElaboratedInstallPlan,
+    SolvedPackage (..),
+    PackageConfiguration (..),
+    normalisePackageConfiguration,
     normaliseConfiguredPackage,
     ElaboratedConfiguredPackage (..),
+    onConfiguration,
     showElaboratedInstallPlan,
+
+    -- * Flattened views of a plan node
+    elabPkgSourceId,
+    elabGPkgDescription,
+    elabPkgDescriptionOverride,
+    elabPkgSourceLocation,
+    elabPkgSourceHash,
+    elabLocalToProject,
+    elabFlagAssignment,
+    elabFlagDefaults,
+    elabStanzasAvailable,
+    elabPkgDescription,
+    elabEnabledSpec,
+    elabStanzasRequested,
+    elabPackageDbs,
+    elabBuildOptions,
+    elabProgramArgs,
+    elabProgramPathExtra,
+    elabBuildHaddocks,
+    elabHaddockForHackage,
+    elabTestWrapper,
+    elabSetupScriptStyle,
+    elabSetupScriptCliVersion,
     elabDistDirParams,
     elabInstallDirs,
     elabPackageDBStack,
@@ -80,8 +107,7 @@ import Distribution.Client.SolverInstallPlan (
  )
 import Distribution.Client.Types.ConfiguredId
     ( ConfiguredId(..),
-      HasConfiguredId(..),
-      InstalledPackageId )
+      HasConfiguredId(..) )
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..) )
 import Distribution.Client.Types.ReadyPackage
@@ -214,52 +240,57 @@ data ElaboratedSharedConfig = ElaboratedSharedConfig
 instance Binary ElaboratedSharedConfig
 instance Structured ElaboratedSharedConfig
 
-data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
-    { elabUnitId :: UnitId
-    -- ^ The 'UnitId' which uniquely identifies this item in a build plan
-    , elabComponentId :: ComponentId
-    , elabInstantiatedWith :: Map ModuleName Module
-    , elabLinkedInstantiatedWith :: Map ModuleName OpenModule
-    , elabIsCanonical :: Bool
-    -- ^ This is true if this is an indefinite package, or this is a
-    -- package with no signatures.  (Notably, it's not true for instantiated
-    -- packages.)  The motivation for this is if you ask to build
-    -- @foo-indef@, this probably means that you want to typecheck
-    -- it, NOT that you want to rebuild all of the various
-    -- instantiations of it.
-    , elabPkgSourceId :: PackageId
-    -- ^ The 'PackageId' of the originating package
-    , elabModuleShape :: ModuleShape
-    -- ^ Shape of the package/component, for Backpack.
-    , elabFlagAssignment :: Cabal.FlagAssignment
-    -- ^ A total flag assignment for the package.
-    -- TODO: Actually this can be per-component if we drop
-    -- all flags that don't affect a component.
-    , elabFlagDefaults :: Cabal.FlagAssignment
-    -- ^ The original default flag assignment, used only for reporting.
-    , elabPkgDescription :: Cabal.PackageDescription
-    , elabGPkgDescription :: Cabal.GenericPackageDescription
-    -- ^ Original 'GenericPackageDescription' (just used to report errors/warnings)
-    , elabPkgSourceLocation :: PackageLocation (Maybe FilePath)
+-- | What the solver decided about one package: which version, from where,
+-- with which flags and which optional stanzas. Nothing here depends on the
+-- project configuration, the compiler or the other packages of the plan.
+-- It is the first layer attached to a plan node, and it never changes.
+data SolvedPackage = SolvedPackage
+    { solvedPkgId :: PackageId
+    , solvedGPkgDescription :: Cabal.GenericPackageDescription
+    -- ^ The 'GenericPackageDescription' as parsed, before the flag
+    -- assignment is applied. Used to report errors and warnings.
+    , solvedDescriptionOverride :: Maybe CabalFileText
+    -- ^ The @.cabal@ file from the index that overrides the one in the
+    -- tarball, if any.
+    , solvedSourceLocation :: PackageLocation (Maybe FilePath)
     -- ^ Where the package comes from, e.g. tarball, local dir etc. This
     --   is not the same as where it may be unpacked to for the build.
-    , elabPkgSourceHash :: Maybe PackageSourceHash
+    , solvedSourceHash :: Maybe PackageSourceHash
     -- ^ The hash of the source, e.g. the tarball. We don't have this for
     -- local source dir packages.
-    , elabLocalToProject :: Bool
+    , solvedLocalToProject :: Bool
     -- ^ Is this package one of the ones specified by location in the
     -- project file? (As opposed to a dependency, or a named package pulled
     -- in)
-    , elabBuildStyle :: BuildStyle
-    -- ^ Are we going to build and install this package to the store, or are
-    -- we going to build it and register it locally.
-    , elabEnabledSpec :: ComponentRequestedSpec
-    -- ^ Another way of phrasing 'pkgStanzasAvailable'.
-    , elabStanzasAvailable :: OptionalStanzaSet
+    , solvedFlagAssignment :: Cabal.FlagAssignment
+    -- ^ A total flag assignment for the package.
+    -- TODO: Actually this can be per-component if we drop
+    -- all flags that don't affect a component.
+    , solvedFlagDefaults :: Cabal.FlagAssignment
+    -- ^ The original default flag assignment, used only for reporting.
+    , solvedStanzasAvailable :: OptionalStanzaSet
     -- ^ Which optional stanzas (ie testsuites, benchmarks) can be built.
     -- This means the solver produced a plan that has them available.
     -- This doesn't necessary mean we build them by default.
-    , elabStanzasRequested :: OptionalStanzaMap (Maybe Bool)
+    }
+    deriving (Eq, Generic, Show)
+
+instance Binary SolvedPackage
+instance Structured SolvedPackage
+
+-- | The project configuration applied to one solved package: the finalised
+-- description, the build options, the program settings and the Setup
+-- policy. It is the second layer attached to a plan node, computed once per
+-- package from the 'SolvedPackage' and the project configuration, and never
+-- changed afterwards. Everything the unit hash reads, other than the
+-- dependencies, lives here; see @packageHashConfigInputs@.
+data PackageConfiguration = PackageConfiguration
+    { cfgPkgDescription :: Cabal.PackageDescription
+    -- ^ The description with the flag assignment and the enabled stanzas
+    -- applied, for this platform and compiler.
+    , cfgEnabledSpec :: ComponentRequestedSpec
+    -- ^ Another way of phrasing 'solvedStanzasAvailable'.
+    , cfgStanzasRequested :: OptionalStanzaMap (Maybe Bool)
     -- ^ Which optional stanzas the user explicitly asked to enable or
     -- to disable. This tells us which ones we build by default, and
     -- helps with error messages when the user asks to build something
@@ -278,90 +309,198 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     -- that a user enabled tests globally, and some local packages
     -- just happen not to have any tests.  (But perhaps we should
     -- warn if ALL local packages don't have any tests.)
-    , elabPackageDbs :: [Maybe PackageDBCWD]
+    , cfgPackageDbs :: [Maybe PackageDBCWD]
     -- ^ The extra package dbs the project configuration asks for. Part of
     -- the unit's hash. The stack actually used is 'elabPackageDBStack'.
-    , elabPkgDescriptionOverride :: Maybe CabalFileText
     , -- TODO: make per-component variants of these flags
-      elabBuildOptions :: LBC.BuildOptions
-    , elabDumpBuildInfo :: DumpBuildInfo
-    , elabProgramPaths :: Map String FilePath
-    , elabProgramArgs :: Map String [String]
-    , elabProgramPathExtra :: [FilePath]
-    , elabConfiguredPrograms :: [ConfiguredProgram]
-    , elabConfigureScriptArgs :: [String]
-    , elabExtraLibDirs :: [FilePath]
-    , elabExtraLibDirsStatic :: [FilePath]
-    , elabExtraFrameworkDirs :: [FilePath]
-    , elabExtraIncludeDirs :: [FilePath]
-    , elabProgPrefix :: Maybe PathTemplate
-    , elabProgSuffix :: Maybe PathTemplate
-    , elabHaddockHoogle :: Bool
-    , elabHaddockHtml :: Bool
-    , elabHaddockHtmlLocation :: Maybe String
-    , elabHaddockForeignLibs :: Bool
-    , elabHaddockForHackage :: HaddockTarget
-    , elabHaddockExecutables :: Bool
-    , elabHaddockTestSuites :: Bool
-    , elabHaddockBenchmarks :: Bool
-    , elabHaddockInternal :: Bool
-    , elabHaddockCss :: Maybe FilePath
-    , elabHaddockLinkedSource :: Bool
-    , elabHaddockQuickJump :: Bool
-    , elabHaddockHscolourCss :: Maybe FilePath
-    , elabHaddockContents :: Maybe PathTemplate
-    , elabHaddockIndex :: Maybe PathTemplate
-    , elabHaddockBaseUrl :: Maybe String
-    , elabHaddockResourcesDir :: Maybe String
-    , elabHaddockOutputDir :: Maybe FilePath
-    , elabHaddockUseUnicode :: Bool
-    , elabTestMachineLog :: Maybe PathTemplate
-    , elabTestHumanLog :: Maybe PathTemplate
-    , elabTestShowDetails :: Maybe TestShowDetails
-    , elabTestKeepTix :: Bool
-    , elabTestWrapper :: Maybe FilePath
-    , elabTestFailWhenNoTestSuites :: Bool
-    , elabTestTestOptions :: [PathTemplate]
-    , elabBenchmarkOptions :: [PathTemplate]
-    , -- Setup.hs related things:
-
-      elabSetupScriptStyle :: SetupScriptStyle
+      cfgBuildOptions :: LBC.BuildOptions
+    , cfgDumpBuildInfo :: DumpBuildInfo
+    , cfgProgramPaths :: Map String FilePath
+    , cfgProgramArgs :: Map String [String]
+    , cfgProgramPathExtra :: [FilePath]
+    , cfgConfiguredPrograms :: [ConfiguredProgram]
+    , cfgConfigureScriptArgs :: [String]
+    , cfgExtraLibDirs :: [FilePath]
+    , cfgExtraLibDirsStatic :: [FilePath]
+    , cfgExtraFrameworkDirs :: [FilePath]
+    , cfgExtraIncludeDirs :: [FilePath]
+    , cfgProgPrefix :: Maybe PathTemplate
+    , cfgProgSuffix :: Maybe PathTemplate
+    , cfgBuildHaddocks :: Bool
+    , cfgHaddockHoogle :: Bool
+    , cfgHaddockHtml :: Bool
+    , cfgHaddockHtmlLocation :: Maybe String
+    , cfgHaddockForeignLibs :: Bool
+    , cfgHaddockForHackage :: HaddockTarget
+    , cfgHaddockExecutables :: Bool
+    , cfgHaddockTestSuites :: Bool
+    , cfgHaddockBenchmarks :: Bool
+    , cfgHaddockInternal :: Bool
+    , cfgHaddockCss :: Maybe FilePath
+    , cfgHaddockLinkedSource :: Bool
+    , cfgHaddockQuickJump :: Bool
+    , cfgHaddockHscolourCss :: Maybe FilePath
+    , cfgHaddockContents :: Maybe PathTemplate
+    , cfgHaddockIndex :: Maybe PathTemplate
+    , cfgHaddockBaseUrl :: Maybe String
+    , cfgHaddockResourcesDir :: Maybe String
+    , cfgHaddockOutputDir :: Maybe FilePath
+    , cfgHaddockUseUnicode :: Bool
+    , cfgTestMachineLog :: Maybe PathTemplate
+    , cfgTestHumanLog :: Maybe PathTemplate
+    , cfgTestShowDetails :: Maybe TestShowDetails
+    , cfgTestKeepTix :: Bool
+    , cfgTestWrapper :: Maybe FilePath
+    , cfgTestFailWhenNoTestSuites :: Bool
+    , cfgTestTestOptions :: [PathTemplate]
+    , cfgBenchmarkOptions :: [PathTemplate]
+    , cfgSetupScriptStyle :: SetupScriptStyle
     -- ^ One of four modes for how we build and interact with the Setup.hs
     -- script, based on whether it's a build-type Custom, with or without
     -- explicit deps and the cabal spec version the .cabal file needs.
-    , elabSetupScriptCliVersion :: Version
+    , cfgSetupScriptCliVersion :: Version
     -- ^ The version of the Cabal command line interface that we are using
     -- for this package. This is typically the version of the Cabal lib
     -- that the Setup.hs is built against.
     --
     -- TODO: We might want to turn this into a enum,
     -- yet different enum than 'CabalSpecVersion'.
+    }
+    deriving (Eq, Generic, Show)
+
+instance Binary PackageConfiguration
+instance Structured PackageConfiguration
+
+-- | A node of the elaborated install plan: one unit to build. It is
+-- constructed once, after its identity is known, from the layers that come
+-- before it: the 'SolvedPackage', the 'PackageConfiguration', and the
+-- component dependencies in 'elabPkgOrComp'. The identity (the component
+-- and unit ids) is a hash of those layers, so none of them can refer back
+-- to the node.
+--
+-- The targets fields are set later, by 'pruneInstallPlanToTargets', for one
+-- invocation of the tool; they are not part of the unit's identity.
+data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
+    { elabUnitId :: UnitId
+    -- ^ The 'UnitId' which uniquely identifies this item in a build plan
+    , elabComponentId :: ComponentId
+    , elabInstantiatedWith :: Map ModuleName Module
+    , elabLinkedInstantiatedWith :: Map ModuleName OpenModule
+    , elabIsCanonical :: Bool
+    -- ^ This is true if this is an indefinite package, or this is a
+    -- package with no signatures.  (Notably, it's not true for instantiated
+    -- packages.)  The motivation for this is if you ask to build
+    -- @foo-indef@, this probably means that you want to typecheck
+    -- it, NOT that you want to rebuild all of the various
+    -- instantiations of it.
+    , elabModuleShape :: ModuleShape
+    -- ^ Shape of the package/component, for Backpack.
+    , elabPackage :: SolvedPackage
+    -- ^ What the solver decided.
+    , elabConfiguration :: PackageConfiguration
+    -- ^ The project configuration applied to it.
+    , elabBuildStyle :: BuildStyle
+    -- ^ Are we going to build and install this package to the store, or are
+    -- we going to build it and register it locally. Instantiation can
+    -- change this: a unit instantiated with an inplace unit is inplace.
+    , elabPkgOrComp :: ElaboratedPackageOrComponent
+    -- ^ Component/package specific information, chiefly the dependencies.
     , -- Build time related:
       elabConfigureTargets :: [ComponentTarget]
     , elabBuildTargets :: [ComponentTarget]
     , elabTestTargets :: [ComponentTarget]
     , elabBenchTargets :: [ComponentTarget]
     , elabHaddockTargets :: [ComponentTarget]
-    , elabBuildHaddocks :: Bool
-    , -- pkgSourceDir ? -- currently passed in later because they can use temp locations
-      -- pkgBuildDir  ? -- but could in principle still have it here, with optional instr to use temp loc
-
-      elabPkgOrComp :: ElaboratedPackageOrComponent
-    -- ^ Component/package specific information
     }
     deriving (Eq, Generic, Show)
 
-normaliseConfiguredPackage ::
-    ElaboratedSharedConfig ->
+-- | Apply a function to the configuration layer of a node.
+onConfiguration ::
+    (PackageConfiguration -> PackageConfiguration) ->
     ElaboratedConfiguredPackage ->
     ElaboratedConfiguredPackage
-normaliseConfiguredPackage ElaboratedSharedConfig{pkgConfigCompilerProgs} pkg =
-    pkg{elabProgramArgs = Map.mapMaybeWithKey lookupFilter (elabProgramArgs pkg)}
+onConfiguration f elab = elab{elabConfiguration = f (elabConfiguration elab)}
+
+-- Flattened views of the layers, for the many readers that want one field
+-- of a node without caring which layer it comes from.
+
+elabPkgSourceId :: ElaboratedConfiguredPackage -> PackageId
+elabPkgSourceId = solvedPkgId . elabPackage
+
+elabGPkgDescription :: ElaboratedConfiguredPackage -> Cabal.GenericPackageDescription
+elabGPkgDescription = solvedGPkgDescription . elabPackage
+
+elabPkgDescriptionOverride :: ElaboratedConfiguredPackage -> Maybe CabalFileText
+elabPkgDescriptionOverride = solvedDescriptionOverride . elabPackage
+
+elabPkgSourceLocation :: ElaboratedConfiguredPackage -> PackageLocation (Maybe FilePath)
+elabPkgSourceLocation = solvedSourceLocation . elabPackage
+
+elabPkgSourceHash :: ElaboratedConfiguredPackage -> Maybe PackageSourceHash
+elabPkgSourceHash = solvedSourceHash . elabPackage
+
+elabLocalToProject :: ElaboratedConfiguredPackage -> Bool
+elabLocalToProject = solvedLocalToProject . elabPackage
+
+elabFlagAssignment :: ElaboratedConfiguredPackage -> Cabal.FlagAssignment
+elabFlagAssignment = solvedFlagAssignment . elabPackage
+
+elabFlagDefaults :: ElaboratedConfiguredPackage -> Cabal.FlagAssignment
+elabFlagDefaults = solvedFlagDefaults . elabPackage
+
+elabStanzasAvailable :: ElaboratedConfiguredPackage -> OptionalStanzaSet
+elabStanzasAvailable = solvedStanzasAvailable . elabPackage
+
+elabPkgDescription :: ElaboratedConfiguredPackage -> Cabal.PackageDescription
+elabPkgDescription = cfgPkgDescription . elabConfiguration
+
+elabEnabledSpec :: ElaboratedConfiguredPackage -> ComponentRequestedSpec
+elabEnabledSpec = cfgEnabledSpec . elabConfiguration
+
+elabStanzasRequested :: ElaboratedConfiguredPackage -> OptionalStanzaMap (Maybe Bool)
+elabStanzasRequested = cfgStanzasRequested . elabConfiguration
+
+elabPackageDbs :: ElaboratedConfiguredPackage -> [Maybe PackageDBCWD]
+elabPackageDbs = cfgPackageDbs . elabConfiguration
+
+elabBuildOptions :: ElaboratedConfiguredPackage -> LBC.BuildOptions
+elabBuildOptions = cfgBuildOptions . elabConfiguration
+
+elabProgramArgs :: ElaboratedConfiguredPackage -> Map String [String]
+elabProgramArgs = cfgProgramArgs . elabConfiguration
+
+elabProgramPathExtra :: ElaboratedConfiguredPackage -> [FilePath]
+elabProgramPathExtra = cfgProgramPathExtra . elabConfiguration
+
+elabBuildHaddocks :: ElaboratedConfiguredPackage -> Bool
+elabBuildHaddocks = cfgBuildHaddocks . elabConfiguration
+
+elabHaddockForHackage :: ElaboratedConfiguredPackage -> HaddockTarget
+elabHaddockForHackage = cfgHaddockForHackage . elabConfiguration
+
+elabTestWrapper :: ElaboratedConfiguredPackage -> Maybe FilePath
+elabTestWrapper = cfgTestWrapper . elabConfiguration
+
+elabSetupScriptStyle :: ElaboratedConfiguredPackage -> SetupScriptStyle
+elabSetupScriptStyle = cfgSetupScriptStyle . elabConfiguration
+
+elabSetupScriptCliVersion :: ElaboratedConfiguredPackage -> Version
+elabSetupScriptCliVersion = cfgSetupScriptCliVersion . elabConfiguration
+
+-- | Normalise the program arguments so that two configurations that mean
+-- the same thing compare equal; used by the unit hash and the file
+-- monitors.
+normalisePackageConfiguration ::
+    ElaboratedSharedConfig ->
+    PackageConfiguration ->
+    PackageConfiguration
+normalisePackageConfiguration ElaboratedSharedConfig{pkgConfigCompilerProgs} cfg =
+    cfg{cfgProgramArgs = Map.mapMaybeWithKey lookupFilter (cfgProgramArgs cfg)}
   where
     knownProgramDb = addKnownPrograms builtinPrograms pkgConfigCompilerProgs
 
     pkgDesc :: PackageDescription
-    pkgDesc = elabPkgDescription pkg
+    pkgDesc = cfgPkgDescription cfg
 
     removeEmpty :: [String] -> Maybe [String]
     removeEmpty [] = Nothing
@@ -374,6 +513,12 @@ normaliseConfiguredPackage ElaboratedSharedConfig{pkgConfigCompilerProgs} pkg =
 
     getVersion :: Program -> Maybe Version
     getVersion p = lookupProgram p knownProgramDb >>= programVersion
+
+normaliseConfiguredPackage ::
+    ElaboratedSharedConfig ->
+    ElaboratedConfiguredPackage ->
+    ElaboratedConfiguredPackage
+normaliseConfiguredPackage shared = onConfiguration (normalisePackageConfiguration shared)
 
 -- | The package/component contains/is a library and so must be registered
 elabRequiresRegistration :: ElaboratedConfiguredPackage -> Bool
@@ -816,8 +961,7 @@ compOrderExeDependencies :: ElaboratedComponent -> [UnitId]
 compOrderExeDependencies = map (newSimpleUnitId . confInstId) . compExeDependencies
 
 data ElaboratedPackage = ElaboratedPackage
-    { pkgInstalledId :: InstalledPackageId
-    , pkgLibDependencies :: ComponentDeps [ConfiguredId]
+    { pkgLibDependencies :: ComponentDeps [ConfiguredId]
     -- ^ The exact dependencies (on other plan packages)
     , pkgDependsOnSelfLib :: ComponentDeps [()]
     -- ^ Components which depend (transitively) on an internally

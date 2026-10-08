@@ -67,8 +67,8 @@ import Distribution.Client.ProjectPlanning (
     availableTargets,
  )
 import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
+    elabLocalToProject,
  )
 
 ------------------------------------------------------------------------------

@@ -88,6 +88,7 @@ module Distribution.Client.ProjectPlanning (
     setupHsHaddockFlags,
     setupHsHaddockArgs,
     packageHashInputs,
+    elabPackageHashInputs,
 
     -- * Path construction
     binDirectoryFor,
@@ -257,8 +258,8 @@ sanityCheckElaboratedConfiguredPackage ::
     a
 sanityCheckElaboratedConfiguredPackage
     sharedConfig
-    elab@ElaboratedConfiguredPackage{..} =
-        ( case elabPkgOrComp of
+    elab =
+        ( case elabPkgOrComp elab of
             ElabPackage pkg -> sanityCheckElaboratedPackage elab pkg
             ElabComponent comp -> sanityCheckElaboratedComponent elab comp
         )
@@ -272,22 +273,23 @@ sanityCheckElaboratedConfiguredPackage
             -- the 'hashedInstalledPackageId' we would compute from
             -- the elaborated configured package
             . assert
-                ( isInplaceBuildStyle elabBuildStyle
-                    || elabComponentId
+                ( isInplaceBuildStyle (elabBuildStyle elab)
+                    || elabComponentId elab
                         == hashedInstalledPackageId
-                            (packageHashInputs sharedConfig elab)
+                            (elabPackageHashInputs sharedConfig elab)
                 )
             -- the stanzas explicitly disabled should not be available
             . assert
                 ( optStanzaSetNull $
-                    optStanzaKeysFilteredByValue (maybe False not) elabStanzasRequested `optStanzaSetIntersection` elabStanzasAvailable
+                    optStanzaKeysFilteredByValue (maybe False not) (elabStanzasRequested elab)
+                        `optStanzaSetIntersection` elabStanzasAvailable elab
                 )
             -- either a package is built inplace, or we are not attempting to
             -- build any test suites or benchmarks (we never build these
             -- for remote packages!)
             . assert
-                ( isInplaceBuildStyle elabBuildStyle
-                    || optStanzaSetNull elabStanzasAvailable
+                ( isInplaceBuildStyle (elabBuildStyle elab)
+                    || optStanzaSetNull (elabStanzasAvailable elab)
                 )
 
 sanityCheckElaboratedComponent ::
@@ -296,11 +298,11 @@ sanityCheckElaboratedComponent ::
     a ->
     a
 sanityCheckElaboratedComponent
-    ElaboratedConfiguredPackage{..}
+    elab
     ElaboratedComponent{..} =
         -- Should not be building bench or test if not inplace.
         assert
-            ( isInplaceBuildStyle elabBuildStyle
+            ( isInplaceBuildStyle (elabBuildStyle elab)
                 || case compComponentName of
                     Nothing -> True
                     Just (CLibName _) -> True
@@ -319,15 +321,15 @@ sanityCheckElaboratedPackage ::
     a ->
     a
 sanityCheckElaboratedPackage
-    ElaboratedConfiguredPackage{..}
+    elab
     ElaboratedPackage{..} =
         -- we should only have enabled stanzas that actually can be built
         -- (according to the solver)
-        assert (pkgStanzasEnabled `optStanzaSetIsSubset` elabStanzasAvailable)
+        assert (pkgStanzasEnabled `optStanzaSetIsSubset` elabStanzasAvailable elab)
             -- the stanzas that the user explicitly requested should be
             -- enabled (by the previous test, they are also available)
             . assert
-                ( optStanzaKeysFilteredByValue (fromMaybe False) elabStanzasRequested
+                ( optStanzaKeysFilteredByValue (fromMaybe False) (elabStanzasRequested elab)
                     `optStanzaSetIsSubset` pkgStanzasEnabled
                 )
 
@@ -1596,7 +1598,7 @@ elaborateInstallPlan
             SolverPackage UnresolvedPkgLoc ->
             LogProgress [ElaboratedConfiguredPackage]
         elaborateSolverToComponents mapDep spkg@(SolverPackage _ _ _ deps0 exe_deps0) =
-            case mkComponentsGraph (elabEnabledSpec elab0) pd of
+            case mkComponentsGraph (cfgEnabledSpec cfg) pd of
                 Right g -> do
                     let src_comps = componentsGraphToList g
                     infoProgress $
@@ -1616,13 +1618,17 @@ elaborateInstallPlan
                             return comps
                         Just notPerCompReasons -> do
                             checkPerPackageOk comps notPerCompReasons
-                            pkgComp <-
-                                elaborateSolverToPackage
+                            elaborationWarnings
+                            return
+                                [ elaborateSolverToPackage
                                     notPerCompReasons
-                                    spkg
+                                    src
+                                    cfg
+                                    buildStyle
                                     g
-                                    (comps ++ toList setupComponent)
-                            return [pkgComp]
+                                    comps
+                                    setupComponent
+                                ]
                 Left cns ->
                     dieProgress $
                         hang
@@ -1630,7 +1636,7 @@ elaborateInstallPlan
                             4
                             (vcat (map (text . componentNameStanza) cns))
           where
-            bt = PD.buildType (elabPkgDescription elab0)
+            bt = PD.buildType pd
             -- You are eligible to per-component build if this list is empty
             why_not_per_component g =
                 cuz_buildtype ++ cuz_spec ++ cuz_length ++ cuz_flag
@@ -1687,27 +1693,25 @@ elaborateInstallPlan
                             <+> fsep (punctuate comma $ map (text . whyNotPerComponent) $ toList reasons)
             -- TODO: Maybe exclude Backpack too
 
-            (elab0, elaborationWarnings) = elaborateSolverToCommon spkg
-            pkgid = elabPkgSourceId elab0
-            pd = elabPkgDescription elab0
+            -- The first two layers of every node of this package. They do
+            -- not depend on the components, so they are computed once here.
+            src = solvedPackage spkg
+            (cfg, elaborationWarnings) = configurePackage spkg src
+            pkgid = solvedPkgId src
+            pd = cfgPkgDescription cfg
+            buildStyle
+                | shouldBuildInplaceOnly spkg = BuildInplaceOnly
+                | otherwise = BuildAndInstall
 
-            -- TODO: This is just a skeleton to get elaborateSolverToPackage
-            -- working correctly
+            -- The Setup component of a Custom or Hooks package. It is not a
+            -- plan node: it only contributes its dependencies to the
+            -- package's 'ComponentDeps' in 'elaborateSolverToPackage'.
             -- TODO: When we actually support building these components, we
             -- have to add dependencies on this from all other components
-            setupComponent :: Maybe ElaboratedConfiguredPackage
+            setupComponent :: Maybe ElaboratedComponent
             setupComponent
-                | bt `elem` [PD.Custom, PD.Hooks] =
-                    Just
-                        elab0
-                            { elabModuleShape = emptyModuleShape
-                            , elabUnitId = notImpl "elabUnitId"
-                            , elabComponentId = notImpl "elabComponentId"
-                            , elabLinkedInstantiatedWith = Map.empty
-                            , elabPkgOrComp = ElabComponent (ElaboratedComponent{..})
-                            }
-                | otherwise =
-                    Nothing
+                | bt `elem` [PD.Custom, PD.Hooks] = Just ElaboratedComponent{..}
+                | otherwise = Nothing
               where
                 compSolverName = CD.ComponentSetup
                 compComponentName = Nothing
@@ -1715,8 +1719,9 @@ elaborateInstallPlan
                 dep_pkgs = elaborateLibSolverId mapDep =<< CD.setupDeps deps0
 
                 compLibDependencies = map configuredId dep_pkgs
-                compLinkedLibDependencies = notImpl "compLinkedLibDependencies"
-                compOrderLibDependencies = notImpl "compOrderLibDependencies"
+                -- Never linked, so never ordered: see above.
+                compLinkedLibDependencies = []
+                compOrderLibDependencies = []
 
                 -- Not supported:
                 compExeDependencies :: [a]
@@ -1727,12 +1732,6 @@ elaborateInstallPlan
 
                 compPkgConfigDependencies :: [a]
                 compPkgConfigDependencies = []
-
-                notImpl f =
-                    error $
-                        "Distribution.Client.ProjectPlanning.setupComponent: "
-                            ++ f
-                            ++ " not implemented yet"
 
             buildComponent ::
                 ( ConfiguredComponentMap
@@ -1780,17 +1779,21 @@ elaborateInstallPlan
                                 , Just paths <- [Map.lookup (ann_id aid') exe_map1]
                                 , path <- paths
                                 ]
-                            elab_comp = ElaboratedComponent{..}
-
-                        -- 3. Construct a preliminary ElaboratedConfiguredPackage,
-                        -- and use this to compute the component ID.  Fix up cc_id
-                        -- correctly.
-                        let elab1 =
-                                elab0
-                                    { elabPkgOrComp = ElabComponent elab_comp
+                            -- The linked dependencies are only known after
+                            -- mix-in linking, in step 5. They are not part of
+                            -- the hash.
+                            elab_comp =
+                                ElaboratedComponent
+                                    { compLinkedLibDependencies = []
+                                    , compOrderLibDependencies = []
+                                    , ..
                                     }
-                            cid = case elabBuildStyle elab0 of
-                                BuildInplaceOnly{} ->
+
+                        -- 3. Compute the component ID from the layers so far:
+                        -- the solved package, its configuration and these
+                        -- dependencies. Fix up cc_id correctly.
+                        let cid = case buildStyle of
+                                BuildInplaceOnly ->
                                     mkComponentId $
                                         prettyShow pkgid
                                             ++ "-inplace"
@@ -1802,7 +1805,9 @@ elaborateInstallPlan
                                     hashedInstalledPackageId
                                         ( packageHashInputs
                                             elaboratedSharedConfig
-                                            elab1 -- knot tied
+                                            src
+                                            cfg
+                                            (ElabComponent elab_comp)
                                         )
                             cc = cc0{cc_ann_id = fmap (const cid) (cc_ann_id cc0)}
                         infoProgress $ dispConfiguredComponent cc
@@ -1817,7 +1822,7 @@ elaborateInstallPlan
                                 verbosity
                                 False
                                 lookup_uid
-                                (elabPkgSourceId elab0)
+                                pkgid
                                 (Map.union external_lc_map lc_map)
                                 cc
                         infoProgress $ dispLinkedComponent lc
@@ -1826,14 +1831,18 @@ elaborateInstallPlan
                         -- We will modify it in 'instantiateInstallPlan' to handle
                         -- instantiated packages.
 
-                        -- 5. Construct the final ElaboratedConfiguredPackage
-                        let
-                            elab2 =
-                                elab1
-                                    { elabModuleShape = lc_shape lc
-                                    , elabUnitId = abstractUnitId (lc_uid lc)
+                        -- 5. Construct the plan node, now that its identity is known
+                        let elab =
+                                ElaboratedConfiguredPackage
+                                    { elabUnitId = abstractUnitId (lc_uid lc)
                                     , elabComponentId = lc_cid lc
+                                    , elabInstantiatedWith = Map.empty
                                     , elabLinkedInstantiatedWith = Map.fromList (lc_insts lc)
+                                    , elabIsCanonical = True
+                                    , elabModuleShape = lc_shape lc
+                                    , elabPackage = src
+                                    , elabConfiguration = cfg
+                                    , elabBuildStyle = buildStyle
                                     , elabPkgOrComp =
                                         ElabComponent $
                                             elab_comp
@@ -1845,8 +1854,12 @@ elaborateInstallPlan
                                                             (lc_includes lc ++ lc_sig_includes lc)
                                                         )
                                                 }
+                                    , elabConfigureTargets = []
+                                    , elabBuildTargets = []
+                                    , elabTestTargets = []
+                                    , elabBenchTargets = []
+                                    , elabHaddockTargets = []
                                     }
-                            elab = elab2
 
                         -- 6. Construct the updated local maps
                         let cc_map' = extendConfiguredComponentMap cc cc_map
@@ -1855,9 +1868,6 @@ elaborateInstallPlan
 
                         return ((cc_map', lc_map', exe_map'), elab)
               where
-                compLinkedLibDependencies = error "buildComponent: compLinkedLibDependencies"
-                compOrderLibDependencies = error "buildComponent: compOrderLibDependencies"
-
                 cname = Cabal.componentName comp
                 compComponentName = Just cname
                 compSolverName = CD.componentNameToComponent cname
@@ -1905,7 +1915,7 @@ elaborateInstallPlan
                                 "compPkgConfigDependencies: impossible! "
                                     ++ prettyShow pn
                                     ++ " from "
-                                    ++ prettyShow (elabPkgSourceId elab0)
+                                    ++ prettyShow pkgid
                             )
                             (pkgConfigDB >>= \db -> pkgConfigDbPkgVersion db pn)
                       )
@@ -1966,56 +1976,63 @@ elaborateInstallPlan
 
         elaborateSolverToPackage ::
             NE.NonEmpty NotPerComponentReason ->
-            SolverPackage UnresolvedPkgLoc ->
+            SolvedPackage ->
+            PackageConfiguration ->
+            BuildStyle ->
             ComponentsGraph ->
             [ElaboratedConfiguredPackage] ->
-            LogProgress ElaboratedConfiguredPackage
+            Maybe ElaboratedComponent ->
+            ElaboratedConfiguredPackage
         elaborateSolverToPackage
             pkgWhyNotPerComponent
-            pkg@( SolverPackage
-                        (SourcePackage pkgid _gpd _srcloc _descOverride)
-                        _flags
-                        _stanzas
-                        _deps0
-                        _exe_deps0
-                    )
+            src
+            cfg
+            buildStyle
             compGraph
-            comps = do
-                -- Knot tying: the final elab includes the
-                -- pkgInstalledId, which is calculated by hashing many
-                -- of the other fields of the elaboratedPackage.
-                elaborationWarnings
-                return elab
+            comps
+            setupComp =
+                ElaboratedConfiguredPackage
+                    { elabUnitId = newSimpleUnitId pkgInstalledId
+                    , elabComponentId = pkgInstalledId
+                    , elabInstantiatedWith = Map.empty
+                    , elabLinkedInstantiatedWith = Map.empty
+                    , elabIsCanonical = True
+                    , elabModuleShape = modShape
+                    , elabPackage = src
+                    , elabConfiguration = cfg
+                    , elabBuildStyle = buildStyle
+                    , elabPkgOrComp = ElabPackage pkg
+                    , elabConfigureTargets = []
+                    , elabBuildTargets = []
+                    , elabTestTargets = []
+                    , elabBenchTargets = []
+                    , elabHaddockTargets = []
+                    }
               where
-                (elab0@ElaboratedConfiguredPackage{..}, elaborationWarnings) =
-                    elaborateSolverToCommon pkg
+                pkgid = solvedPkgId src
 
-                elab1 =
-                    elab0
-                        { elabUnitId = newSimpleUnitId pkgInstalledId
-                        , elabComponentId = pkgInstalledId
-                        , elabLinkedInstantiatedWith = Map.empty
-                        , elabPkgOrComp = ElabPackage $ ElaboratedPackage{..}
-                        , elabModuleShape = modShape
-                        }
-
-                elab = elab1
+                -- The dependencies of the whole package: the union over its
+                -- components. Nothing here refers to the node, so the id can
+                -- be hashed from it.
+                pkg = ElaboratedPackage{..}
 
                 modShape =
                     maybe
                         emptyModuleShape
-                        Ty.elabModuleShape
+                        elabModuleShape
                         (find (matchElabPkg (== CLibName LMainLibName)) comps)
 
-                pkgInstalledId
-                    | shouldBuildInplaceOnly pkg =
+                pkgInstalledId = case buildStyle of
+                    BuildInplaceOnly ->
                         mkComponentId (prettyShow pkgid ++ "-inplace")
-                    | otherwise =
-                        assert (isJust elabPkgSourceHash) $
+                    BuildAndInstall ->
+                        assert (isJust (solvedSourceHash src)) $
                             hashedInstalledPackageId
                                 ( packageHashInputs
                                     elaboratedSharedConfig
-                                    elab -- recursive use of elab
+                                    src
+                                    cfg
+                                    (ElabPackage pkg)
                                 )
 
                 -- Need to filter out internal dependencies, because they don't
@@ -2053,7 +2070,9 @@ elaborateInstallPlan
                 buildComponentDeps f =
                     CD.fromList
                         [ (compSolverName comp, f comp)
-                        | ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent comp} <- comps
+                        | comp <-
+                            [c | ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent c} <- comps]
+                                ++ toList setupComp
                         ]
 
                 -- NB: This is not the final setting of 'pkgStanzasEnabled'.
@@ -2062,120 +2081,105 @@ elaborateInstallPlan
                 --
                 -- However, we start off by enabling everything that was
                 -- requested, so that we can maintain an invariant that
-                -- pkgStanzasEnabled is a superset of elabStanzasRequested
-                pkgStanzasEnabled = optStanzaKeysFilteredByValue (fromMaybe False) elabStanzasRequested
+                -- pkgStanzasEnabled is a superset of cfgStanzasRequested
+                pkgStanzasEnabled =
+                    optStanzaKeysFilteredByValue (fromMaybe False) (cfgStanzasRequested cfg)
 
-        elaborateSolverToCommon ::
-            SolverPackage UnresolvedPkgLoc ->
-            (ElaboratedConfiguredPackage, LogProgress ())
-        elaborateSolverToCommon
+        -- \| The first layer of a plan node: what the solver decided about
+        -- one package. No project configuration is consulted.
+        solvedPackage :: SolverPackage UnresolvedPkgLoc -> SolvedPackage
+        solvedPackage
             pkg@( SolverPackage
                         (SourcePackage pkgid gdesc srcloc descOverride)
                         flags
                         stanzas
-                        deps0
+                        _deps0
                         _exe_deps0
                     ) =
-                (elaboratedPackage, wayWarnings pkgid >> buildOptionsAdjustmentWarnings)
-              where
-                elaboratedPackage = ElaboratedConfiguredPackage{..}
+                SolvedPackage
+                    { solvedPkgId = pkgid
+                    , solvedGPkgDescription = gdesc
+                    , solvedDescriptionOverride = descOverride
+                    , solvedSourceLocation = srcloc
+                    , solvedSourceHash = Map.lookup pkgid sourcePackageHashes
+                    , solvedLocalToProject = isLocalToProject pkg
+                    , solvedFlagAssignment = flags
+                    , solvedFlagDefaults =
+                        PD.mkFlagAssignment
+                            [ (PD.flagName flag, PD.flagDefault flag)
+                            | flag <- PD.genPackageFlags gdesc
+                            ]
+                    , solvedStanzasAvailable = stanzas
+                    }
+
+        -- \| The second layer of a plan node: the project configuration
+        -- applied to one solved package. The solver's dependencies are
+        -- consulted once, to choose the Setup CLI version. Also returns the
+        -- warnings to emit for the package.
+        configurePackage ::
+            SolverPackage UnresolvedPkgLoc ->
+            SolvedPackage ->
+            (PackageConfiguration, LogProgress ())
+        configurePackage (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
+            (PackageConfiguration{..}, wayWarnings pkgid >> buildOptionsAdjustmentWarnings)
+          where
+                pkgid = solvedPkgId
 
                 buildOptionsAdjustmentWarnings :: LogProgress ()
                 buildOptionsAdjustmentWarnings =
                     mapM_ (warnProgress . text) $
                         Cabal.buildOptionsAdjustmentWarnings
                             compiler
-                            elabBuildOptionsRaw
-                            elabBuildOptions
+                            buildOptionsRaw
+                            cfgBuildOptions
 
-                -- These get filled in later
-                elabUnitId = error "elaborateSolverToCommon: elabUnitId"
-                elabComponentId = error "elaborateSolverToCommon: elabComponentId"
-                elabInstantiatedWith = Map.empty
-                elabLinkedInstantiatedWith = error "elaborateSolverToCommon: elabLinkedInstantiatedWith"
-                elabPkgOrComp = error "elaborateSolverToCommon: elabPkgOrComp"
-                elabModuleShape = error "elaborateSolverToCommon: elabModuleShape"
-
-                elabIsCanonical = True
-                elabPkgSourceId = pkgid
-                elabPkgDescription = case PD.finalizePD
-                    flags
-                    elabEnabledSpec
+                cfgPkgDescription = case PD.finalizePD
+                    solvedFlagAssignment
+                    cfgEnabledSpec
                     (const Satisfied)
                     platform
                     (compilerInfo compiler)
                     []
-                    gdesc of
+                    solvedGPkgDescription of
                     Right (desc, _) -> desc
-                    Left _ -> error "Failed to finalizePD in elaborateSolverToCommon"
-                elabGPkgDescription = gdesc
-                elabFlagAssignment = flags
-                elabFlagDefaults =
-                    PD.mkFlagAssignment
-                        [ (PD.flagName flag, PD.flagDefault flag)
-                        | flag <- PD.genPackageFlags gdesc
-                        ]
+                    Left _ -> error "Failed to finalizePD in configurePackage"
 
-                elabEnabledSpec = enableStanzas stanzas
-                elabStanzasAvailable = stanzas
+                cfgEnabledSpec = enableStanzas solvedStanzasAvailable
 
-                elabStanzasRequested :: OptionalStanzaMap (Maybe Bool)
-                elabStanzasRequested = optStanzaTabulate $ \case
+                cfgStanzasRequested :: OptionalStanzaMap (Maybe Bool)
+                cfgStanzasRequested = optStanzaTabulate $ \case
                     -- NB: even if a package stanza is requested, if the package
                     -- doesn't actually have any of that stanza we omit it from
                     -- the request, to ensure that we don't decide that this
                     -- package needs to be rebuilt.  (It needs to be done here,
                     -- because the ElaboratedConfiguredPackage is where we test
                     -- whether or not there have been changes.)
-                    TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites elabPkgDescription]
-                    BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks elabPkgDescription]
+                    TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites cfgPkgDescription]
+                    BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks cfgPkgDescription]
                   where
                     tests, benchmarks :: Maybe Bool
                     tests = perPkgOptionMaybe pkgid packageConfigTests
                     benchmarks = perPkgOptionMaybe pkgid packageConfigBenchmarks
 
-                -- This is a placeholder which will get updated by 'pruneInstallPlanPass1'
-                -- and 'pruneInstallPlanPass2'.  We can't populate it here
-                -- because whether or not tests/benchmarks should be enabled
-                -- is heuristically calculated based on whether or not the
-                -- dependencies of the test suite have already been installed,
-                -- but this function doesn't know what is installed (since
-                -- we haven't improved the plan yet), so we do it in another pass.
-                -- Check the comments of those functions for more details.
-                elabConfigureTargets = []
-                elabBuildTargets = []
-                elabTestTargets = []
-                elabBenchTargets = []
-                elabHaddockTargets = []
-
-                elabBuildHaddocks =
+                cfgBuildHaddocks =
                     perPkgOptionFlag pkgid False packageConfigDocumentation
 
                 -- `documentation: true` should imply `-haddock` for GHC
                 addHaddockIfDocumentationEnabled :: ConfiguredProgram -> ConfiguredProgram
                 addHaddockIfDocumentationEnabled cp@ConfiguredProgram{..} =
-                    if programId == "ghc" && elabBuildHaddocks
+                    if programId == "ghc" && cfgBuildHaddocks
                         then cp{programOverrideArgs = "-haddock" : programOverrideArgs}
                         else cp
 
-                elabPkgSourceLocation = srcloc
-                elabPkgSourceHash = Map.lookup pkgid sourcePackageHashes
-                elabLocalToProject = isLocalToProject pkg
-                elabBuildStyle =
-                    if shouldBuildInplaceOnly pkg
-                        then BuildInplaceOnly
-                        else BuildAndInstall
-                elabPackageDbs = projectConfigPackageDBs sharedPackageConfig
+                cfgPackageDbs = projectConfigPackageDBs sharedPackageConfig
 
-                elabSetupScriptStyle = packageSetupScriptStyle elabPkgDescription
-                elabSetupScriptCliVersion =
+                cfgSetupScriptStyle = packageSetupScriptStyle cfgPkgDescription
+                cfgSetupScriptCliVersion =
                     packageSetupScriptSpecVersion
-                        elabSetupScriptStyle
-                        elabPkgDescription
+                        cfgSetupScriptStyle
+                        cfgPkgDescription
                         libDepGraph
                         deps0
-
-                elabPkgDescriptionOverride = descOverride
 
                 -- Raw build options derived from per-package config.
                 -- This is the cabal-install equivalent of Cabal's 'buildOptionsFromConfigFlags',
@@ -2183,8 +2187,8 @@ elaborateInstallPlan
                 --
                 -- Options that depend on compiler and toolchain capabilities are
                 -- passed through 'Cabal.adjustBuildOptions', so that
-                -- 'elabBuildOptions' accurately reflects what will actually be built.
-                elabBuildOptionsRaw =
+                -- 'cfgBuildOptions' accurately reflects what will actually be built.
+                buildOptionsRaw =
                     LBC.BuildOptions
                         { withVanillaLib = perPkgOptionFlag pkgid True packageConfigVanillaLib -- TODO: [required feature]: also needs to be handled recursively
                         , withSharedLib = canBuildSharedLibs && pkgid `Set.member` pkgsUseSharedLibrary
@@ -2210,16 +2214,17 @@ elaborateInstallPlan
                         , stripExes = perPkgOptionFlag pkgid False packageConfigStripExes
                         , withDebugInfo = perPkgOptionFlag pkgid NoDebugInfo packageConfigDebugInfo
                         , relocatable = perPkgOptionFlag pkgid False packageConfigRelocatable
-                        , withProfLibDetail = elabProfExeDetail
-                        , withProfExeDetail = elabProfLibDetail
+                        , -- NB: swapped, as in cabal-install.
+                          withProfLibDetail = profExeDetail
+                        , withProfExeDetail = profLibDetail
                         }
                 okProfDyn = profilingDynamicSupportedOrUnknown compiler
                 profExe = perPkgOptionFlag pkgid False packageConfigProf
 
-                elabBuildOptions = Cabal.adjustBuildOptions compiler compilerProgDb elabBuildOptionsRaw
+                cfgBuildOptions = Cabal.adjustBuildOptions compiler compilerProgDb buildOptionsRaw
 
-                ( elabProfExeDetail
-                    , elabProfLibDetail
+                ( profExeDetail
+                    , profLibDetail
                     ) =
                         perPkgOptionLibExeFlag
                             pkgid
@@ -2227,20 +2232,20 @@ elaborateInstallPlan
                             packageConfigProfDetail
                             packageConfigProfLibDetail
 
-                elabDumpBuildInfo = perPkgOptionFlag pkgid NoDumpBuildInfo packageConfigDumpBuildInfo
+                cfgDumpBuildInfo = perPkgOptionFlag pkgid NoDumpBuildInfo packageConfigDumpBuildInfo
 
                 -- Combine the configured compiler prog settings with the user-supplied
                 -- config. For the compiler progs any user-supplied config was taken
                 -- into account earlier when configuring the compiler so its ok that
                 -- our configured settings for the compiler override the user-supplied
                 -- config here.
-                elabProgramPaths =
+                cfgProgramPaths =
                     Map.fromList
                         [ (programId prog, programPath prog)
                         | prog <- configuredPrograms compilerProgDb
                         ]
                         <> perPkgOptionMapLast pkgid packageConfigProgramPaths
-                elabProgramArgs =
+                cfgProgramArgs =
                     -- Workaround for <https://github.com/haskell/cabal/issues/4010>
                     --
                     -- It turns out that, even with Cabal 2.0, there's still cases such as e.g.
@@ -2265,45 +2270,45 @@ elaborateInstallPlan
                                 ]
                             )
                             (perPkgOptionMapMappend pkgid packageConfigProgramArgs)
-                elabProgramPathExtra = perPkgOptionNubList pkgid packageConfigProgramPathExtra
-                elabConfiguredPrograms = configuredPrograms compilerProgDb
-                elabConfigureScriptArgs = perPkgOptionList pkgid packageConfigConfigureArgs
-                elabExtraLibDirs = perPkgOptionList pkgid packageConfigExtraLibDirs
-                elabExtraLibDirsStatic = perPkgOptionList pkgid packageConfigExtraLibDirsStatic
-                elabExtraFrameworkDirs = perPkgOptionList pkgid packageConfigExtraFrameworkDirs
-                elabExtraIncludeDirs = perPkgOptionList pkgid packageConfigExtraIncludeDirs
-                elabProgPrefix = perPkgOptionMaybe pkgid packageConfigProgPrefix
-                elabProgSuffix = perPkgOptionMaybe pkgid packageConfigProgSuffix
+                cfgProgramPathExtra = perPkgOptionNubList pkgid packageConfigProgramPathExtra
+                cfgConfiguredPrograms = configuredPrograms compilerProgDb
+                cfgConfigureScriptArgs = perPkgOptionList pkgid packageConfigConfigureArgs
+                cfgExtraLibDirs = perPkgOptionList pkgid packageConfigExtraLibDirs
+                cfgExtraLibDirsStatic = perPkgOptionList pkgid packageConfigExtraLibDirsStatic
+                cfgExtraFrameworkDirs = perPkgOptionList pkgid packageConfigExtraFrameworkDirs
+                cfgExtraIncludeDirs = perPkgOptionList pkgid packageConfigExtraIncludeDirs
+                cfgProgPrefix = perPkgOptionMaybe pkgid packageConfigProgPrefix
+                cfgProgSuffix = perPkgOptionMaybe pkgid packageConfigProgSuffix
 
-                elabHaddockHoogle = perPkgOptionFlag pkgid False packageConfigHaddockHoogle
-                elabHaddockHtml = perPkgOptionFlag pkgid False packageConfigHaddockHtml
-                elabHaddockHtmlLocation = perPkgOptionMaybe pkgid packageConfigHaddockHtmlLocation
-                elabHaddockForeignLibs = perPkgOptionFlag pkgid False packageConfigHaddockForeignLibs
-                elabHaddockForHackage = perPkgOptionFlag pkgid Cabal.ForDevelopment packageConfigHaddockForHackage
-                elabHaddockExecutables = perPkgOptionFlag pkgid False packageConfigHaddockExecutables
-                elabHaddockTestSuites = perPkgOptionFlag pkgid False packageConfigHaddockTestSuites
-                elabHaddockBenchmarks = perPkgOptionFlag pkgid False packageConfigHaddockBenchmarks
-                elabHaddockInternal = perPkgOptionFlag pkgid False packageConfigHaddockInternal
-                elabHaddockCss = perPkgOptionMaybe pkgid packageConfigHaddockCss
-                elabHaddockLinkedSource = perPkgOptionFlag pkgid False packageConfigHaddockLinkedSource
-                elabHaddockQuickJump = perPkgOptionFlag pkgid False packageConfigHaddockQuickJump
-                elabHaddockHscolourCss = perPkgOptionMaybe pkgid packageConfigHaddockHscolourCss
-                elabHaddockContents = perPkgOptionMaybe pkgid packageConfigHaddockContents
-                elabHaddockIndex = perPkgOptionMaybe pkgid packageConfigHaddockIndex
-                elabHaddockBaseUrl = perPkgOptionMaybe pkgid packageConfigHaddockBaseUrl
-                elabHaddockResourcesDir = perPkgOptionMaybe pkgid packageConfigHaddockResourcesDir
-                elabHaddockOutputDir = perPkgOptionMaybe pkgid packageConfigHaddockOutputDir
-                elabHaddockUseUnicode = perPkgOptionFlag pkgid False packageConfigHaddockUseUnicode
+                cfgHaddockHoogle = perPkgOptionFlag pkgid False packageConfigHaddockHoogle
+                cfgHaddockHtml = perPkgOptionFlag pkgid False packageConfigHaddockHtml
+                cfgHaddockHtmlLocation = perPkgOptionMaybe pkgid packageConfigHaddockHtmlLocation
+                cfgHaddockForeignLibs = perPkgOptionFlag pkgid False packageConfigHaddockForeignLibs
+                cfgHaddockForHackage = perPkgOptionFlag pkgid Cabal.ForDevelopment packageConfigHaddockForHackage
+                cfgHaddockExecutables = perPkgOptionFlag pkgid False packageConfigHaddockExecutables
+                cfgHaddockTestSuites = perPkgOptionFlag pkgid False packageConfigHaddockTestSuites
+                cfgHaddockBenchmarks = perPkgOptionFlag pkgid False packageConfigHaddockBenchmarks
+                cfgHaddockInternal = perPkgOptionFlag pkgid False packageConfigHaddockInternal
+                cfgHaddockCss = perPkgOptionMaybe pkgid packageConfigHaddockCss
+                cfgHaddockLinkedSource = perPkgOptionFlag pkgid False packageConfigHaddockLinkedSource
+                cfgHaddockQuickJump = perPkgOptionFlag pkgid False packageConfigHaddockQuickJump
+                cfgHaddockHscolourCss = perPkgOptionMaybe pkgid packageConfigHaddockHscolourCss
+                cfgHaddockContents = perPkgOptionMaybe pkgid packageConfigHaddockContents
+                cfgHaddockIndex = perPkgOptionMaybe pkgid packageConfigHaddockIndex
+                cfgHaddockBaseUrl = perPkgOptionMaybe pkgid packageConfigHaddockBaseUrl
+                cfgHaddockResourcesDir = perPkgOptionMaybe pkgid packageConfigHaddockResourcesDir
+                cfgHaddockOutputDir = perPkgOptionMaybe pkgid packageConfigHaddockOutputDir
+                cfgHaddockUseUnicode = perPkgOptionFlag pkgid False packageConfigHaddockUseUnicode
 
-                elabTestMachineLog = perPkgOptionMaybe pkgid packageConfigTestMachineLog
-                elabTestHumanLog = perPkgOptionMaybe pkgid packageConfigTestHumanLog
-                elabTestShowDetails = perPkgOptionMaybe pkgid packageConfigTestShowDetails
-                elabTestKeepTix = perPkgOptionFlag pkgid False packageConfigTestKeepTix
-                elabTestWrapper = perPkgOptionMaybe pkgid packageConfigTestWrapper
-                elabTestFailWhenNoTestSuites = perPkgOptionFlag pkgid False packageConfigTestFailWhenNoTestSuites
-                elabTestTestOptions = perPkgOptionList pkgid packageConfigTestTestOptions
+                cfgTestMachineLog = perPkgOptionMaybe pkgid packageConfigTestMachineLog
+                cfgTestHumanLog = perPkgOptionMaybe pkgid packageConfigTestHumanLog
+                cfgTestShowDetails = perPkgOptionMaybe pkgid packageConfigTestShowDetails
+                cfgTestKeepTix = perPkgOptionFlag pkgid False packageConfigTestKeepTix
+                cfgTestWrapper = perPkgOptionMaybe pkgid packageConfigTestWrapper
+                cfgTestFailWhenNoTestSuites = perPkgOptionFlag pkgid False packageConfigTestFailWhenNoTestSuites
+                cfgTestTestOptions = perPkgOptionList pkgid packageConfigTestTestOptions
 
-                elabBenchmarkOptions = perPkgOptionList pkgid packageConfigBenchmarkOptions
+                cfgBenchmarkOptions = perPkgOptionList pkgid packageConfigBenchmarkOptions
 
         perPkgOptionFlag :: PackageId -> a -> (PackageConfig -> Flag a) -> a
         perPkgOptionMaybe :: PackageId -> (PackageConfig -> Flag a) -> Maybe a
@@ -3243,20 +3248,19 @@ setRootTargets targetAction perPkgTargetsMap =
             (Just tgts, TargetActionHaddock) ->
                 foldr
                     setElabHaddockTargets
-                    ( elab
-                        { elabHaddockTargets = tgts
-                        , elabBuildHaddocks = True
-                        }
+                    ( onConfiguration
+                        (\cfg -> cfg{cfgBuildHaddocks = True})
+                        elab{elabHaddockTargets = tgts}
                     )
                     tgts
 
-    setElabHaddockTargets tgt elab
-        | isTestComponentTarget tgt = elab{elabHaddockTestSuites = True}
-        | isBenchComponentTarget tgt = elab{elabHaddockBenchmarks = True}
-        | isForeignLibComponentTarget tgt = elab{elabHaddockForeignLibs = True}
-        | isExeComponentTarget tgt = elab{elabHaddockExecutables = True}
-        | isSubLibComponentTarget tgt = elab{elabHaddockInternal = True}
-        | otherwise = elab
+    setElabHaddockTargets tgt
+        | isTestComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockTestSuites = True})
+        | isBenchComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockBenchmarks = True})
+        | isForeignLibComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockForeignLibs = True})
+        | isExeComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockExecutables = True})
+        | isSubLibComponentTarget tgt = onConfiguration (\cfg -> cfg{cfgHaddockInternal = True})
+        | otherwise = id
 
 -- | Assuming we have previously set the root build targets (i.e. the user
 -- targets but not rev deps yet), the first pruning pass does two things:
@@ -3618,7 +3622,7 @@ setupHsScriptOptions ::
 -- TODO: Fix this so custom is a separate component.  Custom can ALWAYS
 -- be a separate component!!! See #9986.
 setupHsScriptOptions
-    (ReadyPackage elab@ElaboratedConfiguredPackage{..})
+    (ReadyPackage elab@ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}, ..})
     plan
     shared@ElaboratedSharedConfig{..}
     distdir
@@ -3626,15 +3630,15 @@ setupHsScriptOptions
     builddir
     cacheLock =
         SetupScriptOptions
-            { useCabalVersion = thisVersion elabSetupScriptCliVersion
+            { useCabalVersion = thisVersion cfgSetupScriptCliVersion
             , useCabalSpecVersion =
-                if PD.buildType elabPkgDescription == PD.Hooks
+                if PD.buildType cfgPkgDescription == PD.Hooks
                     then -- NB: we don't want to commit to a Cabal version here:
                     --   - all that should matter for Hooks build-type is the
                     --     version of Cabal-hooks, not of Cabal,
                     --   - if we commit to a Cabal version, the logic in
                         Nothing
-                    else Just elabSetupScriptCliVersion
+                    else Just cfgSetupScriptCliVersion
             , useCompiler = Just pkgConfigCompiler
             , usePlatform = Just pkgConfigPlatform
             , usePackageDB = elabPackageDBStack shared elab
@@ -3645,12 +3649,12 @@ setupHsScriptOptions
                     elabSetupDependencies elab
                 ]
             , useDependenciesExclusive = True
-            , useVersionMacros = elabSetupScriptStyle == SetupCustomExplicitDeps
+            , useVersionMacros = cfgSetupScriptStyle == SetupCustomExplicitDeps
             , useProgramDb = pkgConfigCompilerProgs
             , useDistPref = builddir
             , useLoggingHandle = Nothing -- this gets set later
             , useWorkingDir = Just srcdir
-            , useExtraPathEnv = elabExeDependencyPaths elab ++ elabProgramPathExtra
+            , useExtraPathEnv = elabExeDependencyPaths elab ++ cfgProgramPathExtra
             , -- note that the above adds the extra-prog-path directly following the elaborated
               -- dep paths, so that it overrides the normal path, but _not_ the elaborated extensions
               -- for build-tools-depends.
@@ -3701,7 +3705,13 @@ setupHsConfigureFlags
     mkSymbolicPath
     storeDirLayout
     plan
-    (ReadyPackage elab@ElaboratedConfiguredPackage{..})
+    ( ReadyPackage
+            elab@ElaboratedConfiguredPackage
+                { elabPackage = SolvedPackage{..}
+                , elabConfiguration = PackageConfiguration{..}
+                , ..
+                }
+        )
     sharedConfig@ElaboratedSharedConfig{..}
     configCommonFlags = do
         -- explicitly clear, then our package db stack
@@ -3739,36 +3749,36 @@ setupHsConfigureFlags
             , configStripExes
             , configStripLibs
             , configDebugInfo
-            } = LBC.buildOptionsConfigFlags elabBuildOptions
+            } = LBC.buildOptionsConfigFlags cfgBuildOptions
         configProfExe = mempty
-        configProf = toFlag $ LBC.withProfExe elabBuildOptions
+        configProf = toFlag $ LBC.withProfExe cfgBuildOptions
 
         configInstantiateWith = Map.toList elabInstantiatedWith
 
         configDeterministic = mempty -- doesn't matter, configIPID/configCID overridese
         configIPID = case elabPkgOrComp of
-            ElabPackage pkg -> toFlag (prettyShow (pkgInstalledId pkg))
+            ElabPackage _ -> toFlag (prettyShow elabComponentId)
             ElabComponent _ -> mempty
         configCID = case elabPkgOrComp of
             ElabPackage _ -> mempty
             ElabComponent _ -> toFlag elabComponentId
 
-        configProgramPaths = Map.toList elabProgramPaths
-        configProgramArgs = Map.toList elabProgramArgs
-        configProgramPathExtra = toNubList elabProgramPathExtra
+        configProgramPaths = Map.toList cfgProgramPaths
+        configProgramArgs = Map.toList cfgProgramArgs
+        configProgramPathExtra = toNubList cfgProgramPathExtra
         configHcFlavor = toFlag (compilerFlavor pkgConfigCompiler)
         configHcPath = mempty -- we use configProgramPaths instead
         configHcPkg = mempty -- we use configProgramPaths instead
-        configDumpBuildInfo = toFlag elabDumpBuildInfo
+        configDumpBuildInfo = toFlag cfgDumpBuildInfo
 
-        configConfigurationsFlags = elabFlagAssignment
-        configConfigureArgs = elabConfigureScriptArgs
-        configExtraLibDirs = fmap makeSymbolicPath elabExtraLibDirs
-        configExtraLibDirsStatic = fmap makeSymbolicPath elabExtraLibDirsStatic
-        configExtraFrameworkDirs = fmap makeSymbolicPath elabExtraFrameworkDirs
-        configExtraIncludeDirs = fmap makeSymbolicPath elabExtraIncludeDirs
-        configProgPrefix = maybe (Flag (Cabal.toPathTemplate "")) toFlag elabProgPrefix
-        configProgSuffix = maybe (Flag (Cabal.toPathTemplate "")) toFlag elabProgSuffix
+        configConfigurationsFlags = solvedFlagAssignment
+        configConfigureArgs = cfgConfigureScriptArgs
+        configExtraLibDirs = fmap makeSymbolicPath cfgExtraLibDirs
+        configExtraLibDirsStatic = fmap makeSymbolicPath cfgExtraLibDirsStatic
+        configExtraFrameworkDirs = fmap makeSymbolicPath cfgExtraFrameworkDirs
+        configExtraIncludeDirs = fmap makeSymbolicPath cfgExtraIncludeDirs
+        configProgPrefix = maybe (Flag (Cabal.toPathTemplate "")) toFlag cfgProgPrefix
+        configProgSuffix = maybe (Flag (Cabal.toPathTemplate "")) toFlag cfgProgSuffix
 
         configInstallDirs =
             fmap
@@ -3883,16 +3893,16 @@ setupHsTestFlags ::
     ElaboratedConfiguredPackage ->
     Cabal.CommonSetupFlags ->
     Cabal.TestFlags
-setupHsTestFlags (ElaboratedConfiguredPackage{..}) common =
+setupHsTestFlags ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}} common =
     Cabal.TestFlags
         { testCommonFlags = common
-        , testMachineLog = maybeToFlag elabTestMachineLog
-        , testHumanLog = maybeToFlag elabTestHumanLog
-        , testShowDetails = maybe (Flag Cabal.Always) toFlag elabTestShowDetails
-        , testKeepTix = toFlag elabTestKeepTix
-        , testWrapper = maybeToFlag elabTestWrapper
-        , testFailWhenNoTestSuites = toFlag elabTestFailWhenNoTestSuites
-        , testOptions = elabTestTestOptions
+        , testMachineLog = maybeToFlag cfgTestMachineLog
+        , testHumanLog = maybeToFlag cfgTestHumanLog
+        , testShowDetails = maybe (Flag Cabal.Always) toFlag cfgTestShowDetails
+        , testKeepTix = toFlag cfgTestKeepTix
+        , testWrapper = maybeToFlag cfgTestWrapper
+        , testFailWhenNoTestSuites = toFlag cfgTestFailWhenNoTestSuites
+        , testOptions = cfgTestTestOptions
         }
 
 setupHsTestArgs :: ElaboratedConfiguredPackage -> [String]
@@ -3905,10 +3915,10 @@ setupHsBenchFlags ::
     ElaboratedSharedConfig ->
     Cabal.CommonSetupFlags ->
     Cabal.BenchmarkFlags
-setupHsBenchFlags (ElaboratedConfiguredPackage{..}) _ common =
+setupHsBenchFlags ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}} _ common =
     Cabal.BenchmarkFlags
         { benchmarkCommonFlags = common
-        , benchmarkOptions = elabBenchmarkOptions
+        , benchmarkOptions = cfgBenchmarkOptions
         }
 
 setupHsBenchArgs :: ElaboratedConfiguredPackage -> [String]
@@ -3956,7 +3966,7 @@ setupHsHaddockFlags ::
     Cabal.CommonSetupFlags ->
     Cabal.HaddockFlags
 setupHsHaddockFlags
-    (ElaboratedConfiguredPackage{..})
+    ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}}
     (ElaboratedSharedConfig{..})
     _buildTimeSettings
     common =
@@ -3972,25 +3982,25 @@ setupHsHaddockFlags
                             )
                         ]
             , haddockProgramArgs = mempty -- unused, set at configure time
-            , haddockHoogle = toFlag elabHaddockHoogle
-            , haddockHtml = toFlag elabHaddockHtml
-            , haddockHtmlLocation = maybeToFlag elabHaddockHtmlLocation
-            , haddockForHackage = toFlag elabHaddockForHackage
-            , haddockForeignLibs = toFlag elabHaddockForeignLibs
-            , haddockExecutables = toFlag elabHaddockExecutables
-            , haddockTestSuites = toFlag elabHaddockTestSuites
-            , haddockBenchmarks = toFlag elabHaddockBenchmarks
-            , haddockInternal = toFlag elabHaddockInternal
-            , haddockCss = maybeToFlag elabHaddockCss
-            , haddockLinkedSource = toFlag elabHaddockLinkedSource
-            , haddockQuickJump = toFlag elabHaddockQuickJump
-            , haddockHscolourCss = maybeToFlag elabHaddockHscolourCss
-            , haddockContents = maybeToFlag elabHaddockContents
-            , haddockIndex = maybe mempty toFlag elabHaddockIndex
-            , haddockBaseUrl = maybe mempty toFlag elabHaddockBaseUrl
-            , haddockResourcesDir = maybe mempty toFlag elabHaddockResourcesDir
-            , haddockOutputDir = maybe mempty toFlag elabHaddockOutputDir
-            , haddockUseUnicode = toFlag elabHaddockUseUnicode
+            , haddockHoogle = toFlag cfgHaddockHoogle
+            , haddockHtml = toFlag cfgHaddockHtml
+            , haddockHtmlLocation = maybeToFlag cfgHaddockHtmlLocation
+            , haddockForHackage = toFlag cfgHaddockForHackage
+            , haddockForeignLibs = toFlag cfgHaddockForeignLibs
+            , haddockExecutables = toFlag cfgHaddockExecutables
+            , haddockTestSuites = toFlag cfgHaddockTestSuites
+            , haddockBenchmarks = toFlag cfgHaddockBenchmarks
+            , haddockInternal = toFlag cfgHaddockInternal
+            , haddockCss = maybeToFlag cfgHaddockCss
+            , haddockLinkedSource = toFlag cfgHaddockLinkedSource
+            , haddockQuickJump = toFlag cfgHaddockQuickJump
+            , haddockHscolourCss = maybeToFlag cfgHaddockHscolourCss
+            , haddockContents = maybeToFlag cfgHaddockContents
+            , haddockIndex = maybe mempty toFlag cfgHaddockIndex
+            , haddockBaseUrl = maybe mempty toFlag cfgHaddockBaseUrl
+            , haddockResourcesDir = maybe mempty toFlag cfgHaddockResourcesDir
+            , haddockOutputDir = maybe mempty toFlag cfgHaddockOutputDir
+            , haddockUseUnicode = toFlag cfgHaddockUseUnicode
             }
 
 setupHsHaddockArgs :: ElaboratedConfiguredPackage -> [String]
@@ -4042,70 +4052,85 @@ setupHsHaddockArgs elab =
 -- TODO: [required eventually] for safety of concurrent installs, we must make sure we register but
 -- not replace installed packages with ghc-pkg.
 
+-- | The inputs to a unit's hash: the layers that precede its identity. What
+-- the solver decided, the configuration applied to it, and its
+-- dependencies. Nothing here can refer to the unit itself, which is what
+-- lets the id be computed before the plan node exists.
 packageHashInputs ::
+    ElaboratedSharedConfig ->
+    SolvedPackage ->
+    PackageConfiguration ->
+    ElaboratedPackageOrComponent ->
+    PackageHashInputs
+packageHashInputs pkgshared src cfg pkgOrComp =
+    case solvedSourceHash src of
+        Nothing ->
+            error $
+                "packageHashInputs: only for packages with source hashes. "
+                    ++ prettyShow (solvedPkgId src)
+        Just srchash ->
+            PackageHashInputs
+                { pkgHashPkgId = solvedPkgId src
+                , pkgHashComponent =
+                    case pkgOrComp of
+                        ElabPackage _ -> Nothing
+                        ElabComponent comp -> Just (compSolverName comp)
+                , pkgHashSourceHash = srchash
+                , pkgHashPkgConfigDeps =
+                    Set.fromList $ case pkgOrComp of
+                        ElabPackage pkg -> pkgPkgConfigDependencies pkg
+                        ElabComponent comp -> compPkgConfigDependencies comp
+                , pkgHashDirectDeps =
+                    case pkgOrComp of
+                        ElabPackage (ElaboratedPackage{..}) ->
+                            Set.fromList $
+                                [ confInstId dep
+                                | dep <- CD.select relevantDeps pkgLibDependencies
+                                ]
+                                    ++ [ confInstId dep
+                                       | dep <- CD.select relevantDeps pkgExeDependencies
+                                       ]
+                        ElabComponent comp ->
+                            Set.fromList
+                                ( map
+                                    confInstId
+                                    (compLibDependencies comp ++ compExeDependencies comp)
+                                )
+                , pkgHashOtherConfig = packageHashConfigInputs pkgshared src cfg
+                }
+  where
+    -- Obviously the main deps are relevant
+    relevantDeps CD.ComponentLib = True
+    relevantDeps (CD.ComponentSubLib _) = True
+    relevantDeps (CD.ComponentFLib _) = True
+    relevantDeps (CD.ComponentExe _) = True
+    -- Setup deps can affect the Setup.hs behaviour and thus what is built
+    relevantDeps CD.ComponentSetup = True
+    -- However testsuites and benchmarks do not get installed and should not
+    -- affect the result, so we do not include them.
+    relevantDeps (CD.ComponentTest _) = False
+    relevantDeps (CD.ComponentBench _) = False
+
+-- | 'packageHashInputs' of a finished plan node.
+elabPackageHashInputs ::
     ElaboratedSharedConfig ->
     ElaboratedConfiguredPackage ->
     PackageHashInputs
-packageHashInputs
-    pkgshared
-    elab@( ElaboratedConfiguredPackage
-                { elabPkgSourceHash = Just srchash
-                }
-            ) =
-        PackageHashInputs
-            { pkgHashPkgId = packageId elab
-            , pkgHashComponent =
-                case elabPkgOrComp elab of
-                    ElabPackage _ -> Nothing
-                    ElabComponent comp -> Just (compSolverName comp)
-            , pkgHashSourceHash = srchash
-            , pkgHashPkgConfigDeps = Set.fromList (elabPkgConfigDependencies elab)
-            , pkgHashDirectDeps =
-                case elabPkgOrComp elab of
-                    ElabPackage (ElaboratedPackage{..}) ->
-                        Set.fromList $
-                            [ confInstId dep
-                            | dep <- CD.select relevantDeps pkgLibDependencies
-                            ]
-                                ++ [ confInstId dep
-                                   | dep <- CD.select relevantDeps pkgExeDependencies
-                                   ]
-                    ElabComponent comp ->
-                        Set.fromList
-                            ( map
-                                confInstId
-                                (compLibDependencies comp ++ compExeDependencies comp)
-                            )
-            , pkgHashOtherConfig = packageHashConfigInputs pkgshared elab
-            }
-      where
-        -- Obviously the main deps are relevant
-        relevantDeps CD.ComponentLib = True
-        relevantDeps (CD.ComponentSubLib _) = True
-        relevantDeps (CD.ComponentFLib _) = True
-        relevantDeps (CD.ComponentExe _) = True
-        -- Setup deps can affect the Setup.hs behaviour and thus what is built
-        relevantDeps CD.ComponentSetup = True
-        -- However testsuites and benchmarks do not get installed and should not
-        -- affect the result, so we do not include them.
-        relevantDeps (CD.ComponentTest _) = False
-        relevantDeps (CD.ComponentBench _) = False
-packageHashInputs _ pkg =
-    error $
-        "packageHashInputs: only for packages with source hashes. "
-            ++ prettyShow (packageId pkg)
+elabPackageHashInputs pkgshared elab =
+    packageHashInputs pkgshared (elabPackage elab) (elabConfiguration elab) (elabPkgOrComp elab)
 
 packageHashConfigInputs ::
     ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
+    SolvedPackage ->
+    PackageConfiguration ->
     PackageHashConfigInputs
-packageHashConfigInputs shared@ElaboratedSharedConfig{..} pkg =
+packageHashConfigInputs shared@ElaboratedSharedConfig{..} SolvedPackage{solvedFlagAssignment} cfg =
     PackageHashConfigInputs
         { pkgHashCompilerId = compilerId pkgConfigCompiler
         , pkgHashCompilerABI = compilerAbiTag pkgConfigCompiler
         , pkgHashPlatform = pkgConfigPlatform
-        , pkgHashFlagAssignment = elabFlagAssignment
-        , pkgHashConfigureScriptArgs = elabConfigureScriptArgs
+        , pkgHashFlagAssignment = solvedFlagAssignment
+        , pkgHashConfigureScriptArgs = cfgConfigureScriptArgs
         , pkgHashVanillaLib = withVanillaLib
         , pkgHashSharedLib = withSharedLib
         , pkgHashDynExe = withDynExe
@@ -4123,36 +4148,36 @@ packageHashConfigInputs shared@ElaboratedSharedConfig{..} pkg =
         , pkgHashStripLibs = stripLibs
         , pkgHashStripExes = stripExes
         , pkgHashDebugInfo = withDebugInfo
-        , pkgHashProgramArgs = elabProgramArgs
-        , pkgHashExtraLibDirs = elabExtraLibDirs
-        , pkgHashExtraLibDirsStatic = elabExtraLibDirsStatic
-        , pkgHashExtraFrameworkDirs = elabExtraFrameworkDirs
-        , pkgHashExtraIncludeDirs = elabExtraIncludeDirs
-        , pkgHashProgPrefix = elabProgPrefix
-        , pkgHashProgSuffix = elabProgSuffix
-        , pkgHashPackageDbs = elabPackageDbs
-        , pkgHashDocumentation = elabBuildHaddocks
-        , pkgHashHaddockHoogle = elabHaddockHoogle
-        , pkgHashHaddockHtml = elabHaddockHtml
-        , pkgHashHaddockHtmlLocation = elabHaddockHtmlLocation
-        , pkgHashHaddockForeignLibs = elabHaddockForeignLibs
-        , pkgHashHaddockExecutables = elabHaddockExecutables
-        , pkgHashHaddockTestSuites = elabHaddockTestSuites
-        , pkgHashHaddockBenchmarks = elabHaddockBenchmarks
-        , pkgHashHaddockInternal = elabHaddockInternal
-        , pkgHashHaddockCss = elabHaddockCss
-        , pkgHashHaddockLinkedSource = elabHaddockLinkedSource
-        , pkgHashHaddockQuickJump = elabHaddockQuickJump
-        , pkgHashHaddockContents = elabHaddockContents
-        , pkgHashHaddockIndex = elabHaddockIndex
-        , pkgHashHaddockBaseUrl = elabHaddockBaseUrl
-        , pkgHashHaddockResourcesDir = elabHaddockResourcesDir
-        , pkgHashHaddockOutputDir = elabHaddockOutputDir
-        , pkgHashHaddockUseUnicode = elabHaddockUseUnicode
+        , pkgHashProgramArgs = cfgProgramArgs
+        , pkgHashExtraLibDirs = cfgExtraLibDirs
+        , pkgHashExtraLibDirsStatic = cfgExtraLibDirsStatic
+        , pkgHashExtraFrameworkDirs = cfgExtraFrameworkDirs
+        , pkgHashExtraIncludeDirs = cfgExtraIncludeDirs
+        , pkgHashProgPrefix = cfgProgPrefix
+        , pkgHashProgSuffix = cfgProgSuffix
+        , pkgHashPackageDbs = cfgPackageDbs
+        , pkgHashDocumentation = cfgBuildHaddocks
+        , pkgHashHaddockHoogle = cfgHaddockHoogle
+        , pkgHashHaddockHtml = cfgHaddockHtml
+        , pkgHashHaddockHtmlLocation = cfgHaddockHtmlLocation
+        , pkgHashHaddockForeignLibs = cfgHaddockForeignLibs
+        , pkgHashHaddockExecutables = cfgHaddockExecutables
+        , pkgHashHaddockTestSuites = cfgHaddockTestSuites
+        , pkgHashHaddockBenchmarks = cfgHaddockBenchmarks
+        , pkgHashHaddockInternal = cfgHaddockInternal
+        , pkgHashHaddockCss = cfgHaddockCss
+        , pkgHashHaddockLinkedSource = cfgHaddockLinkedSource
+        , pkgHashHaddockQuickJump = cfgHaddockQuickJump
+        , pkgHashHaddockContents = cfgHaddockContents
+        , pkgHashHaddockIndex = cfgHaddockIndex
+        , pkgHashHaddockBaseUrl = cfgHaddockBaseUrl
+        , pkgHashHaddockResourcesDir = cfgHaddockResourcesDir
+        , pkgHashHaddockOutputDir = cfgHaddockOutputDir
+        , pkgHashHaddockUseUnicode = cfgHaddockUseUnicode
         }
   where
-    ElaboratedConfiguredPackage{..} = normaliseConfiguredPackage shared pkg
-    LBC.BuildOptions{..} = elabBuildOptions
+    PackageConfiguration{..} = normalisePackageConfiguration shared cfg
+    LBC.BuildOptions{..} = cfgBuildOptions
 
 -- | Given the 'InstalledPackageIndex' for a nix-style package store, and an
 -- 'ElaboratedInstallPlan', replace configured source packages by installed
@@ -4231,8 +4256,12 @@ determineCoverageFor configuredPkg plan =
         $ InstallPlan.toGraph plan
   where
     libDeps = elabLibDependencies configuredPkg
-    shouldCoverPkg elab@ElaboratedConfiguredPackage{elabModuleShape, elabPkgSourceId = pkgSID, elabLocalToProject} =
-        elabLocalToProject
+    shouldCoverPkg
+        elab@ElaboratedConfiguredPackage
+            { elabModuleShape
+            , elabPackage = SolvedPackage{solvedPkgId = pkgSID, solvedLocalToProject}
+            } =
+        solvedLocalToProject
             && not (isIndefiniteOrInstantiation elabModuleShape)
             -- TODO(#9493): We can only cover libraries in the same package
             -- as the testsuite
