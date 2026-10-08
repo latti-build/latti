@@ -1,0 +1,23 @@
+cabal-version: 2.4
+name: with-split
+version: 0.1
+build-type: Simple
+
+library
+  exposed-modules: WithSplit
+  hs-source-dirs: src
+  build-depends: base, split
+  default-language: Haskell2010
+
+executable with-split
+  main-is: Main.hs
+  hs-source-dirs: app
+  build-depends: base, with-split
+  default-language: Haskell2010
+
+test-suite with-split-test
+  type: exitcode-stdio-1.0
+  main-is: Test.hs
+  hs-source-dirs: test
+  build-depends: base, with-split
+  default-language: Haskell2010

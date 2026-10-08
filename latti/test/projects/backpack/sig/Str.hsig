@@ -1,0 +1,5 @@
+signature Str where
+
+data S
+render :: S -> String
+mk :: String -> S

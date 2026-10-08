@@ -135,6 +135,22 @@ executable latti
       , Cabal-syntax
       , latti
 
+-- End to end: builds each project under test/projects with the latti
+-- executable against an empty store, and checks that a second run is up to
+-- date. Needs GHC and the Hackage index, and downloads what it lacks, so it
+-- is run by hand (`cabal run latti-projects`), not by `cabal test`.
+-- test/projects/README.md says what each project covers.
+executable latti-projects
+    import:           warnings
+    hs-source-dirs:   test
+    main-is:          Projects.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , directory
+      , filepath
+      , process
+
 -- The project-file reader, case by case.
 test-suite projectfile
     import:           warnings

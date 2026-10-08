@@ -198,22 +198,17 @@ Run on 2026-10-08, after the planner was restructured:
 
 - The oracle described in [The plan node](#the-plan-node): byte-identical
   plans on all three projects after each of the six steps.
-- The `split` project: `latti build`, `latti test` (the test passes) and a
-  third run that is "Up to date". The Backpack project builds and its
-  executable runs, so instantiated units work with derived install
-  directories.
 - `cabal test` in this directory: 91 cases.
-- A minimal `build-type: Custom` package (a `Setup.hs` of `defaultMain`,
-  `setup-depends: base, Cabal`): latti compiles the Setup executable with
-  Cabal from the store, configures, builds and registers through it, and a
-  second run is "Up to date".
-- A minimal `build-type: Hooks` package (`cabal-version: 3.14`, a
-  `SetupHooks.hs` of `noSetupHooks`, `setup-depends: base, Cabal-hooks`),
-  against an empty store: the solver adds `Cabal-syntax`, `Cabal` and
-  `Cabal-hooks` 3.18 as setup dependencies and latti builds them into the
-  store, copies `SetupHooks.hs` next to the generated Setup, compiles the
-  Setup executable against Cabal from the store, configures, builds and
-  registers through it, and a second run is "Up to date".
+- `cabal run latti-projects`, the end-to-end runner over
+  [`test/projects`](test/projects/README.md), against an empty store: a
+  project depending on `split` from Hackage builds, is up to date on a
+  rerun, runs its executable and passes its test; a Backpack project builds
+  and its instantiated executable runs; a `build-type: Custom` package
+  compiles its Setup executable against Cabal from the store and builds
+  through it; a `build-type: Hooks` package has the solver add
+  `Cabal-syntax`, `Cabal` and `Cabal-hooks` 3.18 as setup dependencies,
+  builds them into the store, and builds through its Setup. Each is up to
+  date on a rerun.
 
 Not checked: Windows.
 

@@ -128,6 +128,7 @@ cabal run bench -- ../../cabal-fields
 cabal build latti
 cabal test latti
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
+cabal run latti-projects         # end-to-end: builds latti/test/projects against an empty store
 
 # GenericPackageDescription differential test
 cd cabal-parsing-description
