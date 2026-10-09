@@ -24,6 +24,14 @@
   list of API differences.
 * `Latti.Fields.Lexer` is not exposed. `Cabal-fields` exposes its counterpart,
   but nothing outside that package imports it, and exposing the lexer here would
-  mean exposing the parser monad and its internals along with it. The exposed
-  modules are the counterparts of exactly the seven that `Cabal-syntax` and
-  `cabal-install` import.
+  mean exposing the parser monad and its internals along with it.
+* `Latti.Fields.Warning`, `Latti.Fields.Source` and `toPWarnings` are gone.
+  `PWarning`, its classification and its provenance belong to the
+  package-description layer; this package reports `LexWarning`s only.
+* `Latti.Fields.LexerMonad` is gone too: `LexWarning` and `LexWarningType`
+  are exported from `Latti.Fields.Parser`. The exposed modules are the
+  counterparts of the four `Cabal-fields` modules that describe the fields
+  format.
+* Requires `base >= 4.18`, so `Foldable1` instances need no CPP. The `@since`
+  annotations inherited from `Cabal-fields` are gone: they gave Cabal
+  versions, which mean nothing for a new package.

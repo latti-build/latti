@@ -51,6 +51,12 @@ module Latti.Fields.Parser
     -- * Errors
   , ParseError (..)
 
+    -- * Warnings
+    -- | The warnings 'readFields'' reports, defined alongside the lexer that
+    -- produces them.
+  , LexWarning (..)
+  , LexWarningType (..)
+
     -- * Grammar and parsing
     -- $grammar
 
@@ -66,7 +72,6 @@ import Data.STRef (newSTRef, readSTRef)
 import Latti.Fields.FlatParse
 import Latti.Fields.Field
 import Latti.Fields.Lexer
-import Latti.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
 import Latti.Fields.LineMap (LineMap)
 import Latti.Fields.Position (Position (..), positionCol, showPos)
 

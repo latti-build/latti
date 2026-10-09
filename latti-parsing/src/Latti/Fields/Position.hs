@@ -60,8 +60,6 @@ zeroPos = Position 0 0
 --
 -- >>> positionCol (Position 3 7)
 -- 7
---
--- @since 3.0.0.0
 positionCol :: Position -> Int
 positionCol (Position _ c) = c
 
@@ -69,7 +67,5 @@ positionCol (Position _ c) = c
 --
 -- >>> positionRow (Position 3 7)
 -- 3
---
--- @since 3.0.0.0
 positionRow :: Position -> Int
 positionRow (Position r _) = r

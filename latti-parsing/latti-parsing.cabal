@@ -14,10 +14,10 @@ description:
 
     The grammar is unchanged; see @GRAMMAR.md@.
 
--- Six modules (Field, Internal, Position, Pretty, Source, Warning) and
--- GRAMMAR.md are taken from Cabal-fields, verbatim but for the module names,
--- so this package carries the Cabal project's licence and copyright alongside
--- its own.
+-- Four modules (Field, Internal, Position, Pretty) and GRAMMAR.md are taken
+-- from Cabal-fields, with little more than the module names changed, so this
+-- package carries the Cabal project's licence and copyright alongside its
+-- own.
 --
 -- Latti.Fields.FlatParse is a narrowed transcription of flatparse
 -- (© 2021 András Kovács), which is MIT; hence the compound licence and the
@@ -45,18 +45,17 @@ library
     ghc-options:      -O2
     hs-source-dirs:   src
     default-language: Haskell2010
-    -- Exactly the modules that Cabal-syntax and cabal-install import, no
-    -- more: everything needed to parse a cabal file and read the result.
-    -- Cabal-fields also exposes Distribution.Fields.Lexer, but nothing outside
-    -- the package imports it, and here it would leak the parser's internals.
+    -- The counterparts of the Cabal-fields modules that describe the fields
+    -- format itself: everything needed to parse a cabal file and read the
+    -- result. Cabal-fields also exposes Distribution.Fields.Lexer, which here
+    -- would leak the parser's internals; .LexerMonad, whose warning types
+    -- .Parser exports here; and .Warning and .Source, which belong to the
+    -- package-description layer.
     exposed-modules:
         Latti.Fields.Field
-        Latti.Fields.LexerMonad
         Latti.Fields.Parser
         Latti.Fields.Position
         Latti.Fields.Pretty
-        Latti.Fields.Source
-        Latti.Fields.Warning
     other-modules:
         Latti.Fields.FlatParse
         Latti.Fields.Internal
@@ -64,12 +63,11 @@ library
         Latti.Fields.LineMap
     build-depends:
         , array      >=0.5    && <0.6
-        , base       >=4.17   && <5
+        , base       >=4.18   && <5
         , binary     >=0.8.1  && <0.9
         , bytestring >=0.11   && <0.13
         , containers >=0.6    && <0.9
         , deepseq    >=1.4.3  && <1.7
-        , filepath   >=1.4    && <1.6
         , pretty     >=1.1.1  && <1.2
         , text       >=2.0.2  && <2.2
 

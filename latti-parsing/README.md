@@ -57,31 +57,41 @@ accumulating them unconditionally reports strictly more than the original does.
 |---|---|---|
 | module names | `Distribution.Fields.*` | `Latti.Fields.*` |
 | `ParseError` | Parsec's `Text.Parsec.Error.ParseError` | a local record: position, what was expected, what was found |
-| `.LexerMonad` | the `Lex` state monad plus the warning types | the warning types only (`LexWarning`, `LexWarningType`, `toPWarnings`) |
+| `.LexerMonad` | the `Lex` state monad, the warning types, and `toPWarnings` | gone; `.Parser` exports the warning types (`LexWarning`, `LexWarningType`) |
+| `.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
 | `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
 
 Code moving over from `Cabal-fields` renames its imports from
 `Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
 rendered a `ParseError` with `show` needs no change; code that took it apart
-with `Text.Parsec.Error` does. Everything else — `Latti.Fields.Field`,
-`.Position`, `.Pretty`, `.Source`, `.Warning`, and the `readFields` /
-`readFields'` entry points — is unchanged, and `Latti.Fields.LexerMonad` still
-exports what `Cabal-syntax` and `cabal-install` import from its `Cabal-fields`
-counterpart.
+with `Text.Parsec.Error` does. `Latti.Fields.Field`, `.Position`, `.Pretty`,
+the warning types, and the `readFields` / `readFields'` entry points are
+unchanged; the warning types are imported from `Latti.Fields.Parser`, next to
+the `readFields'` that returns them, because once the `Lex` monad and
+`toPWarnings` are gone they are all `.LexerMonad` would hold.
 
-`Distribution.Fields.Lexer` is the one module that goes away. `Cabal-fields`
-exposes it, but nothing outside that package imports it — within the cabal
+`Distribution.Fields.Warning` and `Distribution.Fields.Source` go away, and so
+does `toPWarnings`. They are the package-description layer's warning
+machinery: `PWarnType` classifies 27 kinds of warning, of which the field
+layer can produce four, and `PSource` records which file a warning came from.
+The field layer reports what it saw as `LexWarning`s; classifying and wording
+them is done by the layer that defines `PWarning`. In this repository that is
+`cabal-parsing-description`, whose `toCabalWarnings` builds `Cabal-syntax`'s
+`PWarning`s with the same coalescing and wording `toPWarnings` used.
+
+`Distribution.Fields.Lexer` goes away too. `Cabal-fields` exposes it, but nothing outside that package imports it — within the cabal
 tree, only `Cabal-fields`' own `Distribution.Fields.Parser` does. Exposing it
 here would mean exposing a good deal more than the reference does, because
 there is no separate lexer pass to hide behind: `lexToken :: P s e LToken`
 cannot be named without also exposing the parser monad, its reader
 environment, the event log the warnings accumulate in, and the mode type. The
-exposed modules are therefore the counterparts of exactly the seven that
-`Cabal-syntax` and `cabal-install` import — enough to parse a cabal file and
+exposed modules are therefore the counterparts of the four `Cabal-fields`
+modules that describe the fields format — enough to parse a cabal file and
 read the result, and nothing else.
 
 Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
-them; the rest of the dependency set is unchanged.
+them, and `filepath` went with `.Warning`; the rest of the dependency set is
+unchanged.
 
 ## Vendored, not depended on
 

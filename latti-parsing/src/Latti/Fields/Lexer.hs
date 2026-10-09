@@ -47,6 +47,10 @@ module Latti.Fields.Lexer
   , LToken (..)
   , describeToken
 
+    -- * Warnings
+  , LexWarning (..)
+  , LexWarningType (..)
+
     -- * The parser monad
   , P
   , Env (..)
@@ -85,7 +89,6 @@ import Data.Foldable (traverse_)
 import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef)
 import Data.Word (Word8)
 import Latti.Fields.FlatParse
-import Latti.Fields.LexerMonad (LexWarning (..), LexWarningType (..))
 import Latti.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
 import Latti.Fields.Position (Position)
 
@@ -133,6 +136,33 @@ describeToken t = case t of
   LexicalError is
     | B.null is -> "character in input"
     | otherwise -> "character in input " ++ show (B8.head is)
+
+-------------------------------------------------------------------------------
+-- Warnings
+-------------------------------------------------------------------------------
+
+-- | The things the lexer and parser warn about. All of them concern the fields
+-- format itself; classifying and wording them for a user is left to the layer
+-- above (see the README).
+data LexWarningType
+  = -- | Encountered non breaking space
+    LexWarningNBSP
+  | -- | BOM at the start of the cabal file
+    LexWarningBOM
+  | -- | Leading tags
+    LexWarningTab
+  | -- | indentation decreases
+    LexInconsistentIndentation
+  | -- | Brace syntax used
+    LexBraces
+  deriving (Eq, Ord, Show)
+
+-- | A lexer warning: its kind and the position it occurred at.
+data LexWarning
+  = LexWarning
+      !LexWarningType
+      {-# UNPACK #-} !Position
+  deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------
 -- The parser monad

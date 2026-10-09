@@ -13,10 +13,14 @@ module Distribution.PackageDescription.Flat.Convert
   , toCabalPosition
   ) where
 
+import Data.List (intercalate)
+import qualified Data.List.NonEmpty as NE
+import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
+
 import qualified "latti-parsing" Latti.Fields.Field as Flat
-import qualified "latti-parsing" Latti.Fields.LexerMonad as Flat
+import qualified "latti-parsing" Latti.Fields.Parser as Flat
 import qualified "latti-parsing" Latti.Fields.Position as Flat
-import qualified "latti-parsing" Latti.Fields.Warning as Flat
 
 import Distribution.Fields
   ( Field (..)
@@ -46,17 +50,31 @@ toCabalFields = map field
 toCabalPosition :: Flat.Position -> Position
 toCabalPosition (Flat.Position row col) = Position row col
 
--- | Retype the lexer's warnings, going through @latti-parsing@'s own
--- 'Flat.toPWarnings' so that the coalescing and the message wording stay in one
--- place.
+-- | Turn the lexer's warnings into @Cabal-syntax@ 'PWarning's, as
+-- @Cabal-fields@' @toPWarnings@ does. Warnings of the same type are coalesced
+-- into a single 'PWarning' listing all positions, in the order of
+-- 'Flat.LexWarningType'; 'Flat.LexBraces' is dropped entirely, because it is
+-- informational only.
+--
+-- This lives here, not in @latti-parsing@, because 'PWarning' and its
+-- classification belong to the package-description layer: the field layer
+-- only reports what it saw.
 toCabalWarnings :: [Flat.LexWarning] -> [PWarning]
-toCabalWarnings = map warning . Flat.toPWarnings
+toCabalWarnings =
+  mapMaybe (uncurry toWarning)
+    . Map.toList
+    . Map.fromListWith (flip (<>)) -- fromListWith gives existing element first.
+    . map (\(Flat.LexWarning t p) -> (t, pure p))
   where
-    warning (Flat.PWarning ty p msg) = PWarning (warnType ty) (toCabalPosition p) msg
+    toWarning Flat.LexWarningBOM poss =
+      Just $ warning PWTLexBOM poss "Byte-order mark found at the beginning of the file"
+    toWarning Flat.LexWarningNBSP poss =
+      Just $ warning PWTLexNBSP poss $ "Non breaking spaces at " ++ intercalate ", " (NE.toList $ fmap Flat.showPos poss)
+    toWarning Flat.LexWarningTab poss =
+      Just $ warning PWTLexTab poss $ "Tabs used as indentation at " ++ intercalate ", " (NE.toList $ fmap Flat.showPos poss)
+    toWarning Flat.LexInconsistentIndentation poss =
+      Just $ warning PWTInconsistentIndentation poss $ "Inconsistent indentation. Indentation jumps at lines " ++ intercalate ", " (NE.toList $ fmap (show . Flat.positionRow) poss)
+    toWarning Flat.LexBraces _ =
+      Nothing
 
-    -- 'Flat.toPWarnings' only ever produces these four.
-    warnType Flat.PWTLexBOM = PWTLexBOM
-    warnType Flat.PWTLexNBSP = PWTLexNBSP
-    warnType Flat.PWTLexTab = PWTLexTab
-    warnType Flat.PWTInconsistentIndentation = PWTInconsistentIndentation
-    warnType _ = PWTOther
+    warning ty poss = PWarning ty (toCabalPosition (NE.head poss))

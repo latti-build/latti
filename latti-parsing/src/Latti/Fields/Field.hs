@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE StandaloneDeriving #-}
 
@@ -37,10 +36,8 @@ import qualified Data.ByteString.Char8 as B
 import qualified Data.Char as Char
 import Data.List (intercalate)
 import Latti.Fields.Internal (showTokenStr, fromUTF8BS)
-#if MIN_VERSION_base(4,18,0)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Foldable1 as F1
-#endif
 
 -- $setup
 -- >>> :set -XOverloadedStrings
@@ -66,7 +63,6 @@ data Field ann
     Section !(Name ann) [SectionArg ann] [Field ann]
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
--- | @since 3.12.0.0
 deriving instance Ord ann => Ord (Field ann)
 
 -- | The 'Name' of a field or section.
@@ -99,18 +95,13 @@ fieldUniverse f@(Field _ _) = [f]
 data FieldLine ann = FieldLine !ann !ByteString
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
--- | @since 3.12.0.0
 deriving instance Ord ann => Ord (FieldLine ann)
 
 -- | The annotation (source position) of a field line.
---
--- @since 3.0.0.0
 fieldLineAnn :: FieldLine ann -> ann
 fieldLineAnn (FieldLine ann _) = ann
 
 -- | The raw bytes of a field line (no newline; see the 'FieldLine' invariant).
---
--- @since 3.0.0.0
 fieldLineBS :: FieldLine ann -> ByteString
 fieldLineBS (FieldLine _ bs) = bs
 
@@ -127,7 +118,6 @@ data SectionArg ann
     SecArgOther !ann !ByteString
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
--- | @since 3.12.0.0
 deriving instance Ord ann => Ord (SectionArg ann)
 
 -- | Extract annotation from 'SectionArg'.
@@ -151,7 +141,6 @@ type FieldName = ByteString
 data Name ann = Name !ann !FieldName
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
--- | @since 3.12.0.0
 deriving instance Ord ann => Ord (Name ann)
 
 -- | Construct a 'Name', normalising the bytes to lower case (ASCII) so that
@@ -184,8 +173,6 @@ nameAnn (Name ann _) = ann
 --
 -- >>> sectionArgsToString [SecArgName () "base", SecArgOther () ">=", SecArgName () "4"]
 -- "base >= 4"
---
--- @since 3.6.0.0
 sectionArgsToString :: [SectionArg ann] -> String
 sectionArgsToString = unwords . map toStr
   where
@@ -202,8 +189,6 @@ sectionArgsToString = unwords . map toStr
 --
 -- >>> fieldLinesToString [FieldLine () "alpha", FieldLine () "beta"]
 -- "alpha\nbeta"
---
--- @since 3.6.0.0
 fieldLinesToString :: [FieldLine ann] -> String
 fieldLinesToString =
   -- intercalate to avoid trailing newline.
@@ -215,25 +200,17 @@ fieldLinesToString =
 -- Foldable1
 -------------------------------------------------------------------------------
 
-#if MIN_VERSION_base(4,18,0)
-
--- | @since 3.12.0.0
 instance F1.Foldable1 Field where
   foldMap1 f (Field x ys) =
     F1.fold1 (F1.foldMap1 f x :| map (F1.foldMap1 f) ys)
   foldMap1 f (Section x ys zs) =
     F1.fold1 (F1.foldMap1 f x :| map (F1.foldMap1 f) ys ++ map (F1.foldMap1 f) zs)
 
--- | @since 3.12.0.0
 instance F1.Foldable1 FieldLine where
   foldMap1 = (. fieldLineAnn)
 
--- | @since 3.12.0.0
 instance F1.Foldable1 SectionArg where
   foldMap1 = (. sectionArgAnn)
 
--- | @since 3.12.0.0
 instance F1.Foldable1 Name where
   foldMap1 = (. nameAnn)
-
-#endif
