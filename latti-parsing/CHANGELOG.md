@@ -1,5 +1,16 @@
 # Revision history for latti-parsing
 
+## Unreleased
+
+* Exact printing and editing (`EXACT.md`): `Latti.Fields.Exact.*` parses a
+  file into a lossless syntax tree that renders back byte for byte, edits it
+  (fields, sections, value lines, section arguments) in the style of the
+  surrounding file, and checks every result by parsing it again.
+* `parseDocument` and `readFields` run the same grammar, which now builds an
+  internal tree that both project; the grammar moved from
+  `Latti.Fields.Parser` to the internal `Latti.Fields.Grammar`. The public
+  API of `Latti.Fields.Parser` is unchanged.
+
 ## 0.1.0.0
 
 * A reimplementation of `Cabal-fields` 3.17.0.0 on top of `flatparse`-style

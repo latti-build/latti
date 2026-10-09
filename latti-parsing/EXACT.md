@@ -1,11 +1,14 @@
 # Exact printing and editing
 
-Status: **proposed** (2026-10-09). Nothing here is implemented yet.
+Status: **implemented** (2026-10-09). Proposed and implemented the same day.
 Decided the same day: the default indentation step is four spaces (§9), names
 carry no meaning at this layer (below), and lexer warnings play no part in
 this API. Editing the entries of a list value was first placed in this package
 and moved out the same day, because it needs value syntax that the fields
-format does not define (see Non-goals).
+format does not define (see Non-goals). Where the implementation settled a
+detail differently from the first draft, this document now says what was
+built; [Changes made while implementing](#changes-made-while-implementing)
+lists each one and why.
 
 This document designs an API for editing `.cabal` and `cabal.project` files
 without changing any byte the edit did not ask to change. It sits on top of the
@@ -37,6 +40,7 @@ belong to that step, not to this document.
 12. [Laws and tests](#laws-and-tests)
 13. [Implementation in the parser](#implementation-in-the-parser)
 14. [Modules](#modules)
+15. [Changes made while implementing](#changes-made-while-implementing)
 
 ---
 
@@ -171,7 +175,11 @@ exposed-modules: Foo
 ```
 
 Indentation is measured as the lexer measures it: characters of leading
-whitespace, counting a non-breaking space as one. When several layout blocks
+whitespace, counting a tab or a non-breaking space as one. In practice a
+trivia comment line is indented with spaces and tabs only: the lexer
+recognises a comment line only after spaces and tabs, so a line that starts
+with a non-breaking space and then `--` is a field line inside a field value,
+and a parse error elsewhere. When several layout blocks
 end at the same point, the innermost one claims first, taking the longest run
 of lines indented further than its own name. Blank lines are claimed only
 when a claimed comment line follows them. Whatever is left goes to the next
@@ -338,8 +346,9 @@ imported qualified, usually as `L`.
 ```haskell
 -- Latti.Fields.Exact.Optics  (import qualified ... as L)
 
--- Something that holds a block of items: the document, or a section.
-class Container c where
+-- Something that holds a block of items: the document, or a section. The
+-- block comes last among a container's tokens; edits rely on that.
+class Traversable c => Container c where
   block :: Functor f => (Block ann -> f (Block ann)) -> c ann -> f (c ann)
 
 instance Container Document
@@ -357,6 +366,8 @@ sectionsWhere  :: (Container c, Applicative f) => (SectionItem Token -> Bool) ->
 
 -- Tokens.
 itemNameToken  :: Functor f => (ann -> f ann) -> Item ann -> f (Item ann)
+fieldNameToken :: Functor f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
+sectionNameToken :: Functor f => (ann -> f ann) -> SectionItem ann -> f (SectionItem ann)
 valueLines     :: Applicative f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
 valueLineAt    :: Applicative f => Int -> (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
 sectionArgs    :: Applicative f => (Arg ann -> f (Arg ann)) -> SectionItem ann -> f (SectionItem ann)
@@ -440,12 +451,25 @@ matches is a decision for the layer that knows what the fields mean.
 **Insertion** produces whole lines:
 
 - **Indentation and alignment** come from §9.
-- **Preceding blank lines** copy the item that will follow the new one. If
-  the new item is last, they copy the nearest item of the same kind.
+- **Preceding blank lines** copy the nearest item of the same kind, looking
+  first at the item that will follow the new one, then the one before it,
+  then outwards. The first item of a block does not count: its blank lines
+  separate it from what precedes the block, not from a sibling. With nothing
+  to copy, a section that is not first gets one blank line and anything else
+  none. The new item never gets more blank lines than the item it goes in
+  front of has, so a tight group stays tight.
+- **Where the new item goes among the trivia.** In front of an item, it goes
+  after the trivia that is not that item's (everything up to its last blank
+  line: a file header, a comment about a group) and before the comments that
+  are. At the end of a block, it goes in front of the block end's trivia, so
+  comments that Rule 2 gave to the block stay with the block.
 - **Newline before.** If the token before the insertion point has no newline
   in its trailing trivia (the last line of a file without a final newline),
   the newline moves. The previous token gains one, and the new item's last
-  token goes without one, so the file still ends without a newline.
+  token goes without one, so the file still ends without a newline. This can
+  only be the end of a file: anywhere else, a token before the insertion
+  point without a newline means the following item shares its line, and the
+  insertion fails with `NoLayout`.
 - **Into a braced block.** This works only if every existing item and the
   closing `}` start their own lines. Otherwise it fails with
   `NoLayout`. A braced block written on one line has no layout to copy, and
@@ -466,9 +490,28 @@ its leading trivia:
 - **Blank lines collapse.** Where kept lines meet the next token's own leading
   trivia, the number of blank lines between them is the larger of the two
   counts, not their sum. Deleting a section between two blank-line-separated
-  sections therefore leaves one blank line, not two.
+  sections therefore leaves one blank line, not two. On a tie the next
+  token's own blank lines are kept, byte for byte.
+- **Blank lines in front of the block end go.** They separated the deleted
+  item from the one before it, and nothing follows them any more.
 - **Trailing trivia goes with the item.** That includes a comment after a
   section header.
+- **A shared line is handed on.** An item that shares the deleted item's
+  last line (`else { … }` after `if … { … }`) takes over the deleted item's
+  line start and indentation; otherwise it would move to the column of
+  whatever precedes, which can be a different section. The other way round,
+  deleting an item that shares its first line with the one before it
+  (`else { … }`) leaves that line its newline.
+- **A deeper next item is narrowed.** If the item after a deleted one is
+  indented further than the deleted one, it takes the deleted item's
+  indentation. Its own indentation may have been valid only because the
+  deleted item ended the field before it: `   else { … }` at indent 3 after
+  `  if … { … }` would otherwise become a value line of a field at indent 2.
+  Narrowing a sibling never moves it out of its block, and its children stay
+  indented past it.
+- **Newline after.** Deleting the item that ends a file without a final
+  newline takes the newline from the token now before the end, so the file
+  still ends without one. This mirrors insertion.
 
 ### Lines in a field value
 
@@ -502,6 +545,8 @@ deleteValueLines :: (ByteString -> Bool) -> FieldItem Token -> FieldItem Token
 
 - **Comment lines directly above** a deleted line go with it.
 - **Blank-line-separated comments** stay.
+- **Deleting a first line on the name's line** gives its newline to the
+  colon; the lines after it, if any, stay on their own lines.
 - **Deleting every line of a layout value** leaves `name:` with no value. That
   is valid syntax, and whether it is meaningful is the caller's business.
 
@@ -513,7 +558,12 @@ setSectionArgs :: [NewArg] -> SectionItem Token -> SectionItem Token
 
 - **Spacing.** The first argument keeps the spacing the old first argument
   had after the name (one space if there were no arguments). The rest are
-  separated by one space.
+  separated by one space. Whatever ended the header line (a comment, the
+  newline, the space before a brace) still ends it.
+- **One argument, one token.** Each `NewArg` must lex as one token:
+  `NewArg ArgName "os(windows)"` lexes as four, so the check of §10 rejects
+  it with `ResultDiffers`. Spelling conditions is the job of the layer that
+  knows what they mean.
 - **Renaming** an item, or rewriting one token, goes through the token lenses.
   Validity is left to §10.
 
@@ -524,7 +574,8 @@ newDocument :: Style -> [NewItem] -> Document Token
 ```
 
 `latti new` and `latti init` can build their files through the same printer
-that edits use. One code path then decides what Lattice's output looks like.
+that edits use. One code path then decides what Lattice's output looks like:
+`newDocument` inserts each item last into an empty document.
 
 ## Style inference
 
@@ -542,19 +593,32 @@ data ValueShape = FirstLineInline | FirstLineBelow
 
 inferStyle   :: Document Token -> Style
 defaultStyle :: Style    -- for newDocument: LF, four spaces, AsGiven, FirstLineBelow
+
+-- What one container shows: decided per edit, exported for tests and callers.
+data Local = Local
+  { localIndent :: !ByteString                       -- for a new item
+  , localAlign  :: !(Maybe Int)                      -- the column siblings align values to
+  , localShape  :: !(Maybe (ValueShape, ByteString)) -- a sibling's multi-line value
+  }
+inferLocal :: Container c => Style -> Maybe ByteString -> Int -> c Token -> Local
 ```
 
 `Style` holds what is decided once per document. Each edit decides the rest
 locally, from the container it edits:
 
-- **Indentation of a new item** copies the indentation bytes of a sibling.
+- **Indentation of a new item** copies the indentation bytes of a sibling
+  that starts its own line: the item at the insertion point, else the one
+  before it, else the nearest.
   Bytes, not a width, so tab-indented files stay tab-indented. With no
   sibling, it is the container's indentation plus `styleIndentStep`, or none
   at the top level.
 - **Value alignment.** Some sibling fields have their first value line on the
   name's line, and their colons padded so the values start at the same
-  column. If at least two do, the new field is padded to that column, or
-  given one space if its name is too long. Otherwise one space. The column is
+  column. If at least two share the most common column, and at least one of
+  those is padded (more than one space after the colon), the new field is
+  padded to that column, or given one space if its name is too long.
+  Otherwise one space. Two unpadded fields whose names happen to be the same
+  length are not an alignment. The column is
   measured in characters, as `indentWidth` measures. A line containing a tab
   before the value counts as unaligned.
 - **Multi-line values** copy a sibling multi-line field's shape: whether its
@@ -713,7 +777,12 @@ The laws, each checked by the test plan below:
    anything `parseDocument` returns.
 5. **Insert then delete is the identity.** If no item named `n` exists, then
    `deleteItems ((== n) . itemName) <$> insertItem s p (NewField n ls) c ==
-   Right c`, up to `normalise`. The same holds for value lines.
+   Right c`, up to `normalise`. The same holds for value lines, with one
+   exception: whitespace after the colon of an empty value becomes the
+   padding of the first line inserted into it, and deleting that line does
+   not put it back. `foo:` and `foo: ` both become `foo: x`, so no deletion
+   could tell which to restore, and restoring trailing whitespace in the
+   common case would be worse than dropping it in this one.
 6. **Trivia views round-trip.** `renderLeading . viewLeading == id`, and the
    same for `Trailing`.
 
@@ -738,6 +807,13 @@ The test plan follows the repository's rule: test a set by enumerating it.
   failure of the direct check is a style-inference bug.
 - **Golden tests:** the examples of §11, plus one per ownership rule.
 
+Where they run: laws 1, 2 and 4, and the token invariants of §5, are part of
+every `differential` check, so `--tar`, a directory, `--fuzz` and
+`--fuzz-lines` all cover them; `test/ExactSpec.hs` runs them on every golden
+input, including the 256 byte cases. `differential --edits` runs laws 3 and 5
+and the style checks, and also inserts and deletes a value line in every
+field. The golden tests are in `test/ExactSpec.hs`.
+
 ## Implementation in the parser
 
 The lexer does not change. The parser changes as follows:
@@ -747,8 +823,13 @@ The lexer does not change. The parser changes as follows:
    the start of a line is reported at the line start (`GRAMMAR.md`), so its
    span is the one byte before the position after the token.
 2. **The grammar functions build one internal tree.** It carries every
-   token's span and the shape `Document` needs: which values and bodies were
-   layout, braced or inline. It lives in an internal module.
+   token's start and the shape `Document` needs: which values and bodies were
+   layout, braced or inline, as constructors of the element type so that the
+   tree costs one node per element. Ends need not be stored: names, field
+   lines and arguments are exact slices of the input (a quoted argument is
+   its contents and two quotes), and colons and braces are one byte. The
+   grammar moved from `Parser` to the internal module `Grammar`, because both
+   entry points have to run it and `Parser` is exposed.
 3. **`readFields'` projects that tree** to `[Field Position]`, as today.
    `parseDocument` projects it to `Document Token`: slice the token texts,
    split the gaps by Rule 1, then apply Rules 2 and 3. The trivia rules sit
@@ -763,6 +844,9 @@ measurement noise. If recording spans costs a measurable amount, the grammar
 functions get a builder parameter that is specialised away (`INLINE`) for
 `readFields`. The README reports `parseDocument`'s own cost, measured.
 
+**Measured** (2026-10-09): see the README's "Is it faster?". Recording the
+colon and brace positions costs 0.6% more allocation for `readFields`.
+
 ## Modules
 
 | module | exposed | contents |
@@ -775,8 +859,51 @@ functions get a builder parameter that is specialised away (`INLINE`) for
 | `Latti.Fields.Exact.Edit` | yes | `NewItem`, `Placement`, item and line edits, `normalise`, `checkedRender`, `editDocument`, `newDocument` |
 | `Latti.Fields.Exact.Ownership` | no | Rules 1–3, shared by parsing and `normalise` |
 | `Latti.Fields.SpanTree` | no | the parser's internal tree and both projections |
+| `Latti.Fields.Grammar` | no | the grammar, moved out of `Parser` so that both entry points can run it; `ParseError` |
 
 All are `Haskell2010` with the extensions spelled out, like `Parser.hs`
 (`RankNTypes` for the optics). Nothing here touches the four modules that
 mirror `Cabal-fields`. The README's "API differences" table gains a row for
 the additions.
+
+## Changes made while implementing
+
+Each settled on 2026-10-09, while implementing; the sections above already
+say what was built.
+
+- **Blank lines before a new item (§8).** The draft said they copy the item
+  that will follow the new one. §11's first example contradicts that: the
+  `if` that follows has a blank line above it, and the new field gets none.
+  They now copy the nearest item of the same kind, starting with the one that
+  follows, and never exceed the following item's count. The cap is also what
+  makes law 5 hold: deleting the new item collapses its blank lines into the
+  following item's, which only gives back the original if they were no more.
+- **Where an inserted item goes among the trivia (§8),** which the draft left
+  open: after what is not the following item's, before what is, and in front
+  of a block end's trivia. Law 5 forces both: anything else would make a
+  later deletion take comments that were not the new item's.
+- **Deletion drops blank lines in front of a block end, and mirrors the
+  final-newline rule of insertion (§8).** Without either, deleting what was
+  just inserted last would leave blank lines, or a final newline, behind.
+- **`Container` has `Traversable` as a superclass (§7).** Edits walk the
+  container's own tokens (a section's header, a document's byte-order mark)
+  to decide whether the insertion point starts a line.
+- **`fieldNameToken` and `sectionNameToken` (§7).** `fieldsNamed` focuses a
+  `FieldItem`, not an `Item`, so renaming one needs a lens at that type.
+- **`Local` and `inferLocal` are exported (§9).** They are the per-container
+  half of style inference, and the tests check new items against them.
+- **Non-breaking-space indentation of comments (§4).** The lexer never
+  treats such a line as a comment, so Rule 2 never meets one; the golden test
+  for indentation width uses tabs instead.
+- **A `Grammar` module (§13, §14).** Not in the draft's table; see §13.
+- **Deletion hands a shared line on (§8).** Found by `differential --edits`
+  on Hackage: deleting `if … { … }` left the `else { … }` that followed it on
+  the same line at column 0, outside its section.
+- **Deletion narrows a deeper next item (§8).** Found by `differential
+  --edits` on Hackage (lvish 1.1.1.1): deleting an `if` let the `else` after
+  it, indented one space more, become part of the field before.
+- **Law 5 has one exception (§12).** Found by `differential --edits` on
+  Hackage: dozens of old files leave whitespace after the colon of an empty
+  field (`Extensions: `). Inserting a value line there cannot be undone
+  exactly; see law 5. The whitespace is kept as the new line's padding,
+  which is often alignment.

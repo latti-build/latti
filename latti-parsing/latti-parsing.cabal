@@ -52,15 +52,24 @@ library
     -- .Parser exports here; and .Warning and .Source, which belong to the
     -- package-description layer.
     exposed-modules:
+        Latti.Fields.Exact.Edit
+        Latti.Fields.Exact.Optics
+        Latti.Fields.Exact.Parse
+        Latti.Fields.Exact.Style
+        Latti.Fields.Exact.Syntax
+        Latti.Fields.Exact.Trivia
         Latti.Fields.Field
         Latti.Fields.Parser
         Latti.Fields.Position
         Latti.Fields.Pretty
     other-modules:
+        Latti.Fields.Exact.Ownership
         Latti.Fields.FlatParse
+        Latti.Fields.Grammar
         Latti.Fields.Internal
         Latti.Fields.Lexer
         Latti.Fields.LineMap
+        Latti.Fields.SpanTree
     build-depends:
         , array      >=0.5    && <0.6
         , base       >=4.18   && <5
@@ -88,6 +97,9 @@ test-suite spec
     hs-source-dirs:   test
     default-language: Haskell2010
     main-is:          Spec.hs
+    other-modules:
+        Cases
+        ExactSpec
     build-depends:
         , base
         , bytestring

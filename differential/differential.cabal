@@ -8,6 +8,7 @@ executable differential
     hs-source-dirs:   src
     default-language: Haskell2010
     main-is:          Main.hs
+    other-modules:    Edits, Exact
     ghc-options:      -Wall -rtsopts
     build-depends:
         , base

@@ -3,7 +3,7 @@
 -- | Throughput of the two implementations on real cabal files.
 module Main (main) where
 
-import Control.DeepSeq (NFData (..), force)
+import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Criterion.Main
 import qualified Data.ByteString as B
@@ -15,6 +15,9 @@ import System.FilePath ((</>))
 import qualified "Cabal-fields" Distribution.Fields.Field as RefF
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
 import qualified "Cabal-fields" Distribution.Fields.Position as RefP
+import Data.Foldable (toList)
+import qualified "latti-parsing" Latti.Fields.Exact.Parse as Exact
+import qualified "latti-parsing" Latti.Fields.Exact.Syntax as Exact
 import qualified "latti-parsing" Latti.Fields.Field as NewF
 import qualified "latti-parsing" Latti.Fields.Parser as New
 import qualified "latti-parsing" Latti.Fields.Position as NewP
@@ -36,6 +39,10 @@ newSize = sum . map go
     nameLen (NewF.Name p b) = pos p + B.length b
     pos (NewP.Position a b) = a + b
 
+-- Every token, every byte of trivia.
+docSize :: Exact.Document Exact.Token -> Int
+docSize = sum . map (\(Exact.Token l t r) -> B.length l + B.length t + B.length r) . toList
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -55,6 +62,10 @@ main = do
           nf (map (either (const 0) refSize . Ref.readFields)) corpus
       , bench "latti-parsing (flatparse)" $
           nf (map (either (const 0) newSize . New.readFields)) corpus
+      , bench "latti-parsing parseDocument" $
+          nf (map (either (const 0) docSize . Exact.parseDocument)) corpus
+      , bench "latti-parsing parseDocument + render" $
+          nf (map (either (const 0) (B.length . Exact.render) . Exact.parseDocument)) corpus
       ]
 
 collect :: FilePath -> IO [FilePath]

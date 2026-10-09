@@ -60,6 +60,7 @@ accumulating them unconditionally reports strictly more than the original does.
 | `.LexerMonad` | the `Lex` state monad, the warning types, and `toPWarnings` | gone; `.Parser` exports the warning types (`LexWarning`, `LexWarningType`) |
 | `.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
 | `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
+| `.Exact.*` | — | new: a lossless syntax tree, exact printing and editing; see [Exact printing](#exact-printing) |
 
 Code moving over from `Cabal-fields` renames its imports from
 `Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
@@ -201,6 +202,67 @@ latti-parsing (vendored fp)    3.9 ms
 
 About 1.9× faster, and roughly 40% less allocation. Reproduce with
 `cd differential && cabal run bench -- ../../cabal-fields`.
+
+## Exact printing
+
+`Latti.Fields.Exact.*` reads a file into a syntax tree that keeps every byte:
+each token owns the whitespace and comments around it, by fixed ownership
+rules. Rendering an unedited tree gives back the input, byte for byte. Edits
+(add or delete a field or section, rewrite or insert value lines, change a
+section's arguments) touch only the lines they are about, and new syntax
+copies its indentation, alignment, spacing and line endings from the items
+around it. Every edited file is parsed again and checked before it is
+returned. `EXACT.md` is the design, and says where the implementation
+departed from the first draft.
+
+```haskell
+editDocument
+  (\doc -> L.sectionsNamed "library" []
+             (insertItem (inferStyle doc) AfterFields (NewField "build-depends" ["base"])) doc)
+  bytes
+```
+
+`parseDocument` is not a second parser. The grammar builds one internal tree,
+and `readFields` and `parseDocument` are two projections of it, so they
+accept and reject exactly the same files, with the same errors.
+
+**Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
+`differential/` makes. On all 201,025 `.cabal` files in today's Hackage index,
+the cabal repository's 1,327 files, and 700k fuzzed inputs, rendering the
+parsed document gives back the input exactly, `parseDocument` agrees with
+`readFields`, and the ownership rules are a fixed point. `differential
+--edits` then edits every container of every file: it inserts a field and a
+section, inserts and deletes a value line in every field, and deletes every
+item in turn, and requires each result to parse back to what was built, each
+insertion to be undone exactly by the matching deletion, and each new item to
+be indented and aligned like its siblings.
+
+```console
+$ cd differential
+$ cabal run differential -- --edits --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+checked 16881191 edits on 201025 files (54997 not expressible in the layout), 0 files breaking a law
+```
+
+The 54,997 edits "not expressible in the layout" are the ones the API refuses
+with `NoLayout`: a second line in an inline value, an item in a braced block
+written on one line. That run found four real bugs and one wrong law before it
+came back clean; `EXACT.md`'s last section lists them. It takes about three
+hours, because every check re-renders and re-parses the whole file several
+times.
+
+**Is it fast enough?** On the benchmark corpus below, `parseDocument` costs
+about 2.9 times `readFields`, and rendering the result back adds a little
+more:
+
+```
+readFields                  3.1 ms
+parseDocument               9.1 ms
+parseDocument + render     10.2 ms
+```
+
+Recording the extra positions `parseDocument` needs costs `readFields` 0.6%
+more allocation and no measurable time (3.10 ms against 3.17 ms before the
+change, back to back, within the run-to-run noise).
 
 ## Above the field layer
 

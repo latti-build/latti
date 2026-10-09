@@ -5,6 +5,9 @@
 -- | Run both the reference @Cabal-fields@ parser and the @flatparse@
 -- reimplementation over a corpus of files and report every disagreement.
 --
+-- Every input is also checked against the laws of exact printing
+-- (@latti-parsing/EXACT.md@ §12) that hold for any file; see "Exact".
+--
 -- The two packages expose the same module names with distinct types, so the
 -- comparison goes through 'show': the @Show@ instances are derived and
 -- identical on both sides, which makes a string comparison exact.
@@ -20,10 +23,15 @@ import qualified Data.ByteString.Lazy as BL
 import Data.List (isSuffixOf, sort)
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
+import GHC.Clock (getMonotonicTime)
 import System.Exit (exitFailure)
+import System.IO (BufferMode (..), hSetBuffering, stdout)
+import Text.Printf (printf)
 import System.FilePath ((</>))
 
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
+import Edits (EditStats (..), addStats, editViolations, noStats)
+import Exact (exactViolations)
 import qualified "latti-parsing" Latti.Fields.Parser as New
 
 data Outcome = Outcome
@@ -50,7 +58,7 @@ guarded o =
     Left e -> pure (Left (show (e :: SomeException)))
     Right v -> pure (Right v)
 
-data Verdict = Same | DiffFields | DiffWarnings | DiffAccept | Crash String
+data Verdict = Same | DiffFields | DiffWarnings | DiffAccept | Crash String | ExactBroken [String]
 
 check :: B.ByteString -> IO Verdict
 check bs = do
@@ -63,6 +71,7 @@ check bs = do
       | (outFields ro == Nothing) /= (outFields no == Nothing) -> DiffAccept
       | outFields ro /= outFields no -> DiffFields
       | outWarnings ro /= outWarnings no -> DiffWarnings
+      | violations@(_ : _) <- exactViolations bs -> ExactBroken violations
       | otherwise -> Same
 
 main :: IO ()
@@ -72,11 +81,12 @@ main = do
     ["--tar", f] -> tarball f
     ["--fuzz", n] -> fuzz randomInput (read n)
     ["--fuzz-lines", n] -> fuzz randomLines (read n)
+    "--edits" : rest -> edits rest
     roots -> corpus roots
 
 corpus :: [FilePath] -> IO ()
 corpus roots = do
-  when (null roots) $ putStrLn "usage: differential (DIR-OR-FILE... | --tar FILE | --fuzz N | --fuzz-lines N)" >> exitFailure
+  when (null roots) $ putStrLn "usage: differential (DIR-OR-FILE... | --tar FILE | --fuzz N | --fuzz-lines N | --edits (DIR-OR-FILE... | --tar FILE))" >> exitFailure
   files <- concat <$> mapM collect roots
   putStrLn ("checking " ++ show (length files) ++ " files")
   results <- forM files $ \f -> do
@@ -88,6 +98,7 @@ corpus roots = do
       DiffWarnings -> report "WARNINGS DIFFER" f bs
       DiffAccept -> report "ACCEPT/REJECT DIFFERS" f bs
       Crash e -> putStrLn ("CRASH " ++ f ++ ": " ++ e)
+      ExactBroken vs -> reportExact f bs vs
     pure (tag v)
   let bad = length (filter (/= "same") results)
   putStrLn ""
@@ -103,6 +114,7 @@ tag = \case
   DiffWarnings -> "warnings differ"
   DiffAccept -> "accept/reject differs"
   Crash _ -> "crash"
+  ExactBroken _ -> "exact-printing law broken"
 
 -- | Compare over every @.cabal@ entry of a tar archive — in particular
 -- @~/.cache/cabal/packages/hackage.haskell.org/01-index.tar@, which holds every
@@ -120,12 +132,62 @@ tarball path = do
       v <- check bs
       bad' <- case v of
         Same -> pure bad
+        ExactBroken vs -> do
+          reportExact name bs vs
+          pure (bad + 1)
         _ -> do
           report (tag v) name bs
           pure (bad + 1)
       when (n `mod` 20000 == 0 && n > 0) $
         putStrLn ("  ... " ++ show n ++ " entries, " ++ show bad' ++ " disagreements")
       go (n + 1) bad' rest
+
+-- | Run the editing laws ("Edits") over a tar archive or over files.
+edits :: [String] -> IO ()
+edits args = do
+  hSetBuffering stdout LineBuffering
+  start <- getMonotonicTime
+  inputs <- case args of
+    ["--tar", f] -> filter ((".cabal" `isSuffixOf`) . fst) . tarEntries <$> BL.readFile f
+    roots -> do
+      files <- concat <$> mapM collect roots
+      mapM (\f -> (,) f <$> B.readFile f) files
+  (n, bad, stats) <- go start 0 (0 :: Int) noStats inputs
+  putStrLn ""
+  putStrLn
+    ( "checked "
+        ++ show (statChecked stats)
+        ++ " edits on "
+        ++ show n
+        ++ " files ("
+        ++ show (statNoLayout stats)
+        ++ " not expressible in the layout), "
+        ++ show bad
+        ++ " files breaking a law"
+    )
+  unless (bad == 0) exitFailure
+  where
+    go _ !n !bad !stats [] = pure (n :: Int, bad, stats)
+    go start !n !bad !stats ((name, bs) : rest) = do
+      t0 <- getMonotonicTime
+      let (vs, s) = editViolations bs
+      _ <- evaluate (length (concat vs) + statChecked s + statNoLayout s)
+      t1 <- getMonotonicTime
+      -- A slow file is reported, so that a slow case and a hang can be told
+      -- apart.
+      when (t1 - t0 > 5) $
+        printf "  slow: %s (%d bytes, %d edits) took %.1fs\n" name (B.length bs) (statChecked s) (t1 - t0)
+      bad' <-
+        if null vs
+          then pure bad
+          else do
+            putStrLn ("EDITING LAW BROKEN: " ++ name)
+            mapM_ (putStrLn . ("  " ++)) (take 3 vs)
+            pure (bad + 1)
+      when (n `mod` 5000 == 0 && n > 0) $ do
+        now <- getMonotonicTime
+        printf "  ... %d files, %d breaking a law, %.0fs\n" n bad' (now - start)
+      go start (n + 1) bad' (addStats stats s) rest
 
 -- | A minimal streaming tar reader: enough of the format for the Hackage index
 -- (ustar, with the @prefix@ field for long paths). Avoids a dependency, and
@@ -181,6 +243,7 @@ fuzz gen rounds = do
           v <- check bs
           case v of
             Same -> pure ()
+            ExactBroken vs -> reportExact ("<fuzz #" ++ show i ++ ">") bs vs
             _ -> do
               putStrLn (tag v ++ " on input " ++ show (B.unpack bs))
               report (tag v) ("<fuzz #" ++ show i ++ ">") bs
@@ -276,6 +339,14 @@ report what f bs = do
   when (outWarnings r /= outWarnings n) $ do
     putStrLn ("  ref warns : " ++ trunc (show (outWarnings r)))
     putStrLn ("  new warns : " ++ trunc (show (outWarnings n)))
+  where
+    trunc s = if length s > 400 then take 400 s ++ "..." else s
+
+reportExact :: FilePath -> B.ByteString -> [String] -> IO ()
+reportExact f bs vs = do
+  putStrLn ("EXACT-PRINTING LAW BROKEN: " ++ f)
+  putStrLn ("  input: " ++ trunc (show bs))
+  mapM_ (putStrLn . ("  " ++) . trunc) (take 5 vs)
   where
     trunc s = if length s > 400 then take 400 s ++ "..." else s
 

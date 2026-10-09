@@ -488,7 +488,8 @@ from cabal's default. Leaning yes.
   new syntax copies the style of its neighbours, and every result is parsed
   again and checked before it is written. This is the `toml_edit` model that
   `cargo add` and `uv add` use, not cabal-add's position splicing or
-  `cabal-fmt`'s reprinting. The API is proposed in `latti-parsing/EXACT.md`.
+  `cabal-fmt`'s reprinting. The API is specified in `latti-parsing/EXACT.md`
+  and implemented there (2026-10-09).
   That layer covers the fields format only: a field is a name and a list of
   lines, names repeat freely and carry no meaning. Exact printing of a
   `GenericPackageDescription`, which `add` and `remove` need, is a separate
