@@ -1,9 +1,11 @@
 # Exact printing and editing
 
 Status: **proposed** (2026-10-09). Nothing here is implemented yet.
-Decided the same day: the default indentation step is four spaces (§9), list
-editing lives in this package (§11), names carry no meaning at this layer
-(below), and lexer warnings play no part in this API.
+Decided the same day: the default indentation step is four spaces (§9), names
+carry no meaning at this layer (below), and lexer warnings play no part in
+this API. Editing the entries of a list value was first placed in this package
+and moved out the same day, because it needs value syntax that the fields
+format does not define (see Non-goals).
 
 This document designs an API for editing `.cabal` and `cabal.project` files
 without changing any byte the edit did not ask to change. It sits on top of the
@@ -31,11 +33,10 @@ belong to that step, not to this document.
 8. [Editing](#editing)
 9. [Style inference](#style-inference)
 10. [Checked edits](#checked-edits)
-11. [Lists inside a value](#lists-inside-a-value)
-12. [Worked examples](#worked-examples)
-13. [Laws and tests](#laws-and-tests)
-14. [Implementation in the parser](#implementation-in-the-parser)
-15. [Modules](#modules)
+11. [Worked examples](#worked-examples)
+12. [Laws and tests](#laws-and-tests)
+13. [Implementation in the parser](#implementation-in-the-parser)
+14. [Modules](#modules)
 
 ---
 
@@ -66,9 +67,14 @@ belong to that step, not to this document.
 - **Reformatting.** A `latti fmt` could be built on this tree, but nothing
   here normalises style.
 - **Meaning.** Field names such as `build-depends` and section names such as
-  `if` are just names here. A value is lines of bytes. §11 can split those
-  lines into list entries, but which fields are lists, and with which
-  separator, is the caller's knowledge.
+  `if` are just names here. A value is lines of bytes.
+- **Value syntax.** Splitting a value into list entries, its separators
+  (commas or whitespace, leading or trailing), what nests (brackets, quoted
+  strings), and keeping a list sorted are all defined by the grammar of a
+  particular field, not by the fields format. Editing list entries therefore
+  belongs to the package-description step, which knows each field's grammar
+  and can check an edited value against it. It builds on the line operations
+  of §8 and on `valueLineAt` (§7).
 - **Files that do not parse.** `parseDocument` rejects exactly the inputs
   `readFields` rejects, with the same error.
 - **Warnings.** Nothing here returns or checks lexer warnings. `readFields'`
@@ -87,9 +93,6 @@ belong to that step, not to this document.
 | Go `modfile`, `buildozer` | comments attached to a syntax tree; reprinted in the one canonical style | relies on a canonical format, which `.cabal` does not have |
 | rust-analyzer (`rowan`), Roslyn | lossless concrete syntax tree; trivia attached to tokens; Roslyn splits it into leading and trailing at the end of the line | the ownership rule used here |
 
-uv adds one rule worth copying: when a dependency list is already sorted, a
-new entry goes into its sorted place (§11).
-
 ## The model: tokens own trivia
 
 The lexer of `GRAMMAR.md` splits the input into two kinds of bytes:
@@ -105,7 +108,7 @@ The trivia between two tokens is fully determined by their byte spans: it is
 exactly the bytes from the end of one token to the start of the next.
 `latti-parsing`'s parser already locates every token by a byte offset into a
 single buffer. Recording each token's end offset as well is enough to recover
-all of it, with no re-lexing (§14).
+all of it, with no re-lexing (§13).
 
 Every token stores its own text and the trivia it owns:
 
@@ -355,6 +358,7 @@ sectionsWhere  :: (Container c, Applicative f) => (SectionItem Token -> Bool) ->
 -- Tokens.
 itemNameToken  :: Functor f => (ann -> f ann) -> Item ann -> f (Item ann)
 valueLines     :: Applicative f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
+valueLineAt    :: Applicative f => Int -> (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
 sectionArgs    :: Applicative f => (Arg ann -> f (Arg ann)) -> SectionItem ann -> f (SectionItem ann)
 text, leading, trailing :: Functor f => (ByteString -> f ByteString) -> Token -> f Token
 
@@ -382,9 +386,12 @@ Notes:
   As with `filtered`, an update must not change a matched item's name or
   arguments. Renaming goes through `itemNameToken` on the item itself.
 - **A traversal that matches nothing does nothing.** Callers that require a
-  match check `toListOf` first. The examples in §12 do.
-- **`valueLines` rewrites lines in place.** It cannot change how many lines a
-  field has. Changing the number of lines goes through §8.
+  match check `toListOf` first. The examples in §11 do.
+- **`valueLines` and `valueLineAt` rewrite lines in place.** `valueLineAt i`
+  focuses the line at index `i`, if there is one; it is how a layer above
+  rewrites a single line, such as the neighbour of a line it inserts. Neither
+  can change how many lines a field has. Changing the number of lines goes
+  through §8.
 - **`block` exposes the raw `[Item]`.** Editing that list directly bypasses
   all trivia handling. It is there for the cases §8 does not cover.
 
@@ -411,8 +418,8 @@ data NewArg = NewArg ArgKind ByteString    -- ArgString: unquoted, escapes not i
 data Placement
   = First
   | Last
-  | AfterFields                    -- after the last field before the first section;
-                                   -- the natural place for a field, and Last if there are no sections
+  | AfterFields                    -- after the last field that precedes the first section;
+                                   -- Last if there are no sections
   | Before (Item Token -> Bool)    -- before the first match; Last if none matches
   | After  (Item Token -> Bool)    -- after the last match; Last if none matches
 ```
@@ -427,7 +434,7 @@ deleteItems :: Container c => (Item Token -> Bool) -> c Token -> c Token
 There is deliberately no `Map`-style `alterField`. A name may occur any
 number of times at one level, so "the field called `x`" is not defined at
 this layer. Callers combine a traversal, which updates every match, with
-`insertItem`, used when `toListOf` finds none (§12). Choosing one of several
+`insertItem`, used when `toListOf` finds none (§11). Choosing one of several
 matches is a decision for the layer that knows what the fields mean.
 
 **Insertion** produces whole lines:
@@ -604,63 +611,11 @@ its `documentFields` to equal `documentFields d`. The extra parse costs about
 `render` without a check stays exported, for tests and for callers that check
 in some other way.
 
-## Lists inside a value
-
-Some values are lists, and an edit often concerns one entry rather than one
-line. This is a second layer over §8, in its own module of this package. It is
-still lexical: it reads the value's lines as bytes, splits them into entries
-and separators, and knows nothing about what an entry means.
-
-```haskell
--- Latti.Fields.Exact.List
-data Separator = CommaSeparated | SpaceSeparated
-
-data EntryPlacement
-  = EntryLast
-  | EntrySorted (ByteString -> ByteString)  -- by this key, if the list is already sorted by it; else last
-
-listEntries   :: Separator -> FieldItem Token -> Either EditError [ByteString]
-insertEntry   :: Style -> Separator -> EntryPlacement -> ByteString -> FieldItem Token -> Either EditError (FieldItem Token)
-deleteEntries :: Separator -> (ByteString -> Bool) -> FieldItem Token -> Either EditError (FieldItem Token)
-```
-
-**Splitting.** Separators count only at nesting depth zero: commas, or for
-`SpaceSeparated` runs of whitespace and line breaks. Brackets `()`, `{}`, `[]`
-and double-quoted strings nest. That rule is what keeps values like
-`foo (A as B, C as D)` and `pkg:{a, b}` as one entry each. The caller says
-which separator a value uses; this layer cannot know.
-
-**Layout detection** looks at the existing value and recognises:
-
-- *one entry per line, separators leading:* `, text` on its own line
-  (including the common `  base` / `, text` form);
-- *one entry per line, separators trailing:* `base,`;
-- *packed:* several entries on a line;
-- for each of the above, whether there is an extra separator before the first
-  entry or after the last one.
-
-**Edits follow the detected layout.** One-per-line lists gain or lose a line
-(through `insertValueLine` or `deleteValueLines`), with separators added or
-removed on the neighbouring line as the layout requires. Packed lists gain or
-lose `, entry` within a line. A list with no detectable layout (an empty
-value, or a single entry) gets separators between entries only, never an
-extra one at either end. The layer never introduces a form the value does
-not already use. Whether extra separators are acceptable depends on whatever
-reads the file, which this layer does not know.
-
-**Failure.** An entry that spans several lines, or a layout mixing the cases
-above in a way the change cannot follow, fails with `NoLayout`, never with a
-guess.
-
-**Meaning is checked above this layer.** §10 checks that the file still
-parses into the intended fields and lines. Whether the entries still mean
-what they should is for the layer that knows what the field is.
-
 ## Worked examples
 
 Each example here becomes a golden test.
 
-**Inserting a field: alignment and natural placement.**
+**Inserting a field: alignment, and placement after the fields.**
 
 ```haskell
 L.sectionsNamed "test-suite" ["spec"]
@@ -720,50 +675,23 @@ deleteItems ((== "build-depends") . itemName)
 +      Foo.Baz
 ```
 
-**List entries: sorted insertion, in each of the three layouts.**
+**Composing: add a line to a field, creating the field if there is none.**
 
 ```haskell
-insertEntry s CommaSeparated (EntrySorted firstWord) "containers"
--- firstWord = takeWhile (/= ' ')
-```
-
-```diff
-   build-depends:
-       base >=4.18 && <5
-     , bytestring
-+    , containers
-     , text
-```
-
-```diff
-   build-depends: base >=4.18 && <5,
-+                 containers,
-                  text
-```
-
-```diff
--  build-depends: base, text
-+  build-depends: base, containers, text
-```
-
-**Composing: add an entry to a list field, creating the field if there is
-none.**
-
-```haskell
-addEntry :: Style -> FieldName -> ByteString -> SectionItem Token
-         -> Either EditError (SectionItem Token)
-addEntry s name entry sec
+addLine :: Style -> FieldName -> ByteString -> SectionItem Token
+        -> Either EditError (SectionItem Token)
+addLine s name line sec
   | null (L.toListOf (L.fieldsNamed name) sec) =
-      insertItem s AfterFields (NewField name [entry]) sec
+      insertItem s AfterFields (NewField name [line]) sec
   | otherwise =
-      L.fieldsNamed name (insertEntry s CommaSeparated (EntrySorted firstWord) entry) sec
+      L.fieldsNamed name (insertValueLine s maxBound line) sec  -- the index is clamped
 
 example :: ByteString -> Either EditError ByteString
 example = editDocument $ \doc ->
-  L.sectionsNamed "library" [] (addEntry (inferStyle doc) "build-depends" "containers") doc
+  L.sectionsNamed "library" [] (addLine (inferStyle doc) "exposed-modules" "Foo.Baz") doc
 ```
 
-If the section has two fields of that name, both gain the entry; if the
+If the section has two fields of that name, both gain the line; if the
 document has two matching sections, so do both. That is what a traversal
 means. A caller that wants one of them chooses it before calling.
 
@@ -785,15 +713,14 @@ The laws, each checked by the test plan below:
    anything `parseDocument` returns.
 5. **Insert then delete is the identity.** If no item named `n` exists, then
    `deleteItems ((== n) . itemName) <$> insertItem s p (NewField n ls) c ==
-   Right c`, up to `normalise`. The same holds for value lines and list
-   entries.
+   Right c`, up to `normalise`. The same holds for value lines.
 6. **Trivia views round-trip.** `renderLeading . viewLeading == id`, and the
    same for `Trailing`.
 
 The test plan follows the repository's rule: test a set by enumerating it.
 
 - **Laws 1, 2 and 4** run on:
-  - the full Hackage index (199,633 files);
+  - every file in the Hackage index;
   - the cabal repository's corpus;
   - both fuzzers in `differential/`;
   - the 256 byte-value golden cases.
@@ -809,7 +736,7 @@ The test plan follows the repository's rule: test a set by enumerating it.
 
   That is a few million further parses, which is minutes, not hours. Any
   failure of the direct check is a style-inference bug.
-- **Golden tests:** the examples of §12, plus one per ownership rule.
+- **Golden tests:** the examples of §11, plus one per ownership rule.
 
 ## Implementation in the parser
 
@@ -846,11 +773,10 @@ functions get a builder parameter that is specialised away (`INLINE`) for
 | `Latti.Fields.Exact.Optics` | yes | `Container`, lenses and traversals, `over`, `set`, `toListOf` |
 | `Latti.Fields.Exact.Style` | yes | `Style`, `inferStyle`, `defaultStyle`; per-container inference |
 | `Latti.Fields.Exact.Edit` | yes | `NewItem`, `Placement`, item and line edits, `normalise`, `checkedRender`, `editDocument`, `newDocument` |
-| `Latti.Fields.Exact.List` | yes | list entries |
 | `Latti.Fields.Exact.Ownership` | no | Rules 1–3, shared by parsing and `normalise` |
 | `Latti.Fields.SpanTree` | no | the parser's internal tree and both projections |
 
 All are `Haskell2010` with the extensions spelled out, like `Parser.hs`
-(`RankNTypes` for the optics). Nothing here touches the seven modules that
+(`RankNTypes` for the optics). Nothing here touches the four modules that
 mirror `Cabal-fields`. The README's "API differences" table gains a row for
 the additions.
