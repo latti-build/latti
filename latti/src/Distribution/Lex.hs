@@ -12,9 +12,7 @@ module Distribution.Lex
   ( tokenizeQuotedWords
   ) where
 
-import Distribution.Compat.DList
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Char (isSpace)
 
 -- | A simple parser supporting quoted strings.
 --
@@ -25,13 +23,13 @@ import Prelude ()
 -- This behavior can be useful when parsing text like
 -- @"ghc-options: -Wl,\"some option with spaces\""@, for instance.
 tokenizeQuotedWords :: String -> [String]
-tokenizeQuotedWords = filter (not . null) . go False mempty
+tokenizeQuotedWords = filter (not . null) . go False []
   where
     go
       :: Bool
       -- \^ in quoted region
-      -> DList Char
-      -- \^ accumulator
+      -> String
+      -- \^ accumulator, in reverse
       -> String
       -- \^ string to be parsed
       -> [String]
@@ -40,11 +38,11 @@ tokenizeQuotedWords = filter (not . null) . go False mempty
       | [] <- accum' = []
       | otherwise = [accum']
       where
-        accum' = runDList accum
+        accum' = reverse accum
     go False accum (c : cs)
-      | isSpace c = runDList accum : go False mempty cs
+      | isSpace c = reverse accum : go False [] cs
       | c == '"' = go True accum cs
     go True accum (c : cs)
       | c == '"' = go False accum cs
     go quoted accum (c : cs) =
-      go quoted (accum `mappend` singleton c) cs
+      go quoted (c : accum) cs

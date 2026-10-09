@@ -9,12 +9,13 @@ module Distribution.Types.ComponentLocalBuildInfo
   , maybeComponentExposedModules
   ) where
 
-import Distribution.Compat.Prelude
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 import Distribution.ModuleName
-import Prelude ()
 
 import Distribution.Backpack
-import Distribution.Compat.Graph
+import Distribution.Utils.Graph
 import Distribution.Types.ComponentId
 import Distribution.Types.ComponentName
 import Distribution.Types.ModuleRenaming

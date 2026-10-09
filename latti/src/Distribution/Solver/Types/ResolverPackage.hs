@@ -6,15 +6,16 @@ module Distribution.Solver.Types.ResolverPackage
     , resolverPackageExeDeps
     ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Solver.Types.InstSolverPackage
 import Distribution.Solver.Types.SolverId
 import Distribution.Solver.Types.SolverPackage
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 
-import Distribution.Compat.Graph (IsNode(..))
+import Distribution.Utils.Graph (IsNode(..))
 import Distribution.Package (Package(..), HasUnitId(..))
 import Distribution.Simple.Utils (ordNub)
 import Data.Foldable (fold)

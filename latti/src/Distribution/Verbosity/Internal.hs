@@ -5,8 +5,10 @@ module Distribution.Verbosity.Internal
   , VerbosityFlag (..)
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 data VerbosityLevel = Silent | Normal | Verbose | Deafening
   deriving (Generic, Show, Read, Eq, Ord, Enum, Bounded)

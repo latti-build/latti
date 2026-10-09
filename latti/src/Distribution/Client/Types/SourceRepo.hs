@@ -18,7 +18,7 @@ module Distribution.Client.Types.SourceRepo (
     sourceRepositoryPackageGrammar,
 ) where
 
-import Distribution.Compat.Lens (Lens, Lens')
+import Distribution.Utils.Lens (Lens, Lens')
 
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)

@@ -39,8 +39,10 @@ module Distribution.Simple.Glob
   )
 where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative(empty))
+import Control.Monad (filterM, foldM, unless, when)
+import Data.List (isSuffixOf)
+import Data.Maybe (catMaybes, mapMaybe)
 
 import Distribution.CabalSpecVersion
   ( CabalSpecVersion (..)
@@ -64,7 +66,6 @@ import Distribution.Verbosity
   , silent
   )
 
-import Control.Monad (mapM)
 import Data.List (stripPrefix)
 import System.Directory
 import System.FilePath hiding ((<.>), (</>))

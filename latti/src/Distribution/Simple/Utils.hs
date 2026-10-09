@@ -3,9 +3,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
-#if MIN_VERSION_base(4,21,0)
 {-# LANGUAGE ImplicitParams #-}
-#endif
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
@@ -53,6 +51,7 @@ module Distribution.Simple.Utils
   , annotateIO
   , exceptionWithMetadata
   , withOutputMarker
+  , withLexicalCallStack
 
     -- * exceptions
   , handleDoesNotExist
@@ -61,6 +60,7 @@ module Distribution.Simple.Utils
     -- * running programs
   , rawSystemExit
   , rawSystemExitCode
+  , proc
   , rawSystemProc
   , rawSystemProcAction
   , rawSystemExitWithEnv
@@ -206,12 +206,16 @@ module Distribution.Simple.Utils
   , exceptionWithCallStackPrefix
   ) where
 
-import Distribution.Compat.Async (waitCatch, withAsyncNF)
-import Distribution.Compat.CopyFile
-import Distribution.Compat.Internal.TempFile
-import Distribution.Compat.Lens (Lens', over)
-import Distribution.Compat.Prelude
-import Distribution.Compat.Stack
+import Distribution.Utils.Lens (Lens', over)
+import Control.Exception (catch, evaluate, Exception(fromException, displayException), IOException, SomeException(..), throwIO, try)
+import Control.Monad (filterM, unless, when)
+import Data.Char (isDigit)
+import Data.Foldable (find, traverse_)
+import Data.List (isPrefixOf, unfoldr)
+import Data.Maybe (fromMaybe)
+import Data.Proxy (Proxy(..))
+import Data.Typeable (Typeable)
+import System.Exit (ExitCode(..), exitWith)
 import Distribution.ModuleName as ModuleName
 import Distribution.Simple.Errors
 import Distribution.Simple.PreProcess.Types
@@ -223,7 +227,6 @@ import qualified Distribution.Utils.IOData as IOData
 import Distribution.Utils.Path
 import Distribution.Verbosity
 import Distribution.Version
-import Prelude ()
 
 import Distribution.Parsec
 import Distribution.Pretty
@@ -234,12 +237,24 @@ import Data.Typeable
   )
 
 import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (Async, waitCatch, withAsync)
+import qualified Control.DeepSeq as DeepSeq
 import qualified Control.Exception as Exception
+import Data.IORef (IORef, newIORef)
 import Data.Time.Clock.POSIX (POSIXTime, getPOSIXTime)
-import Distribution.Compat.Process (proc)
 import Foreign.C.Error (Errno (..), ePIPE)
 import qualified GHC.IO.Exception as GHC
-import GHC.Stack (HasCallStack)
+import GHC.IORef (atomicModifyIORef'_)
+import GHC.Stack
+  ( CallStack
+  , HasCallStack
+  , callStack
+  , getCallStack
+  , prettyCallStack
+  , srcLocFile
+  , srcLocStartLine
+  , withFrozenCallStack
+  )
 import Numeric (showFFloat)
 import System.Directory
   ( Permissions (executable)
@@ -278,6 +293,7 @@ import System.IO
   , hPutStrLn
   , hSetBinaryMode
   , hSetBuffering
+  , openTempFile
   , stderr
   , stdin
   , stdout
@@ -285,12 +301,27 @@ import System.IO
 import System.IO.Error
 import System.IO.Unsafe
   ( unsafeInterleaveIO
+  , unsafePerformIO
   )
+import System.Posix.Internals (c_getpid)
 import qualified System.Process as Process
 import qualified Text.PrettyPrint as Disp
 
 #if MIN_VERSION_base(4,21,0)
 import Control.Exception.Context
+#endif
+
+#ifndef mingw32_HOST_OS
+import Data.Bits ((.|.))
+import Foreign (allocaBytes)
+import System.Directory (renameFile)
+import System.IO (IOMode (ReadMode), hGetBuf, hPutBuf, openBinaryTempFile, withBinaryFile)
+import qualified System.Posix
+import System.Posix.Files (fileMode, getFileStatus, setFileMode)
+import System.Posix.Types (FileMode)
+#else
+import System.Directory (copyFileWithMetadata)
+import System.Win32.Info.Version (dwMajorVersion, dwMinorVersion, getVersionEx)
 #endif
 
 -- | The version of the Cabal library this code was taken from. The planner
@@ -630,7 +661,7 @@ chattyTry
   -- ^ the action itself
   -> IO ()
 chattyTry verbosity desc action =
-  catchIO action $ \exception ->
+  catch action $ \(exception :: IOException) ->
     hPutStrLn (verbosityErrorHandle verbosity) $
       "Error while " ++ desc ++ ": " ++ show exception
 
@@ -699,7 +730,7 @@ withTrailingNewline (x : xs) = x : go x xs
     go _ "" = "\n"
 
 -- | Prepend a call-site and/or call-stack based on Verbosity
-withCallStackPrefix :: WithCallStack (TraceWhen -> VerbosityFlags -> String -> String)
+withCallStackPrefix :: HasCallStack => TraceWhen -> VerbosityFlags -> String -> String
 withCallStackPrefix tracer verbosity s =
   withFrozenCallStack $
     ( if isVerboseCallSite verbosity
@@ -743,7 +774,7 @@ traceWhen _ _ = Nothing
 data MarkWhen = AlwaysMark | NormalMark | NeverMark
 
 -- | Add all necessary metadata to a logging message
-withMetadata :: WithCallStack (POSIXTime -> MarkWhen -> TraceWhen -> VerbosityFlags -> String -> String)
+withMetadata :: HasCallStack => POSIXTime -> MarkWhen -> TraceWhen -> VerbosityFlags -> String -> String
 withMetadata ts marker tracer verbosity x =
   withFrozenCallStack
     $
@@ -803,15 +834,70 @@ exceptionWithCallStackPrefix stack verbosity s =
              )
       )
 
+-- | Give the *parent* of the person who invoked this;
+-- so it's most suitable for being called from a utility function.
+-- You probably want to call this using 'withFrozenCallStack'; otherwise
+-- it's not very useful.
+parentSrcLocPrefix :: HasCallStack => String
+parentSrcLocPrefix =
+  case getCallStack callStack of
+    (_ : (_, loc) : _) -> showLoc loc
+    [(_, loc)] -> showLoc loc
+    [] -> error "parentSrcLocPrefix: empty call stack"
+  where
+    showLoc loc =
+      srcLocFile loc ++ ":" ++ show (srcLocStartLine loc) ++ ": "
+
+-- | Run a function with the call stack of the place where it was written,
+-- rather than of the place where it is applied to its argument.
+-- Yeah, this uses skivvy implementation details.
+withLexicalCallStack :: HasCallStack => (a -> (HasCallStack => IO b)) -> a -> IO b
+withLexicalCallStack f =
+  let stk = ?callStack
+   in \x -> let ?callStack = stk in f x
+
 -- -----------------------------------------------------------------------------
 -- rawSystem variants
 --
--- These all use 'Distribution.Compat.Process.proc' to ensure we
+-- These all use 'proc' to ensure we
 -- consistently use process jobs on Windows and Ctrl-C delegation
 -- on Unix.
 --
 -- Additionally, they take care of logging command execution.
 --
+
+-- | 'System.Process.proc' with process jobs enabled when appropriate,
+-- and defaulting 'delegate_ctlc' to 'True'.
+proc :: FilePath -> [String] -> Process.CreateProcess
+proc path args = enableProcessJobs (Process.proc path args){Process.delegate_ctlc = True}
+
+-- | Enable process jobs to ensure accurate determination of process completion
+-- in the presence of @exec(3)@ on Windows.
+--
+-- On Windows 7 or before the jobs are disabled due to the fact that
+-- processes on these systems can only have one job. This prevents
+-- spawned process from assigning jobs to its own children. Suppose
+-- process A spawns process B. The B process has a job assigned (call
+-- it J1) and when it tries to spawn a new process C the C
+-- automatically inherits the job. But at it also tries to assign a
+-- new job J2 to C since it doesn’t have access J1. This fails on
+-- Windows 7 or before.
+enableProcessJobs :: Process.CreateProcess -> Process.CreateProcess
+#if defined(mingw32_HOST_OS)
+enableProcessJobs cp = cp {Process.use_process_jobs = isWindows8OrLater}
+
+-- This exception, needed to support Windows 7, could be removed when
+-- the lowest GHC version cabal supports is a GHC that doesn’t support
+-- Windows 7 any more.
+{-# NOINLINE isWindows8OrLater #-}
+isWindows8OrLater :: Bool
+isWindows8OrLater = unsafePerformIO $ do
+  v <- getVersionEx
+  pure $ (dwMajorVersion v, dwMinorVersion v) >= (6, 2)
+#else
+enableProcessJobs cp = cp
+#endif
+
 
 -- | Helper to use with one of the 'rawSystem' variants, and exit
 -- unless the command completes successfully.
@@ -871,7 +957,7 @@ rawSystemExitCode verbosity mbWorkDir path args menv =
 -- | Execute the given command with the given arguments, returning
 -- the command's exit code.
 --
--- Create the process argument with 'Distribution.Compat.Process.proc'
+-- Create the process argument with 'proc'
 -- to ensure consistent options with other 'rawSystem' functions in this
 -- module.
 rawSystemProc :: Verbosity -> Process.CreateProcess -> IO ExitCode
@@ -884,7 +970,7 @@ rawSystemProc verbosity cp = withFrozenCallStack $ do
 -- is running, and would typically be used to communicate with the
 -- process through pipes.
 --
--- Create the process argument with 'Distribution.Compat.Process.proc'
+-- Create the process argument with 'proc'
 -- to ensure consistent options with other 'rawSystem' functions in this
 -- module.
 rawSystemProcAction
@@ -1175,6 +1261,11 @@ rawSystemStdInOut verbosity path args mcwd menv input _ = withFrozenCallStack $ 
       Just ioe -> throwIO (ioeSetFileName ioe ("output of " ++ path))
       Nothing -> throwIO exc
 
+    -- Like 'withAsync', but forces the result in the forked thread, so
+    -- that the whole output is read there.
+    withAsyncNF :: DeepSeq.NFData b => IO b -> (Async b -> IO c) -> IO c
+    withAsyncNF m = withAsync (m >>= Exception.evaluate . DeepSeq.force)
+
 -- | Ignore SIGPIPE in a subcomputation.
 ignoreSigPipe :: IO () -> IO ()
 ignoreSigPipe = Exception.handle $ \case
@@ -1198,9 +1289,9 @@ findProgramVersion
 findProgramVersion versionArg selectVersion verbosity path = withFrozenCallStack $ do
   str <-
     rawSystemStdout verbosity path [versionArg]
-      `catchIO` (\_ -> return "")
+      `catch` (\(_ :: IOException) -> return "")
       `catch` (\(_ :: VerboseException CabalException) -> return "")
-      `catchExit` (\_ -> return "")
+      `catch` (\(_ :: ExitCode) -> return "")
   let version :: Maybe Version
       version = simpleParsec (selectVersion str)
   case version of
@@ -1564,7 +1655,7 @@ createDirectoryIfMissingVerbose verbosity create_parents path0
 
     createDir :: FilePath -> (IOException -> IO ()) -> IO ()
     createDir dir notExistHandler = do
-      r <- tryIO $ createDirectoryVerbose verbosity dir
+      r <- try $ createDirectoryVerbose verbosity dir
       case (r :: Either IOException ()) of
         Right () -> return ()
         Left e
@@ -1581,7 +1672,7 @@ createDirectoryIfMissingVerbose verbosity create_parents path0
                   isDir <- doesDirectoryExist dir
                   unless isDir $ throwIO e
               )
-                `catchIO` ((\_ -> return ()) :: IOException -> IO ())
+                `catch` ((\_ -> return ()) :: IOException -> IO ())
           | otherwise -> throwIO e
 
 createDirectoryVerbose :: Verbosity -> FilePath -> IO ()
@@ -1773,6 +1864,57 @@ doesExecutableExist f = do
       return (executable perms)
     else return False
 
+setFileOrdinary, setFileExecutable, setDirOrdinary :: FilePath -> IO ()
+#ifndef mingw32_HOST_OS
+-- When running with a restrictive UMASK such as 0077 we still want to
+-- install files and directories that are accessible to other users.
+setFileOrdinary   path = addFileMode path 0o644 -- file perms -rw-r--r--
+setFileExecutable path = addFileMode path 0o755 -- file perms -rwxr-xr-x
+
+addFileMode :: FilePath -> FileMode -> IO ()
+addFileMode name m = do
+  o <- fileMode <$> getFileStatus name
+  setFileMode name (m .|. o)
+#else
+setFileOrdinary   _ = return ()
+setFileExecutable _ = return ()
+#endif
+-- This happens to be true on Unix and currently on Windows too:
+setDirOrdinary = setFileExecutable
+
+-- | Copy a file and set the permissions of an installed ordinary or
+-- executable file on the copy.
+copyOrdinaryFile, copyExecutableFile :: FilePath -> FilePath -> IO ()
+copyOrdinaryFile src dest = copyFile src dest >> setFileOrdinary dest
+copyExecutableFile src dest = copyFile src dest >> setFileExecutable dest
+
+-- | Copies a file to a new destination.
+copyFile :: FilePath -> FilePath -> IO ()
+#ifndef mingw32_HOST_OS
+copyFile fromFPath toFPath =
+  copy
+    `catch` (\ioe -> throwIO (ioeSetLocation ioe "copyFile"))
+  where
+      copy = withBinaryFile fromFPath ReadMode $ \hFrom ->
+             Exception.bracketOnError openTmp cleanTmp $ \(tmpFPath, hTmp) ->
+             do allocaBytes bufferSize $ copyContents hFrom hTmp
+                hClose hTmp
+                renameFile tmpFPath toFPath
+      openTmp = openBinaryTempFile (takeDirectory toFPath) ".copyFile.tmp"
+      cleanTmp (tmpFPath, hTmp) = do
+        hClose hTmp          `catch` \(_ :: IOException) -> return ()
+        removeFile tmpFPath  `catch` \(_ :: IOException) -> return ()
+      bufferSize = 4096
+
+      copyContents hFrom hTo buffer = do
+              count <- hGetBuf hFrom buffer bufferSize
+              when (count > 0) $ do
+                      hPutBuf hTo buffer count
+                      copyContents hFrom hTo buffer
+#else
+copyFile = copyFileWithMetadata
+#endif /* mingw32_HOST_OS */
+
 ---------------------------
 -- Temporary files and dirs
 
@@ -1918,6 +2060,35 @@ withTempDirectoryCwdEx opts mbWorkDir targetDir template f =
   where
     i = interpretSymbolicPath mbWorkDir -- See Note [Symbolic paths] in Distribution.Utils.Path
 
+-- | Create a new directory, private to the current user on POSIX, inside
+-- the given directory, with a name made from the template, the process id
+-- and a counter. Returns the new directory's path relative to the given one.
+createTempDirectory :: FilePath -> String -> IO FilePath
+createTempDirectory dir template = do
+  pid <- c_getpid
+  let findTempName = do
+        (counter, _) <- atomicModifyIORef'_ tempDirectoryCounter (+ 1)
+        let relpath = template ++ "-" ++ show pid ++ show counter
+            dirpath = dir </> relpath
+        r <- Exception.try $ mkPrivateDir dirpath
+        case r of
+          Right _ -> pure relpath
+          Left e
+            | isAlreadyExistsError e -> findTempName
+            | otherwise -> ioError e
+  findTempName
+
+tempDirectoryCounter :: IORef Word
+tempDirectoryCounter = unsafePerformIO $ newIORef 0
+{-# NOINLINE tempDirectoryCounter #-}
+
+mkPrivateDir :: String -> IO ()
+#if defined(mingw32_HOST_OS)
+mkPrivateDir s = createDirectory s
+#else
+mkPrivateDir s = System.Posix.createDirectory s 0o700
+#endif
+
 -----------------------------------
 -- Safely reading and writing files
 
@@ -1935,7 +2106,7 @@ rewriteFileEx verbosity path =
 -- | Same as `rewriteFileEx` but for 'ByteString's.
 rewriteFileLBS :: Verbosity -> FilePath -> BS.ByteString -> IO ()
 rewriteFileLBS verbosity path newContent =
-  flip catchIO mightNotExist $ do
+  flip catch mightNotExist $ do
     existingContent <- annotateIO verbosity $ BS.readFile path
     _ <- evaluate (BS.length existingContent)
     unless (existingContent == newContent) $

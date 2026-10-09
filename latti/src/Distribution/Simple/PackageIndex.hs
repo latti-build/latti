@@ -100,8 +100,14 @@ module Distribution.Simple.PackageIndex
   ) where
 
 import qualified Data.Map.Strict as Map
-import Distribution.Compat.Prelude hiding (lookup)
-import Prelude ()
+import Prelude hiding (lookup)
+import Data.Binary (Binary)
+import Data.Foldable (find, toList)
+import Data.List (sort, sortBy)
+import Data.Map (Map)
+import Data.Maybe (fromMaybe, isNothing, mapMaybe)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Backpack
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -119,9 +125,8 @@ import qualified Data.Graph as Graph
 import Data.List as List (deleteBy, deleteFirstsBy, groupBy)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Tree as Tree
-import Distribution.Compat.Stack
+import GHC.Stack (HasCallStack)
 
-import qualified Prelude (foldr1)
 
 -- | The collection of information about packages from one or more 'PackageDB's.
 -- These packages generally should have an instance of 'PackageInstalled'
@@ -167,7 +172,7 @@ instance Semigroup (PackageIndex IPI.InstalledPackageInfo) where
   (<>) = merge
 
 {-# NOINLINE invariant #-}
-invariant :: WithCallStack (InstalledPackageIndex -> Bool)
+invariant :: HasCallStack => InstalledPackageIndex -> Bool
 invariant (PackageIndex pids pnames) =
   -- trace (show pids' ++ "\n" ++ show pnames') $
   pids' == pnames'
@@ -204,13 +209,12 @@ invariant (PackageIndex pids pnames) =
 --
 
 mkPackageIndex
-  :: WithCallStack
-      ( Map UnitId IPI.InstalledPackageInfo
-        -> Map
-            (PackageName, LibraryName)
-            (Map Version [IPI.InstalledPackageInfo])
-        -> InstalledPackageIndex
-      )
+  :: HasCallStack
+  => Map UnitId IPI.InstalledPackageInfo
+  -> Map
+      (PackageName, LibraryName)
+      (Map Version [IPI.InstalledPackageInfo])
+  -> InstalledPackageIndex
 mkPackageIndex pids pnames = assert (invariant index) index
   where
     index = PackageIndex pids pnames

@@ -94,7 +94,7 @@ import Distribution.Client.Utils (
     duplicatesBy,
     mergeBy,
  )
-import qualified Distribution.Compat.Graph as Graph
+import qualified Distribution.Utils.Graph as Graph
 import Distribution.Compiler (
     CompilerInfo (..),
  )

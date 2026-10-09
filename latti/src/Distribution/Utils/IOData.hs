@@ -14,7 +14,8 @@ module Distribution.Utils.IOData
   ) where
 
 import qualified Data.ByteString.Lazy as LBS
-import Distribution.Compat.Prelude hiding (null)
+import Prelude hiding (null)
+import Control.DeepSeq (NFData(..))
 import qualified System.IO
 import qualified Prelude
 

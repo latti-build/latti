@@ -16,10 +16,12 @@
 module Distribution.Simple.PreProcess.Unlit (unlit, plain) where
 
 import Data.List (mapAccumL)
-import Distribution.Compat.Prelude
+import Data.Char (isDigit, isSpace)
+import Data.List (isPrefixOf, unfoldr)
+import Data.Maybe (fromMaybe)
+import Text.Read (readMaybe)
 import Distribution.Simple.Errors
 import Distribution.Utils.Generic (safeInit, safeLast, safeTail)
-import Prelude ()
 
 data Classified
   = BirdTrack String

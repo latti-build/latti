@@ -5,7 +5,7 @@ module Distribution.Client.Types.ConfiguredPackage (
     ConfiguredPackage (..),
 ) where
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Package (HasMungedPackageId (..), HasUnitId (..), Package (..), PackageInstalled (..), UnitId, newSimpleUnitId)
 import Distribution.Simple.Utils (ordNub)
 import Distribution.Types.ComponentName

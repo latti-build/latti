@@ -17,8 +17,10 @@ module Distribution.Types.LocalBuildConfig
   , buildOptionsConfigFlags
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Data.Map (Map)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.ComponentRequestedSpec
@@ -40,7 +42,7 @@ import Distribution.Simple.Setup.Config
 import Distribution.System
 import Distribution.Utils.Path
 
-import Distribution.Compat.Graph (Graph)
+import Distribution.Utils.Graph (Graph)
 
 -- | 'PackageBuildDescr' contains the information Cabal determines after
 -- performing package-wide configuration of a package, before doing any

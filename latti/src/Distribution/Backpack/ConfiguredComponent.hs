@@ -13,8 +13,9 @@ module Distribution.Backpack.ConfiguredComponent
   , newPackageDepsBehaviour
   ) where
 
-import Distribution.Compat.Prelude hiding ((<>))
-import Prelude ()
+import Data.Foldable (toList)
+import Data.Map (Map)
+import Text.PrettyPrint ((<+>))
 
 import Distribution.Backpack.Id
 
@@ -33,7 +34,6 @@ import Distribution.Utils.MapAccum
 import Control.Monad
 import qualified Data.Map as Map
 import qualified Data.Set as Set
-import qualified Distribution.Compat.NonEmptySet as NonEmptySet
 import Distribution.Pretty
 import Text.PrettyPrint (Doc, hang, hsep, quotes, text, vcat, ($$))
 import qualified Text.PrettyPrint as PP
@@ -110,7 +110,7 @@ mkConfiguredComponent pkg_descr this_cid lib_deps exe_deps component = do
       Nothing ->
         dieProgress $
           text "Mix-in refers to non-existent library"
-            <+> quotes (pretty pn <<>> prettyLN ln)
+            <+> quotes (pretty pn <> prettyLN ln)
             $$ text "(did you forget to add the package to build-depends?)"
       Just r -> return r
     return
@@ -153,7 +153,7 @@ mkConfiguredComponent pkg_descr this_cid lib_deps exe_deps component = do
 
     prettyLN :: LibraryName -> Doc
     prettyLN LMainLibName = PP.empty
-    prettyLN (LSubLibName n) = PP.colon <<>> pretty n
+    prettyLN (LSubLibName n) = PP.colon <> pretty n
 
     deps_map :: Map (PackageName, ComponentName) (AnnotatedId ComponentId)
     deps_map =
@@ -188,7 +188,7 @@ toConfiguredComponent pkg_descr this_cid lib_dep_map exe_dep_map component = do
                     <+> pretty name
               Just pkg -> do
                 -- Return all library components
-                forM (NonEmptySet.toList sublibs) $ \lib ->
+                forM (toList sublibs) $ \lib ->
                   let comp = CLibName lib
                    in case Map.lookup comp pkg of
                         Nothing ->

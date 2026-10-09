@@ -11,9 +11,9 @@ module Distribution.Simple.Program.Internal
   ( stripExtractVersion
   ) where
 
-import Distribution.Compat.Prelude
+import Data.Char (isDigit)
+import Data.List (isPrefixOf, isSuffixOf)
 import Distribution.Utils.Generic (safeTail)
-import Prelude ()
 
 -- | Extract the version number from the output of 'strip --version'.
 --

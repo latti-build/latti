@@ -38,8 +38,9 @@ module Distribution.GetOpt
     -- | See "System.Console.GetOpt" for examples
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Foldable (find)
+import Data.List (intercalate, isPrefixOf)
+import Data.Maybe (isJust)
 
 -- | What to do with options following non-options
 data ArgOrder a

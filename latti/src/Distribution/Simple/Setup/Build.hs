@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -33,8 +35,9 @@ module Distribution.Simple.Setup.Build
   , buildOptions
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.Flag
@@ -176,9 +179,6 @@ buildOptions progDb showOrParseArgs =
 emptyBuildFlags :: BuildFlags
 emptyBuildFlags = mempty
 
-instance Monoid BuildFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically BuildFlags) instance Monoid BuildFlags
 
-instance Semigroup BuildFlags where
-  (<>) = gmappend
+deriving via (Generically BuildFlags) instance Semigroup BuildFlags

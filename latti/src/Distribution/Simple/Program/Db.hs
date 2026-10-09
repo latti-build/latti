@@ -73,8 +73,13 @@ module Distribution.Simple.Program.Db
 
 import Control.Monad ((<=<))
 import Data.Functor ((<&>))
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (foldM, unless)
+import Data.Binary (Binary(get, put))
+import Data.List (nub)
+import Data.Maybe (catMaybes)
+import Data.Proxy (Proxy(..))
+import Data.Typeable (typeRep)
+import Distribution.Utils.Structured (Structured)
 
 import Distribution.Simple.Program.Builtin
 import Distribution.Simple.Program.Find

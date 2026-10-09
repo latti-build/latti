@@ -27,8 +27,7 @@ module Distribution.Simple.Hpc
   , markupPackage
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (when)
 
 import Distribution.ModuleName (ModuleName, main)
 import Distribution.PackageDescription

@@ -4,7 +4,10 @@ module Distribution.Types.DumpBuildInfo
   ( DumpBuildInfo (..)
   ) where
 
-import Distribution.Compat.Prelude
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 import Distribution.Parsec
 
 data DumpBuildInfo

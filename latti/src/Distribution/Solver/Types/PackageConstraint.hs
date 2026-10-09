@@ -16,8 +16,11 @@ module Distribution.Solver.Types.PackageConstraint (
     packageConstraintToDependency
   ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
+import Text.PrettyPrint ((<+>))
 
 import Distribution.Package                        (PackageName, UnitId)
 import Distribution.PackageDescription             (FlagAssignment, dispFlagAssignment)
@@ -81,10 +84,10 @@ constraintScopeMatches (ScopeAnySetupQualifier pn) (Q pp pn') =
 constraintScopeMatches (ScopeAnyQualifier pn) (Q _ pn') = pn == pn'
 
 instance Pretty ConstraintScope where
-  pretty (ScopeTarget pn) = pretty pn <<>> Disp.text "." <<>> pretty pn
-  pretty (ScopeQualified q pn) = dispQualifier q <<>> pretty pn
-  pretty (ScopeAnySetupQualifier pn) = Disp.text "setup." <<>> pretty pn
-  pretty (ScopeAnyQualifier pn) = Disp.text "any." <<>> pretty pn
+  pretty (ScopeTarget pn) = pretty pn <> Disp.text "." <> pretty pn
+  pretty (ScopeQualified q pn) = dispQualifier q <> pretty pn
+  pretty (ScopeAnySetupQualifier pn) = Disp.text "setup." <> pretty pn
+  pretty (ScopeAnyQualifier pn) = Disp.text "any." <> pretty pn
 
 -- | A package property is a logical predicate on packages.
 data PackageProperty

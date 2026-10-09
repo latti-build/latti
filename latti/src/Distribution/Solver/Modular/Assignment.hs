@@ -6,8 +6,8 @@ module Distribution.Solver.Modular.Assignment
     , toCPs
     ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude hiding (pi)
+import Prelude hiding (pi)
+import Data.Map (Map)
 
 import qualified Data.Array as A
 import qualified Data.List as L

@@ -37,10 +37,9 @@ module Distribution.Simple.Program.Find
   , simpleProgram
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.List (nub)
 
-import Distribution.Compat.Environment
+import Distribution.Simple.Program.Run (getEnvironment)
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
 import Distribution.System
@@ -49,6 +48,7 @@ import Distribution.Verbosity
 import System.Directory
   ( findExecutable
   )
+import System.Environment (lookupEnv)
 import System.FilePath as FilePath
   ( getSearchPath
   , searchPathSeparator

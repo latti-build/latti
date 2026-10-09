@@ -19,8 +19,7 @@ module Distribution.Simple.Build.PathsModule
   , pkgPathEnvVar
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (isNothing)
 
 import Distribution.Package
 import Distribution.PackageDescription

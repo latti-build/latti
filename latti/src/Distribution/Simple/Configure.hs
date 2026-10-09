@@ -77,15 +77,25 @@ module Distribution.Simple.Configure
   ) where
 
 import Control.Monad
-import Distribution.Compat.Prelude
-import Prelude ()
+import Prelude hiding (last, tail)
+import Control.Exception (Exception, IOException, catch, throwIO)
+import Data.Either (partitionEithers)
+import Data.Foldable (for_, toList, traverse_)
+import Data.List (isPrefixOf, isSuffixOf, partition)
+import Data.List.NonEmpty (last, nonEmpty, tail)
+import Data.Map (Map)
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Set (Set)
+import Data.Traversable (for)
+import System.Exit (ExitCode)
+import Text.PrettyPrint ((<+>))
 
 import Distribution.Backpack.Configure
 import Distribution.Backpack.ConfiguredComponent (newPackageDepsBehaviour)
 import Distribution.Backpack.Id
 import Distribution.Backpack.PreExistingComponent
-import qualified Distribution.Compat.Graph as Graph
-import Distribution.Compat.Stack
+import qualified Distribution.Utils.Graph as Graph
+import GHC.Stack (callStack)
 import Distribution.Compiler
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -141,7 +151,6 @@ import Data.List
   )
 import qualified Data.List.NonEmpty as NEL
 import qualified Data.Map as Map
-import Distribution.Compat.Environment (lookupEnv)
 import Distribution.Parsec
   ( simpleParsec
   )
@@ -161,6 +170,7 @@ import System.Directory
   , doesPathExist
   , listDirectory
   )
+import System.Environment (lookupEnv)
 import System.FilePath
   ( isAbsolute
   )
@@ -183,7 +193,6 @@ import Text.PrettyPrint
   )
 
 import qualified Data.Set as Set
-import qualified Distribution.Compat.NonEmptySet as NES
 
 type UseExternalInternalDeps = Bool
 
@@ -1440,9 +1449,9 @@ selectDependency
     if dep_pkgname == pn
       then
         if use_external_internal_deps
-          then do_external_internal <$> NES.toList libs
-          else do_internal <$> NES.toList libs
-      else do_external_external <$> NES.toList libs
+          then do_external_internal <$> toList libs
+          else do_internal <$> toList libs
+      else do_external_external <$> toList libs
     where
       pn = packageName pkgid
 
@@ -1697,14 +1706,14 @@ combinedConstraints constraints dependencies installedPackages = do
     dispDependencies deps =
       hsep
         [ text "--dependency="
-          <<>> quotes
+          <> quotes
             ( pretty pkgname
-                <<>> case cname of
+                <> case cname of
                   CLibName LMainLibName -> ""
-                  CLibName (LSubLibName n) -> ":" <<>> pretty n
-                  _ -> ":" <<>> pretty cname
-                <<>> char '='
-                <<>> pretty cid
+                  CLibName (LSubLibName n) -> ":" <> pretty n
+                  _ -> ":" <> pretty cname
+                <> char '='
+                <> pretty cid
             )
         | (pkgname, cname, cid) <- deps
         ]
@@ -1851,8 +1860,8 @@ configurePkgconfigPackages verbosity pkg_descr progdb enabled
     requirePkg dep@(PkgconfigDependency pkgn range) = do
       version <-
         pkgconfig ["--modversion", pkg]
-          `catchIO` (\_ -> dieWithException verbosity $ PkgConfigNotFound pkg versionRequirement)
-          `catchExit` (\_ -> dieWithException verbosity $ PkgConfigNotFound pkg versionRequirement)
+          `catch` (\(_ :: IOException) -> dieWithException verbosity $ PkgConfigNotFound pkg versionRequirement)
+          `catch` (\(_ :: ExitCode) -> dieWithException verbosity $ PkgConfigNotFound pkg versionRequirement)
       let v = PkgconfigVersion (toUTF8BS $ trim version)
       if not (withinPkgconfigVersionRange v range)
         then dieWithException verbosity $ BadVersion pkg versionRequirement v
@@ -2041,10 +2050,10 @@ checkForeignDeps pkg lbi verbosity =
           isHeader = isSuffixOf ".h"
       genHeaders <- for relIncDirs $ \dir ->
         fmap (dir </>) . filter isHeader
-          <$> listDirectory (i (buildDir lbi) </> dir) `catchIO` (\_ -> return [])
+          <$> listDirectory (i (buildDir lbi) </> dir) `catch` (\(_ :: IOException) -> return [])
       srcHeaders <- for relIncDirs $ \dir ->
         fmap (dir </>) . filter isHeader
-          <$> listDirectory (baseDir </> dir) `catchIO` (\_ -> return [])
+          <$> listDirectory (baseDir </> dir) `catch` (\(_ :: IOException) -> return [])
       let commonHeaders = concat genHeaders `intersect` concat srcHeaders
       for_ commonHeaders $ \hdr -> do
         warn verbosity $
@@ -2190,8 +2199,8 @@ checkForeignDeps pkg lbi verbosity =
                 (withPrograms lbi)
                 (getSymbolicPath cName : "-o" : getSymbolicPath oNname : args)
             return True
-            `catchIO` (\_ -> return False)
-            `catchExit` (\_ -> return False)
+            `catch` (\(_ :: IOException) -> return False)
+            `catch` (\(_ :: ExitCode) -> return False)
 
     explainErrors Nothing [] = return () -- should be impossible!
     explainErrors _ _

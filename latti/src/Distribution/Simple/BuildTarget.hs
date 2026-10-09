@@ -43,8 +43,18 @@ module Distribution.Simple.BuildTarget
   ) where
 
 import Data.Bifunctor (second)
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative((<|>), empty))
+import Control.Arrow (first)
+import Control.Monad (ap, MonadPlus(..))
+import Data.Binary (Binary)
+import Data.Char (isAlphaNum, isSpace)
+import Data.Either (partitionEithers)
+import Data.Foldable (for_)
+import Data.List (partition, sortBy)
+import Data.List.NonEmpty (NonEmpty((:|)))
+import Data.Maybe (catMaybes)
+import Data.Traversable (for)
+import GHC.Generics (Generic)
 
 import Distribution.Types.ComponentRequestedSpec
 import Distribution.Types.ForeignLib

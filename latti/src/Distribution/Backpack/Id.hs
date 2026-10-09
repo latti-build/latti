@@ -9,8 +9,9 @@ module Distribution.Backpack.Id
   , computeCompatPackageKey
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (MonadPlus(mplus))
+import Data.Char (isAlphaNum)
+import Data.Maybe (fromMaybe)
 
 import Distribution.PackageDescription
 import Distribution.Simple.Compiler

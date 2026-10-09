@@ -50,9 +50,11 @@ module Distribution.Simple.Build
   , addInternalBuildTools
   ) where
 
-import Distribution.Compat.Prelude
+import Data.Foldable (for_)
+import Data.Map (Map)
+import Data.Maybe (isNothing)
+import Data.String (IsString(fromString))
 import Distribution.Utils.Generic
-import Prelude ()
 
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.ComponentRequestedSpec
@@ -117,7 +119,7 @@ import Distribution.Pretty
 import Distribution.Verbosity
 import Distribution.Version (thisVersion)
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 
 import Control.Monad
 import qualified Data.ByteString.Lazy as LBS

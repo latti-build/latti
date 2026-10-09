@@ -5,14 +5,15 @@ module Distribution.Types.TargetInfo
   ( TargetInfo (..)
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Types.Component
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.UnitId
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 
 -- | The 'TargetInfo' contains all the information necessary to build a
 -- specific target (e.g., component/module/file) in a package.  In

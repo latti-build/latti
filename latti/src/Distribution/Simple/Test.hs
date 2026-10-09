@@ -23,8 +23,10 @@ module Distribution.Simple.Test
   ( test
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless, when)
+import Data.Foldable (traverse_)
+import Data.Traversable (for)
+import System.Exit (exitFailure, exitSuccess)
 
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty

@@ -24,8 +24,9 @@ module Distribution.Simple.Install
   , installFileGlob
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless, when)
+import Data.Foldable (for_, traverse_)
+import Data.Maybe (fromMaybe, mapMaybe)
 
 import Distribution.CabalSpecVersion (CabalSpecVersion)
 
@@ -70,7 +71,7 @@ import Distribution.Simple.Utils
   )
 import Distribution.Utils.Path
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Simple.Errors
 import qualified Distribution.Simple.GHC as GHC
 import Distribution.Simple.Setup.Common

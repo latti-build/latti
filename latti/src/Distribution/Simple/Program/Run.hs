@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
@@ -30,12 +31,14 @@ module Distribution.Simple.Program.Run
   , getProgramInvocationLBSAndErrors
   , getEffectiveEnvironment
   , getFullEnvironment
+  , getEnvironment
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (when)
+import Data.List (unfoldr)
+import Data.List.NonEmpty (NonEmpty((:|)))
+import System.Exit (ExitCode(ExitSuccess))
 
-import Distribution.Compat.Environment
 import Distribution.Simple.Errors
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
@@ -45,6 +48,10 @@ import Distribution.Verbosity
 
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map as Map
+import qualified System.Environment as System
+#ifdef mingw32_HOST_OS
+import qualified Data.Char as Char
+#endif
 
 -- | Represents a specific invocation of a specific program.
 --
@@ -253,6 +260,21 @@ getEffectiveEnvironment overrides =
     apply os env = foldl' (flip update) env os
     update (var, Nothing) = Map.delete var
     update (var, Just val) = Map.insert var val
+
+-- | 'System.Environment.getEnvironment', with the variable names upper-cased
+-- on Windows.
+getEnvironment :: IO [(String, String)]
+#ifdef mingw32_HOST_OS
+-- On Windows, the names of environment variables are case-insensitive, but are
+-- often given in mixed-case (e.g. "PATH" is "Path"), so we have to normalise
+-- them.
+getEnvironment = fmap upcaseVars System.getEnvironment
+  where
+    upcaseVars = map upcaseVar
+    upcaseVar (var, val) = (map Char.toUpper var, val)
+#else
+getEnvironment = System.getEnvironment
+#endif
 
 -- | Like 'getEffectiveEnvironment', but when no overrides are specified,
 -- returns the full environment instead of 'Nothing'.

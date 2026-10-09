@@ -97,8 +97,11 @@ module Distribution.Types.LocalBuildInfo
   , withNeededTargetsInBuildOrder
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Data.List (intercalate)
+import Data.Map (Map)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Types.ComponentId
 import Distribution.Types.ComponentLocalBuildInfo
@@ -129,8 +132,8 @@ import Distribution.Simple.Setup.Config
 import Distribution.System
 
 import qualified Data.Map as Map
-import Distribution.Compat.Graph (Graph)
-import qualified Distribution.Compat.Graph as Graph
+import Distribution.Utils.Graph (Graph)
+import qualified Distribution.Utils.Graph as Graph
 
 import qualified System.FilePath as FilePath (takeDirectory)
 

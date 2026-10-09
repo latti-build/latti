@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -53,8 +55,11 @@ module Distribution.Simple.Setup.Common
   , optionNumJobs
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Binary (Binary)
+import Data.Char (isSpace)
+import Data.List (sort)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
@@ -97,12 +102,9 @@ data CommonSetupFlags = CommonSetupFlags
 instance Binary CommonSetupFlags
 instance Structured CommonSetupFlags
 
-instance Semigroup CommonSetupFlags where
-  (<>) = gmappend
+deriving via (Generically CommonSetupFlags) instance Semigroup CommonSetupFlags
 
-instance Monoid CommonSetupFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically CommonSetupFlags) instance Monoid CommonSetupFlags
 
 defaultCommonSetupFlags :: CommonSetupFlags
 defaultCommonSetupFlags =

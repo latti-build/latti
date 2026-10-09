@@ -4,7 +4,11 @@ module Distribution.Solver.Types.ConstraintSource
     , showConstraintSource
     ) where
 
-import Distribution.Solver.Compat.Prelude
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
+import Text.PrettyPrint ((<+>))
 import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath, docProjectConfigPath)
 import Distribution.Pretty (Pretty(pretty), prettyShow)
 import Text.PrettyPrint (text)

@@ -4,8 +4,8 @@ module Distribution.Solver.Types.SummarizedMessage
     , SummarizedMessage(..)
     ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude hiding (fail)
+import Prelude hiding (fail)
+import Data.Set (Set)
 
 import Distribution.Solver.Modular.Tree
     ( FailReason(..), POption(..) )

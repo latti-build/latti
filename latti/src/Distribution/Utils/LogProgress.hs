@@ -10,8 +10,7 @@ module Distribution.Utils.LogProgress
   , addProgressCtx
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (ap, when)
 
 import Distribution.Simple.Utils
 import Distribution.Utils.Progress

@@ -15,8 +15,12 @@
 -- Please import "Distribution.Simple.Glob" instead.
 module Distribution.Simple.Glob.Internal where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative(some, (<|>)))
+import Control.Monad (void)
+import Data.Binary (Binary)
+import Data.Foldable (toList)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Parsec

@@ -33,8 +33,9 @@ module Distribution.Simple.Program.Types
   , simpleConfiguredProgram
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.PackageDescription
 import Distribution.Verbosity

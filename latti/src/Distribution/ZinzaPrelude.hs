@@ -15,8 +15,8 @@ module Distribution.ZinzaPrelude
   , prettyShow
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (ap, liftM)
+import GHC.Generics (Generic)
 
 import Control.Monad (forM_)
 import Distribution.Pretty (prettyShow)

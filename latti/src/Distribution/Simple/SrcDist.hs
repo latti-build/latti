@@ -24,8 +24,8 @@ module Distribution.Simple.SrcDist
   , listPackageSourcesWithDie
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (catMaybes, mapMaybe)
+import Data.Traversable (for)
 
 import Distribution.ModuleName
 import Distribution.PackageDescription

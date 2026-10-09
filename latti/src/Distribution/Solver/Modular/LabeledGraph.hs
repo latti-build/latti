@@ -17,8 +17,8 @@ module Distribution.Solver.Modular.LabeledGraph (
   , topSort
   ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Data.List (sortBy)
+import Data.Maybe (mapMaybe)
 
 import Data.Array
 import Data.Graph (Vertex, Bounds)

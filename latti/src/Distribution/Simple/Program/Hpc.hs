@@ -17,8 +17,6 @@ module Distribution.Simple.Program.Hpc
   , union
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import Distribution.ModuleName
 import Distribution.Pretty

@@ -7,7 +7,7 @@ import Prelude hiding (cycle)
 import qualified Data.Map as M
 import qualified Data.Set as S
 
-import qualified Distribution.Compat.Graph as G
+import qualified Distribution.Utils.Graph as G
 import Distribution.Simple.Utils (ordNub)
 import Distribution.Solver.Modular.Dependency
 import Distribution.Solver.Modular.Flag
@@ -61,7 +61,7 @@ findCycles pkg rdm =
     -- 'RevDepMap', which is the data structure used to store reverse
     -- dependencies in the search tree. We store the reverse dependencies in a
     -- map, because Data.Map is smaller and/or has better sharing than
-    -- Distribution.Compat.Graph.
+    -- Distribution.Utils.Graph.
     --
     -- If there is a cycle, we call G.cycles to find a strongly connected
     -- component. Then we choose one cycle from the component to use for the

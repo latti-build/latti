@@ -14,14 +14,16 @@ module Distribution.Backpack.ReadyComponent
   , toReadyComponents
   ) where
 
-import Distribution.Compat.Prelude hiding ((<>))
-import Prelude ()
+import Prelude hiding ((<>))
+import Control.Applicative (Alternative((<|>)))
+import Data.Map (Map)
+import Data.Maybe (catMaybes, fromMaybe)
 
 import Distribution.Backpack
 import Distribution.Backpack.LinkedComponent
 import Distribution.Backpack.ModuleShape
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Types.AnnotatedId
 import Distribution.Types.Component
 import Distribution.Types.ComponentId

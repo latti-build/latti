@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE RankNTypes #-}
 
@@ -21,8 +23,7 @@ module Distribution.Simple.Setup.Global
   , globalCommand
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.Flag
@@ -130,9 +131,6 @@ globalCommand commands =
 emptyGlobalFlags :: GlobalFlags
 emptyGlobalFlags = mempty
 
-instance Monoid GlobalFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically GlobalFlags) instance Monoid GlobalFlags
 
-instance Semigroup GlobalFlags where
-  (<>) = gmappend
+deriving via (Generically GlobalFlags) instance Semigroup GlobalFlags

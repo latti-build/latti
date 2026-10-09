@@ -35,7 +35,7 @@ import Distribution.Simple.Utils (toUTF8BS)
 import Distribution.System (OS (Windows))
 
 import Distribution.Client.HashValue (hashValue, showHashValue, truncateHash)
-import Distribution.Compat.Lens
+import Distribution.Utils.Lens
 import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 
 import qualified Data.ByteString.Lazy.Char8 as LBS

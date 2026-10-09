@@ -15,7 +15,7 @@ import Data.ByteString.Builder
   , toLazyByteString
   )
 import qualified Data.ByteString.Lazy as LBS
-import Distribution.Compat.Prelude
+import Data.List (intersperse)
 
 data Json
   = JsonArray [Json]

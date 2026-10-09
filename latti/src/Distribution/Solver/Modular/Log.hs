@@ -3,8 +3,6 @@ module Distribution.Solver.Modular.Log
     , SolverFailure(..)
     ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude
 
 import Distribution.Solver.Types.Progress
     ( Progress(Done, Fail), foldProgress )

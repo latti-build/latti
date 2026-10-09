@@ -5,8 +5,11 @@ module Distribution.Simple.InstallDirs.Internal
   , PathTemplateVariable (..)
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Data.List (isPrefixOf)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 data PathComponent
   = Ordinary FilePath

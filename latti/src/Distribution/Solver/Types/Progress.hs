@@ -6,8 +6,7 @@ module Distribution.Solver.Types.Progress
     , step
     ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude
+import Control.Applicative (Alternative(empty, (<|>)))
 
 -- | A type to represent the unfolding of an expensive long running
 -- calculation that may fail. We may get intermediate steps before the final

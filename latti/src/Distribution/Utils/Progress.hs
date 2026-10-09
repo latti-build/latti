@@ -11,8 +11,7 @@ module Distribution.Utils.Progress
   , foldProgress
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative(empty, (<|>)))
 
 import qualified Data.Monoid as Mon
 

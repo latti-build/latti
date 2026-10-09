@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -32,8 +34,9 @@ module Distribution.Simple.Setup.Benchmark
   , benchmarkOptions'
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.InstallDirs
@@ -149,9 +152,6 @@ benchmarkOptions' showOrParseArgs =
 emptyBenchmarkFlags :: BenchmarkFlags
 emptyBenchmarkFlags = mempty
 
-instance Monoid BenchmarkFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically BenchmarkFlags) instance Monoid BenchmarkFlags
 
-instance Semigroup BenchmarkFlags where
-  (<>) = gmappend
+deriving via (Generically BenchmarkFlags) instance Semigroup BenchmarkFlags

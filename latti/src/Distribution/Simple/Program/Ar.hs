@@ -19,12 +19,12 @@ module Distribution.Simple.Program.Ar
   , multiStageProgramInvocation
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless)
+import Data.Char (isSpace)
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
-import Distribution.Compat.CopyFile (filesEqual)
+import qualified Data.ByteString.Lazy as BSL
 import Distribution.Simple.Compiler (arDashLSupported, arResponseFilesSupported)
 import Distribution.Simple.LocalBuildInfo (LocalBuildInfo (..), mbWorkDirLBI)
 import Distribution.Simple.Program
@@ -65,7 +65,7 @@ import System.Directory (doesFileExist, renameFile)
 import System.FilePath (splitFileName)
 import System.IO
   ( Handle
-  , IOMode (ReadWriteMode)
+  , IOMode (ReadMode, ReadWriteMode)
   , SeekMode (AbsoluteSeek)
   , hFileSize
   , hSeek
@@ -171,6 +171,26 @@ createArLibArchive verbosity lbi targetPath files = do
       | verbosityLevel v >= Deafening = ["-v"]
       | verbosityLevel v >= Verbose = []
       | otherwise = ["-c"] -- Do not warn if library had to be created.
+
+-- | Checks if two files are byte-identical.
+-- Returns False if either of the files do not exist or if files
+-- are of different size.
+filesEqual :: FilePath -> FilePath -> IO Bool
+filesEqual f1 f2 = do
+  ex1 <- doesFileExist f1
+  ex2 <- doesFileExist f2
+  if not (ex1 && ex2)
+    then return False
+    else withBinaryFile f1 ReadMode $ \h1 ->
+      withBinaryFile f2 ReadMode $ \h2 -> do
+        s1 <- hFileSize h1
+        s2 <- hFileSize h2
+        if s1 /= s2
+          then return False
+          else do
+            c1 <- BSL.hGetContents h1
+            c2 <- BSL.hGetContents h2
+            return $! c1 == c2
 
 -- | @ar@ by default includes various metadata for each object file in their
 -- respective headers, so the output can differ for the same inputs, making

@@ -5,7 +5,9 @@ module Distribution.Types.GivenComponent
   , PromisedComponent (..)
   ) where
 
-import Distribution.Compat.Prelude
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Types.ComponentId
 import Distribution.Types.LibraryName

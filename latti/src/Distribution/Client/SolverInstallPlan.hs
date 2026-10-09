@@ -84,8 +84,8 @@ import qualified Data.Map as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Set (Set)
-import Distribution.Compat.Graph (Graph, IsNode (..))
-import qualified Distribution.Compat.Graph as Graph
+import Distribution.Utils.Graph (Graph, IsNode (..))
+import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 

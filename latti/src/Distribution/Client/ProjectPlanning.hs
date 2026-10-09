@@ -214,7 +214,7 @@ import qualified Distribution.Simple.LocalBuildInfo as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 
-import qualified Distribution.Compat.Graph as Graph
+import qualified Distribution.Utils.Graph as Graph
 
 import Control.Concurrent.MVar (MVar)
 import Control.Exception (assert)

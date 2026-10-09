@@ -2,12 +2,12 @@ module Distribution.Solver.Modular.IndexConversion
     ( convPIs
     ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Data.Foldable (toList)
+import Data.Map (Map)
+import Data.Maybe (fromMaybe, maybeToList)
 
 import qualified Data.List as L
 import qualified Data.Map.Strict as M
-import qualified Distribution.Compat.NonEmptySet as NonEmptySet
 import qualified Data.Set as S
 
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -42,7 +42,7 @@ import Distribution.Solver.Modular.Package
 import Distribution.Solver.Modular.Tree
 import Distribution.Solver.Modular.Version
 
-import qualified Distribution.Compat.Lens as L
+import qualified Distribution.Utils.Lens as L
 import qualified Distribution.Types.BuildInfo.Lens as L
 
 -- | Convert both the installed package index and the source package
@@ -551,7 +551,7 @@ unionDRs (DependencyReason pn' fs1 ss1) (DependencyReason _ fs2 ss2) =
 convLibDeps :: DependencyReason PN -> Dependency -> [LDep PN]
 convLibDeps dr (Dependency pn vr libs) =
     [ LDep dr $ Dep (PkgComponent pn (ExposedLib lib)) (Constrained vr)
-    | lib <- NonEmptySet.toList libs ]
+    | lib <- toList libs ]
 
 -- | Convert a Cabal dependency on an executable (build-tools) to a solver-specific dependency.
 convExeDep :: DependencyReason PN -> ExeDependency -> LDep PN

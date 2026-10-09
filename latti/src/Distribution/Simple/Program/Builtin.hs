@@ -1,3 +1,5 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+
 -----------------------------------------------------------------------------
 
 -- |
@@ -41,8 +43,9 @@ module Distribution.Simple.Program.Builtin
   , hpcProgram
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Exception (IOException, catch)
+import Data.Char (isDigit)
+import Data.List (isPrefixOf)
 
 import Distribution.Simple.Program.Find
 import Distribution.Simple.Program.GHC
@@ -320,7 +323,7 @@ ldProgram =
             (programInvocation ldProg ["--help"])
             -- In case the linker does not support '--help'. Eg the LLVM linker,
             -- `lld` only accepts `-help`.
-            `catchIO` (\_ -> return "")
+            `catch` (\(_ :: IOException) -> return "")
         let k = "Supports relocatable output"
             -- Standard GNU `ld` uses `--relocatable` while `ld.gold` uses
             -- `-relocatable` (single `-`).
@@ -350,7 +353,7 @@ tarProgram =
             verbosity
             (programInvocation tarProg ["--help"])
             -- Some versions of tar don't support '--help'.
-            `catchIO` (\_ -> return "")
+            `catch` (\(_ :: IOException) -> return "")
         let k = "Supports --format"
             v = if "--format" `isInfixOf` tarHelpOutput then "YES" else "NO"
             m = Map.insert k v (programProperties tarProg)

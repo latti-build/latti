@@ -29,7 +29,7 @@ module Distribution.Client.FileMonitor (
     MonitorStateGlob,
 ) where
 
-import qualified Distribution.Compat.Binary as Binary
+import qualified Data.Binary as Binary
 
 import Data.Binary.Get (runGetOrFail)
 import qualified Data.ByteString.Lazy as BS
@@ -50,7 +50,7 @@ import Control.Monad.Trans (MonadIO, liftIO)
 import Distribution.Client.Glob
 import Distribution.Client.HashValue
 import Distribution.Client.Utils (MergeResult (..), mergeBy)
-import Distribution.Compat.Time
+import Distribution.Utils.ModTime
 import Distribution.Simple.FileMonitor.Types
 import Distribution.Simple.Utils (handleDoesNotExist, writeFileAtomic)
 import Distribution.Utils.Structured (Structured, Tag (..), structuredEncode)

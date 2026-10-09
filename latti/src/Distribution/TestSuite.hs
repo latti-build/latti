@@ -24,8 +24,6 @@ module Distribution.TestSuite
   , testGroup
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 data TestInstance = TestInstance
   { run :: IO Progress

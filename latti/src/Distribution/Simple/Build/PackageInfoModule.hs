@@ -15,8 +15,6 @@ module Distribution.Simple.Build.PackageInfoModule
   ( generatePackageInfoModule
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import Distribution.Package
   ( PackageName

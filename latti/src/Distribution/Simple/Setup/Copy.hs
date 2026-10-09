@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -32,8 +34,9 @@ module Distribution.Simple.Setup.Copy
   , copyCommand
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
@@ -168,9 +171,6 @@ copyOptions showOrParseArgs =
 emptyCopyFlags :: CopyFlags
 emptyCopyFlags = mempty
 
-instance Monoid CopyFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically CopyFlags) instance Monoid CopyFlags
 
-instance Semigroup CopyFlags where
-  (<>) = gmappend
+deriving via (Generically CopyFlags) instance Semigroup CopyFlags

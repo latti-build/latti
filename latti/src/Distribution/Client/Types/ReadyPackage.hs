@@ -7,7 +7,7 @@ module Distribution.Client.Types.ReadyPackage (
     ReadyPackage,
 ) where
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Package (HasMungedPackageId, HasUnitId, Package, PackageInstalled)
 
 import Data.Binary (Binary)

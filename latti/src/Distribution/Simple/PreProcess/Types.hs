@@ -25,8 +25,10 @@ module Distribution.Simple.PreProcess.Types
   )
 where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Data.String (IsString)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.ModuleName (ModuleName)
 import Distribution.Pretty

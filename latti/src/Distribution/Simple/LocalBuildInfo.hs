@@ -74,8 +74,7 @@ module Distribution.Simple.LocalBuildInfo
   , substPathTemplate
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (isJust)
 
 import Distribution.Types.Component
 import Distribution.Types.ComponentLocalBuildInfo
@@ -87,7 +86,7 @@ import Distribution.Types.TargetInfo
 import Distribution.Types.UnitId
 import Distribution.Types.UnqualComponentName
 
-import qualified Distribution.Compat.Graph as Graph
+import qualified Distribution.Utils.Graph as Graph
 import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.ModuleName
 import Distribution.Package

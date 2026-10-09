@@ -3,8 +3,8 @@
 
 module Distribution.Simple.GHC.Build.Utils where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Char (isUpper)
+import Data.Maybe (fromMaybe)
 
 import Control.Monad (msum)
 import Data.Char (isLower)

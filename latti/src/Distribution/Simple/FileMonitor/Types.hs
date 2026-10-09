@@ -31,7 +31,11 @@ module Distribution.Simple.FileMonitor.Types
   )
 where
 
-import Distribution.Compat.Prelude
+import Control.Applicative (Alternative((<|>)))
+import Data.Binary (Binary)
+import Data.Char (toUpper)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 import Distribution.Simple.Glob.Internal
   ( Glob (..)
   )

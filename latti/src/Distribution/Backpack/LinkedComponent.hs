@@ -15,8 +15,12 @@ module Distribution.Backpack.LinkedComponent
   , extendLinkedComponentMap
   ) where
 
-import Distribution.Compat.Prelude hiding ((<>))
-import Prelude ()
+import Prelude hiding ((<>))
+import Control.Monad (foldM, when)
+import Data.Either (partitionEithers)
+import Data.List (intersperse)
+import Data.Map (Map)
+import Text.PrettyPrint ((<+>))
 
 import Distribution.Backpack
 import Distribution.Backpack.ConfiguredComponent

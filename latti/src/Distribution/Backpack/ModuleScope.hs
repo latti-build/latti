@@ -15,8 +15,7 @@ module Distribution.Backpack.ModuleScope
   , emptyModuleScope
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Map (Map)
 
 import Distribution.ModuleName
 import Distribution.Pretty
@@ -29,7 +28,7 @@ import Distribution.Backpack
 import Distribution.Backpack.ModSubst
 
 import qualified Data.Map as Map
-import Text.PrettyPrint
+import Text.PrettyPrint hiding ((<>))
 
 -----------------------------------------------------------------------
 -- Module scopes
@@ -115,7 +114,7 @@ dispComponent pn cn =
   -- need to know what the package we're linking is.
   case cn of
     CLibName LMainLibName -> pretty pn
-    CLibName (LSubLibName ucn) -> pretty pn <<>> colon <<>> pretty ucn
+    CLibName (LSubLibName ucn) -> pretty pn <> colon <> pretty ucn
     -- Case below shouldn't happen
     _ -> pretty pn <+> parens (pretty cn)
 

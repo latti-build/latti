@@ -78,8 +78,10 @@ module Distribution.Simple.GHC
   , GhcImplInfo (..)
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless, when)
+import Data.Char (isDigit, isSpace)
+import Data.List (isPrefixOf)
+import Data.Maybe (fromMaybe)
 
 import Control.Arrow ((***))
 import Control.Monad (forM_)

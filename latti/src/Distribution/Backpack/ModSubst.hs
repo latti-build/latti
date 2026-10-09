@@ -9,8 +9,9 @@ module Distribution.Backpack.ModSubst
   ( ModSubst (..)
   ) where
 
-import Distribution.Compat.Prelude hiding (mod)
-import Prelude ()
+import Prelude hiding (mod)
+import Data.Map (Map)
+import Data.Set (Set)
 
 import Distribution.Backpack
 import Distribution.ModuleName

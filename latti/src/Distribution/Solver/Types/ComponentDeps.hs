@@ -39,9 +39,13 @@ module Distribution.Solver.Types.ComponentDeps (
   , components
   ) where
 
-import Prelude ()
 import Distribution.Types.UnqualComponentName
-import Distribution.Solver.Compat.Prelude hiding (empty,toList,zip)
+import Prelude hiding (zip)
+import Data.Binary (Binary)
+import Data.Map (Map)
+import Data.Set (Set)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import qualified Data.Map as Map
 
@@ -71,11 +75,11 @@ instance Structured Component
 
 instance Pretty Component where
     pretty ComponentLib        = PP.text "lib"
-    pretty (ComponentSubLib n) = PP.text "lib:" <<>> pretty n
-    pretty (ComponentFLib n)   = PP.text "flib:" <<>> pretty n
-    pretty (ComponentExe n)    = PP.text "exe:" <<>> pretty n
-    pretty (ComponentTest n)   = PP.text "test:" <<>> pretty n
-    pretty (ComponentBench n)  = PP.text "bench:" <<>> pretty n
+    pretty (ComponentSubLib n) = PP.text "lib:" <> pretty n
+    pretty (ComponentFLib n)   = PP.text "flib:" <> pretty n
+    pretty (ComponentExe n)    = PP.text "exe:" <> pretty n
+    pretty (ComponentTest n)   = PP.text "test:" <> pretty n
+    pretty (ComponentBench n)  = PP.text "bench:" <> pretty n
     pretty ComponentSetup      = PP.text "setup"
 
 -- | Dependency for a single component.

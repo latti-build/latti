@@ -23,8 +23,10 @@ module Distribution.Solver.Types.OptionalStanza (
     optStanzaKeysFilteredByValue,
 ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary(put, get))
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Data.Bits                                 (testBit, (.|.), (.&.))
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (..))

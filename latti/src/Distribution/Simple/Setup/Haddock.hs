@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -39,8 +41,10 @@ module Distribution.Simple.Setup.Haddock
   , haddockProjectOptions
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Parsec
@@ -380,12 +384,9 @@ haddockOptions showOrParseArgs =
 emptyHaddockFlags :: HaddockFlags
 emptyHaddockFlags = mempty
 
-instance Monoid HaddockFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically HaddockFlags) instance Monoid HaddockFlags
 
-instance Semigroup HaddockFlags where
-  (<>) = gmappend
+deriving via (Generically HaddockFlags) instance Semigroup HaddockFlags
 
 -- ------------------------------------------------------------
 
@@ -632,9 +633,6 @@ haddockProjectOptions showOrParseArgs =
 emptyHaddockProjectFlags :: HaddockProjectFlags
 emptyHaddockProjectFlags = mempty
 
-instance Monoid HaddockProjectFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically HaddockProjectFlags) instance Monoid HaddockProjectFlags
 
-instance Semigroup HaddockProjectFlags where
-  (<>) = gmappend
+deriving via (Generically HaddockProjectFlags) instance Semigroup HaddockProjectFlags

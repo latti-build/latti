@@ -85,8 +85,12 @@ module Distribution.Verbosity
   , isVerboseNoWarn
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative((<|>), many))
+import Control.DeepSeq (NFData(..))
+import Data.Binary (Binary)
+import Data.Proxy (Proxy(Proxy))
+import Data.Set (Set)
+import GHC.Generics (Generic)
 
 import Distribution.ReadE
 

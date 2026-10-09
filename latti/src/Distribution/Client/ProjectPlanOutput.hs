@@ -29,9 +29,9 @@ import qualified Distribution.Simple.InstallDirs as InstallDirs
 
 import qualified Distribution.Solver.Types.ComponentDeps as ComponentDeps
 
-import qualified Distribution.Compat.Binary as Binary
-import Distribution.Compat.Graph (Graph, Node)
-import qualified Distribution.Compat.Graph as Graph
+import qualified Data.Binary as Binary
+import Distribution.Utils.Graph (Graph, Node)
+import qualified Distribution.Utils.Graph as Graph
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
@@ -54,6 +54,7 @@ import Distribution.Verbosity
 
 import Distribution.Pretty (Pretty (..), prettyShow)
 
+import Control.Exception (ErrorCall (..), catch, evaluate)
 import Control.Monad ((<=<))
 
 import qualified Data.ByteString.Builder as BB
@@ -767,9 +768,19 @@ readPackagesUpToDateCacheFile DistDirLayout{distProjectCacheFile} =
         $ withBinaryFile
             (distProjectCacheFile "up-to-date")
             ReadMode
-            (Binary.decodeOrFailIO <=< BS.hGetContents)
+            (decodeOrFailIO <=< BS.hGetContents)
   where
     handleDecodeFailure = fmap (fromRight Set.empty)
+
+-- | Decode a value, turning the 'ErrorCall' that 'Binary.decode' throws on
+-- malformed input into a 'Left'.
+--
+-- From Cabal-syntax 3.18.1.0, "Distribution.Compat.Binary".
+decodeOrFailIO :: Binary.Binary a => BS.ByteString -> IO (Either String a)
+decodeOrFailIO bs =
+    catch (Right <$> evaluate (Binary.decode bs)) handler
+  where
+    handler (ErrorCall str) = return $ Left str
 
 -- | Helper for writing the package up-to-date cache file.
 --

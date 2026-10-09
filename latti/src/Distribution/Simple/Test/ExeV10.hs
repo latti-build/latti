@@ -5,8 +5,10 @@ module Distribution.Simple.Test.ExeV10
   ( runTest
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (force)
+import Control.Exception (evaluate)
+import Control.Monad (unless, when)
+import System.Exit (ExitCode(ExitFailure, ExitSuccess))
 
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.BuildPaths

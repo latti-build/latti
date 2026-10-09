@@ -17,8 +17,9 @@ module Distribution.Solver.Modular.Preference
     , pruneAfterFirstSuccess
     ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude
+import Data.Function (on)
+import Data.Map (Map)
+import Data.Maybe (fromMaybe)
 
 import qualified Data.List as L
 import qualified Data.Map as M

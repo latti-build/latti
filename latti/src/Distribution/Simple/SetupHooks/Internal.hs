@@ -90,10 +90,19 @@ module Distribution.Simple.SetupHooks.Internal
   )
 where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Const(Const, getConst))
+import Control.Monad (filterM, unless)
+import Data.Binary (Binary)
+import Data.Either (partitionEithers)
+import Data.Foldable (for_)
+import Data.Map (Map)
+import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Set (Set)
+import Data.String (IsString(fromString))
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
-import Distribution.Compat.Lens ((.~))
+import Distribution.Utils.Lens ((.~))
 import Distribution.ModuleName (ModuleName)
 import Distribution.PackageDescription
 import Distribution.Pretty (prettyShow)

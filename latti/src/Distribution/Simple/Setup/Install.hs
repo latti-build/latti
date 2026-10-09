@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -32,8 +34,7 @@ module Distribution.Simple.Setup.Install
   , installCommand
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
@@ -176,9 +177,6 @@ installOptions =
 emptyInstallFlags :: InstallFlags
 emptyInstallFlags = mempty
 
-instance Monoid InstallFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically InstallFlags) instance Monoid InstallFlags
 
-instance Semigroup InstallFlags where
-  (<>) = gmappend
+deriving via (Generically InstallFlags) instance Semigroup InstallFlags

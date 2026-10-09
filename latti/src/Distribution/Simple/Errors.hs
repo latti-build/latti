@@ -15,7 +15,7 @@ module Distribution.Simple.Errors
   , exceptionMessage
   ) where
 
-import Distribution.Compat.Prelude
+import Data.List (intercalate)
 import Distribution.Compiler
 import Distribution.InstalledPackageInfo
 import Distribution.ModuleName

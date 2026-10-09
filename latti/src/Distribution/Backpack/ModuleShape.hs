@@ -8,8 +8,11 @@ module Distribution.Backpack.ModuleShape
   , shapeInstalledPackage
   ) where
 
-import Distribution.Compat.Prelude hiding (mod)
-import Prelude ()
+import Prelude hiding (mod)
+import Data.Binary (Binary)
+import Data.Set (Set)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.InstalledPackageInfo as IPI
 import Distribution.ModuleName

@@ -86,8 +86,16 @@ module Distribution.Simple.SetupHooks.Rule
   )
 where
 
-import qualified Distribution.Compat.Binary as Binary
-import Distribution.Compat.Prelude
+import qualified Data.Binary as Binary
+import Data.Binary (Binary(put, get))
+import Data.Function (on)
+import Data.List (intercalate)
+import Data.Map (Map)
+import Data.Proxy (Proxy(Proxy))
+import Data.String (IsString(fromString))
+import Data.Typeable (Typeable)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.ModuleName
   ( ModuleName

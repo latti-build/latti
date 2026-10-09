@@ -1,21 +1,23 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 
-module Distribution.Compat.Time
+-- | File modification times, as the file monitor records and compares them.
+--
+-- From Cabal 3.18.1.0, Distribution.Compat.Time.
+module Distribution.Utils.ModTime
   ( ModTime
   , getModTime
-  , getFileAge
   , getCurTime
   )
 where
 
-import Distribution.Compat.Prelude
-import Prelude ()
-
+import Data.Bifunctor (first)
+import Data.Binary (Binary)
+import Data.Time.Clock.POSIX (POSIXTime, getPOSIXTime, utcTimeToPOSIXSeconds)
+import Data.Word (Word64)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 import System.Directory (getModificationTime)
-
-import Data.Time (diffUTCTime, getCurrentTime)
-import Data.Time.Clock.POSIX (POSIXTime, getPOSIXTime, posixDayLength, utcTimeToPOSIXSeconds)
 
 -- | File's modification time, represented
 -- internally as a 64-bit unsigned integer in the Windows UTC format.
@@ -44,13 +46,6 @@ posixTimeToModTime p =
   ModTime $
     ceiling (p * 1e7) -- 100 ns precision
       + (secToUnixEpoch * windowsTick)
-
--- | Return age of given file in days.
-getFileAge :: FilePath -> IO Double
-getFileAge file = do
-  t0 <- getModificationTime file
-  t1 <- getCurrentTime
-  return $ realToFrac (t1 `diffUTCTime` t0) / realToFrac posixDayLength
 
 -- | Return the current time as 'ModTime'.
 getCurTime :: IO ModTime

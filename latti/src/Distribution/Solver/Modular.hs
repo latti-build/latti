@@ -12,12 +12,14 @@ module Distribution.Solver.Modular
 -- and finally, we have to convert back the resulting install
 -- plan.
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude
+import Data.Map (Map)
+import Data.Maybe (fromMaybe)
+import Data.Ord (comparing)
+import Data.Set (Set)
 
 import qualified Data.Map as M
 import Data.Set (isSubsetOf)
-import Distribution.Compat.Graph
+import Distribution.Utils.Graph
          ( IsNode(..) )
 import Distribution.Compiler
          ( CompilerInfo )

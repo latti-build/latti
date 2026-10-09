@@ -4,16 +4,14 @@
 
 module Distribution.Simple.GHC.Build.Link where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Foldable (traverse_)
 
 import Control.Monad
 import Control.Monad.IO.Class
 import qualified Data.ByteString.Lazy.Char8 as BS
 import qualified Data.Set as Set
 import Distribution.Backpack
-import Distribution.Compat.Binary (encode)
-import Distribution.Compat.ResponseFile
+import Data.Binary (encode)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
 import qualified Distribution.InstalledPackageInfo as InstalledPackageInfo
@@ -51,6 +49,7 @@ import Distribution.Utils.NubList
 import Distribution.Utils.Path
 import Distribution.Verbosity
 import Distribution.Version
+import GHC.ResponseFile (escapeArgs)
 
 import System.Directory
   ( createDirectoryIfMissing

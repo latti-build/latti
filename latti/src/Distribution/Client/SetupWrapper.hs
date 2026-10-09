@@ -106,6 +106,7 @@ import Distribution.Simple.Utils
   , info
   , installExecutableFile
   , maybeExit
+  , proc
   , rawSystemProc
   , rewriteFileEx
   , rewriteFileLBS
@@ -113,7 +114,6 @@ import Distribution.Simple.Utils
 
 import Distribution.ReadE
 import Distribution.Simple.Setup
-import Distribution.Compat.Process (proc)
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Utils.NubList
   ( toNubListR

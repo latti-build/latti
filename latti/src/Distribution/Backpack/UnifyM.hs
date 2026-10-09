@@ -37,8 +37,9 @@ module Distribution.Backpack.UnifyM
   , convertModuleProvidesU
   ) where
 
-import Distribution.Compat.Prelude hiding (mod)
-import Prelude ()
+import Prelude hiding (mod)
+import Control.Monad (unless)
+import Data.Map (Map)
 
 import Distribution.Backpack
 import Distribution.Backpack.FullUnitId
@@ -62,7 +63,7 @@ import qualified Data.Map as Map
 import Data.STRef
 import qualified Data.Set as Set
 import Data.Traversable
-import Text.PrettyPrint
+import Text.PrettyPrint hiding ((<>))
 
 -- TODO: more detailed trace output on high verbosity would probably
 -- be appreciated by users debugging unification errors.  Collect
@@ -456,7 +457,7 @@ ci_msg ci
     pp_pn =
       case ci_cname ci of
         CLibName LMainLibName -> pretty pn
-        CLibName (LSubLibName cn) -> pretty pn <<>> colon <<>> pretty cn
+        CLibName (LSubLibName cn) -> pretty pn <> colon <> pretty cn
         -- Shouldn't happen
         cn -> pretty pn <+> parens (pretty cn)
 

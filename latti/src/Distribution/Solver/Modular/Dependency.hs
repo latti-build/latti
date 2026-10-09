@@ -39,10 +39,10 @@ module Distribution.Solver.Modular.Dependency (
   , dependencyReasonToConflictSetWithVersionConflict
   ) where
 
-import Prelude ()
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Distribution.Solver.Compat.Prelude hiding (pi)
+import Prelude hiding (pi)
+import Data.Map (Map)
 
 import Language.Haskell.Extension (Extension(..), Language(..))
 

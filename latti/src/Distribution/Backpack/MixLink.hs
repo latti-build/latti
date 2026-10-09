@@ -5,8 +5,8 @@ module Distribution.Backpack.MixLink
   ( mixLink
   ) where
 
-import Distribution.Compat.Prelude hiding (mod)
-import Prelude ()
+import Prelude hiding (mod)
+import Data.Map (Map)
 
 import Distribution.Backpack
 import Distribution.Backpack.FullUnitId

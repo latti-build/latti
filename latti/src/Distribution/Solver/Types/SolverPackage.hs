@@ -3,8 +3,9 @@ module Distribution.Solver.Types.SolverPackage
     ( SolverPackage(..)
     ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Package ( Package(..) )
 import Distribution.PackageDescription ( FlagAssignment )

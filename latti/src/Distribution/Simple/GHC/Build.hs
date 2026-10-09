@@ -2,10 +2,9 @@
 
 module Distribution.Simple.GHC.Build where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (fromMaybe)
 
-import qualified Distribution.Compat.Graph as Graph
+import qualified Distribution.Utils.Graph as Graph
 
 import Distribution.PackageDescription as PD hiding (buildInfo)
 import Distribution.Simple.Build.Inputs

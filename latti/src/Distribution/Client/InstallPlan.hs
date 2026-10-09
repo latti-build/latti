@@ -84,7 +84,7 @@ module Distribution.Client.InstallPlan (
     reverseDependencyClosure,
 ) where
 
-import Distribution.Compat.Stack (WithCallStack)
+import GHC.Stack (HasCallStack)
 import Distribution.Pretty (Pretty (..), defaultStyle, prettyShow)
 
 import Distribution.Client.Types.ConfiguredId
@@ -145,8 +145,8 @@ import Data.Proxy (Proxy (..))
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Typeable (typeRep)
-import Distribution.Compat.Graph (Graph, IsNode (..))
-import qualified Distribution.Compat.Graph as Graph
+import Distribution.Utils.Graph (Graph, IsNode (..))
+import qualified Distribution.Utils.Graph as Graph
 import GHC.Generics (Generic)
 import Prelude hiding (lookup)
 
@@ -310,7 +310,7 @@ mkInstallPlan loc graph indepGoals =
             , planIndepGoals = indepGoals
             }
 
-internalError :: WithCallStack (String -> String -> a)
+internalError :: HasCallStack => String -> String -> a
 internalError loc msg =
     error $
         "internal error in InstallPlan."

@@ -25,8 +25,7 @@ module Distribution.Simple.Build.Macros
   , generatePackageVersionMacros
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (maybeToList)
 
 import Distribution.PackageDescription
 import Distribution.Pretty

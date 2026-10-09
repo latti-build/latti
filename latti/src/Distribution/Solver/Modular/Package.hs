@@ -19,8 +19,7 @@ module Distribution.Solver.Modular.Package
   , unPN
   ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude
+import Control.Arrow (first)
 
 import Distribution.Package -- from Cabal
 import Distribution.Pretty (prettyShow)

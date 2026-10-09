@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MultiWayIf #-}
@@ -23,8 +25,12 @@ module Distribution.Simple.Program.GHC
   , normaliseGhcArgs
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.List (intercalate, isPrefixOf)
+import Data.Map (Map)
+import Data.Maybe (maybeToList)
+import Data.Set (Set)
+import GHC.Generics (Generic, Generically (..))
+import Text.Read (readMaybe)
 
 import Data.Semigroup (First (..), Last (..))
 import Distribution.Backpack
@@ -1053,9 +1059,6 @@ splitRTSArgs args =
 -- -----------------------------------------------------------------------------
 -- Boilerplate Monoid instance for GhcOptions
 
-instance Monoid GhcOptions where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically GhcOptions) instance Monoid GhcOptions
 
-instance Semigroup GhcOptions where
-  (<>) = gmappend
+deriving via (Generically GhcOptions) instance Semigroup GhcOptions

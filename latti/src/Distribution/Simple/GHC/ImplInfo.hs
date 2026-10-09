@@ -16,8 +16,6 @@ module Distribution.Simple.GHC.ImplInfo
   , ghcjsVersionImplInfo
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import Distribution.Simple.Compiler
   ( Compiler

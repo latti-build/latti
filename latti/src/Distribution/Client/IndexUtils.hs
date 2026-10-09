@@ -134,10 +134,12 @@ import Data.Either (
 import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
-import Distribution.Compat.Time (getFileAge, getModTime)
+import Data.Time (diffUTCTime, getCurrentTime)
+import Data.Time.Clock.POSIX (posixDayLength)
 import Distribution.Utils.Generic (fstOf3)
+import Distribution.Utils.ModTime (getModTime)
 import Distribution.Utils.Structured (Structured (..), nominalStructure, structuredDecodeFileOrFail, structuredEncodeFile)
-import System.Directory (doesFileExist, listDirectory)
+import System.Directory (doesFileExist, getModificationTime, listDirectory)
 import System.FilePath (
     takeDirectory,
     takeFileName,
@@ -534,7 +536,10 @@ readRepoIndex verbosity repoCtxt repo idxState =
 
 -- | Return the age of the index file in days (as a Double).
 getIndexFileAge :: Repo -> IO Double
-getIndexFileAge repo = getFileAge $ indexBaseName repo <.> "tar"
+getIndexFileAge repo = do
+    t0 <- getModificationTime $ indexBaseName repo <.> "tar"
+    t1 <- getCurrentTime
+    return $ realToFrac (t1 `diffUTCTime` t0) / realToFrac posixDayLength
 
 -- | A set of files (or directories) that can be monitored to detect when
 -- there might have been a change in the source packages.

@@ -17,8 +17,7 @@ module Distribution.Simple.Program.Script
   , invocationAsBatchFile
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (maybeToList)
 
 import Distribution.Simple.Program.Run
 import Distribution.Simple.Utils

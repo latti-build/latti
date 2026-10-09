@@ -87,13 +87,12 @@ module Distribution.Simple.Command
   , choiceOptFromEnum
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Char (isAlpha, toLower)
 
 import qualified Data.Array as Array
 import Data.Either (rights)
 import qualified Data.List as List
-import Distribution.Compat.Lens (ALens', (#~), (^#))
+import Distribution.Utils.Lens (ALens', (#~), (^#))
 import qualified Distribution.GetOpt as GetOpt
 import Distribution.ReadE
 import Distribution.Simple.Utils

@@ -1,6 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -----------------------------------------------------------------------------
 
@@ -50,15 +51,18 @@ module Distribution.Simple.GHC.Internal
   , renderGhcEnvironmentFileEntry
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Exception (IOException, catch)
+import Control.Monad (unless, when)
+import Data.Char (isSpace)
+import Data.Map (Map)
+import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 
 import Data.Bool (bool)
 import qualified Data.ByteString.Lazy.Char8 as BS
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 import Distribution.Backpack
-import Distribution.Compat.Stack
+import GHC.Stack (callStack)
 import Distribution.Lex
 import qualified Distribution.ModuleName as ModuleName
 import Distribution.Parsec (simpleParsec)
@@ -91,6 +95,7 @@ import Distribution.Verbosity
 import Language.Haskell.Extension
 import System.Directory (listDirectory)
 import System.Environment (getEnv)
+import System.Exit (ExitCode)
 import System.FilePath
   ( takeDirectory
   , takeExtension
@@ -265,8 +270,8 @@ configureToolchain _implInfo ghcProg ghcInfo =
                   ldProg
                   ["-x", "-r", testofile, "-o", testofile']
               return True
-              `catchIO` (\_ -> return False)
-              `catchExit` (\_ -> return False)
+              `catch` (\(_ :: IOException) -> return False)
+              `catch` (\(_ :: ExitCode) -> return False)
       if ldx
         then return ldProg{programDefaultArgs = ["-x"]}
         else return ldProg
@@ -725,7 +730,7 @@ checkPackageDbEnvVar verbosity compilerName packagePathEnvVar = do
     lookupEnv :: String -> IO (Maybe String)
     lookupEnv name =
       (Just `fmap` getEnv name)
-        `catchIO` const (return Nothing)
+        `catch` (\(_ :: IOException) -> return Nothing)
     abort =
       dieWithException verbosity $ IncompatibleWithCabal compilerName packagePathEnvVar
     _ = callStack -- TODO: output stack when erroring

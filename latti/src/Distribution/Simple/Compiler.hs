@@ -97,10 +97,18 @@ module Distribution.Simple.Compiler
   ) where
 
 import Distribution.Compat.CharParsing
-import Distribution.Compat.Prelude
+import Control.Applicative (Alternative((<|>)))
+import Control.DeepSeq (NFData)
+import Control.Monad (join)
+import Data.Binary (Binary)
+import Data.List (nub)
+import Data.Map (Map)
+import Data.Maybe (isNothing, listToMaybe, mapMaybe)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
+import Text.Read (readMaybe)
 import Distribution.Parsec
 import Distribution.Pretty
-import Prelude ()
 
 import Distribution.Compiler
 import Distribution.Package (PackageName)

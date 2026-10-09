@@ -8,12 +8,12 @@ module Distribution.Backpack.ComponentsGraph
   , componentCycleMsg
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (guard)
+import Data.Foldable (toList)
+import Data.Maybe (maybeToList)
 
-import Distribution.Compat.Graph (Graph, Node (..))
-import qualified Distribution.Compat.Graph as Graph
-import qualified Distribution.Compat.NonEmptySet as NES
+import Distribution.Utils.Graph (Graph, Node (..))
+import qualified Distribution.Utils.Graph as Graph
 import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.Simple.BuildToolDepends
@@ -76,7 +76,7 @@ mkComponentsGraph enabled pkg_descr =
           Dependency pkgname _ lns <- targetBuildDepends bi
           guard (pkgname == packageName pkg_descr)
 
-          ln <- NES.toList lns
+          ln <- toList lns
           return (CLibName ln)
 
 -- | Given the package description and a 'PackageDescription' (used

@@ -67,7 +67,7 @@ import Distribution.Simple.Compiler
 import Distribution.Simple.Program
 import qualified Distribution.Simple.Register as Cabal
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Simple.Utils
 import Distribution.Utils.Path hiding (
     (<.>),

@@ -13,8 +13,9 @@ module Distribution.Backpack.Configure
   ( configureComponentLocalBuildInfos
   ) where
 
-import Distribution.Compat.Prelude hiding ((<>))
-import Prelude ()
+import Prelude hiding ((<>))
+import Data.Map (Map)
+import Data.Maybe (fromMaybe)
 
 import Distribution.Backpack
 import Distribution.Backpack.ComponentsGraph
@@ -26,8 +27,8 @@ import Distribution.Backpack.PreExistingComponent
 import Distribution.Backpack.ReadyComponent
 
 import Distribution.Backpack.ModuleShape
-import Distribution.Compat.Graph (Graph, IsNode (..))
-import qualified Distribution.Compat.Graph as Graph
+import Distribution.Utils.Graph (Graph, IsNode (..))
+import qualified Distribution.Utils.Graph as Graph
 import Distribution.InstalledPackageInfo
   ( InstalledPackageInfo
   , emptyInstalledPackageInfo

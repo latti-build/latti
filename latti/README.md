@@ -113,9 +113,9 @@ and `test/`.
 - `TargetSelector`, `BuildReports.*`, `Init.*`, `VCS` and
   `CmdInstall.ClientInstallFlags`;
 - `Compat.Prelude`, `Compat.Orphans`, `Compat.Semaphore` and `Compat.Tar`.
-  Modules import `Distribution.Compat.Prelude` from `Cabal-syntax`, plus
-  `Distribution.Parsec`, `Distribution.Pretty` and `Distribution.Verbosity`
-  where they use them;
+  Modules use the implicit `Prelude` with explicit imports (see [No
+  `Distribution.Compat`](#no-distributioncompat)), plus `Distribution.Parsec`,
+  `Distribution.Pretty` and `Distribution.Verbosity` where they use them;
 - `JobControl`, and with it `-jsem` and the `semaphore-compat` dependency.
   `InstallPlan.execute` runs each package in an `async` thread under a
   `QSem` of `-j` slots; the two locks around registration and the setup
@@ -214,6 +214,34 @@ The plan is unaffected: `plan.json` of a dry run is byte identical to the
 one the previous latti produced on all four projects under `test/projects`.
 The behaviour differences are the two above: configure does not run Cabal's
 package checks, and GHC is the only compiler.
+
+## No `Distribution.Compat`
+
+No module in latti imports a `Distribution.Compat` module (2026-10-09), with
+one exception: `Distribution.Compat.CharParsing`, because latti's `Parsec`
+instances are written with the `CharParsing` class methods and `Cabal-syntax`
+exports them from nowhere else. latti builds with one GHC, so the
+compatibility layer had nothing left to smooth over; what it carried is now
+explicit:
+
+| was | now |
+|---|---|
+| `Compat.Prelude` (`Cabal-syntax`), and the solver's `Distribution.Solver.Compat.Prelude` over it | the implicit `Prelude` plus explicit imports from `base`, `containers`, `binary`, `deepseq`. `gmappend`/`gmempty` became `deriving via (Generically T)`; `catchIO`, `catchExit` and `tryIO` became `Control.Exception`'s `catch` and `try` at a fixed exception type; `<<>>` became `<>` |
+| `Compat.Graph` (`Cabal-syntax`) | `Distribution.Utils.Graph`, the same code cut to what latti uses, with the `IsNode InstalledPackageInfo` instance that `Cabal-syntax` defines against its own class |
+| `Compat.Lens` (`Cabal-syntax`) | `Distribution.Utils.Lens`, the type synonyms and combinators latti uses. `Cabal-syntax`'s lenses are plain van Laarhoven functions, so they fit it |
+| `Compat.Binary`, `Compat.DList`, `Compat.NonEmptySet` (`Cabal-syntax`) | `Data.Binary` (and a local `decodeOrFailIO` in `ProjectPlanOutput`), a reversed-list accumulator in `Lex`, `Data.Foldable.toList` |
+| `Compat.Stack` (Cabal) | `GHC.Stack`; `WithCallStack a` is `HasCallStack => a`. `parentSrcLocPrefix` and `withLexicalCallStack` moved to `Simple.Utils` |
+| `Compat.Async` (Cabal) | the `async` package |
+| `Compat.CopyFile`, `Compat.Process`, `Compat.Internal.TempFile` (Cabal) | `Simple.Utils`, their main importer; `filesEqual` to `Program.Ar`; `openTempFile` from `System.IO` |
+| `Compat.Environment` (Cabal) | `System.Environment`; the Windows `getEnvironment` that upper-cases names went to `Program.Run`, the blank-allowing `setEnv` to `Client.Utils` |
+| `Compat.Time` (Cabal) | `Distribution.Utils.ModTime` (`getFileAge` folded into `IndexUtils`) |
+| `Compat.GetShortPathName`, `Compat.ResponseFile`, `Compat.SysInfo` (Cabal) | inlined into `ConfigureScript`; `GHC.ResponseFile`; deleted, unused |
+
+Unused functions in the moved code (`copyFileChanged`, `openNewBinaryFile`,
+`expandResponse`, and some of `Graph`'s API) were dropped. The Windows
+branches of the moved code were checked by reading, not by a Windows build.
+`plan.json` of a dry run is byte identical to the previous latti's on all
+four projects under `test/projects`.
 
 ## The plan node
 

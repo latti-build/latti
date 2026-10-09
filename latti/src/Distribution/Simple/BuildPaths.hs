@@ -64,8 +64,8 @@ module Distribution.Simple.BuildPaths
   , benchmarkBuildDir
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.List (isPrefixOf)
+import Data.Traversable (for)
 
 import Data.List (stripPrefix)
 import Distribution.Compiler

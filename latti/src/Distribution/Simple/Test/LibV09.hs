@@ -13,12 +13,14 @@ module Distribution.Simple.Test.LibV09
   , writeSimpleTestStub
   ) where
 
-import Distribution.Compat.Prelude
+import Control.DeepSeq (force)
+import Control.Exception (evaluate)
+import Control.Monad (unless, when)
+import Data.Maybe (fromMaybe, mapMaybe)
+import System.Exit (ExitCode(ExitFailure, ExitSuccess), exitSuccess, exitWith)
+import Text.Read (readMaybe)
 import Distribution.Types.UnqualComponentName
-import Prelude ()
 
-import Distribution.Compat.Internal.TempFile
-import Distribution.Compat.Process (proc)
 import Distribution.ModuleName
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty
@@ -51,7 +53,7 @@ import System.Directory
   , removePathForcibly
   , setCurrentDirectory
   )
-import System.IO (hClose, hPutStr)
+import System.IO (hClose, hPutStr, openTempFile)
 import qualified System.Process as Process
 
 runTest

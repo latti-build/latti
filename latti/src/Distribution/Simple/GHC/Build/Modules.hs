@@ -11,7 +11,9 @@ module Distribution.Simple.GHC.Build.Modules
   ) where
 
 import Control.Monad.IO.Class
-import Distribution.Compat.Prelude
+import Control.Monad (unless, when)
+import Data.List (partition)
+import Data.Maybe (isNothing, maybeToList)
 
 import Data.List (sortOn, (\\))
 import qualified Data.Set as Set

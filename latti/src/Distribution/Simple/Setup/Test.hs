@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -33,8 +35,11 @@ module Distribution.Simple.Setup.Test
   , testOptions'
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Data.Char (isAlpha)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Parsec
@@ -277,9 +282,6 @@ testOptions' showOrParseArgs =
 emptyTestFlags :: TestFlags
 emptyTestFlags = mempty
 
-instance Monoid TestFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically TestFlags) instance Monoid TestFlags
 
-instance Semigroup TestFlags where
-  (<>) = gmappend
+deriving via (Generically TestFlags) instance Semigroup TestFlags

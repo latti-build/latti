@@ -8,7 +8,7 @@ module Distribution.Backpack.FullUnitId
   ) where
 
 import Distribution.Backpack
-import Distribution.Compat.Prelude
+import GHC.Generics (Generic)
 import Distribution.Types.ComponentId
 
 -- Unlike OpenUnitId, which could direct to a UnitId.

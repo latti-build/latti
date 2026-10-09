@@ -26,12 +26,16 @@ module Distribution.Solver.Types.ProjectConfigPath
     , canonicalizeConfigPath
     ) where
 
-import Distribution.Solver.Compat.Prelude hiding (toList, (<>))
-import qualified Distribution.Solver.Compat.Prelude as P ((<>))
-import Prelude (sequence)
+import Prelude hiding (last, (<>))
+import qualified Prelude as P ((<>))
 
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
 import Data.Coerce (coerce)
-import Data.List.NonEmpty ((<|))
+import Data.List.NonEmpty (NonEmpty (..), last, (<|))
+import Data.Maybe (isJust)
+import GHC.Generics (Generic)
+import Distribution.Utils.Structured (Structured)
 import Network.URI (parseURI, parseAbsoluteURI)
 import System.Directory
 import System.FilePath hiding (splitPath)

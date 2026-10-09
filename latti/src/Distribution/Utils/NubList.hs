@@ -12,8 +12,10 @@ module Distribution.Utils.NubList
   , overNubListR
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData(..))
+import Data.Binary (Binary(get, put))
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
 
 import Distribution.Simple.Utils
 

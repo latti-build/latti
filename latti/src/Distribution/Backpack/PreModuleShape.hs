@@ -7,8 +7,9 @@ module Distribution.Backpack.PreModuleShape
   , mixLinkPreModuleShape
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Set (Set)
+import GHC.Generics (Generic)
 
 import qualified Data.Map as Map
 import qualified Data.Set as Set

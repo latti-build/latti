@@ -18,8 +18,11 @@ module Distribution.Simple.ConfigureScript
   ( runConfigureScript
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless, when)
+import Data.Char (isAlphaNum)
+import Data.Foldable (for_)
+import Data.List.NonEmpty (NonEmpty(..))
+import Data.Map (Map)
 
 -- local
 import Distribution.PackageDescription
@@ -42,9 +45,9 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute)
 import qualified System.FilePath as FilePath
 #ifdef mingw32_HOST_OS
 import System.FilePath    (normalise, splitDrive)
+import System.Win32.Info  (getShortPathName)
 #endif
-import Distribution.Compat.Environment (getEnvironment)
-import Distribution.Compat.GetShortPathName (getShortPathName)
+import Distribution.Simple.Program.Run (getEnvironment)
 
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map as Map
@@ -219,6 +222,30 @@ toUnix s = let tmp = normalise s
            in  l ++ intercalate "/" parts
 #else
 toUnix s = intercalate "/" $ FilePath.splitDirectories s
+#endif
+
+-- On Windows, 'getShortPathName' is the Win32 API function, which returns the
+-- MS DOS short path name (up to 8 characters for file name + 3 for file
+-- extension). Elsewhere it returns the path unchanged.
+--
+-- What's going on here? Why do we care about MS DOS?
+-- In practice the short name serves as an alternative name,
+-- which does not contain spaces even if the original name does.
+-- Some applications (including certain versions of Autoconf) do not like
+-- spaces in filenames, so getting a short path name gives us
+-- a chance to work around it. That's not bullet proof though:
+-- some objects might not have a short name.
+--
+-- Writing this comment in 2026, I don't know whether the aforementioned
+-- issue with Autoconf and spaces remains relevant. It's possible
+-- that things have improved during the last 10 years
+-- since https://github.com/haskell/cabal/issues/3185 was merged.
+--
+-- Compare to the similar functionality in Stack:
+-- https://hackage.haskell.org/package/stack-3.3.1/docs/src/Stack.Config.html#local-6989586621679973356
+#ifndef mingw32_HOST_OS
+getShortPathName :: FilePath -> IO FilePath
+getShortPathName path = return path
 #endif
 
 badAutoconfCharacters :: [(Char, String)]

@@ -2,6 +2,8 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveFunctor #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
@@ -50,11 +52,15 @@ module Distribution.Simple.InstallDirs
   , installDirsTemplateEnv
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import Data.List (isPrefixOf)
+import Data.Maybe (fromMaybe)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
+import Text.Read (readMaybe)
 
-import Distribution.Compat.Environment (lookupEnv)
-import Distribution.Compat.Lens (Lens')
+import Distribution.Utils.Lens (Lens')
 import Distribution.Compiler
 import Distribution.FieldGrammar
 import Distribution.Package
@@ -65,6 +71,7 @@ import Distribution.Simple.InstallDirs.Internal
 import Distribution.System
 
 import System.Directory (getAppUserDataDirectory)
+import System.Environment (lookupEnv)
 import System.FilePath
   ( dropDrive
   , isPathSeparator
@@ -74,7 +81,6 @@ import System.FilePath
   )
 
 #ifdef mingw32_HOST_OS
-import qualified Prelude
 import Foreign
 import Foreign.C
 #endif
@@ -114,12 +120,9 @@ instance Binary dir => Binary (InstallDirs dir)
 instance NFData dir => NFData (InstallDirs dir)
 instance Structured dir => Structured (InstallDirs dir)
 
-instance Monoid dir => Monoid (InstallDirs dir) where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically (InstallDirs dir)) instance Monoid dir => Monoid (InstallDirs dir)
 
-instance Semigroup dir => Semigroup (InstallDirs dir) where
-  (<>) = gmappend
+deriving via (Generically (InstallDirs dir)) instance Semigroup dir => Semigroup (InstallDirs dir)
 
 combineInstallDirs
   :: (a -> b -> c)

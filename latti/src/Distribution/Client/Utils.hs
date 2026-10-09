@@ -64,10 +64,9 @@ import Data.List (
     sortBy,
  )
 import Distribution.Client.Errors
-import Distribution.Compat.Environment
-import Distribution.Compat.Time (getModTime)
 import Distribution.Simple.Setup (Flag, pattern Flag, pattern NoFlag)
 import Distribution.Simple.Utils (dieWithException, findPackageDesc, noticeNoWrap, removeFileForcibly)
+import Distribution.Utils.ModTime (getModTime)
 import Distribution.Utils.Path (
     CWD,
     FileOrDir (..),
@@ -89,6 +88,8 @@ import System.Directory (
     listDirectory,
  )
 import qualified System.Directory as Directory
+import System.Environment (lookupEnv, unsetEnv)
+import qualified System.Environment.Blank as Blank (setEnv)
 import System.FilePath
 import System.IO (
     Handle,
@@ -196,6 +197,12 @@ withEnvOverrides overrides m = do
 setOrUnsetEnv :: String -> Maybe String -> IO ()
 setOrUnsetEnv var Nothing = unsetEnv var
 setOrUnsetEnv var (Just val) = setEnv var val
+
+-- | @setEnv name value@ sets the specified environment variable to @value@.
+-- Unlike 'System.Environment.setEnv', an empty @value@ sets the variable to
+-- the empty string rather than unsetting it.
+setEnv :: String -> String -> IO ()
+setEnv key value = Blank.setEnv key value True
 
 -- | Executes the action, increasing the PATH environment
 -- in some way

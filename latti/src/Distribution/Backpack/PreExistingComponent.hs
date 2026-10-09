@@ -5,8 +5,6 @@ module Distribution.Backpack.PreExistingComponent
   , ipiToPreExistingComponent
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import Distribution.Backpack
 import Distribution.Backpack.ModuleShape

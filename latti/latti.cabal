@@ -93,7 +93,6 @@ library
         Distribution.Client.Utils.Json
         Distribution.Client.Version
 
-        Distribution.Solver.Compat.Prelude
         Distribution.Solver.Modular
         Distribution.Solver.Modular.Assignment
         Distribution.Solver.Modular.Builder
@@ -160,17 +159,6 @@ library
         Distribution.Backpack.PreModuleShape
         Distribution.Backpack.ReadyComponent
         Distribution.Backpack.UnifyM
-        Distribution.Compat.Async
-        Distribution.Compat.CopyFile
-        Distribution.Compat.Environment
-        Distribution.Compat.GetShortPathName
-        Distribution.Compat.Internal.TempFile
-        Distribution.Compat.Prelude.Internal
-        Distribution.Compat.Process
-        Distribution.Compat.ResponseFile
-        Distribution.Compat.Stack
-        Distribution.Compat.SysInfo
-        Distribution.Compat.Time
         Distribution.GetOpt
         Distribution.Lex
         Distribution.ReadE
@@ -264,10 +252,13 @@ library
         Distribution.Types.PackageName.Magic
         Distribution.Types.ParStrat
         Distribution.Types.TargetInfo
+        Distribution.Utils.Graph
         Distribution.Utils.IOData
         Distribution.Utils.Json
+        Distribution.Utils.Lens
         Distribution.Utils.LogProgress
         Distribution.Utils.MapAccum
+        Distribution.Utils.ModTime
         Distribution.Utils.NubList
         Distribution.Utils.Progress
         Distribution.Utils.UnionFind

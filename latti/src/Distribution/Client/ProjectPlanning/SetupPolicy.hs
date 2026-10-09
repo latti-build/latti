@@ -51,8 +51,8 @@ import Distribution.Simple.Utils
 import Distribution.Version
 
 import Data.List (find)
-import Distribution.Compat.Graph (IsNode (..))
-import qualified Distribution.Compat.Graph as Graph
+import Distribution.Utils.Graph (IsNode (..))
+import qualified Distribution.Utils.Graph as Graph
 
 -- | Work out the 'SetupScriptStyle' given the package description.
 --

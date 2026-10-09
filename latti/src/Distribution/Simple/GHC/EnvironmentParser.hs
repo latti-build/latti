@@ -4,8 +4,9 @@
 module Distribution.Simple.GHC.EnvironmentParser (parseGhcEnvironmentFile, readGhcEnvironmentFile, ParseErrorExc (..)) where
 
 import Data.Functor (($>))
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Applicative (Alternative((<|>)))
+import Control.Exception (Exception, throwIO)
+import Data.Char (isAlphaNum)
 
 import Distribution.Simple.Compiler
 import Distribution.Simple.GHC.Internal

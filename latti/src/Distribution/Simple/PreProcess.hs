@@ -45,9 +45,11 @@ module Distribution.Simple.PreProcess
   )
 where
 
-import Distribution.Compat.Prelude
-import Distribution.Compat.Stack
-import Prelude ()
+import Control.Monad (foldM, when)
+import Data.Foldable (for_)
+import Data.List (isPrefixOf, isSuffixOf)
+import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Traversable (for)
 
 import Distribution.Backpack.DescribeUnitId
 import qualified Distribution.InstalledPackageInfo as Installed

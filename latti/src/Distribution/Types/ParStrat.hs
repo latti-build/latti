@@ -1,6 +1,6 @@
 module Distribution.Types.ParStrat where
 
-import Distribution.Compat.Prelude
+import Control.DeepSeq (NFData(..))
 
 -- | How to control parallelism, e.g. a fixed number of jobs or by using a system semaphore.
 data ParStratX sem

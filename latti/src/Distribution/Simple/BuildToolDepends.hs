@@ -5,8 +5,7 @@
 -- the functions contained to access those fields directly.
 module Distribution.Simple.BuildToolDepends where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Data.Maybe (mapMaybe)
 
 import qualified Data.Map as Map
 

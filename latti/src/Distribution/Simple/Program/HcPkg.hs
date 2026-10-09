@@ -2,6 +2,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- |
 -- Module      :  Distribution.Simple.Program.HcPkg
@@ -42,8 +43,11 @@ module Distribution.Simple.Program.HcPkg
   , listInvocation
   ) where
 
-import Distribution.Compat.Prelude hiding (init)
-import Prelude ()
+import Prelude hiding (init)
+import Control.Applicative (Alternative((<|>)))
+import Control.Exception (Exception(displayException), IOException, catch)
+import Data.Int (Int64)
+import Data.Word (Word8)
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo (..), parseInstalledPackageInfo, showInstalledPackageInfo)
 import Distribution.Parsec (simpleParsec)
@@ -228,7 +232,7 @@ describe ghcProg verbosity mbWorkDir packagedb pid = do
     getProgramInvocationLBS
       verbosity
       (describeInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb pid)
-      `catchIO` \_ -> return mempty
+      `catch` \(_ :: IOException) -> return mempty
 
   case parsePackages output of
     Left ok -> return ok
@@ -262,7 +266,7 @@ dump ghcProg verbosity mbWorkDir packagedb = do
     getProgramInvocationLBS
       verbosity
       (dumpInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb)
-      `catchIO` \e ->
+      `catch` \(e :: IOException) ->
         dieWithException verbosity $ DumpFailed (programId ghcProg) (displayException e)
 
   case parsePackages output of
@@ -376,7 +380,7 @@ list ghcProg verbosity mbWorkDir packagedb = do
     getProgramInvocationOutput
       verbosity
       (listInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb)
-      `catchIO` \_ -> dieWithException verbosity $ ListFailed (programId ghcProg)
+      `catch` \(_ :: IOException) -> dieWithException verbosity $ ListFailed (programId ghcProg)
 
   case parsePackageIds output of
     Just ok -> return ok

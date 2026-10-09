@@ -17,8 +17,8 @@ module Distribution.Simple.Test.Log
   , testSuiteLogPath
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (when)
+import Data.Char (toUpper)
 
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
@@ -32,8 +32,6 @@ import Distribution.System
 import Distribution.TestSuite
 import Distribution.Types.UnqualComponentName
 import Distribution.Verbosity
-
-import qualified Prelude (foldl1)
 
 -- | Logs all test results for a package, broken down first by test suite and
 -- then by test case.

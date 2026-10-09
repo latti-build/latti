@@ -7,8 +7,11 @@ module Distribution.Solver.Modular.Linking (
     validateLinking
   ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude hiding (get,put)
+import Data.Function (on)
+import Data.List (intercalate)
+import Data.Map (Map)
+import Data.Maybe (catMaybes)
+import Data.Set (Set)
 
 import Control.Exception (assert)
 import Control.Monad (forM_, zipWithM_)

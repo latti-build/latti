@@ -19,20 +19,28 @@ module Distribution.Solver.Types.PkgConfigDb
     , getPkgConfigDbDirs
     ) where
 
-import Distribution.Solver.Compat.Prelude
-import Prelude ()
+import Control.Exception (IOException)
+import Control.Monad (unless, when)
+import Data.Binary (Binary)
+import Data.Char (ord)
+import Data.Either (partitionEithers)
+import Data.List (intercalate)
+import Data.Maybe (catMaybes)
+import Data.Word (Word8)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic)
+import System.Exit (ExitCode(ExitSuccess))
 
 import           Control.Exception        (handle)
-import           Control.Monad            (mapM)
 import           Data.ByteString          (ByteString)
 import qualified Data.ByteString.Lazy     as LBS
 import qualified Data.Map                 as M
 import qualified Data.Text                as T
 import qualified Data.Text.Encoding       as T
 import qualified Data.Text.Encoding.Error as T
+import           System.Environment       (lookupEnv)
 import           System.FilePath          (splitSearchPath)
 
-import Distribution.Compat.Environment          (lookupEnv)
 import Distribution.Package                     (PkgconfigName, mkPkgconfigName)
 import Distribution.Parsec
 import Distribution.Simple.Program

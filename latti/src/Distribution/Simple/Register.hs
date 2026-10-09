@@ -48,8 +48,10 @@ module Distribution.Simple.Register
   , generalInstalledPackageInfo
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (when)
+import Data.Foldable (for_)
+import Data.List (partition)
+import Data.Maybe (catMaybes, fromMaybe, isJust, maybeToList)
 
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.LocalBuildInfo
@@ -63,7 +65,7 @@ import qualified Distribution.Simple.GHC as GHC
 import qualified Distribution.Simple.PackageIndex as Index
 
 import Distribution.Backpack.DescribeUnitId
-import Distribution.Compat.Graph (IsNode (nodeKey))
+import Distribution.Utils.Graph (IsNode (nodeKey))
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.License (licenseFromSPDX, licenseToSPDX)

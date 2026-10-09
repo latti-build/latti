@@ -123,7 +123,7 @@ import Distribution.Client.Types.ReadyPackage
 import Distribution.Backpack
 import Distribution.Backpack.ModuleShape
 
-import Distribution.Compat.Graph (IsNode (..))
+import Distribution.Utils.Graph (IsNode (..))
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.ModuleName (ModuleName)
 import Distribution.Package

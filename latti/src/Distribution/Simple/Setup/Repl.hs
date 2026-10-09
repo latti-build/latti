@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -32,8 +34,9 @@ module Distribution.Simple.Setup.Repl
   , replOptions
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import Data.Binary (Binary)
+import Distribution.Utils.Structured (Structured)
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
@@ -89,8 +92,7 @@ instance Monoid ReplOptions where
   mempty = ReplOptions mempty (Flag False) NoFlag NoFlag
   mappend = (<>)
 
-instance Semigroup ReplOptions where
-  (<>) = gmappend
+deriving via (Generically ReplOptions) instance Semigroup ReplOptions
 
 data ReplFlags = ReplFlags
   { replCommonFlags :: !CommonSetupFlags
@@ -114,12 +116,9 @@ defaultReplFlags =
     , replReplOptions = mempty
     }
 
-instance Monoid ReplFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically ReplFlags) instance Monoid ReplFlags
 
-instance Semigroup ReplFlags where
-  (<>) = gmappend
+deriving via (Generically ReplFlags) instance Semigroup ReplFlags
 
 replCommand :: ProgramDb -> CommandUI ReplFlags
 replCommand progDb =

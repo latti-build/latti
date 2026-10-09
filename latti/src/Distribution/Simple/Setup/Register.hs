@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -32,8 +34,7 @@ module Distribution.Simple.Setup.Register
   , unregisterCommand
   ) where
 
-import Distribution.Compat.Prelude hiding (get)
-import Prelude ()
+import GHC.Generics (Generic, Generically (..))
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.Compiler
@@ -209,9 +210,6 @@ unregisterCommand =
 emptyRegisterFlags :: RegisterFlags
 emptyRegisterFlags = mempty
 
-instance Monoid RegisterFlags where
-  mempty = gmempty
-  mappend = (<>)
+deriving via (Generically RegisterFlags) instance Monoid RegisterFlags
 
-instance Semigroup RegisterFlags where
-  (<>) = gmappend
+deriving via (Generically RegisterFlags) instance Semigroup RegisterFlags

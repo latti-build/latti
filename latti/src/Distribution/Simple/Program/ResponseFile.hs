@@ -16,9 +16,9 @@
 module Distribution.Simple.Program.ResponseFile (withResponseFile) where
 
 import System.IO (TextEncoding, hClose, hPutStr, hSetEncoding)
-import Prelude ()
 
-import Distribution.Compat.Prelude
+import Data.Char (isSpace)
+import Data.Foldable (traverse_)
 import Distribution.Simple.Utils (TempFileOptions, debug, withTempFileEx)
 import Distribution.Utils.Path
 import Distribution.Verbosity

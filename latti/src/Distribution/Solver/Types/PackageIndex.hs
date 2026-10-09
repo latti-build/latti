@@ -49,8 +49,13 @@ module Distribution.Solver.Types.PackageIndex (
   allPackagesByName,
   ) where
 
-import Prelude ()
-import Distribution.Solver.Compat.Prelude hiding (lookup)
+import Prelude hiding (lookup)
+import Data.Binary (Binary)
+import Data.List (sortBy)
+import Data.Map (Map)
+import Data.Maybe (isJust)
+import Data.Ord (comparing)
+import GHC.Generics (Generic)
 
 import qualified Data.Map as Map
 import Data.List (isInfixOf)
@@ -65,7 +70,6 @@ import Distribution.Version
 import Distribution.Simple.Utils
          ( lowercase )
 
-import qualified Prelude (foldr1)
 
 -- | The collection of information about packages from one or more 'PackageDB's.
 --

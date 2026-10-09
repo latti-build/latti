@@ -132,8 +132,6 @@ module Distribution.Simple.Program
   , hpcProgram
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import Distribution.Simple.Errors
 import Distribution.Simple.Program.Builtin

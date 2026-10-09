@@ -46,8 +46,6 @@ module Distribution.Simple.CCompiler
   , filenameCDialect
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
 
 import System.FilePath
   ( takeExtension

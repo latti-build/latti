@@ -2,8 +2,7 @@ module Distribution.Solver.Types.DependencyResolver
     ( DependencyResolver
     ) where
 
-import Distribution.Solver.Compat.Prelude ( Maybe, String, Set )
-import Prelude ()
+import Data.Set ( Set )
 
 import Distribution.Solver.Types.LabeledPackageConstraint
     ( LabeledPackageConstraint )

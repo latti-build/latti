@@ -22,8 +22,10 @@ module Distribution.Simple.PackageDescription
   , flattenDups
   ) where
 
-import Distribution.Compat.Prelude
-import Prelude ()
+import Control.Monad (unless)
+import Data.Foldable (traverse_)
+import Data.List (partition, sortBy)
+import Data.Ord (comparing)
 
 import qualified Data.ByteString as BS
 import Data.List (groupBy)

@@ -3,10 +3,7 @@
 
 module Distribution.Backpack.DescribeUnitId where
 
-import Distribution.Compat.Prelude
-import Prelude ()
-
-import Distribution.Compat.Stack
+import GHC.Stack (withFrozenCallStack)
 import Distribution.ModuleName
 import Distribution.Pretty
 import Distribution.Simple.Utils
@@ -14,7 +11,7 @@ import Distribution.Types.ComponentName
 import Distribution.Types.PackageId
 import Distribution.Verbosity
 
-import Text.PrettyPrint
+import Text.PrettyPrint hiding ((<>))
 
 -- Unit identifiers have a well defined, machine-readable format,
 -- but this format isn't very user-friendly for users.  This
@@ -69,4 +66,4 @@ setupMessage' verbosity msg pkgid cname mb_insts = withFrozenCallStack $ do
         msg_doc <+> for_doc
   where
     msg_doc = text msg <+> text (showComponentName cname)
-    for_doc = text "for" <+> pretty pkgid <<>> text "..."
+    for_doc = text "for" <+> (pretty pkgid <> text "...")
