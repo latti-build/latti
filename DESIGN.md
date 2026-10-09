@@ -481,13 +481,25 @@ from cabal's default. Leaning yes.
 - Script header blocks (`cabal run script.hs` style) are **parked**; `latti
   run runghc Foo.hs` inside a project covers most cases. Revisit later.
 - `latti build` and `latti test` as in §6.
+- **Lattice edits the files it reads in place, never reformatting them
+  (2026-10-09).** `.cabal` and `cabal.project` files are edited through a
+  lossless syntax tree that `latti-parsing`'s own parser produces: every
+  byte belongs to exactly one token, unchanged parts print byte for byte,
+  new syntax copies the style of its neighbours, and every result is parsed
+  again and checked before it is written. This is the `toml_edit` model that
+  `cargo add` and `uv add` use, not cabal-add's position splicing or
+  `cabal-fmt`'s reprinting. The API is proposed in `latti-parsing/EXACT.md`.
+  That layer covers the fields format only: a field is a name and a list of
+  lines, names repeat freely and carry no meaning. Exact printing of a
+  `GenericPackageDescription`, which `add` and `remove` need, is a separate
+  step built on top of it.
 
 **Proposed (not yet reviewed as a whole).** `bench`, `repl` (multiple home
 units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 `clean` (workspace environment only, never the store), `doc` (`--open`),
 `new` and `init` (minimal templates), `add` and `remove` (edit
-`build-depends` preserving formatting, feasible because the field parser
-keeps positions), `update`, `lock`, `upgrade`, `tree`, `why`, `plan`,
+`build-depends` preserving formatting, through the editing layer above),
+`update`, `lock`, `upgrade`, `tree`, `why`, `plan`,
 `sdist`, `tool run` (the `uvx` analogue),
 `--watch` on `build` and `test`, `--offline`, `--locked`,
 `--message-format json`, shell completions. Editor integration via a
