@@ -33,6 +33,8 @@ library
     exposed-modules:
         Latti.Directories
         Latti.Lock
+        Latti.LockedPlan
+        Latti.Locking
         Latti.Orchestration
         Latti.ProjectFile
         Latti.Targets

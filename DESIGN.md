@@ -248,9 +248,53 @@ is listed below.
   holds the toolchain, target platform and profile (§8), which differ
   between machines sharing one lock. The resolved plan is a key in the store
   (§11).
-- **The lock is an input to resolution.** Its entries are preferences, as in
-  cargo and uv, so adding a dependency does not move unrelated packages.
-  `--locked` fails if the lock would change.
+- **The lock is authoritative (2026-10-10).** With a lock, Lattice does not
+  solve: the resolved plan is built from the lock alone. The edges, which the
+  lock does not record, are recovered from the pinned `.cabal` files,
+  finalised with the locked flags for the compiler and platform, as the
+  solver itself forms them. The solver runs only when there is no lock.
+  `--locked` also fails if the lock would change; planning from a lock can
+  only drop entries the project no longer reaches. This replaces "its
+  entries are preferences, as in cargo and uv", written earlier the same day
+  and wrong twice over: a preference lets the solver move a locked package,
+  so the lock pins nothing; and uv does not resolve at all when its lock
+  satisfies the project. Implemented in `latti/` (`Latti.LockedPlan`): on
+  this repository and on the `latti-projects` fixtures (Backpack, Custom and
+  Hooks setups included), the plan built from the lock is byte for byte the
+  solver's (`plan.json`, 127 units here). Both paths sort each package's
+  dependency lists, since the solver's order is an accident of its search
+  and the configure arguments of a `Setup` build follow it.
+- **A lock that does not fit the project is solved around (2026-10-10)**,
+  as cargo and uv do, instead of being an error. Planning from the lock
+  names each mismatch (a dependency with no locked or installed package, an
+  automatic flag with no value, another compiler, a platform the lock does
+  not cover), and the solver then runs with every locked package *held*:
+  allowed only its locked version, from source, with its locked automatic
+  flags. When it finds no plan, the held packages in its conflict set are
+  released and it runs again, until it finds a plan or the conflict set
+  holds no held package, in which case no change to the lock would help and
+  the solver's error stands. A released package is still tried at its
+  locked version first, because a conflict set names the packages on the
+  path to a conflict as well as those in it. That ordering is the only
+  preference in the design, and it applies only to packages the solver has
+  had to release; with a lock that fits, nothing is solved. New packages
+  come from the index at the lock's index state; moving the index state is
+  `latti upgrade`'s job (proposed below). `--locked` never solves around the
+  lock, and fails with the mismatches. An index that disagrees with a pin
+  (another revision, another `.cabal` hash) is never solved around either,
+  since then the lock or the index is wrong. This replaces "a lock that does
+  not fit is an error", decided earlier the same day: with that rule,
+  adding one dependency meant deleting the lock and moving every package.
+  Implemented in `latti/` (`Latti.LockedPlan.resolveAroundLock`; the
+  inherited solver now reports its conflict set). Checked on `with-split`:
+  adding `splitmix` adds one entry and moves nothing; tightening `split`'s
+  bound moves `split` only; requiring a newer `splitmix` releases `splitmix`
+  alone, and `random` stays at its locked 1.2.1.3 although 1.3 is in the
+  index.
+- **The tarball is checked against the lock.** Before a package is
+  unpacked, its tarball's SHA-256 must be the one the plan pins, which with
+  a lock is the lock's `tarball-hash`. A different tarball fails the build
+  and names both hashes.
 - **The lock is written in the fields format (2026-10-10)**, the syntax of
   `.cabal` and `cabal.project` files, read with `latti-parsing`: header
   fields, then one `package NAME` section per entry. Values use Cabal's
@@ -601,7 +645,8 @@ units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 `clean` (workspace environment only, never the store), `doc` (`--open`),
 `new` and `init` (minimal templates), `add` and `remove` (edit
 `build-depends` preserving formatting, through the editing layer above),
-`update`, `lock`, `upgrade`, `tree`, `why`, `plan`,
+`update`, `lock` (implemented in `latti/`, 2026-10-10: plan and write
+`latti.lock`, build nothing), `upgrade`, `tree`, `why`, `plan`,
 `sdist`, `tool run` (the `uvx` analogue),
 `--watch` on `build` and `test`, `--offline`, `--locked`,
 `--message-format json`, shell completions. Editor integration via a

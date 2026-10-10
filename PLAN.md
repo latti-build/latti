@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; the lock format exists (`Latti.Lock`, 2026-10-10) but planning neither writes nor reads it yet |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10) |
 
 ## 2. Pieces to build
 
@@ -147,13 +147,18 @@ Brought forward from M3, since the lock's contents are decided (`DESIGN.md`
 
 1. **Format** (done 2026-10-10). `Latti.Lock`: types, canonical rendering,
    a strict reader, and the `lock` test suite.
-2. **Wiring.** Write `latti.lock` after planning, from the solver plan and
-   `elabPkgSourceHash`, with the hash of each revision's `.cabal` file;
-   declare only the host platform, since the inherited solver resolves for
-   one. Read it back as version preferences; `--locked`.
+2. **Wiring** (done 2026-10-10). Without a lock, planning solves and writes
+   `latti.lock` (`Latti.Locking`), declaring only the host platform, since
+   the inherited solver resolves for one. With a lock, planning does not
+   solve: `Latti.LockedPlan` builds the solver's plan from the lock, and
+   the tarball hashes come from it, and each tarball is checked against
+   its hash before unpacking. A lock that does not fit the project is
+   solved around (`resolveAroundLock`), holding every locked package the
+   solver does not have to release. `latti lock`, `--locked`, and lock
+   steps in `latti-projects`.
 
-M3 then replaces the solver and widens the declared platforms; the format
-and the wiring stay.
+M3 then replaces the solver and widens the declared platforms; the format,
+and planning from a lock, stay.
 
 ### M3. Solver and lock
 

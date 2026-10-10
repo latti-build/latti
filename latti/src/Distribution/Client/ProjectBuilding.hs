@@ -82,7 +82,7 @@ import qualified Text.PrettyPrint as Disp
 
 import Control.Concurrent.MVar (MVar, newMVar)
 import Control.Concurrent.STM (TVar, newTVarIO)
-import Control.Exception (assert, handle)
+import Control.Exception (assert, handle, throwIO)
 import qualified Distribution.Client.IndexUtils as IndexUtils
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import System.Directory (doesDirectoryExist, doesFileExist, renameDirectory)
@@ -92,7 +92,8 @@ import Distribution.Client.Errors
 import Distribution.Simple.Flag (fromFlagOrDefault)
 
 import Control.Monad (unless, when)
-import Data.Foldable (traverse_)
+import Data.Foldable (for_, traverse_)
+import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import Data.Map.Strict (Map)
 import Distribution.Client.ProjectBuilding.PackageFileMonitor
 import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog, buildAndInstallUnpackedPackage, buildInplaceUnpackedPackage)
@@ -548,8 +549,27 @@ rebuildTarget
                 -- so one is never scheduled for download.
                 SourceDirectory _ -> error "rebuildTarget: local directory scheduled for download"
 
+        -- The tarball must be the one the plan pinned: with a lock, the
+        -- hash comes from the lock, so a tarball that changed since the lock
+        -- was made is refused rather than built.
         unpackTarballPhase :: FilePath -> IO BuildResult
-        unpackTarballPhase tarball =
+        unpackTarballPhase tarball = do
+            for_ (elabPkgSourceHash pkg) $ \pinned -> do
+                actual <- readFileHashValue tarball
+                when (actual /= pinned) . throwIO $
+                    BuildFailure
+                        { buildFailureLogFile = Nothing
+                        , buildFailureReason =
+                            GracefulFailure $
+                                tarball
+                                    ++ " has SHA-256 "
+                                    ++ showHashValue actual
+                                    ++ ", and the plan pins "
+                                    ++ showHashValue pinned
+                                    ++ " for "
+                                    ++ prettyShow (packageId pkg)
+                                    ++ "."
+                        }
             withTarballLocalDirectory
                 verbosity
                 distDirLayout

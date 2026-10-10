@@ -25,13 +25,27 @@ in as such modules (§17). The inherited code is not the design.
 ```console
 latti build [OPTIONS] [TARGET...]   # build; no targets = every component of every project package
 latti test  [OPTIONS] [TARGET...]   # build and run test suites
+latti lock  [OPTIONS]               # write latti.lock; build nothing
 latti update                        # refresh the Hackage index
 ```
 
 Targets are `PKG`, `PKG:lib`, `PKG:NAME` or `PKG:KIND:NAME`, with KIND one of
 `lib`, `flib`, `exe`, `test`, `bench`. The options are `-v[N]`, `-j[N]`,
-`-w PATH`, `--dry-run`, `--keep-going` and `--offline`. `latti --help` lists
-them.
+`-w PATH`, `--dry-run`, `--locked`, `--keep-going` and `--offline`.
+`latti --help` lists them.
+
+**The lock.** Planning without `latti.lock` in the project root runs the
+solver and writes the lock. Planning with one does not solve: the plan is
+built from the lock (`DESIGN.md` §5), at the lock's index state, so a
+`latti update` changes nothing until the lock is deleted. A lock that does
+not fit the project (a dependency it lacks, a bound it breaks, another
+compiler) is solved around: the solver holds every locked package at its
+version and releases only those in its conflict set, and the lock is
+rewritten with what moved. `--locked` fails instead of solving around the
+lock or writing it; `--dry-run` only says what would change. Each tarball
+is checked against the lock's hash before it is unpacked. The lock declares
+only the platform latti runs on, since the inherited solver resolves for
+one.
 
 latti looks for `cabal.project` in the current directory and then in each
 parent, stopping at the home directory. If it finds none, the project is the
@@ -94,6 +108,10 @@ differences are deliberate:
 - **Output.** The plan printout and failure reports are simplified
   (`Latti.Orchestration`). When a build fails, the report points at the log
   instead of printing it inline.
+- **Planner caches depend on the executable.** Every cache under
+  `dist-latti/cache` records the `latti` executable that made it, by path
+  and by content, and a different one plans again. cabal-install reuses
+  them across its own upgrades.
 
 ## What was taken from cabal-install, and what changed
 
@@ -102,7 +120,7 @@ cabal-install is 90 modules and about 45,000 lines. latti keeps 53 of them,
 about 25,000 lines, under their cabal-install module names. They are not
 kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
 node type and its elaboration were restructured, see [The plan
-node](#the-plan-node). latti adds 2,700 lines of its own: `Latti.*`, `app/`
+node](#the-plan-node). latti adds 3,700 lines of its own: `Latti.*`, `app/`
 and `test/`.
 
 **Removed:**
@@ -146,8 +164,10 @@ and `test/`.
 |---|---|
 | `ProjectConfig` | reads latti's project file; local and by-name packages only; `defaultProjectConfig` replaces the global config file |
 | `ProjectConfig.Types` | fields for removed features dropped |
-| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed |
-| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone |
+| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), solves around it when it does not fit, or solves when there is none; elaboration takes the source hashes from the lock and looks up only the rest; `planPackages` became `solverParams`, the solver's inputs without the solving, so both paths see the same source packages |
+| `Dependency`, `HashValue` | export `validateSolverResult` and the fields of `DepResolverParams`, for the plan built from a lock; `resolveDependencies` fails with a `ResolverFailure`, which carries the conflict set; `hashValueFromBytes` |
+| `RebuildMonad` | every `rerunIfChanged` cache also monitors the running executable, by path and content, so a new `latti` plans again |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking |
 | `SetupWrapper`, `InLibrary` | one entry point, `setupWrapper`, for the phases latti runs, always on a plan node; the Cabal version of a Setup is the planner's choice, never searched for; Hooks never in-library; no `hooks-exe` |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
@@ -162,7 +182,9 @@ and `test/`.
 | module | what |
 |---|---|
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
-| `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5); not yet used by planning |
+| `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
+| `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks |
+| `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files; solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
@@ -212,6 +234,12 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
 `debug-expensive-assertions` build modes, and the `edit-distance`
 dependency; its one use, a Levenshtein distance for "did you mean"
 suggestions, is a ten-line function in `MessageUtils`.
+
+**Changed in cabal-install-solver** (for solving around a lock): a failed
+solve returns a `ResolverFailure`, the message together with the package
+names in the final conflict set, where it returned the message alone
+(`Modular`, `Types.DependencyResolver`); `ConstraintSourceLock` labels the
+constraints that hold locked packages.
 
 **Unchanged:** everything else, including the Backpack modules, the program
 database, `GHC` and its `Build.*` modules, `Register`, `Install`, `Test`,

@@ -19,6 +19,7 @@ import Data.Set (Set)
 
 import qualified Data.Map as M
 import Data.Set (isSubsetOf)
+import qualified Data.Set as S
 import Distribution.Utils.Graph
          ( IsNode(..) )
 import Distribution.Compiler
@@ -31,6 +32,7 @@ import qualified Distribution.Solver.Modular.ConflictSet as CS
 import Distribution.Solver.Modular.Dependency
     ( Var(..),
       showVar,
+      varPN,
       ConflictMap,
       ConflictSet,
       showConflictSet,
@@ -53,12 +55,12 @@ import Distribution.Solver.Modular.RetryLog
 import Distribution.Solver.Modular.Solver
          ( SolverConfig(..), PruneAfterFirstSuccess(..), solve )
 import Distribution.Solver.Types.DependencyResolver
-    ( DependencyResolver )
+    ( DependencyResolver, ResolverFailure(..) )
 import Distribution.Solver.Types.LabeledPackageConstraint
     ( LabeledPackageConstraint, unlabelPackageConstraint )
 import Distribution.Solver.Types.PackageConstraint
     ( PackageConstraint(..), scopeToPackageName )
-import Distribution.Solver.Types.PackagePath ( QPN )
+import Distribution.Solver.Types.PackagePath ( QPN, Qualified(Q) )
 import Distribution.Solver.Types.PackagePreferences
     ( PackagePreferences )
 import Distribution.Solver.Types.PkgConfigDb
@@ -141,7 +143,7 @@ solve' :: SolverConfig
        -> (PN -> PackagePreferences)
        -> Map PN [LabeledPackageConstraint]
        -> Set PN
-       -> Progress SummarizedMessage String (Assignment, RevDepMap)
+       -> Progress SummarizedMessage ResolverFailure (Assignment, RevDepMap)
 solve' sc cinfo idx pkgConfigDB pprefs gcs pns =
     toProgress $ retry (runSolver printFullLog sc) createErrorMsg
   where
@@ -152,7 +154,7 @@ solve' sc cinfo idx pkgConfigDB pprefs gcs pns =
         solve sc' cinfo idx pkgConfigDB pprefs gcs pns
 
     createErrorMsg :: SolverFailure
-                   -> RetryLog SummarizedMessage String (Assignment, RevDepMap)
+                   -> RetryLog SummarizedMessage ResolverFailure (Assignment, RevDepMap)
     createErrorMsg failure@(ExhaustiveSearch cs cm) =
       if asBool $ minimizeConflictSet sc
       then continueWith (mkStringMsg $ "Found no solution after exhaustively searching the "
@@ -162,17 +164,17 @@ solve' sc cinfo idx pkgConfigDB pprefs gcs pns =
            retry (tryToMinimizeConflictSet (runSolver printFullLog) sc cs cm) $
                \case
                   ExhaustiveSearch cs' cm' ->
-                      fromProgress $ Fail $
+                      fromProgress $ Fail $ withConflict cs' $
                           rerunSolverForErrorMsg cs'
                        ++ finalErrorMsg sc (ExhaustiveSearch cs' cm')
                   BackjumpLimitReached ->
-                      fromProgress $ Fail $
+                      fromProgress $ Fail $ withConflict cs $
                           "Reached backjump limit while trying to minimize the "
                        ++ "conflict set to create a better error message. "
                        ++ "Original error message:\n"
                        ++ rerunSolverForErrorMsg cs
                        ++ finalErrorMsg sc failure
-      else fromProgress $ Fail $
+      else fromProgress $ Fail $ withConflict cs $
            rerunSolverForErrorMsg cs ++ finalErrorMsg sc failure
     createErrorMsg failure@BackjumpLimitReached     =
         continueWith
@@ -182,14 +184,20 @@ solve' sc cinfo idx pkgConfigDB pprefs gcs pns =
         retry (runSolver printFullLog sc { pruneAfterFirstSuccess = PruneAfterFirstSuccess True }) $
             \case
                ExhaustiveSearch cs _ ->
-                   fromProgress $ Fail $
+                   fromProgress $ Fail $ withConflict cs $
                    rerunSolverForErrorMsg cs ++ finalErrorMsg sc failure
                BackjumpLimitReached  ->
                    -- This case is possible when the number of goals involved in
                    -- conflicts is greater than the backjump limit.
-                   fromProgress $ Fail $ finalErrorMsg sc failure
+                   fromProgress $ Fail $ ResolverFailure (finalErrorMsg sc failure
                     ++ "Failed to generate a summarized dependency solver "
-                    ++ "log due to low backjump limit."
+                    ++ "log due to low backjump limit.") S.empty
+
+    -- The packages behind the variables of a conflict set, qualifiers
+    -- dropped.
+    withConflict :: ConflictSet -> String -> ResolverFailure
+    withConflict cs msg =
+        ResolverFailure msg (S.fromList [pn | Q _ pn <- map varPN (CS.toList cs)])
 
     rerunSolverForErrorMsg :: ConflictSet -> String
     rerunSolverForErrorMsg cs =

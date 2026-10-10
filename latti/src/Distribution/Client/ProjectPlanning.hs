@@ -102,6 +102,9 @@ import Text.PrettyPrint (
     ($+$),
  )
 
+import Latti.Lock (Lock)
+import Latti.LockedPlan (LockProblem (..), canonicalOrder, planFromLock, resolveAroundLock)
+import Latti.Locking (LockUse (..), lockFileName, lockSourceHashes, lockTotalIndexState, lockUseKey, usedLock)
 import Distribution.Client.Dependency
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
@@ -559,6 +562,10 @@ rebuildInstallPlan ::
     CabalDirLayout ->
     ProjectConfig ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
+    -- | The project's lock, if it has one. With a lock that fits the
+    -- project the solver does not run: the plan is built from the lock
+    -- ("Latti.LockedPlan").
+    LockUse ->
     Maybe InstalledPackageIndex ->
     -- | @(improvedPlan, elaboratedPlan, _, _, _)@
     IO
@@ -576,10 +583,13 @@ rebuildInstallPlan
         }
     CabalDirLayout
         { cabalStoreDirLayout
-        } = \projectConfig localPackages mbInstalledPackages ->
+        } = \projectConfig localPackages lockUse mbInstalledPackages ->
         runRebuild distProjectRootDirectory $ do
             progsearchpath <- liftIO getSystemSearchPath
             let projectConfigMonitored = projectConfig{projectConfigBuildOnly = mempty}
+                -- The lock is an input like the configuration: a changed lock
+                -- means a changed plan.
+                lockMonitored = lockUseKey lockUse
 
             -- The overall improved plan is cached
             rerunIfChanged
@@ -587,7 +597,7 @@ rebuildInstallPlan
                 fileMonitorImprovedPlan
                 -- react to changes in the project config,
                 -- the package .cabal files and the path
-                (projectConfigMonitored, localPackages, progsearchpath)
+                (projectConfigMonitored, localPackages, lockMonitored, progsearchpath)
                 $ do
                     -- And so is the elaborated plan that the improved plan based on
                     (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <-
@@ -596,6 +606,7 @@ rebuildInstallPlan
                             fileMonitorElaboratedPlan
                             ( projectConfigMonitored
                             , localPackages
+                            , lockMonitored
                             , progsearchpath
                             )
                             $ do
@@ -606,6 +617,7 @@ rebuildInstallPlan
                                         projectConfig
                                         compilerEtc
                                         localPackages
+                                        lockUse
                                         (fromMaybe mempty mbInstalledPackages)
                                 ( elaboratedPlan
                                     , elaboratedShared
@@ -616,6 +628,7 @@ rebuildInstallPlan
                                         pkgConfigDB
                                         solverPlan
                                         localPackages
+                                        (usedLock lockUse)
 
                                 phaseMaintainPlanOutputs elaboratedPlan elaboratedShared
                                 return (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
@@ -677,13 +690,20 @@ rebuildInstallPlan
         -- TODO: [required eventually] find/configure all build-tools
         -- but note that some of them may be built as part of the plan.
 
-        -- Run the solver to get the initial install plan.
-        -- This is expensive so we cache it independently.
+        -- Get the solver's install plan: from the lock when there is one,
+        -- without solving, or else by running the solver. Either is cached
+        -- independently, solving because it is expensive.
+        --
+        -- With a lock, the source packages are read at the lock's index state,
+        -- and the plan is built from the same source index the solver would
+        -- have been given ('solverParams'), so that it holds the same package
+        -- descriptions (implicit setup dependencies, relaxed bounds).
         --
         phaseRunSolver ::
             ProjectConfig ->
             (Compiler, Platform, ProgramDb) ->
             [PackageSpecifier (SourcePackage PackageLocation)] ->
+            LockUse ->
             InstalledPackageIndex ->
             Rebuild (SolverInstallPlan, Maybe PkgConfigDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
         phaseRunSolver
@@ -693,6 +713,7 @@ rebuildInstallPlan
                 }
             (compiler, platform, progdb)
             localPackages
+            lockUse
             installedPackages =
                 rerunIfChanged
                     verbosity
@@ -700,6 +721,7 @@ rebuildInstallPlan
                     ( solverSettings
                     , localPackages
                     , localPackagesEnabledStanzas
+                    , lockUseKey lockUse
                     , compiler
                     , platform
                     , programDbSignature progdb
@@ -716,32 +738,71 @@ rebuildInstallPlan
                             getSourcePackages
                                 verbosity
                                 withRepoCtx
-                                (solverSettingIndexState solverSettings)
+                                (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
                                 (solverSettingActiveRepos solverSettings)
                         pkgConfigDB <- getPkgConfigDb verbosity progdb
+                        let params =
+                                solverParams
+                                    verbosity
+                                    compiler
+                                    platform
+                                    solverSettings
+                                    (installedPackages <> installedPkgIndex)
+                                    sourcePkgDb
+                                    localPackages
+                                    localPackagesEnabledStanzas
 
                         -- TODO: [code cleanup] it'd be better if the Compiler contained the
                         -- ConfiguredPrograms that it needs, rather than relying on the progdb
                         -- since we don't need to depend on all the programs here, just the
                         -- ones relevant for the compiler.
 
-                        liftIO $ do
-                            notice verbosity "Resolving dependencies..."
-                            planOrError <-
-                                foldProgress logMsg (pure . Left) (pure . Right) $
-                                    planPackages
-                                        verbosity
-                                        compiler
-                                        platform
-                                        solverSettings
-                                        (installedPackages <> installedPkgIndex)
-                                        sourcePkgDb
-                                        pkgConfigDB
-                                        localPackages
-                                        localPackagesEnabledStanzas
-                            case planOrError of
-                                Left msg -> dieWithException verbosity $ PhaseRunSolverErr msg
-                                Right plan -> return (plan, pkgConfigDB, tis, ar)
+                        let solve = do
+                                planOrError <-
+                                    foldProgress logMsg (pure . Left) (pure . Right) $
+                                        resolveDependencies platform (compilerInfo compiler) pkgConfigDB params
+                                case planOrError of
+                                    Left failure -> dieWithException verbosity . PhaseRunSolverErr $ resolverFailureMessage failure
+                                    Right plan -> return (canonicalOrder plan)
+                            fromLock lock onMisfit =
+                                case planFromLock
+                                    platform
+                                    (compilerInfo compiler)
+                                    (depResolverInstalledPkgIndex params)
+                                    (depResolverSourcePkgIndex params)
+                                    localPackages
+                                    lock of
+                                    Right plan -> return plan
+                                    Left problems
+                                        | mismatches@(_ : _) <- [m | PinMismatch m <- problems] ->
+                                            dieWithException verbosity . PhaseRunSolverErr . unlines $
+                                                (lockFileName ++ " pins packages the package index disagrees with:")
+                                                    : map ("  " ++) mismatches
+                                        | otherwise -> onMisfit [m | Misfit m <- problems]
+                            doesNotFit misfits =
+                                (lockFileName ++ " does not fit the project:") : map ("  " ++) misfits
+
+                        plan <- liftIO $ case lockUse of
+                            NoLock -> do
+                                notice verbosity "Resolving dependencies..."
+                                solve
+                            LockOnly lock ->
+                                fromLock lock $
+                                    dieWithException verbosity . PhaseRunSolverErr . unlines
+                                        . (++ ["--locked does not allow solving around it."])
+                                        . doesNotFit
+                            LockOrResolve lock ->
+                                fromLock lock $ \misfits -> do
+                                    noticeNoWrap verbosity . unlines $
+                                        doesNotFit misfits
+                                            ++ ["Resolving dependencies, keeping the locked versions the solver does not have to move..."]
+                                    planOrError <-
+                                        foldProgress logMsg (pure . Left) (pure . Right) $
+                                            resolveAroundLock platform (compilerInfo compiler) pkgConfigDB params lock
+                                    case planOrError of
+                                        Left msg -> dieWithException verbosity $ PhaseRunSolverErr msg
+                                        Right (plan, _released) -> return plan
+                        return (plan, pkgConfigDB, tis, ar)
               where
                 corePackageDbs :: PackageDBStackCWD
                 corePackageDbs =
@@ -755,6 +816,7 @@ rebuildInstallPlan
                         projectConfigBuildOnly
 
                 solverSettings = resolveSolverSettings projectConfig
+                logMsg :: String -> IO a -> IO a
                 logMsg message rest = debugNoWrap verbosity message >> rest
 
                 localPackagesEnabledStanzas =
@@ -798,6 +860,7 @@ rebuildInstallPlan
             Maybe PkgConfigDb ->
             SolverInstallPlan ->
             [PackageSpecifier (SourcePackage PackageLocation)] ->
+            Maybe Lock ->
             Rebuild
                 ( ElaboratedInstallPlan
                 , ElaboratedSharedConfig
@@ -813,15 +876,27 @@ rebuildInstallPlan
             (compiler, platform, compilerProgDb)
             pkgConfigDB
             solverPlan
-            localPackages = do
+            localPackages
+            mbLock = do
                 liftIO $ debug verbosity "Elaborating the install plan..."
 
-                sourcePackageHashes <-
-                    rerunIfChanged
-                        verbosity
-                        fileMonitorSourceHashes
-                        (packageLocationsSignature solverPlan)
-                        $ getPackageSourceHashes verbosity withRepoCtx solverPlan
+                -- A lock carries the tarball hashes of the packages it pins,
+                -- read from the index once when the lock was made. Only the
+                -- others are looked up: all of them without a lock, the ones
+                -- the solver added when it solved around one.
+                let pinnedHashes = maybe Map.empty lockSourceHashes mbLock
+                    unpinned =
+                        [ loc
+                        | loc@(pkgid, RepoTarballPackage{}) <- packageLocationsSignature solverPlan
+                        , not (Map.member pkgid pinnedHashes)
+                        ]
+                lookedUpHashes <-
+                    if null unpinned
+                        then return Map.empty
+                        else
+                            rerunIfChanged verbosity fileMonitorSourceHashes unpinned $
+                                getPackageSourceHashes verbosity withRepoCtx unpinned
+                let sourcePackageHashes = Map.union pinnedHashes lookedUpHashes
 
                 defaultInstallDirs <- liftIO $ userInstallDirTemplates compiler
                 let installDirs = fmap Cabal.fromFlag $ fmap Flag defaultInstallDirs <> projectConfigInstallDirs projectConfigShared
@@ -1012,19 +1087,12 @@ packageLocationsSignature solverPlan =
 getPackageSourceHashes ::
     Verbosity ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
-    SolverInstallPlan ->
+    [(PackageId, PackageLocation)] ->
     Rebuild (Map PackageId PackageSourceHash)
-getPackageSourceHashes verbosity withRepoCtx solverPlan = do
+getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
     -- Determine if and where to get the package's source hash from.
     --
-    let allPkgLocations :: [(PackageId, PackageLocation)]
-        allPkgLocations =
-            [ (packageId pkg, srcpkgSource pkg)
-            | SolverInstallPlan.Configured (SolverPackage{solverPkgSource = pkg}) <-
-                SolverInstallPlan.toList solverPlan
-            ]
-
-        -- Tarballs from repositories, either where the repository provides
+    let -- Tarballs from repositories, either where the repository provides
         -- hashes as part of the repo metadata, or where we will have to
         -- download and hash the tarball.
         repoTarballPkgsWithMetadataUnvalidated :: [(Repo, [PackageId])]
@@ -1155,32 +1223,30 @@ getPackageSourceHashes verbosity withRepoCtx solverPlan = do
 
 -- ------------------------------------------------------------
 
-planPackages ::
+-- | Everything the solver is given: the source and installed package
+-- indexes, constraints, preferences and settings. Separate from solving so
+-- that a plan built from a lock sees the same source packages the solver
+-- would ('phaseRunSolver').
+solverParams ::
     Verbosity ->
     Compiler ->
     Platform ->
     SolverSettings ->
     InstalledPackageIndex ->
     SourcePackageDb ->
-    Maybe PkgConfigDb ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageName (Map OptionalStanza Bool) ->
-    Progress String String SolverInstallPlan
-planPackages
+    DepResolverParams
+solverParams
     verbosity
     comp
     platform
     SolverSettings{..}
     installedPkgIndex
     sourcePkgDb
-    pkgConfigDB
     localPackages
     pkgStanzasEnable =
-        resolveDependencies
-            platform
-            (compilerInfo comp)
-            pkgConfigDB
-            resolverParams
+        resolverParams
       where
         -- TODO: [nice to have] disable multiple instances restriction in
         -- the solver, but then make sure we can cope with that in the

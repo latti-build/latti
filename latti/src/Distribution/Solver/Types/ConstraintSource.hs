@@ -57,6 +57,10 @@ data ConstraintSource =
   -- | The source of the constraint is not specified.
   | ConstraintSourceUnknown
 
+  -- | latti: a package held at its version in latti.lock while the solver
+  -- resolves what the lock does not answer.
+  | ConstraintSourceLock
+
   -- | An internal constraint due to compatibility issues with the Setup.hs
   -- command line interface requires a minimum lower bound on Cabal
   | ConstraintSetupCabalMinVersion
@@ -95,6 +99,7 @@ instance Pretty ConstraintSource where
     ConstraintSourceProfiledDynamic ->
       text "--enable-profiling-shared"
     ConstraintSourceUnknown -> text "unknown source"
+    ConstraintSourceLock -> text "latti.lock"
     ConstraintSetupCabalMinVersion ->
       text "minimum version of Cabal used by Setup.hs"
     ConstraintSetupCabalMaxVersion ->

@@ -3,6 +3,7 @@
 module Distribution.Client.HashValue (
     HashValue,
     hashValue,
+    hashValueFromBytes,
     truncateHash,
     showHashValue,
     readFileHashValue,
@@ -48,6 +49,10 @@ newtype HashValue = HashValue BS.ByteString
 -- Therefore, we simply derive this structurally.
 instance Binary HashValue
 instance Structured HashValue
+
+-- | A hash from its raw bytes, as a lock file records it.
+hashValueFromBytes :: BS.ByteString -> HashValue
+hashValueFromBytes = HashValue
 
 -- | Hash some data. Currently uses SHA256.
 hashValue :: LBS.ByteString -> HashValue

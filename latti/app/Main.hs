@@ -51,6 +51,7 @@ data Flags = Flags
     -- per CPU.
     , flagCompiler :: Maybe FilePath
     , flagDryRun :: Bool
+    , flagLocked :: Bool
     , flagKeepGoing :: Bool
     , flagOffline :: Bool
     , flagHelp :: Bool
@@ -64,6 +65,7 @@ defaultFlags =
         , flagJobs = Nothing
         , flagCompiler = Nothing
         , flagDryRun = False
+        , flagLocked = False
         , flagKeepGoing = False
         , flagOffline = False
         , flagHelp = False
@@ -96,6 +98,11 @@ options =
         "Show what would be built, and stop."
     , Option
         ""
+        ["locked"]
+        (NoArg (\f -> Right f{flagLocked = True}))
+        "Fail if latti.lock is missing or would change, instead of writing it."
+    , Option
+        ""
         ["keep-going"]
         (NoArg (\f -> Right f{flagKeepGoing = True}))
         "Keep building other packages after one fails."
@@ -125,12 +132,13 @@ options =
         Just n | n >= 1 -> Right f{flagJobs = Just (Just n)}
         _ -> Left ("bad number of jobs '" ++ s ++ "': expected a positive number")
 
-data Cmd = CmdBuild | CmdTest | CmdUpdate
+data Cmd = CmdBuild | CmdTest | CmdLock | CmdUpdate
 
 commands :: [(String, Cmd, String)]
 commands =
     [ ("build", CmdBuild, "Build targets; with none, every component of every project package")
     , ("test", CmdTest, "Build and run test suites; with no targets, all of the project's")
+    , ("lock", CmdLock, "Write latti.lock for the project, solving only if there is none")
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
 
@@ -198,6 +206,9 @@ runCmd cmd args = do
                 (projectConfigBuildOnly cliConfig)
                 (updateIndex verbosity)
         _ -> do
+            case cmd of
+                CmdLock | not (null positional) -> failWith "lock takes no targets"
+                _ -> pure ()
             targets <- either failWith pure (traverse parseTarget positional)
             root <- findProjectRoot
             let distDirLayout = defaultDistDirLayout root Nothing Nothing
@@ -205,8 +216,9 @@ runCmd cmd args = do
             ctx <- mkBaseContext verbosity distDirLayout projectConfig localPackages
             let command = case cmd of
                     CmdTest -> Test
+                    CmdLock -> Lock
                     _ -> Build
-            runCommand verbosity ctx command Options{optDryRun = flagDryRun flags, optTargets = targets}
+            runCommand verbosity ctx command Options{optDryRun = flagDryRun flags, optLocked = flagLocked flags, optTargets = targets}
 
 -- | The command-line layer of the configuration. It goes on top of the
 -- project file, which goes on top of 'defaultProjectConfig'.

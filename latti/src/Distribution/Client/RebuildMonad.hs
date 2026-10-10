@@ -75,6 +75,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Distribution.Utils.Structured (Structured)
 import System.Directory
+import System.Environment (getExecutablePath)
 import System.FilePath
 
 -- | A monad layered on top of 'IO' to help with re-running actions when the
@@ -126,26 +127,21 @@ rerunIfChanged ::
     Rebuild b
 rerunIfChanged verbosity monitor key action = do
     rootDir <- askRoot
-    changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
-    case changed of
-        MonitorUnchanged result files -> do
-            liftIO
-                $ debug verbosity
-                $ "File monitor '"
-                    ++ monitorName
-                    ++ "' unchanged."
-            monitorFiles files
-            return result
-        MonitorChanged reason -> do
+    -- latti: a cache is only as good as the code that filled it, so each
+    -- one also depends on the running executable, by path and by content.
+    -- Without this a rebuilt latti reads plans its predecessor cached.
+    self <- liftIO getExecutablePath
+    let selfMonitor = monitorFileHashed self
+        rerun reason = do
             liftIO
                 $ debug verbosity
                 $ "File monitor '"
                     ++ monitorName
                     ++ "' changed: "
-                    ++ showReason reason
+                    ++ reason
             (result, files) <- liftIO $ do
                 startTime <- beginUpdateFileMonitor
-                (result, files) <- unRebuild rootDir action
+                (result, files) <- unRebuild rootDir (monitorFiles [selfMonitor] >> action)
                 updateFileMonitor
                     monitor
                     rootDir
@@ -156,6 +152,19 @@ rerunIfChanged verbosity monitor key action = do
                 return (result, files)
             monitorFiles files
             return result
+    changed <- liftIO $ checkFileMonitorChanged monitor rootDir key
+    case changed of
+        MonitorUnchanged result files
+            | selfMonitor `elem` files -> do
+                liftIO
+                    $ debug verbosity
+                    $ "File monitor '"
+                        ++ monitorName
+                        ++ "' unchanged."
+                monitorFiles files
+                return result
+            | otherwise -> rerun ("made by another executable than " ++ self)
+        MonitorChanged reason -> rerun (showReason reason)
   where
     monitorName = takeFileName (fileMonitorCacheFile monitor)
     showReason (MonitoredFileChanged file) = "file " ++ file

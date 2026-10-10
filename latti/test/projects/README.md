@@ -3,8 +3,16 @@
 One small project per build path latti has to get right. `latti-projects`
 (`test/Projects.hs`) copies each one to a scratch directory, builds it with
 the `latti` executable against an empty store, checks what the project
-promises, and checks that a second run is "Up to date". Run it from the
-repository root:
+promises, and checks that a second run is "Up to date". The first build
+writes `latti.lock`; the later steps run with `--locked`, so they plan from
+the lock without solving, and a second run that is "Up to date" shows the
+plan from the lock has the solver's unit ids. Each project ends by deleting
+its `dist-latti` and running `latti lock --locked`, which must not solve.
+`with-split` then gains a dependency (`splitmix`) and a tighter bound on
+`split`, which the lock does not fit: `build --locked` must refuse without
+solving, and `latti lock` must solve around the lock, adding `splitmix`
+without moving `split`, then moving `split` without moving `splitmix`.
+Run it from the repository root:
 
 ```console
 cabal run latti-projects                 # finds latti with `cabal list-bin latti:exe:latti`

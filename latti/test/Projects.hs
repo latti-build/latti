@@ -1,7 +1,13 @@
 -- | End-to-end check of the @latti@ executable on the projects under
 -- @test/projects@. Each project is copied to a scratch directory and built
 -- against an empty store; the steps a project promises are checked, and so
--- is that a second run is "Up to date". The scratch cache keeps its package
+-- is that a second run is "Up to date". The first build writes @latti.lock@;
+-- later steps run with @--locked@, so they plan from the lock without
+-- solving, and a second run being "Up to date" shows the plan from the lock
+-- has the solver's unit ids. Then @with-split@ gains a dependency and a
+-- tighter bound, which the lock does not fit: @--locked@ must refuse, and
+-- @latti lock@ must solve around the lock, moving only what it has to. The
+-- scratch cache keeps its package
 -- cache between runs: the first run downloads the Hackage index with
 -- @latti update@, later runs only update it.
 --
@@ -12,7 +18,7 @@ module Main (main) where
 
 import Control.Monad (filterM, forM, unless)
 import Data.Char (isSpace)
-import Data.List (dropWhileEnd, isSuffixOf)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf, isSuffixOf)
 import Data.Maybe (listToMaybe)
 import System.Directory
 import System.Environment (getArgs, getEnvironment)
@@ -30,6 +36,18 @@ data Step
     | -- | Run the executable of this name that the build produced under
       -- @dist-latti@; its output must be this.
       RunsAndPrints String String
+    | -- | Delete @dist-latti@, so planning starts cold, and run
+      -- @latti lock --locked@: the plan must come from @latti.lock@ without
+      -- solving, and the lock must not change.
+      ColdLock
+    | -- | Replace the one occurrence of a text in a project file.
+      Edit FilePath String String
+    | -- | Run @latti@ with these arguments; it must exit successfully, and
+      -- its output must contain each of the first texts and none of the
+      -- second.
+      Succeeds [String] [String] [String]
+    | -- | As 'Succeeds', for a run that must fail.
+      Fails [String] [String] [String]
 
 data Project = Project
     { projectName :: String
@@ -41,25 +59,38 @@ projects =
     [ Project
         "with-split"
         [ Latti ["build"]
-        , UpToDate ["build"]
+        , UpToDate ["build", "--locked"]
         , RunsAndPrints "with-split" "a b\n"
-        , Latti ["test"]
+        , Latti ["test", "--locked"]
+        , ColdLock
+        , Edit "with-split.cabal" "build-depends: base, split\n" "build-depends: base, split, splitmix\n"
+        , Fails
+            ["build", "--locked"]
+            ["latti.lock does not fit the project:", "needs splitmix", "--locked does not allow solving around it."]
+            ["Resolving dependencies"]
+        , Succeeds ["lock"] ["Resolving dependencies, keeping", "latti.lock updated:", "+ splitmix "] ["~ split"]
+        , Edit "with-split.cabal" "split, splitmix" "split <0.2.5, splitmix"
+        , Succeeds ["lock"] ["needs split <0.2.5", "~ split "] ["splitmix"]
+        , ColdLock
         ]
     , Project
         "backpack"
         [ Latti ["build"]
         , RunsAndPrints "backpack" "instantiated\n"
-        , UpToDate ["build"]
+        , UpToDate ["build", "--locked"]
+        , ColdLock
         ]
     , Project
         "custom"
         [ Latti ["build"]
-        , UpToDate ["build"]
+        , UpToDate ["build", "--locked"]
+        , ColdLock
         ]
     , Project
         "hooks"
         [ Latti ["build"]
-        , UpToDate ["build"]
+        , UpToDate ["build", "--locked"]
+        , ColdLock
         ]
     ]
 
@@ -135,7 +166,38 @@ runStep latti cache dir step = case step of
             Just path -> do
                 (code, out, err) <- readProcessWithExitCode path [] ""
                 report ("run " ++ exe) (code == ExitSuccess && out == expected) (out ++ err)
+    ColdLock -> do
+        removePathForcibly (dir </> "dist-latti")
+        (code, out) <- runLatti ["lock", "--locked"]
+        let solved = "Resolving dependencies..." `elem` lines out
+        report "latti lock --locked (cold, from the lock)" (code == ExitSuccess && not solved) out
+    Edit file old new -> do
+        let path = dir </> file
+        text <- readFile path
+        length text `seq` case breakOn old text of
+            Just (before, after) -> do
+                writeFile path (before ++ new ++ drop (length old) after)
+                report ("edit " ++ file) True ""
+            Nothing -> report ("edit " ++ file) False (show old ++ " not found")
+    Succeeds args has lacks -> expect True args has lacks
+    Fails args has lacks -> expect False args has lacks
   where
+    expect success args has lacks = do
+        (code, out) <- runLatti args
+        let ok =
+                (code == ExitSuccess) == success
+                    && all (`isInfixOf` out) has
+                    && not (any (`isInfixOf` out) lacks)
+        report ("latti " ++ unwords args ++ (if success then "" else " (must fail)")) ok out
+
+    breakOn needle = go []
+      where
+        go acc rest
+            | needle `isPrefixOf` rest = Just (reverse acc, rest)
+            | otherwise = case rest of
+                c : cs -> go (c : acc) cs
+                [] -> Nothing
+
     runLatti args = do
         env <- getEnvironment
         (code, out, err) <-

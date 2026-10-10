@@ -16,8 +16,10 @@
 -- Top level interface to dependency resolution.
 module Distribution.Client.Dependency (
     -- * The main package dependency resolver
-    DepResolverParams,
+    DepResolverParams (..),
     resolveDependencies,
+    ResolverFailure (..),
+    validateSolverResult,
     Progress (..),
     foldProgress,
 
@@ -873,7 +875,7 @@ resolveDependencies ::
     CompilerInfo ->
     Maybe PkgConfigDb ->
     DepResolverParams ->
-    Progress String String SolverInstallPlan
+    Progress String ResolverFailure SolverInstallPlan
 resolveDependencies platform comp pkgConfigDB params = do
     step (showDepResolverParams finalparams)
     pkgs <-
@@ -904,7 +906,8 @@ resolveDependencies platform comp pkgConfigDB params = do
                 preferences
                 constraints
                 targets
-    validateSolverResult platform comp indGoals pkgs
+    foldProgress Step (\msg -> Fail (ResolverFailure msg Set.empty)) Done $
+        validateSolverResult platform comp indGoals pkgs
   where
     finalparams@( DepResolverParams
                         targets
@@ -933,7 +936,7 @@ resolveDependencies platform comp pkgConfigDB params = do
                 then dependOnWiredIns comp params
                 else dontInstallNonReinstallablePackages params
 
-    formatProgress :: Progress SummarizedMessage String a -> Progress String String a
+    formatProgress :: Progress SummarizedMessage ResolverFailure a -> Progress String ResolverFailure a
     formatProgress p = foldProgress (\x xs -> Step (renderSummarizedMessage x) xs) Fail Done p
 
     preferences :: PackageName -> PackagePreferences

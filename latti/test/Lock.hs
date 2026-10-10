@@ -1,9 +1,9 @@
--- | Tests for "Latti.Lock".
+-- | Tests for "Latti.Lock", and for the changes "Latti.Locking" reports.
 --
 -- The rendering of a lock that uses every source kind is pinned line by
 -- line; reading it back must give the same lock. Then one case per error the
 -- reader reports, each with its full message, so a change to any message
--- shows up here.
+-- shows up here. Last, the lines that report how a lock changed.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -12,11 +12,12 @@ import Data.Map.Strict qualified as Map
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import Distribution.Parsec (Parsec, simpleParsec)
 import Latti.Lock
+import Latti.Locking (lockChanges)
 import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -215,6 +216,53 @@ errorCases =
     hackageWith name value =
         hdr ++ [if takeWhile (/= ':') (dropWhile (== ' ') l) == name then "  " ++ name ++ ": " ++ value else l | l <- hackagePkg]
     toUpperHex c = if c >= 'a' && c <= 'f' then toEnum (fromEnum c - 32) else c
+
+-------------------------------------------------------------------------------
+-- Changes between two locks
+-------------------------------------------------------------------------------
+
+-- | Each case edits the sample lock and pins the report. A new version
+-- always has a new pin, so a pin is reported only for a package that kept
+-- its version; a change of source kind is reported either way.
+changeCases :: [IO Bool]
+changeCases =
+    [ changes "no change" id []
+    , changes
+        "a new version, with its new pin"
+        (replace "text-2.1.2" "text-2.1.3" (LockedPackage (SourceHackage (HackagePin 0 emptyHash abcHash)) mempty))
+        ["~ text 2.1.2 -> 2.1.3"]
+    , changes
+        "a new revision"
+        (adjust "aeson-2.2.3.0" (\lp -> lp{lpSource = SourceHackage (HackagePin 4 emptyHash abcHash)}))
+        ["~ aeson 2.2.3.0, source hackage revision 3 -> hackage revision 4"]
+    , changes
+        "the same revision with another tarball"
+        (adjust "aeson-2.2.3.0" (\lp -> lp{lpSource = SourceHackage (HackagePin 3 emptyHash emptyHash)}))
+        ["~ aeson 2.2.3.0, pin changed"]
+    , changes
+        "other flags"
+        (adjust "aeson-2.2.3.0" (\lp -> lp{lpFlags = parse "+cffi +ordered-keymap"}))
+        ["~ aeson 2.2.3.0, flags -cffi +ordered-keymap -> +cffi +ordered-keymap"]
+    , changes
+        "a new version from another kind of source"
+        (replace "fork-1.0" "fork-1.1" (LockedPackage (SourceHackage (HackagePin 0 emptyHash abcHash)) mempty))
+        ["~ fork 1.0 -> 1.1, source git https://example.org/fork.git 0123456789abcdef0123456789abcdef01234567 -> hackage revision 0"]
+    , changes
+        "a package added, one removed, another compiler"
+        ( \lock ->
+            lock
+                { lockCompiler = parse "ghc-9.10.1"
+                , lockPackages =
+                    Map.insert (parse "new-1.0") (LockedPackage (SourcePath "new") mempty) $
+                        Map.delete (parse "tarred-0.2") (lockPackages lock)
+                }
+        )
+        ["compiler: ghc-9.12.4 -> ghc-9.10.1", "+ new 1.0", "- tarred 0.2"]
+    ]
+  where
+    changes label edit expected = check ("changes: " ++ label) expected (lockChanges sample (edit sample))
+    adjust pid f lock = lock{lockPackages = Map.adjust f (parse pid) (lockPackages lock)}
+    replace old new lp lock = lock{lockPackages = Map.insert (parse new) lp (Map.delete (parse old) (lockPackages lock))}
 
 -------------------------------------------------------------------------------
 -- Helpers

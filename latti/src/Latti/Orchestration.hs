@@ -6,11 +6,14 @@
 -- of date, build, report failures.
 --
 -- A reduced form of cabal-install's @ProjectOrchestration@, @CmdBuild@ and
--- @CmdTest@. The phases are the same:
+-- @CmdTest@. The phases are the same, with the lock added around planning:
 --
+-- 0. Read @latti.lock@, if there is one. With a lock, planning builds the
+--    plan from it instead of solving ("Latti.LockedPlan").
 -- 1. Plan the whole project with 'rebuildInstallPlan', independently of the
 --    targets. This also writes @plan.json@ (cabal-install does it there too,
---    not after the build).
+--    not after the build). Then make the lock from the plan and compare it
+--    with the one read: write it if it changed, or with @--locked@, stop.
 -- 2. Resolve the targets against the local packages of the plan
 --    ("Latti.Targets") and prune the plan to them with
 --    'pruneInstallPlanToTargets'.
@@ -135,6 +138,8 @@ import Distribution.Client.Types.ReadyPackage
 import Distribution.Solver.Types.SourcePackage
     ( SourcePackage )
 
+import qualified Latti.Lock as L
+import Latti.Locking
 import Latti.Targets
 
 ------------------------------------------------------------------------------
@@ -189,35 +194,76 @@ data Command
       Build
     | -- | Build the selected test suites and run them.
       Test
+    | -- | Plan the project and bring @latti.lock@ up to date; build nothing.
+      Lock
     deriving (Eq, Show)
 
 data Options = Options
     { optDryRun :: Bool
     -- ^ Print the plan and stop. This, not @buildSettingDryRun@, decides.
+    , optLocked :: Bool
+    -- ^ Fail, rather than write @latti.lock@, if the lock is missing or
+    -- planning would change it.
     , optTargets :: [Target]
     -- ^ No targets means every component (for 'Test', every test suite) of
     -- every project package.
     }
 
 -- | Run a command. Exits through 'die'' (so with a non-zero code) on a bad
--- target or a failed build; returns normally otherwise, including when 'Test'
--- finds no test suite to run.
+-- target, a lock that does not fit, or a failed build; returns normally
+-- otherwise, including when 'Test' finds no test suite to run. 'Lock' stops
+-- after phase 1.
 runCommand :: Verbosity -> BaseContext -> Command -> Options -> IO ()
-runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optTargets} = do
-    -- Phase 1: plan the whole project, independently of the targets.
-    (elaboratedPlan, _, elaboratedShared, _, _) <-
+runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, optTargets} = do
+    -- Phase 0: read the lock, if there is one. It replaces solving; with
+    -- --locked, nothing else may.
+    let root = distProjectRootDirectory ctxDistDirLayout
+    oldLock <- either (dieNoWrap verbosity) pure =<< readLockFile root
+    lockUse <- case oldLock of
+        Nothing
+            | optLocked -> dieNoWrap verbosity (lockFileName ++ " is missing, and --locked does not allow creating it.")
+            | otherwise -> pure NoLock
+        Just lock
+            | optLocked -> pure (LockOnly lock)
+            | otherwise -> pure (LockOrResolve lock)
+
+    -- Phase 1: plan the whole project, independently of the targets, and
+    -- bring the lock up to date with the plan. The lock comes from the plan
+    -- with source packages: in the improved plan, packages already in the
+    -- store are no longer 'Configured'.
+    (elaboratedPlan, sourcePlan, elaboratedShared, totalIndexState, _) <-
         rebuildInstallPlan
             verbosity
             ctxDistDirLayout
             ctxCabalDirLayout
             ctxProjectConfig
             ctxLocalPackages
+            lockUse
             Nothing
+    newLock <-
+        either (dieNoWrap verbosity) pure $
+            lockFromPlan root sourcePlan elaboratedShared totalIndexState
+    updateLock verbosity root optDryRun optLocked oldLock newLock
+    unless (command == Lock) $
+        buildTargets verbosity ctx command optDryRun optTargets elaboratedPlan elaboratedShared
+
+-- | Phases 2 to 5: select the targets in the plan, find what is out of date,
+-- print the plan, build.
+buildTargets ::
+    Verbosity ->
+    BaseContext ->
+    Command ->
+    Bool ->
+    [Target] ->
+    ElaboratedInstallPlan ->
+    ElaboratedSharedConfig ->
+    IO ()
+buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaboratedPlan elaboratedShared = do
 
     -- Phase 2: select what the targets ask for.
     let (select, action) = case command of
-            Build -> (selectBuildTargets, TargetActionBuild)
             Test -> (selectTestTargets, TargetActionTest)
+            _ -> (selectBuildTargets, TargetActionBuild)
     let namedPackages =
             Set.fromList [pn | PackageVersionConstraint pn _ <- projectPackagesNamed ctxProjectConfig]
     TargetSelection{selectedTargets, selectionNotes} <-
@@ -254,6 +300,53 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optTargets} 
 
 dieNoWrap :: Verbosity -> String -> IO a
 dieNoWrap verbosity = die' (modifyVerbosityFlags verboseNoWrap verbosity)
+
+------------------------------------------------------------------------------
+-- The lock
+
+-- | Compare the lock planning produced with the one on disk, and act:
+-- nothing if they agree; with @--locked@, fail listing the changes; with
+-- @--dry-run@, say what would change; otherwise write the new lock and say
+-- what changed.
+--
+-- One check comes first, whatever the flags: a lock made with a newer index
+-- than this machine has. Planning then falls back to the newest index state
+-- it has, and writing that back would move the lock to an older index.
+updateLock :: Verbosity -> FilePath -> Bool -> Bool -> Maybe L.Lock -> L.Lock -> IO ()
+updateLock verbosity root dryRun locked oldLock newLock = do
+    case oldLock of
+        Just old
+            | L.lockIndexState newLock < L.lockIndexState old ->
+                dieNoWrap verbosity $
+                    lockFileName
+                        ++ " was made with the package index as of "
+                        ++ prettyShow (L.lockIndexState old)
+                        ++ ", and the newest index here is from "
+                        ++ prettyShow (L.lockIndexState newLock)
+                        ++ ". Run 'latti update'."
+        _ -> pure ()
+    case oldLock of
+        Just old | old == newLock -> pure ()
+        _
+            | locked ->
+                dieNoWrap verbosity $ case oldLock of
+                    Nothing -> lockFileName ++ " is missing, and --locked does not allow creating it."
+                    Just old ->
+                        unlines $
+                            (lockFileName ++ " would change, and --locked does not allow it:")
+                                : map ("  " ++) (lockChanges old newLock)
+            | dryRun -> noticeNoWrap verbosity (report "would be created" "would change")
+            | otherwise -> do
+                writeLockFile root newLock
+                noticeNoWrap verbosity (report "created" "updated")
+  where
+    report created changed = case oldLock of
+        Nothing ->
+            lockFileName ++ " " ++ created ++ ", with " ++ show (Map.size (L.lockPackages newLock)) ++ " packages."
+        Just old ->
+            intercalate "\n" $
+                (lockFileName ++ " " ++ changed ++ ":")
+                    : map ("  " ++) (lockChanges old newLock)
 
 ------------------------------------------------------------------------------
 -- Printing the plan

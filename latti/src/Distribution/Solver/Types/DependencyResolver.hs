@@ -1,5 +1,6 @@
 module Distribution.Solver.Types.DependencyResolver
     ( DependencyResolver
+    , ResolverFailure(..)
     ) where
 
 import Data.Set ( Set )
@@ -38,4 +39,13 @@ type DependencyResolver loc = Platform
                            -> (PackageName -> PackagePreferences)
                            -> [LabeledPackageConstraint]
                            -> Set PackageName
-                           -> Progress SummarizedMessage String [ResolverPackage loc]
+                           -> Progress SummarizedMessage ResolverFailure [ResolverPackage loc]
+
+-- | Why the resolver found no plan: the message for the user, and the
+-- packages in the final conflict set, the choices the failure comes down to.
+-- latti reads the conflict set when it solves around a lock, to know which
+-- locked packages stand in the way ('Latti.LockedPlan').
+data ResolverFailure = ResolverFailure
+    { resolverFailureMessage  :: String
+    , resolverFailureConflict :: Set PackageName
+    }
