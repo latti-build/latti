@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; no lock file |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; the lock format exists (`Latti.Lock`, 2026-10-10) but planning neither writes nor reads it yet |
 
 ## 2. Pieces to build
 
@@ -139,6 +139,21 @@ the chosen test project avoids Configure and Custom dependencies.
 **Done when** `cabal-parsing-description` builds under `latti` against a
 snapshot, with `Cabal-syntax` coming from a source rather than a sibling
 checkout.
+
+### Before M0: the lock in `latti/` (2026-10-10)
+
+Brought forward from M3, since the lock's contents are decided (`DESIGN.md`
+§5) and the planner in `latti/` already has every pin. Two steps:
+
+1. **Format** (done 2026-10-10). `Latti.Lock`: types, canonical rendering,
+   a strict reader, and the `lock` test suite.
+2. **Wiring.** Write `latti.lock` after planning, from the solver plan and
+   `elabPkgSourceHash`, with the hash of each revision's `.cabal` file;
+   declare only the host platform, since the inherited solver resolves for
+   one. Read it back as version preferences; `--locked`.
+
+M3 then replaces the solver and widens the declared platforms; the format
+and the wiring stay.
 
 ### M3. Solver and lock
 

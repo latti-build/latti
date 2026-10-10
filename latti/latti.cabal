@@ -32,6 +32,7 @@ library
     other-modules:    Paths_latti
     exposed-modules:
         Latti.Directories
+        Latti.Lock
         Latti.Orchestration
         Latti.ProjectFile
         Latti.Targets
@@ -336,4 +337,18 @@ test-suite projectfile
     build-depends:
       , base
       , bytestring
+      , latti
+
+-- latti.lock: rendering, reading, and every error the reader reports.
+test-suite lock
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Lock.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , Cabal-syntax
       , latti

@@ -16,8 +16,9 @@ This package is a **prototype**, and it contradicts several decisions in
   component (§10);
 - local packages build into a per-project `dist-latti/` directory (§9).
 
-Those decisions still stand. This package is a working base to replace piece
-by piece, not the design.
+Those decisions still stand. The package itself stays: its inherited code is
+replaced piece by piece by Lattice's own `Latti.*` modules, and new pieces go
+in as such modules (§17). The inherited code is not the design.
 
 ## Using it
 
@@ -101,7 +102,7 @@ cabal-install is 90 modules and about 45,000 lines. latti keeps 53 of them,
 about 25,000 lines, under their cabal-install module names. They are not
 kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
 node type and its elaboration were restructured, see [The plan
-node](#the-plan-node). latti adds 1,700 lines of its own: `Latti.*`, `app/`
+node](#the-plan-node). latti adds 2,700 lines of its own: `Latti.*`, `app/`
 and `test/`.
 
 **Removed:**
@@ -161,6 +162,7 @@ and `test/`.
 | module | what |
 |---|---|
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
+| `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5); not yet used by planning |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |

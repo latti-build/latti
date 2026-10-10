@@ -15,8 +15,10 @@ theory follows *Build Systems à la Carte*.
 are being decided. What the repository holds today is the parsing layer that
 any implementation will need, and `latti/`, a prototype built on
 cabal-install's planner and builder (see [Repository layout](#repository-layout)).
-The prototype is a working base to replace piece by piece; it is not the
-design, and it knowingly breaks several decided items (`DESIGN.md` §17).
+The package is a ship of Theseus: it stays, and its inherited code is
+replaced piece by piece with Lattice's own `Latti.*` modules, which is where
+new pieces go. The inherited code is not the design, and it knowingly breaks
+several decided items (`DESIGN.md` §17).
 
 **`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
 any design discussion. It marks each item as decided, proposed or open, and

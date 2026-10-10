@@ -251,6 +251,19 @@ is listed below.
 - **The lock is an input to resolution.** Its entries are preferences, as in
   cargo and uv, so adding a dependency does not move unrelated packages.
   `--locked` fails if the lock would change.
+- **The lock is written in the fields format (2026-10-10)**, the syntax of
+  `.cabal` and `cabal.project` files, read with `latti-parsing`: header
+  fields, then one `package NAME` section per entry. Values use Cabal's
+  spelling (versions, `+flag -flag`, `ghc-9.12.4`, `x86_64-linux`); hashes
+  are `sha256:` and 64 hex digits; the source is `hackage`, `path PATH`,
+  `git URL` or `url URL`; local paths are relative to the project root with
+  `/` on every platform. The output is canonical (packages sorted, fields in
+  a fixed order), so regenerating a lock changes only the lines of packages
+  that moved. Not TOML, which cargo and uv use because their manifests are
+  TOML: ours are not, and the fields parser needs no new dependency. The
+  reader is strict and refuses any other `lock-version` outright. Implemented
+  as `Latti.Lock` in `latti/`, with `Cabal-syntax`'s types for names,
+  versions and flags, as the rest of that package uses (§17).
 - **A list of constraints is not a lock.** cabal's freeze file is
   re-solved under tighter bounds and records flags for the platform it was
   generated on. Rejected.
@@ -676,6 +689,15 @@ Where the prototype follows this document: it reads the §4 subset of
 are always enabled (§6); and every `.cabal` file goes through
 `cabal-parsing-description`. `latti/README.md` lists every difference from
 cabal-install.
+
+**Decided (2026-10-10).** `latti/` is a ship of Theseus, not a throwaway.
+The package is the long-lived home of the `latti` executable; what gets
+replaced, plank by plank, is the code it inherited (the `Distribution.*`
+modules), by Lattice's own (`Latti.*`). New pieces go into `latti/` as
+`Latti.*` modules rather than into new packages, unless a piece has a
+reason of its own to stand apart (as `latti-parsing` does, being a boot
+package candidate). The first such piece is the lock (`Latti.Lock`, §5).
+"Prototype" below means the inherited code still running, not the package.
 
 **Decided (2026-10-08).** The prototype is no longer kept diffable against
 cabal-install. Its planner was reorganised (2026-10-08) so that each planning
