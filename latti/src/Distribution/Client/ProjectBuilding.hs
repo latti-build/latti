@@ -58,7 +58,7 @@ import Distribution.Client.InstallPlan (
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import qualified Distribution.Client.Tar as Tar
 import Distribution.Client.Types.PackageLocation
-    ( PackageLocation(..) )
+    ( PackageLocation(..), FetchedSource(..) )
 import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(ReadyPackage) )
 
@@ -186,20 +186,12 @@ rebuildTargetsDryRun distDirLayout@DistDirLayout{..} shared =
         mloc <- checkFetched (elabPkgSourceLocation pkg)
         case mloc of
             Nothing -> return BuildStatusDownload
-            Just (LocalUnpackedPackage srcdir) ->
+            Just (SourceDirectory srcdir) ->
                 -- For the case of a user-managed local dir, irrespective of the
                 -- build style, we build from that directory and put build
                 -- artifacts under the shared dist directory.
                 dryRunLocalPkg pkg depsBuildStatus srcdir
-            -- The rest cases are all tarball cases are,
-            -- and handled the same as each other though depending on the build style.
-            Just (LocalTarballPackage tarball) ->
-                dryRunTarballPkg pkg depsBuildStatus tarball
-            Just (RemoteTarballPackage _ tarball) ->
-                dryRunTarballPkg pkg depsBuildStatus tarball
-            Just (RepoTarballPackage _ _ tarball) ->
-                dryRunTarballPkg pkg depsBuildStatus tarball
-            Just (RemoteSourceRepoPackage _repo tarball) ->
+            Just (SourceTarball tarball) ->
                 dryRunTarballPkg pkg depsBuildStatus tarball
 
     dryRunTarballPkg ::
@@ -454,11 +446,9 @@ rebuildTargets
             [ elab | InstallPlan.Configured elab <- InstallPlan.reverseTopologicalOrder installPlan, isRemote $ elabPkgSourceLocation elab
             ]
           where
-            isRemote :: PackageLocation a -> Bool
-            isRemote (RemoteTarballPackage _ _) = True
-            isRemote (RepoTarballPackage{}) = True
-            isRemote (RemoteSourceRepoPackage _ _) = True
-            isRemote _ = False
+            isRemote :: PackageLocation -> Bool
+            isRemote RepoTarballPackage{} = True
+            isRemote LocalUnpackedPackage{} = False
 
 {- Note [Per-project InstalledPackageIndex]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -549,12 +539,14 @@ rebuildTarget
 
         downloadPhase :: IO BuildResult
         downloadPhase = do
-            downsrcloc <-
+            fetched <-
                 annotateFailureNoLog DownloadFailed $
-                    waitAsyncPackageDownload verbosity downloadMap pkg
-            case downsrcloc of
-                DownloadedTarball tarball -> unpackTarballPhase tarball
-        -- TODO: [nice to have] git/darcs repos etc
+                    waitAsyncFetchPackage verbosity downloadMap (elabPkgSourceLocation pkg)
+            case fetched of
+                SourceTarball tarball -> unpackTarballPhase tarball
+                -- 'checkFetched' never reports a local directory as missing,
+                -- so one is never scheduled for download.
+                SourceDirectory _ -> error "rebuildTarget: local directory scheduled for download"
 
         unpackTarballPhase :: FilePath -> IO BuildResult
         unpackTarballPhase tarball =
@@ -636,7 +628,7 @@ rebuildTarget
 --
 -- The body action is passed a map from those packages (identified by their
 -- location) to a completion var for that package. So the body action should
--- lookup the location and use 'waitAsyncPackageDownload' to get the result.
+-- lookup the location and use 'waitAsyncFetchPackage' to get the result.
 asyncDownloadPackages ::
     Verbosity ->
     ((RepoContext -> IO a) -> IO a) ->
@@ -653,7 +645,7 @@ asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
             pkgsToDownload
             body
   where
-    pkgsToDownload :: [PackageLocation (Maybe FilePath)]
+    pkgsToDownload :: [PackageLocation]
     pkgsToDownload =
         ordNub $
             [ elabPkgSourceLocation elab
@@ -663,36 +655,6 @@ asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
                   pkgBuildStatus = Map.findWithDefault (error "asyncDownloadPackages") uid pkgsBuildStatus
             , BuildStatusDownload <- [pkgBuildStatus]
             ]
-
--- | Check if a package needs downloading, and if so expect to find a download
--- in progress in the given 'AsyncFetchMap' and wait on it to finish.
-waitAsyncPackageDownload ::
-    Verbosity ->
-    AsyncFetchMap ->
-    ElaboratedConfiguredPackage ->
-    IO DownloadedSourceLocation
-waitAsyncPackageDownload verbosity downloadMap elab = do
-    pkgloc <-
-        waitAsyncFetchPackage
-            verbosity
-            downloadMap
-            (elabPkgSourceLocation elab)
-    case downloadedSourceLocation pkgloc of
-        Just loc -> return loc
-        Nothing -> fail "waitAsyncPackageDownload: unexpected source location"
-
-data DownloadedSourceLocation = DownloadedTarball FilePath
-
--- TODO: [nice to have] git/darcs repos etc
-
-downloadedSourceLocation ::
-    PackageLocation FilePath ->
-    Maybe DownloadedSourceLocation
-downloadedSourceLocation pkgloc =
-    case pkgloc of
-        RemoteTarballPackage _ tarball -> Just (DownloadedTarball tarball)
-        RepoTarballPackage _ _ tarball -> Just (DownloadedTarball tarball)
-        _ -> Nothing
 
 -- | Ensure that the package is unpacked in an appropriate directory, either
 -- a temporary one or a persistent one under the shared dist directory.

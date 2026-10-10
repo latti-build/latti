@@ -1,15 +1,11 @@
 -- | Where latti keeps things outside the project.
 --
--- latti has its own cache root, holding the store, the build logs and the
--- cached Setup executables. It is kept apart from cabal's: the plans latti
--- computes are close to cabal-install's but not identical, and a store entry
--- must never be shared between two tools that might disagree on what its hash
--- means.
---
--- The package cache (the Hackage index and downloaded tarballs) is the
--- exception: it is cabal's, located exactly as cabal-install locates it, so
--- that the two tools share one index and one set of downloads. Its contents
--- are verified by hash, so sharing is safe.
+-- latti has its own cache root, holding the package cache (the Hackage index
+-- and downloaded tarballs), the store, the build logs and the cached Setup
+-- executables. Nothing is shared with cabal-install. A store entry must never
+-- be shared between two tools that might disagree on what its hash means, and
+-- the package cache holds files the two tools write in different formats:
+-- each rewrote the other's index cache (@01-index.cache@) when they shared it.
 module Latti.Directories (
     defaultLattiCacheDir,
     defaultStoreDir,
@@ -20,9 +16,6 @@ module Latti.Directories (
 
 import System.Directory (
     XdgDirectory (..),
-    doesDirectoryExist,
-    doesFileExist,
-    getAppUserDataDirectory,
     getXdgDirectory,
  )
 import System.Environment (lookupEnv)
@@ -50,19 +43,6 @@ defaultLogsDir = (</> "logs") <$> defaultLattiCacheDir
 defaultSetupExeCacheDir :: IO FilePath
 defaultSetupExeCacheDir = (</> "setup-exe-cache") <$> defaultLattiCacheDir
 
--- | cabal-install's package cache, found the way cabal-install finds it:
--- @$CABAL_DIR/packages@ if @CABAL_DIR@ is set; @~/.cabal/packages@ if
--- @~/.cabal@ exists and there is no XDG cabal config file (cabal's backward
--- compatibility rule); otherwise the XDG cache directory @cabal/packages@.
+-- | The Hackage index and downloaded package tarballs.
 defaultPackageCacheDir :: IO FilePath
-defaultPackageCacheDir = do
-    mDir <- lookupEnv "CABAL_DIR"
-    case mDir of
-        Just dir | not (null dir) -> return (dir </> "packages")
-        _ -> do
-            dotCabal <- getAppUserDataDirectory "cabal"
-            dotCabalExists <- doesDirectoryExist dotCabal
-            xdgConfigExists <- doesFileExist =<< getXdgDirectory XdgConfig ("cabal" </> "config")
-            if dotCabalExists && not xdgConfigExists
-                then return (dotCabal </> "packages")
-                else getXdgDirectory XdgCache ("cabal" </> "packages")
+defaultPackageCacheDir = (</> "packages") <$> defaultLattiCacheDir

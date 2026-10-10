@@ -55,8 +55,7 @@ import Distribution.Client.IndexUtils.ActiveRepos
 import Distribution.Client.IndexUtils.IndexState
 import Distribution.Client.IndexUtils.Timestamp
 import Distribution.Client.Types.PackageLocation
-    ( PackageLocation(..),
-      UnresolvedSourcePackage )
+    ( PackageLocation(..) )
 import Distribution.Client.Types.Repo
     ( Repo(..),
       LocalRepo(..),
@@ -379,7 +378,7 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
                     ts /= NoTimestamp
                     ]
 
-    let pkgs :: PackageIndex UnresolvedSourcePackage
+    let pkgs :: PackageIndex (SourcePackage PackageLocation)
         pkgs = foldl' (\acc (rd, s) -> addIndex acc (rdIndex rd, rdPreferences rd, s)) mempty pkgss'
 
     -- Note: preferences combined without using CombineStrategy
@@ -408,7 +407,7 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
 data RepoData = RepoData
     { rdRepoName :: RepoName
     , rdTimeStamp :: Timestamp
-    , rdIndex :: PackageIndex UnresolvedSourcePackage
+    , rdIndex :: PackageIndex (SourcePackage PackageLocation)
     , rdPreferences :: [Dependency]
     }
 
@@ -475,7 +474,7 @@ readRepoIndex ::
     RepoContext ->
     Repo ->
     RepoIndexState ->
-    IO (PackageIndex UnresolvedSourcePackage, [Dependency], IndexStateInfo)
+    IO (PackageIndex (SourcePackage PackageLocation), [Dependency], IndexStateInfo)
 readRepoIndex verbosity repoCtxt repo idxState =
     handleNotFound $ do
         ret@(_, _, isi) <-
@@ -493,7 +492,7 @@ readRepoIndex verbosity repoCtxt repo idxState =
         SourcePackage
             { srcpkgPackageId = pkgid
             , srcpkgDescription = pkgdesc
-            , srcpkgSource = RepoTarballPackage repo pkgid Nothing
+            , srcpkgSource = RepoTarballPackage repo pkgid
             , srcpkgDescrOverride = Just pkgtxt
             }
 

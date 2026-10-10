@@ -3,24 +3,17 @@
 
 -- | Separate module for HTTP actions, using a proxy server if one exists.
 module Distribution.Client.HttpUtils (
-    DownloadResult (..),
     configureTransport,
     HttpTransport (..),
     HttpCode,
-    downloadURI,
-    transportCheckHttps,
 ) where
 
-import Distribution.Parsec (explicitEitherParsec)
 import Distribution.Pretty (prettyShow)
 import Distribution.Utils.Generic
 import Distribution.Verbosity (Verbosity)
 
 import qualified Control.Exception as Exception
 import Distribution.Client.Types.Credentials (Auth)
-import Distribution.Client.Utils (
-    withTempFileName,
- )
 import Distribution.Client.Version (
     cabalInstallVersion,
  )
@@ -47,11 +40,8 @@ import Distribution.Simple.Program.Run (
  )
 import Distribution.Simple.Utils (
     IOData (..),
-    copyFileVerbose,
     debug,
     dieWithException,
-    info,
-    notice,
     warn,
     withTempFile,
  )
@@ -87,13 +77,9 @@ import Network.URI (
 import Numeric (showHex)
 import System.Directory (
     canonicalizePath,
-    doesFileExist,
-    renameFile,
  )
 import System.FilePath (
-    takeDirectory,
     takeFileName,
-    (<.>),
  )
 import System.IO (
     IOMode (ReadMode),
@@ -106,14 +92,9 @@ import System.IO.Error (
  )
 import System.Random (randomRIO)
 
-import Control.Applicative (Alternative (..))
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
-import Control.Monad (guard, unless, when)
-import qualified Crypto.Hash.SHA256 as SHA256
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Base16 as Base16
-import qualified Data.ByteString.Char8 as BS8
+import Control.Monad (guard, when)
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Lazy.Char8 as LBS8
 import Data.Char (isSpace)
@@ -122,161 +103,15 @@ import Data.Foldable (toList)
 import Data.List (find, isPrefixOf)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Distribution.Client.Errors
-import qualified Distribution.Compat.CharParsing as P
 import System.Exit (ExitCode (..))
 import Text.Read (readMaybe)
-
-------------------------------------------------------------------------------
--- Downloading a URI, given an HttpTransport
---
-
-data DownloadResult
-    = FileAlreadyInCache
-    | FileDownloaded FilePath
-    deriving Eq
-
-data DownloadCheck
-    = -- | already downloaded and sha256 matches
-      Downloaded
-    | -- | already downloaded and we have etag
-      CheckETag String
-    | -- | needs download with optional hash check
-      NeedsDownload (Maybe BS.ByteString)
-    deriving Eq
-
-downloadURI ::
-    HttpTransport ->
-    Verbosity ->
-    -- | What to download
-    URI ->
-    -- | Where to put it
-    FilePath ->
-    IO DownloadResult
-downloadURI _transport verbosity uri path | uriScheme uri == "file:" = do
-    copyFileVerbose verbosity (uriPath uri) path
-    return (FileDownloaded path)
--- Can we store the hash of the file so we can safely return path when the
--- hash matches to avoid unnecessary computation?
-
-downloadURI transport verbosity uri path = do
-    targetExists <- doesFileExist path
-
-    downloadCheck <-
-        -- if we have uriFrag, then we expect there to be #sha256=...
-        if not (null uriFrag)
-            then case sha256parsed of
-                -- we know the hash, and target exists
-                Right expected | targetExists -> do
-                    contents <- LBS.readFile path
-                    let actual = SHA256.hashlazy contents
-                    if expected == actual
-                        then return Downloaded
-                        else return (NeedsDownload (Just expected))
-
-                -- we known the hash, target doesn't exist
-                Right expected -> return (NeedsDownload (Just expected))
-                -- we failed to parse uriFragment
-                Left err ->
-                    dieWithException verbosity $ CannotParseURIFragment uriFrag err
-            else -- if there are no uri fragment, use ETag
-                do
-                    etagPathExists <- doesFileExist etagPath
-                    -- In rare cases the target file doesn't exist, but the etag does.
-                    if targetExists && etagPathExists
-                        then return (CheckETag etagPath)
-                        else return (NeedsDownload Nothing)
-
-    -- Only use the external http transports if we actually have to
-    -- (or have been told to do so)
-    let transport'
-            | isHttpURI uri
-            , not (transportManuallySelected transport) =
-                plainHttpTransport
-            | otherwise =
-                transport
-
-    case downloadCheck of
-        Downloaded -> return FileAlreadyInCache
-        CheckETag etag -> makeDownload transport' Nothing (Just etag)
-        NeedsDownload hash -> makeDownload transport' hash Nothing
-  where
-    makeDownload :: HttpTransport -> Maybe BS8.ByteString -> Maybe String -> IO DownloadResult
-    makeDownload transport' sha256 etag = withTempFileName (takeDirectory path) (takeFileName path) $ \tmpFile -> do
-        result <- getHttp transport' verbosity uri etag tmpFile []
-
-        -- Only write the etag if we get a 200 response code.
-        -- A 304 still sends us an etag header.
-        case result of
-            -- if we have hash, we don't care about etag.
-            (200, _) | Just expected <- sha256 -> do
-                contents <- LBS.readFile tmpFile
-                let actual = SHA256.hashlazy contents
-                unless (actual == expected)
-                    $ dieWithException verbosity
-                    $ MakeDownload uri expected actual
-            (200, Just newEtag) -> writeFile etagPath newEtag
-            _ -> return ()
-
-        case fst result of
-            200 -> do
-                info verbosity ("Downloaded to " ++ path)
-                renameFile tmpFile path
-                return (FileDownloaded path)
-            304 -> do
-                notice verbosity "Skipping download: local and remote files match."
-                return FileAlreadyInCache
-            errCode ->
-                dieWithException verbosity $ FailedToDownloadURI uri (show errCode)
-
-    etagPath = path <.> "etag"
-    uriFrag = uriFragment uri
-
-    sha256parsed :: Either String BS.ByteString
-    sha256parsed = explicitEitherParsec fragmentParser uriFrag
-
-    fragmentParser = do
-        _ <- P.string "#sha256="
-        str <- some P.hexDigit
-        let bs = Base16.decode (BS8.pack str)
-        either fail return bs
 
 ------------------------------------------------------------------------------
 -- Utilities for repo url management
 --
 
--- | If the URI scheme is HTTPS, ensure the transport supports HTTPS.
-transportCheckHttps :: Verbosity -> HttpTransport -> URI -> IO ()
-transportCheckHttps verbosity transport uri =
-    transportCheckHttpsWithError verbosity transport uri $
-        TransportCheckHttps uri requiresHttpsErrorMessage
-
--- | If the URI scheme is HTTPS, ensure the transport supports HTTPS.
--- If not, fail with the given error.
-transportCheckHttpsWithError ::
-    Verbosity -> HttpTransport -> URI -> CabalInstallException -> IO ()
-transportCheckHttpsWithError verbosity transport uri err
-    | isHttpsURI uri
-    , not (transportSupportsHttps transport) =
-        dieWithException verbosity err
-    | otherwise = return ()
-
 isHttpsURI :: URI -> Bool
 isHttpsURI uri = uriScheme uri == "https:"
-
-isHttpURI :: URI -> Bool
-isHttpURI uri = uriScheme uri == "http:"
-
-requiresHttpsErrorMessage :: String
-requiresHttpsErrorMessage =
-    "requires HTTPS however the built-in HTTP implementation "
-        ++ "does not support HTTPS. The transport implementations with HTTPS "
-        ++ "support are "
-        ++ intercalate
-            ", "
-            [name | (name, _, True, _) <- supportedTransports]
-        ++ ". One of these will be selected automatically if the corresponding "
-        ++ "external program is available, or one can be selected specifically "
-        ++ "with the global flag --http-transport="
 
 ------------------------------------------------------------------------------
 -- Setting up a HttpTransport

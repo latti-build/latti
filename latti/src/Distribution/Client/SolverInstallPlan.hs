@@ -65,7 +65,7 @@ import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.Flag (nullFlagAssignment)
 
 import Distribution.Client.Types.PackageLocation
-    ( UnresolvedPkgLoc )
+    ( PackageLocation )
 import Distribution.Version (
     Version,
  )
@@ -89,7 +89,7 @@ import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
-type SolverPlanPackage = ResolverPackage UnresolvedPkgLoc
+type SolverPlanPackage = ResolverPackage PackageLocation
 
 type SolverPlanIndex = Graph SolverPlanPackage
 

@@ -18,9 +18,6 @@ module Distribution.Client.Errors (
     exceptionMessageCabalInstall,
 ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString.Base16 as Base16
-import qualified Data.ByteString.Char8 as BS8
 import Data.List (groupBy, sortBy)
 import Distribution.Client.IndexUtils.Timestamp
 import qualified Distribution.Client.Types.Repo as Repo
@@ -104,7 +101,6 @@ data CabalInstallException
     | FailNoConfigFile String
     | ParseFailedErr FilePath String String
     | ParseExtraLinesFailedErr String String
-    | FetchPackageErr
     | ReportParseResult String FilePath String Doc
     | ReportSourceRepoProblems String
     | RenderBenchTargetProblem [String]
@@ -122,10 +118,6 @@ data CabalInstallException
     | FinalizePDFailed
     | ProjectTargetSelector String String
     | PhaseRunSolverErr String
-    | CannotParseURIFragment String String
-    | MakeDownload URI ByteString ByteString
-    | FailedToDownloadURI URI String
-    | TransportCheckHttps URI String
     | NoPostYet
     | WGetServerError FilePath String
     | Couldn'tEstablishHttpConnection
@@ -247,7 +239,6 @@ exceptionCodeCabalInstall e = case e of
     FailNoConfigFile{} -> 7084
     ParseFailedErr{} -> 7085
     ParseExtraLinesFailedErr{} -> 7087
-    FetchPackageErr{} -> 7089
     ReportParseResult{} -> 7090
     ReportSourceRepoProblems{} -> 7091
     RenderBenchTargetProblem{} -> 7093
@@ -265,10 +256,6 @@ exceptionCodeCabalInstall e = case e of
     FinalizePDFailed{} -> 7105
     ProjectTargetSelector{} -> 7106
     PhaseRunSolverErr{} -> 7107
-    CannotParseURIFragment{} -> 7109
-    MakeDownload{} -> 7110
-    FailedToDownloadURI{} -> 7111
-    TransportCheckHttps{} -> 7113
     NoPostYet{} -> 7114
     WGetServerError{} -> 7115
     Couldn'tEstablishHttpConnection{} -> 7116
@@ -454,7 +441,6 @@ exceptionMessageCabalInstall e = case e of
             ++ line
             ++ ":\n"
             ++ msg
-    FetchPackageErr -> "fetchPackage: source repos not supported"
     ReportParseResult filetype filename line msg ->
         PP.render $
             vcat
@@ -534,26 +520,6 @@ exceptionMessageCabalInstall e = case e of
     FinalizePDFailed -> "finalizePD failed"
     ProjectTargetSelector input err -> "Invalid package ID: " ++ input ++ "\n" ++ err
     PhaseRunSolverErr msg -> msg
-    CannotParseURIFragment uriFrag err -> "Cannot parse URI fragment " ++ uriFrag ++ " " ++ err
-    MakeDownload uri expected actual ->
-        unwords
-            [ "Failed to download"
-            , show uri
-            , ": SHA256 don't match; expected:"
-            , BS8.unpack (Base16.encode expected)
-            , "actual:"
-            , BS8.unpack (Base16.encode actual)
-            ]
-    FailedToDownloadURI uri errCode ->
-        "failed to download "
-            ++ show uri
-            ++ " : HTTP code "
-            ++ errCode
-    TransportCheckHttps uri requiresHttpsErrorMessage ->
-        "The URL "
-            ++ show uri
-            ++ " "
-            ++ requiresHttpsErrorMessage
     NoPostYet -> "Posting (for report upload) is not implemented yet"
     WGetServerError programPath resp ->
         "'"

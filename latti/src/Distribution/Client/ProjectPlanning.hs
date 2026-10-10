@@ -125,7 +125,7 @@ import Distribution.Client.Types.ConfiguredId
       HasConfiguredId(..),
       annotatedIdToConfiguredId )
 import Distribution.Client.Types.PackageLocation
-    ( PackageLocation(..), UnresolvedSourcePackage, UnresolvedPkgLoc )
+    ( PackageLocation(..) )
 import Distribution.Client.Types.PackageSpecifier
     ( pkgSpecifierTarget )
 import Distribution.Client.Types.ReadyPackage
@@ -344,7 +344,7 @@ rebuildProjectConfig ::
     ProjectConfig ->
     IO
         ( ProjectConfig
-        , [PackageSpecifier UnresolvedSourcePackage]
+        , [PackageSpecifier (SourcePackage PackageLocation)]
         )
 rebuildProjectConfig
     verbosity
@@ -378,7 +378,7 @@ rebuildProjectConfig
         -- Whether or not they will be considered local to the project will be decided by `shouldBeLocal`.
         phaseReadLocalPackages ::
             ProjectConfig ->
-            Rebuild [PackageSpecifier UnresolvedSourcePackage]
+            Rebuild [PackageSpecifier (SourcePackage PackageLocation)]
         phaseReadLocalPackages projectConfig = do
             pkgLocations <- findProjectPackages distDirLayout projectConfig
             -- Create folder only if findProjectPackages did not throw a
@@ -558,7 +558,7 @@ rebuildInstallPlan ::
     DistDirLayout ->
     CabalDirLayout ->
     ProjectConfig ->
-    [PackageSpecifier UnresolvedSourcePackage] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     Maybe InstalledPackageIndex ->
     -- | @(improvedPlan, elaboratedPlan, _, _, _)@
     IO
@@ -683,7 +683,7 @@ rebuildInstallPlan
         phaseRunSolver ::
             ProjectConfig ->
             (Compiler, Platform, ProgramDb) ->
-            [PackageSpecifier UnresolvedSourcePackage] ->
+            [PackageSpecifier (SourcePackage PackageLocation)] ->
             InstalledPackageIndex ->
             Rebuild (SolverInstallPlan, Maybe PkgConfigDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
         phaseRunSolver
@@ -797,7 +797,7 @@ rebuildInstallPlan
             (Compiler, Platform, ProgramDb) ->
             Maybe PkgConfigDb ->
             SolverInstallPlan ->
-            [PackageSpecifier (SourcePackage (PackageLocation loc))] ->
+            [PackageSpecifier (SourcePackage PackageLocation)] ->
             Rebuild
                 ( ElaboratedInstallPlan
                 , ElaboratedSharedConfig
@@ -998,7 +998,7 @@ getPkgConfigDb verbosity progdb = do
 -- | Select the config values to monitor for changes package source hashes.
 packageLocationsSignature ::
     SolverInstallPlan ->
-    [(PackageId, PackageLocation (Maybe FilePath))]
+    [(PackageId, PackageLocation)]
 packageLocationsSignature solverPlan =
     [ (packageId pkg, srcpkgSource pkg)
     | SolverInstallPlan.Configured (SolverPackage{solverPkgSource = pkg}) <-
@@ -1017,32 +1017,11 @@ getPackageSourceHashes ::
 getPackageSourceHashes verbosity withRepoCtx solverPlan = do
     -- Determine if and where to get the package's source hash from.
     --
-    let allPkgLocations :: [(PackageId, PackageLocation (Maybe FilePath))]
+    let allPkgLocations :: [(PackageId, PackageLocation)]
         allPkgLocations =
             [ (packageId pkg, srcpkgSource pkg)
             | SolverInstallPlan.Configured (SolverPackage{solverPkgSource = pkg}) <-
                 SolverInstallPlan.toList solverPlan
-            ]
-
-        -- Tarballs that were local in the first place.
-        -- We'll hash these tarball files directly.
-        localTarballPkgs :: [(PackageId, FilePath)]
-        localTarballPkgs =
-            [ (pkgid, tarball)
-            | (pkgid, LocalTarballPackage tarball) <- allPkgLocations
-            ]
-
-        -- Tarballs from remote URLs. We must have downloaded these already
-        -- (since we extracted the .cabal file earlier)
-        remoteTarballPkgs =
-            [ (pkgid, tarball)
-            | (pkgid, RemoteTarballPackage _ (Just tarball)) <- allPkgLocations
-            ]
-
-        -- tarballs from source-repository-package stanzas
-        sourceRepoTarballPkgs =
-            [ (pkgid, tarball)
-            | (pkgid, RemoteSourceRepoPackage _ (Just tarball)) <- allPkgLocations
             ]
 
         -- Tarballs from repositories, either where the repository provides
@@ -1057,7 +1036,7 @@ getPackageSourceHashes verbosity withRepoCtx solverPlan = do
                     [ case repo of
                         RepoSecure{} -> Left (repo, [pkgid])
                         _ -> Right (repo, pkgid)
-                    | (pkgid, RepoTarballPackage repo _ _) <- allPkgLocations
+                    | (pkgid, RepoTarballPackage repo _) <- allPkgLocations
                     ]
 
         -- Group up the unvalidated packages by repo so we only read the remote
@@ -1144,16 +1123,12 @@ getPackageSourceHashes verbosity withRepoCtx solverPlan = do
                     , repoTarballPkgsNewlyDownloaded
                     )
 
-    -- Hash tarball files for packages where we have to do that. This includes
-    -- tarballs that were local in the first place, plus tarballs from repos,
-    -- either previously cached or freshly downloaded.
+    -- Hash tarball files for packages where we have to do that: tarballs
+    -- from repos, either previously cached or freshly downloaded.
     --
     let allTarballFilePkgs :: [(PackageId, FilePath)]
         allTarballFilePkgs =
-            localTarballPkgs
-                ++ remoteTarballPkgs
-                ++ sourceRepoTarballPkgs
-                ++ repoTarballPkgsDownloaded
+            repoTarballPkgsDownloaded
                 ++ repoTarballPkgsNewlyDownloaded
     hashesFromTarballFiles <-
         liftIO
@@ -1188,7 +1163,7 @@ planPackages ::
     InstalledPackageIndex ->
     SourcePackageDb ->
     Maybe PkgConfigDb ->
-    [PackageSpecifier UnresolvedSourcePackage] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageName (Map OptionalStanza Bool) ->
     Progress String String SolverInstallPlan
 planPackages
@@ -1527,7 +1502,7 @@ elaborateInstallPlan ::
     DistDirLayout ->
     StoreDirLayout ->
     SolverInstallPlan ->
-    [PackageSpecifier (SourcePackage (PackageLocation loc))] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId PackageSourceHash ->
     InstallDirs.InstallDirTemplates ->
     ProjectConfigShared ->
@@ -1618,7 +1593,7 @@ elaborationContext ::
     DistDirLayout ->
     StoreDirLayout ->
     SolverInstallPlan ->
-    [PackageSpecifier (SourcePackage (PackageLocation loc))] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId PackageSourceHash ->
     InstallDirs.InstallDirTemplates ->
     ProjectConfigShared ->
@@ -1926,7 +1901,7 @@ wayWarnings ElaborationContext{ectxCompiler = compiler, ectxOptions = opts} pkgi
 
 -- | The first layer of a plan node: what the solver decided about one
 -- package. No project configuration is consulted.
-solvedPackage :: ElaborationContext -> SolverPackage UnresolvedPkgLoc -> SolvedPackage
+solvedPackage :: ElaborationContext -> SolverPackage PackageLocation -> SolvedPackage
 solvedPackage
     ctx
     pkg@( SolverPackage
@@ -1958,7 +1933,7 @@ solvedPackage
 -- package.
 configurePackage ::
     ElaborationContext ->
-    SolverPackage UnresolvedPkgLoc ->
+    SolverPackage PackageLocation ->
     SolvedPackage ->
     (PackageConfiguration, LogProgress ())
 configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
@@ -2172,7 +2147,7 @@ packageBuildOptions ctx pkgid = (raw, Cabal.adjustBuildOptions compiler (ectxCom
 -- of its components needs from the context and the plan so far.
 data PackageElaboration = PackageElaboration
     { pelabContext :: ElaborationContext
-    , pelabSolver :: SolverPackage UnresolvedPkgLoc
+    , pelabSolver :: SolverPackage PackageLocation
     , pelabSolved :: SolvedPackage
     , pelabConfig :: PackageConfiguration
     , pelabBuildStyle :: BuildStyle
@@ -2217,7 +2192,7 @@ elaboratePlanPackage ctx mapDep planpkg =
 elaboratePackage ::
     ElaborationContext ->
     (SolverId -> [ElaboratedPlanPackage]) ->
-    SolverPackage UnresolvedPkgLoc ->
+    SolverPackage PackageLocation ->
     LogProgress [ElaboratedConfiguredPackage]
 elaboratePackage ctx mapDep spkg =
     case mkComponentsGraph (cfgEnabledSpec cfg) pd of
@@ -2710,7 +2685,7 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
 
 -- TODO: Drop matchPlanPkg/matchElabPkg in favor of mkCCMapping
 
-shouldBeLocal :: PackageSpecifier (SourcePackage (PackageLocation loc)) -> Maybe PackageId
+shouldBeLocal :: PackageSpecifier (SourcePackage PackageLocation) -> Maybe PackageId
 shouldBeLocal NamedPackage{} = Nothing
 shouldBeLocal (SpecificSourcePackage pkg) = case srcpkgSource pkg of
     LocalUnpackedPackage _ -> Just (packageId pkg)

@@ -3,8 +3,8 @@
 -- The secure-repository branch of cabal-install's @CmdUpdate@. latti's only
 -- repository is hackage.haskell.org through hackage-security (see
 -- 'Distribution.Client.ProjectConfig.defaultProjectConfig'), so the other
--- branches are not carried over. The index lives in cabal-install's package
--- cache, so updating it with either tool updates it for both.
+-- branches are not carried over. The index lives in latti's own package
+-- cache ("Latti.Directories").
 module Latti.Update (
     updateIndex,
 ) where

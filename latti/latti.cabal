@@ -86,7 +86,6 @@ library
         Distribution.Client.Types.Repo
         Distribution.Client.Types.RepoName
         Distribution.Client.Types.SourcePackageDb
-        Distribution.Client.Types.SourceRepo
         Distribution.Client.UserConstraint
         Distribution.Client.Utils
         Distribution.Client.Utils.Assertion

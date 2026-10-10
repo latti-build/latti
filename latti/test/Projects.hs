@@ -1,7 +1,9 @@
 -- | End-to-end check of the @latti@ executable on the projects under
 -- @test/projects@. Each project is copied to a scratch directory and built
 -- against an empty store; the steps a project promises are checked, and so
--- is that a second run is "Up to date".
+-- is that a second run is "Up to date". The scratch cache keeps its package
+-- cache between runs: the first run downloads the Hackage index with
+-- @latti update@, later runs only update it.
 --
 -- Usage: @latti-projects [LATTI]@, from the repository root or from
 -- @latti/@. Without an argument the executable is found with
@@ -68,11 +70,14 @@ main = do
     tmp <- getTemporaryDirectory
     let work = tmp </> "latti-projects"
         cache = work </> "cache"
-    removePathForcibly work
     createDirectoryIfMissing True cache
+    removeAllBut work "cache"
+    removeAllBut cache "packages"
     putStrLn ("latti: " ++ latti)
     putStrLn ("projects: " ++ fixtures)
     putStrLn ("scratch: " ++ work)
+    updated <- runStep latti cache work (Latti ["update"])
+    unless updated exitFailure
     results <- forM projects $ \project -> do
         let src = fixtures </> projectName project
             dir = work </> projectName project
@@ -82,6 +87,12 @@ main = do
         hFlush stdout
         return ok
     if and results then exitSuccess else exitFailure
+
+-- | Remove every entry of the directory except the one named.
+removeAllBut :: FilePath -> FilePath -> IO ()
+removeAllBut dir keep = do
+    entries <- listDirectory dir
+    mapM_ (removePathForcibly . (dir </>)) (filter (/= keep) entries)
 
 -- | The @latti@ executable: the argument, or what @cabal list-bin@ says.
 lattiExecutable :: [String] -> IO FilePath

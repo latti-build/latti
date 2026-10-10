@@ -12,7 +12,7 @@ import Distribution.Package (HasMungedPackageId, HasUnitId, Package, PackageInst
 
 import Data.Binary (Binary)
 import Distribution.Client.Types.ConfiguredPackage (ConfiguredPackage)
-import Distribution.Client.Types.PackageLocation (UnresolvedPkgLoc)
+import Distribution.Client.Types.PackageLocation (PackageLocation)
 import Distribution.Solver.Types.PackageFixedDeps
 import GHC.Generics (Generic)
 
@@ -37,4 +37,4 @@ instance IsNode srcpkg => IsNode (GenericReadyPackage srcpkg) where
     nodeKey (ReadyPackage spkg) = nodeKey spkg
     nodeNeighbors (ReadyPackage spkg) = nodeNeighbors spkg
 
-type ReadyPackage = GenericReadyPackage (ConfiguredPackage UnresolvedPkgLoc)
+type ReadyPackage = GenericReadyPackage (ConfiguredPackage PackageLocation)

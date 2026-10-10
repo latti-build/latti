@@ -257,7 +257,7 @@ data SolvedPackage = SolvedPackage
     , solvedDescriptionOverride :: Maybe CabalFileText
     -- ^ The @.cabal@ file from the index that overrides the one in the
     -- tarball, if any.
-    , solvedSourceLocation :: PackageLocation (Maybe FilePath)
+    , solvedSourceLocation :: PackageLocation
     -- ^ Where the package comes from, e.g. tarball, local dir etc. This
     --   is not the same as where it may be unpacked to for the build.
     , solvedSourceHash :: Maybe PackageSourceHash
@@ -473,7 +473,7 @@ elabGPkgDescription = solvedGPkgDescription . elabPackage
 elabPkgDescriptionOverride :: ElaboratedConfiguredPackage -> Maybe CabalFileText
 elabPkgDescriptionOverride = solvedDescriptionOverride . elabPackage
 
-elabPkgSourceLocation :: ElaboratedConfiguredPackage -> PackageLocation (Maybe FilePath)
+elabPkgSourceLocation :: ElaboratedConfiguredPackage -> PackageLocation
 elabPkgSourceLocation = solvedSourceLocation . elabPackage
 
 elabPkgSourceHash :: ElaboratedConfiguredPackage -> Maybe PackageSourceHash
@@ -669,14 +669,7 @@ dataDirEnvVarForPackage distDirLayout pkg =
                 )
   where
     srcPath (LocalUnpackedPackage path) = path
-    srcPath (LocalTarballPackage _path) = unpackedPath
-    srcPath (RemoteTarballPackage _uri _localTar) = unpackedPath
-    srcPath (RepoTarballPackage _repo _packageId _localTar) = unpackedPath
-    srcPath (RemoteSourceRepoPackage _sourceRepo (Just localCheckout)) = localCheckout
-    -- TODO: see https://github.com/haskell/cabal/wiki/Potential-Refactors#unresolvedpkgloc
-    srcPath (RemoteSourceRepoPackage _sourceRepo Nothing) =
-        error
-            "calling dataDirEnvVarForPackage on a not-downloaded repo is an error"
+    srcPath (RepoTarballPackage _repo _packageId) = unpackedPath
     unpackedPath =
         distUnpackedSrcDirectory distDirLayout $ elabPkgSourceId pkg
     rawDataDir = getSymbolicPath $ dataDir (elabPkgDescription pkg)

@@ -82,7 +82,7 @@ import Distribution.Client.Types.AllowNewer
       RelaxedDep(..),
       isRelaxDeps )
 import Distribution.Client.Types.PackageLocation
-    ( UnresolvedPkgLoc, UnresolvedSourcePackage )
+    ( PackageLocation )
 import Distribution.Client.Types.PackageSpecifier
     ( PackageSpecifier(..),
       pkgSpecifierConstraints,
@@ -209,7 +209,7 @@ data DepResolverParams = DepResolverParams
     , depResolverPreferences :: [PackagePreference]
     , depResolverPreferenceDefault :: PackagesPreferenceDefault
     , depResolverInstalledPkgIndex :: InstalledPackageIndex
-    , depResolverSourcePkgIndex :: PackageIndex.PackageIndex UnresolvedSourcePackage
+    , depResolverSourcePkgIndex :: PackageIndex.PackageIndex (SourcePackage PackageLocation)
     , depResolverReorderGoals :: ReorderGoals
     , depResolverCountConflicts :: CountConflicts
     , depResolverFineGrainedConflicts :: FineGrainedConflicts
@@ -305,7 +305,7 @@ showPackagePreference (PackageStanzasPreference pn st) =
 
 basicDepResolverParams ::
     InstalledPackageIndex ->
-    PackageIndex.PackageIndex UnresolvedSourcePackage ->
+    PackageIndex.PackageIndex (SourcePackage PackageLocation) ->
     DepResolverParams
 basicDepResolverParams installedPkgIndex sourcePkgIndex =
     DepResolverParams
@@ -516,7 +516,7 @@ nonReinstallablePackages =
     ]
 
 addSourcePackages ::
-    [UnresolvedSourcePackage] ->
+    [SourcePackage PackageLocation] ->
     DepResolverParams ->
     DepResolverParams
 addSourcePackages pkgs params =
@@ -579,10 +579,10 @@ removeBounds relKind relDeps params =
         { depResolverSourcePkgIndex = sourcePkgIndex'
         }
   where
-    sourcePkgIndex' :: PackageIndex.PackageIndex UnresolvedSourcePackage
+    sourcePkgIndex' :: PackageIndex.PackageIndex (SourcePackage PackageLocation)
     sourcePkgIndex' = relaxDeps <$> depResolverSourcePkgIndex params
 
-    relaxDeps :: UnresolvedSourcePackage -> UnresolvedSourcePackage
+    relaxDeps :: SourcePackage PackageLocation -> SourcePackage PackageLocation
     relaxDeps srcPkg =
         srcPkg
             { srcpkgDescription = relaxPackageDeps relKind relDeps (srcpkgDescription srcPkg)
@@ -649,7 +649,7 @@ addDefaultSetupDependencies ::
     -- | Function to update the SetupBuildInfo of the package using those dependencies
     (Maybe [Dependency] -> PD.BuildType -> Maybe PD.SetupBuildInfo -> Maybe PD.SetupBuildInfo) ->
     -- | Function to determine extra setup dependencies
-    (UnresolvedSourcePackage -> Maybe [Dependency]) ->
+    (SourcePackage PackageLocation -> Maybe [Dependency]) ->
     DepResolverParams ->
     DepResolverParams
 addDefaultSetupDependencies applyDefaultSetupDeps defaultSetupDeps params =
@@ -658,7 +658,7 @@ addDefaultSetupDependencies applyDefaultSetupDeps defaultSetupDeps params =
             fmap go (depResolverSourcePkgIndex params)
         }
   where
-    go :: UnresolvedSourcePackage -> UnresolvedSourcePackage
+    go :: SourcePackage PackageLocation -> SourcePackage PackageLocation
     go srcpkg =
         srcpkg
             { srcpkgDescription =
@@ -789,7 +789,7 @@ reinstallTargets params =
 basicInstallPolicy ::
     InstalledPackageIndex ->
     SourcePackageDb ->
-    [PackageSpecifier UnresolvedSourcePackage] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     DepResolverParams
 basicInstallPolicy
     installedPkgIndex
@@ -818,7 +818,7 @@ basicInstallPolicy
 standardInstallPolicy ::
     InstalledPackageIndex ->
     SourcePackageDb ->
-    [PackageSpecifier UnresolvedSourcePackage] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     DepResolverParams
 standardInstallPolicy installedPkgIndex sourcePkgDb pkgSpecifiers =
     addDefaultSetupDependencies setImplicitSetupInfo mkDefaultSetupDeps $
@@ -828,7 +828,7 @@ standardInstallPolicy installedPkgIndex sourcePkgDb pkgSpecifiers =
             pkgSpecifiers
   where
     -- Force Cabal >= 1.24 dep when the package is affected by #3199.
-    mkDefaultSetupDeps :: UnresolvedSourcePackage -> Maybe [Dependency]
+    mkDefaultSetupDeps :: SourcePackage PackageLocation -> Maybe [Dependency]
     mkDefaultSetupDeps srcpkg
         | affected =
             Just [Dependency (mkPackageName "Cabal") (orLaterVersion $ mkVersion [1, 24]) mainLibSet]
@@ -860,7 +860,7 @@ standardInstallPolicy installedPkgIndex sourcePkgDb pkgSpecifiers =
 
 -- ------------------------------------------------------------
 
-runSolver :: SolverConfig -> DependencyResolver UnresolvedPkgLoc
+runSolver :: SolverConfig -> DependencyResolver PackageLocation
 runSolver = modularResolver
 
 -- | Run the dependency solver.
@@ -1004,7 +1004,7 @@ validateSolverResult ::
     Platform ->
     CompilerInfo ->
     IndependentGoals ->
-    [ResolverPackage UnresolvedPkgLoc] ->
+    [ResolverPackage PackageLocation] ->
     Progress String String SolverInstallPlan
 validateSolverResult platform comp indepGoals pkgs =
     case planPackagesProblems platform comp pkgs of
@@ -1013,7 +1013,7 @@ validateSolverResult platform comp indepGoals pkgs =
             Left problems -> fail (formatPlanProblems problems)
         problems -> fail (formatPkgProblems problems)
   where
-    graph :: Graph.Graph (ResolverPackage UnresolvedPkgLoc)
+    graph :: Graph.Graph (ResolverPackage PackageLocation)
     graph = Graph.fromDistinctList pkgs
 
     formatPkgProblems :: [PlanPackageProblem] -> String
@@ -1031,9 +1031,9 @@ validateSolverResult platform comp indepGoals pkgs =
 
 data PlanPackageProblem
     = InvalidConfiguredPackage
-        (SolverPackage UnresolvedPkgLoc)
+        (SolverPackage PackageLocation)
         [PackageProblem]
-    | DuplicatePackageSolverId SolverId [ResolverPackage UnresolvedPkgLoc]
+    | DuplicatePackageSolverId SolverId [ResolverPackage PackageLocation]
 
 showPlanPackageProblem :: PlanPackageProblem -> String
 showPlanPackageProblem (InvalidConfiguredPackage pkg packageProblems) =
@@ -1054,7 +1054,7 @@ showPlanPackageProblem (DuplicatePackageSolverId pid dups) =
 planPackagesProblems ::
     Platform ->
     CompilerInfo ->
-    [ResolverPackage UnresolvedPkgLoc] ->
+    [ResolverPackage PackageLocation] ->
     [PlanPackageProblem]
 planPackagesProblems platform cinfo pkgs =
     [ InvalidConfiguredPackage pkg packageProblems
@@ -1110,7 +1110,7 @@ showPackageProblem (InvalidDep dep pkgid) =
 configuredPackageProblems ::
     Platform ->
     CompilerInfo ->
-    SolverPackage UnresolvedPkgLoc ->
+    SolverPackage PackageLocation ->
     [PackageProblem]
 configuredPackageProblems
     platform
@@ -1225,7 +1225,7 @@ configuredPackageProblems
 -- It simply means preferences for installed packages will be ignored.
 resolveWithoutDependencies ::
     DepResolverParams ->
-    Either [ResolveNoDepsError] [UnresolvedSourcePackage]
+    Either [ResolveNoDepsError] [SourcePackage PackageLocation]
 resolveWithoutDependencies
     ( DepResolverParams
             targets
@@ -1252,7 +1252,7 @@ resolveWithoutDependencies
         ) =
         collectEithers $ map selectPackage (Set.toList targets)
       where
-        selectPackage :: PackageName -> Either ResolveNoDepsError UnresolvedSourcePackage
+        selectPackage :: PackageName -> Either ResolveNoDepsError (SourcePackage PackageLocation)
         selectPackage pkgname
             | null choices = Left $! ResolveUnsatisfiable pkgname requiredVersions
             | otherwise = Right $! maximumBy bestByPrefs choices
@@ -1260,7 +1260,7 @@ resolveWithoutDependencies
             -- Constraints
             requiredVersions :: VersionRange
             requiredVersions = packageConstraints pkgname
-            choices :: [UnresolvedSourcePackage]
+            choices :: [SourcePackage PackageLocation]
             choices =
                 PackageIndex.lookupDependency
                     sourcePkgIndex
@@ -1271,10 +1271,10 @@ resolveWithoutDependencies
             PackagePreferences preferredVersions preferInstalled _ =
                 packagePreferences pkgname
 
-            bestByPrefs :: UnresolvedSourcePackage -> UnresolvedSourcePackage -> Ordering
+            bestByPrefs :: SourcePackage PackageLocation -> SourcePackage PackageLocation -> Ordering
             bestByPrefs = comparing $ \pkg ->
                 (installPref pkg, versionPref pkg, packageVersion pkg)
-            installPref :: UnresolvedSourcePackage -> Bool
+            installPref :: SourcePackage PackageLocation -> Bool
             installPref = case preferInstalled of
                 Preference.PreferLatest -> const False
                 Preference.PreferOldest -> const False

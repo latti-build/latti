@@ -18,7 +18,7 @@ import Distribution.Solver.Types.SourcePackage
 -- It will get elaborated into a 'ConfiguredPackage' or even an
 -- 'ElaboratedConfiguredPackage'.
 --
--- NB: 'SolverPackage's are essentially always with 'UnresolvedPkgLoc',
+-- NB: 'SolverPackage's are essentially always with 'PackageLocation',
 -- but for symmetry we have the parameter.  (Maybe it can be removed.)
 --
 data SolverPackage loc = SolverPackage {

@@ -127,11 +127,13 @@ import Distribution.Client.ProjectPlanning.Types (
     showComponentTarget,
  )
 import Distribution.Client.Types.PackageLocation
-    ( UnresolvedSourcePackage )
+    ( PackageLocation )
 import Distribution.Client.Types.PackageSpecifier
     ( PackageSpecifier )
 import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(..) )
+import Distribution.Solver.Types.SourcePackage
+    ( SourcePackage )
 
 import Latti.Targets
 
@@ -145,7 +147,7 @@ data BaseContext = BaseContext
     { ctxDistDirLayout :: DistDirLayout
     , ctxCabalDirLayout :: CabalDirLayout
     , ctxProjectConfig :: ProjectConfig
-    , ctxLocalPackages :: [PackageSpecifier UnresolvedSourcePackage]
+    , ctxLocalPackages :: [PackageSpecifier (SourcePackage PackageLocation)]
     -- ^ Every package of the project. Which of them the planner treats as
     -- local is decided by @shouldBeLocal@ in "Distribution.Client.ProjectPlanning".
     , ctxBuildSettings :: BuildTimeSettings
@@ -165,7 +167,7 @@ mkBaseContext ::
     Verbosity ->
     DistDirLayout ->
     ProjectConfig ->
-    [PackageSpecifier UnresolvedSourcePackage] ->
+    [PackageSpecifier (SourcePackage PackageLocation)] ->
     IO BaseContext
 mkBaseContext verbosity ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
     when (null ctxLocalPackages) $

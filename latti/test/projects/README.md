@@ -11,8 +11,11 @@ cabal run latti-projects                 # finds latti with `cabal list-bin latt
 cabal run latti-projects -- /path/to/latti
 ```
 
-It needs GHC and the Hackage index in cabal's package cache, and downloads
-the dependencies it lacks. It is not part of `cabal test`.
+It needs GHC and network access. The scratch directory's package cache is
+kept between runs: the first run downloads the Hackage index with
+`latti update` (about 140 MB), later runs only update it, and the
+dependencies it lacks are downloaded as needed. Everything else, the store
+included, starts empty each time. It is not part of `cabal test`.
 
 | project | what it covers |
 |---|---|

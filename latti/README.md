@@ -62,7 +62,7 @@ entry of the Hackage index. On all of Hackage it produces the same
 
 | what | where |
 |---|---|
-| Hackage index and tarballs | cabal-install's package cache, located by cabal's own rules (`$CABAL_DIR/packages`, `~/.cabal/packages`, or `~/.cache/cabal/packages`), so both tools share one index and one set of downloads |
+| Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each rewrote the other's when they shared it. `latti update` downloads the index there |
 | store, build logs, compiled `Setup` executables | `$LATTI_CACHE_DIR`, default `~/.cache/latti`. Never cabal's store: the two tools' unit ids need not agree |
 | local packages' build output | `dist-latti/` in the project root |
 
@@ -97,7 +97,7 @@ differences are deliberate:
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
-cabal-install is 90 modules and about 45,000 lines. latti keeps 54 of them,
+cabal-install is 90 modules and about 45,000 lines. latti keeps 53 of them,
 about 25,000 lines, under their cabal-install module names. They are not
 kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
 node type and its elaboration were restructured, see [The plan
@@ -126,6 +126,10 @@ and `test/`.
   `hackage-security` only;
 - `--only-download` and `--only-dependencies`, with the plan pruning and
   the error constructors that existed for the latter;
+- the package locations latti's project file cannot produce: local
+  tarballs, tarball URLs and `source-repository-package` checkouts, with
+  `Types.SourceRepo`, `HttpUtils.downloadURI` and their error constructors.
+  Git and URL sources (`DESIGN.md` §4) will be built anew;
 - `SetupWrapper`'s fallback that searched the installed package index for
   a Cabal library to compile a Setup script against. The planner always
   decides that version: it adds a Cabal setup dependency to every Hooks
@@ -148,6 +152,7 @@ and `test/`.
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
 | `Tar` | `createTarGzFile` and `extractTarGzFile` from `Compat.Tar`, for `tar` 0.7 only |
 | `Types.Repo` | the `Binary` and `Structured` orphans for `URI`, from `Compat.Orphans` |
+| `Types.PackageLocation`, `FetchUtils` | `PackageLocation` only says where a package comes from; it lost cabal-install's `local` parameter, which held the path of a fetch made before solving. Fetching returns a `FetchedSource` (a directory, or a tarball to unpack) instead of a resolved location |
 | `Types.BuildResults` | no `Binary` or `Structured` for `BuildFailure`: nothing serialises it, and it needed an orphan `Binary SomeException` |
 | `DistDirLayout`, `IndexUtils`, `Errors`, `Version` | imports and directory names only |
 
@@ -156,7 +161,7 @@ and `test/`.
 | module | what |
 |---|---|
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
-| `Latti.Directories` | latti's cache root and cabal's package cache |
+| `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
@@ -323,12 +328,9 @@ source:
   binary, so they are not an oracle.
 - `cabal run latti-projects` against an empty store: all four projects pass,
   including the Custom and Hooks packages whose Setup is compiled against
-  Cabal from the store. One caveat: the runner reads the last line of
-  stdout and stderr together, and latti and `cabal` 3.18 regenerate cabal's
-  shared `01-index.cache` with different structured hashes whenever the
-  other has written it. A `cabal` command running at the same time makes
-  latti print that warning after "Up to date" and fails an up-to-date
-  check. This predates the import.
+  Cabal from the store. The runner keeps its package cache between runs:
+  the first run downloads the Hackage index with `latti update`, later runs
+  only update it.
 
 Not checked: Windows.
 

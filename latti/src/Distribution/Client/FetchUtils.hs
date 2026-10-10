@@ -19,7 +19,6 @@
 module Distribution.Client.FetchUtils (
     -- * fetching packages
     fetchPackage,
-    isFetched,
     checkFetched,
 
     -- ** specifically for repo packages
@@ -37,14 +36,9 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Verbosity
     ( Verbosity, modifyVerbosityFlags, verboseUnmarkOutput )
 
-import Distribution.Client.HttpUtils (
-    downloadURI,
-    transportCheckHttps,
- )
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..),
-      UnresolvedPkgLoc,
-      ResolvedPkgLoc )
+      FetchedSource(..) )
 import Distribution.Client.Types.Repo
     ( Repo(..),
       LocalRepo(..) )
@@ -63,37 +57,27 @@ import Distribution.Package (
  )
 import Distribution.Simple.Utils (
     debug,
-    dieWithException,
     info,
-    notice,
     warn,
  )
 import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import qualified Control.Exception.Safe as Safe
 import qualified Data.Map as Map
-import Network.URI (URI)
 import System.Directory (
     createDirectoryIfMissing,
     doesFileExist,
     getFileSize,
-    getTemporaryDirectory,
  )
 import System.FilePath (
     (<.>),
     (</>),
- )
-import System.IO (
-    hClose,
-    openTempFile,
  )
 
 import Control.Exception (SomeException, throwIO)
 import Control.Monad (forM)
 import Data.Foldable (for_)
 import Data.Map.Strict (Map)
-import Data.Maybe (isJust)
-import Distribution.Client.Errors
 import qualified Hackage.Security.Client as Sec
 import qualified Hackage.Security.Util.Checked as Sec
 import qualified Hackage.Security.Util.Path as Sec
@@ -104,39 +88,16 @@ import qualified Hackage.Security.Util.Path as Sec
 
 -- ------------------------------------------------------------
 
--- | Returns @True@ if the package has already been fetched
--- or does not need fetching.
-isFetched :: UnresolvedPkgLoc -> IO Bool
-isFetched loc = case loc of
-    LocalUnpackedPackage _dir -> return True
-    LocalTarballPackage _file -> return True
-    RemoteTarballPackage _uri local -> return (isJust local)
-    RepoTarballPackage repo pkgid _ -> doesFileExist (packageFile repo pkgid)
-    RemoteSourceRepoPackage _ local -> return (isJust local)
-
 -- | Checks if the package has already been fetched (or does not need
--- fetching) and if so returns evidence in the form of a 'PackageLocation'
--- with a resolved local file location.
+-- fetching) and if so returns where its source is on disk.
 checkFetched ::
-    UnresolvedPkgLoc ->
-    IO (Maybe ResolvedPkgLoc)
+    PackageLocation ->
+    IO (Maybe FetchedSource)
 checkFetched loc = case loc of
     LocalUnpackedPackage dir ->
-        return (Just $ LocalUnpackedPackage dir)
-    LocalTarballPackage file ->
-        return (Just $ LocalTarballPackage file)
-    RemoteTarballPackage uri (Just file) ->
-        return (Just $ RemoteTarballPackage uri file)
-    RepoTarballPackage repo pkgid (Just file) ->
-        return (Just $ RepoTarballPackage repo pkgid file)
-    RemoteSourceRepoPackage repo (Just file) ->
-        return (Just $ RemoteSourceRepoPackage repo file)
-    RemoteTarballPackage _uri Nothing -> return Nothing
-    RemoteSourceRepoPackage _repo Nothing -> return Nothing
-    RepoTarballPackage repo pkgid Nothing ->
-        fmap
-            (fmap (RepoTarballPackage repo pkgid))
-            (checkRepoTarballFetched repo pkgid)
+        return (Just (SourceDirectory dir))
+    RepoTarballPackage repo pkgid ->
+        fmap SourceTarball <$> checkRepoTarballFetched repo pkgid
 
 -- | Like 'checkFetched' but for the specific case of a 'RepoTarballPackage'.
 checkRepoTarballFetched :: Repo -> PackageId -> IO (Maybe FilePath)
@@ -211,38 +172,13 @@ verifyFetchedTarball verbosity file mCallbacks pkgid =
 fetchPackage ::
     Verbosity ->
     RepoContext ->
-    UnresolvedPkgLoc ->
-    IO ResolvedPkgLoc
+    PackageLocation ->
+    IO FetchedSource
 fetchPackage verbosity repoCtxt loc = case loc of
     LocalUnpackedPackage dir ->
-        return (LocalUnpackedPackage dir)
-    LocalTarballPackage file ->
-        return (LocalTarballPackage file)
-    RemoteTarballPackage uri (Just file) ->
-        return (RemoteTarballPackage uri file)
-    RepoTarballPackage repo pkgid (Just file) ->
-        return (RepoTarballPackage repo pkgid file)
-    RemoteSourceRepoPackage repo (Just dir) ->
-        return (RemoteSourceRepoPackage repo dir)
-    RemoteTarballPackage uri Nothing -> do
-        path <- downloadTarballPackage uri
-        return (RemoteTarballPackage uri path)
-    RepoTarballPackage repo pkgid Nothing -> do
-        local <- fetchRepoTarball verbosity repoCtxt repo pkgid
-        return (RepoTarballPackage repo pkgid local)
-    RemoteSourceRepoPackage _repo Nothing ->
-        dieWithException verbosity FetchPackageErr
-  where
-    downloadTarballPackage :: URI -> IO FilePath
-    downloadTarballPackage uri = do
-        transport <- repoContextGetTransport repoCtxt
-        transportCheckHttps verbosity transport uri
-        notice verbosity ("Downloading " ++ show uri)
-        tmpdir <- getTemporaryDirectory
-        (path, hnd) <- openTempFile tmpdir "cabal-.tar.gz"
-        hClose hnd
-        _ <- downloadURI transport verbosity uri path
-        return path
+        return (SourceDirectory dir)
+    RepoTarballPackage repo pkgid ->
+        SourceTarball <$> fetchRepoTarball verbosity repoCtxt repo pkgid
 
 -- | Fetch a repo package if we don't have it already.
 fetchRepoTarball :: Verbosity -> RepoContext -> Repo -> PackageId -> IO FilePath
@@ -281,8 +217,8 @@ fetchRepoTarball verbosity' repoCtxt repo pkgid = do
 
 type AsyncFetchMap =
     Map
-        UnresolvedPkgLoc
-        (MVar (Either SomeException ResolvedPkgLoc))
+        PackageLocation
+        (MVar (Either SomeException FetchedSource))
 
 -- | Fork off an async action to download the given packages (by location).
 --
@@ -298,7 +234,7 @@ type AsyncFetchMap =
 asyncFetchPackages ::
     Verbosity ->
     RepoContext ->
-    [UnresolvedPkgLoc] ->
+    [PackageLocation] ->
     (AsyncFetchMap -> IO a) ->
     IO a
 asyncFetchPackages verbosity repoCtxt pkglocs body = do
@@ -343,8 +279,8 @@ asyncFetchPackages verbosity repoCtxt pkglocs body = do
 waitAsyncFetchPackage ::
     Verbosity ->
     AsyncFetchMap ->
-    UnresolvedPkgLoc ->
-    IO ResolvedPkgLoc
+    PackageLocation ->
+    IO FetchedSource
 waitAsyncFetchPackage verbosity downloadMap srcloc =
     case Map.lookup srcloc downloadMap of
         Just hnd -> do

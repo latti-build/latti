@@ -127,6 +127,7 @@ cabal run bench -- ../../cabal-fields
 # the latti prototype, from the repository root
 cabal build latti
 cabal test latti
+LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- update   # latti's own index, never cabal's
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
 cabal run latti-projects         # end-to-end: builds latti/test/projects against an empty store
 

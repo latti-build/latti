@@ -20,7 +20,6 @@ import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.Types.ConfiguredId (confInstId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
-import Distribution.Client.Types.SourceRepo (SourceRepoMaybe, SourceRepositoryPackage (..))
 import Distribution.Client.Version (cabalInstallVersion)
 
 import qualified Distribution.Client.InstallPlan as InstallPlan
@@ -220,7 +219,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
             | otherwise =
                 "build-info" J..= J.String (getSymbolicPath $ buildInfoPref $ makeSymbolicPath dist_dir)
 
-        packageLocationToJ :: PackageLocation (Maybe FilePath) -> J.Value
+        packageLocationToJ :: PackageLocation -> J.Value
         packageLocationToJ pkgloc =
             case pkgloc of
                 LocalUnpackedPackage local ->
@@ -228,25 +227,10 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                         [ "type" J..= J.String "local"
                         , "path" J..= J.String local
                         ]
-                LocalTarballPackage local ->
-                    J.object
-                        [ "type" J..= J.String "local-tar"
-                        , "path" J..= J.String local
-                        ]
-                RemoteTarballPackage uri _ ->
-                    J.object
-                        [ "type" J..= J.String "remote-tar"
-                        , "uri" J..= J.String (show uri)
-                        ]
-                RepoTarballPackage repo _ _ ->
+                RepoTarballPackage repo _ ->
                     J.object
                         [ "type" J..= J.String "repo-tar"
                         , "repo" J..= repoToJ repo
-                        ]
-                RemoteSourceRepoPackage srcRepo _ ->
-                    J.object
-                        [ "type" J..= J.String "source-repo"
-                        , "source-repo" J..= sourceRepoToJ srcRepo
                         ]
 
         repoToJ :: Repo -> J.Value
@@ -269,18 +253,6 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                 . (readMaybe <=< lookup "x-revision")
                 . PD.customFieldsPD
                 . elabPkgDescription
-
-        sourceRepoToJ :: SourceRepoMaybe -> J.Value
-        sourceRepoToJ SourceRepositoryPackage{..} =
-            J.object $
-                filter
-                    ((/= J.Null) . snd)
-                    [ "type" J..= jdisplay srpType
-                    , "location" J..= J.String srpLocation
-                    , "branch" J..= fmap J.String srpBranch
-                    , "tag" J..= fmap J.String srpTag
-                    , "subdir" J..= fmap J.String srpSubdir
-                    ]
 
         dist_dir :: FilePath
         dist_dir =

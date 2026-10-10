@@ -87,7 +87,7 @@ import Distribution.Client.RebuildMonad
 import Distribution.Client.Types.AllowNewer
     ( AllowNewer(AllowNewer), AllowOlder(AllowOlder), RelaxDeps )
 import Distribution.Client.Types.PackageLocation
-    ( PackageLocation(LocalUnpackedPackage), UnresolvedPkgLoc )
+    ( PackageLocation(LocalUnpackedPackage) )
 import Distribution.Client.Types.PackageSpecifier
     ( PackageSpecifier(..) )
 import Distribution.Client.Types.Repo ( RemoteRepo(..) )
@@ -460,9 +460,8 @@ resolveBuildTimeSettings
 --   says otherwise).
 -- * The only package repository is hackage.haskell.org, verified with
 --   hackage-security against the root keys cabal-install ships.
--- * Package downloads go to cabal-install's package cache, so the two tools
---   share one index and one set of tarballs (see "Latti.Directories").
--- * The store and the build logs are latti's own.
+-- * The package cache (index and tarballs), the store and the build logs are
+--   latti's own, under its cache root (see "Latti.Directories").
 -- * Test suites run with Cabal's default test flags (logs named after the
 --   package and suite, @show-details: direct@), as in cabal-install.
 -- * Test suites and benchmarks of local packages are always enabled
@@ -731,7 +730,7 @@ globStarDotCabal dir =
 fetchAndReadSourcePackages ::
     Verbosity ->
     [ProjectPackageLocation] ->
-    Rebuild [PackageSpecifier (SourcePackage UnresolvedPkgLoc)]
+    Rebuild [PackageSpecifier (SourcePackage PackageLocation)]
 fetchAndReadSourcePackages verbosity pkgLocations = do
     pkgsLocalDirectory <-
         sequenceA
@@ -760,7 +759,7 @@ readSourcePackageLocalDirectory ::
     FilePath ->
     -- | The package @.cabal@ file
     FilePath ->
-    Rebuild (PackageSpecifier (SourcePackage UnresolvedPkgLoc))
+    Rebuild (PackageSpecifier (SourcePackage PackageLocation))
 readSourcePackageLocalDirectory verbosity dir cabalFile = do
     monitorFiles [monitorFileHashed cabalFile]
     root <- askRoot
@@ -773,15 +772,15 @@ readSourcePackageLocalDirectory verbosity dir cabalFile = do
 -- | Make an appropriate @'PackageSpecifier' ('SourcePackage' (..))@ for a
 -- given package from a given location.
 mkSpecificSourcePackage ::
-    PackageLocation FilePath ->
+    PackageLocation ->
     GenericPackageDescription ->
-    PackageSpecifier (SourcePackage UnresolvedPkgLoc)
+    PackageSpecifier (SourcePackage PackageLocation)
 mkSpecificSourcePackage location pkg =
     SpecificSourcePackage
         SourcePackage
             { srcpkgPackageId = packageId pkg
             , srcpkgDescription = pkg
-            , srcpkgSource = fmap Just location
+            , srcpkgSource = location
             , srcpkgDescrOverride = Nothing
             }
 

@@ -618,6 +618,14 @@ that it links the package. Reason: the whole build path is now in one place
 and can be replaced function by function as the milestones land, instead
 of behind a package boundary.
 
+**Decided (2026-10-10).** The prototype keeps the Hackage index and
+downloaded tarballs in its own package cache, `packages/` under its cache
+root, and no longer shares cabal-install's (`$CABAL_DIR/packages` or its
+XDG equivalent). Reason: the two
+tools write the index cache (`01-index.cache`) in different formats, so
+whenever both ran each rewrote the other's, warning on every switch. The
+cost is one download of the index for latti alone.
+
 ## References
 
 - *Build Systems à la Carte* (ICFP 2018) and *Build Systems à la Carte:

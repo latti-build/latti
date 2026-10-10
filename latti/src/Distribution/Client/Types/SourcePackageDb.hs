@@ -10,9 +10,10 @@ import Distribution.Package (packageVersion)
 import Distribution.Types.PackageName (PackageName)
 import Distribution.Types.VersionRange (VersionRange, withinRange)
 
-import Distribution.Client.Types.PackageLocation (UnresolvedSourcePackage)
+import Distribution.Client.Types.PackageLocation (PackageLocation)
 import Distribution.Solver.Types.PackageIndex (PackageIndex)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
+import Distribution.Solver.Types.SourcePackage (SourcePackage)
 
 import Data.Binary (Binary)
 import qualified Data.Map as Map
@@ -21,7 +22,7 @@ import GHC.Generics (Generic)
 
 -- | This is the information we get from a @00-index.tar.gz@ hackage index.
 data SourcePackageDb = SourcePackageDb
-    { packageIndex :: PackageIndex UnresolvedSourcePackage
+    { packageIndex :: PackageIndex (SourcePackage PackageLocation)
     , packagePreferences :: Map PackageName VersionRange
     }
     deriving (Eq, Generic)
@@ -36,7 +37,7 @@ instance Binary SourcePackageDb
 -- Additionally, `preferred-versions` (such as version deprecation) are
 -- honoured in this lookup, which is the only difference to
 -- 'PackageIndex.lookupDependency'
-lookupDependency :: SourcePackageDb -> PackageName -> VersionRange -> [UnresolvedSourcePackage]
+lookupDependency :: SourcePackageDb -> PackageName -> VersionRange -> [SourcePackage PackageLocation]
 lookupDependency sourceDb pname version =
     filterPreferredVersions pref $ PackageIndex.lookupDependency (packageIndex sourceDb) pname version
   where
@@ -47,7 +48,7 @@ lookupDependency sourceDb pname version =
 -- Additionally, `preferred-versions` (such as version deprecation) are
 -- honoured in this lookup, which is the only difference to
 -- 'PackageIndex.lookupPackageName'
-lookupPackageName :: SourcePackageDb -> PackageName -> [UnresolvedSourcePackage]
+lookupPackageName :: SourcePackageDb -> PackageName -> [SourcePackage PackageLocation]
 lookupPackageName sourceDb pname =
     filterPreferredVersions pref $ PackageIndex.lookupPackageName (packageIndex sourceDb) pname
   where
@@ -58,6 +59,6 @@ lookupPackageName sourceDb pname =
 -- If 'range' is 'Nothing', all versions are kept.
 --
 -- The 'range' is expected to be obtained from the 'SourcePackageDb.packagePreferences'.
-filterPreferredVersions :: Maybe VersionRange -> [UnresolvedSourcePackage] -> [UnresolvedSourcePackage]
+filterPreferredVersions :: Maybe VersionRange -> [SourcePackage PackageLocation] -> [SourcePackage PackageLocation]
 filterPreferredVersions Nothing versions = versions
 filterPreferredVersions (Just range) versions = filter ((`withinRange` range) . packageVersion) versions

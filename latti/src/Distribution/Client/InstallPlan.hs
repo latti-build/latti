@@ -92,7 +92,7 @@ import Distribution.Client.Types.ConfiguredId
 import Distribution.Client.Types.ConfiguredPackage
     ( ConfiguredPackage(..) )
 import Distribution.Client.Types.PackageLocation
-    ( UnresolvedPkgLoc )
+    ( PackageLocation )
 import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(..) )
 import qualified Distribution.PackageDescription as PD
@@ -249,7 +249,7 @@ instance (Structured ipkg, Structured srcpkg) => Structured (GenericPlanPackage 
 type PlanPackage =
     GenericPlanPackage
         InstalledPackageInfo
-        (ConfiguredPackage UnresolvedPkgLoc)
+        (ConfiguredPackage PackageLocation)
 
 instance
     (Package ipkg, Package srcpkg) =>
@@ -293,7 +293,7 @@ data GenericInstallPlan ipkg srcpkg = GenericInstallPlan
 type InstallPlan =
     GenericInstallPlan
         InstalledPackageInfo
-        (ConfiguredPackage UnresolvedPkgLoc)
+        (ConfiguredPackage PackageLocation)
 
 -- | Smart constructor that deals with caching the 'Graph' representation.
 mkInstallPlan ::
@@ -633,8 +633,8 @@ configureInstallPlan configFlags solverPlan =
   where
     configureSolverPackage ::
         (SolverId -> [PlanPackage]) ->
-        SolverPackage UnresolvedPkgLoc ->
-        ConfiguredPackage UnresolvedPkgLoc
+        SolverPackage PackageLocation ->
+        ConfiguredPackage PackageLocation
     configureSolverPackage mapDep spkg =
         ConfiguredPackage
             { confPkgId =
