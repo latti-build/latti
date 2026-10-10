@@ -57,6 +57,22 @@ executable gpd-differential
         , directory
         , filepath
 
+-- How often Hackage packages ask for incompatible things on different
+-- platforms or compilers: the evidence behind the lock decision in
+-- DESIGN.md §5. Takes the index tarball as its argument.
+executable platform-forks
+    import:           warnings
+    hs-source-dirs:   measure
+    default-language: GHC2021
+    main-is:          PlatformForks.hs
+    ghc-options:      -O1 -rtsopts
+    build-depends:
+        , base
+        , bytestring
+        , Cabal-syntax
+        , cabal-parsing-description
+        , containers
+
 benchmark gpd-bench
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test

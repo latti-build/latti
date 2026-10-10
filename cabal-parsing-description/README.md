@@ -118,6 +118,19 @@ The rest is `FieldGrammar` running `Parsec` value parsers over field contents,
 which both implementations do identically. A faster field parser does not make
 `.cabal` parsing meaningfully faster; the value layer would have to move too.
 
+## platform-forks
+
+Not part of the parser: a measurement that needs `GenericPackageDescription`
+and so lives in the one package allowed to depend on `Cabal-syntax`. It
+evaluates each library's conditionals on the tier-1 platforms and on several
+GHC versions, and reports how often a universal lock would have to fork. The
+figures and the decision they support are in `DESIGN.md` §5.
+
+```console
+$ cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+$ cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar --all-versions
+```
+
 ## Building
 
 Needs a sibling checkout of the cabal repository for `Cabal-syntax`:

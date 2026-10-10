@@ -145,7 +145,8 @@ keep this for backward compatibility).
   executables are built into the environment like any dependency's, their
   test suites and benchmarks are never built (§6), and they do not match
   target patterns. Cabal's `optional-packages` field is not read.
-- **Fields to add later:** `constraints:`, `allow-newer:`, `allow-older:`.
+- **Fields to add later:** `constraints:`, `allow-newer:`, `allow-older:`,
+  and the field narrowing the platforms the lock covers (§5).
 - No project file and a single `.cabal` file in the directory means a
   one-package project.
 
@@ -175,10 +176,8 @@ grows, with semantics decided then.
 **Decided.**
 
 - **`latti.lock`** exists, is generated automatically, and is meant to be
-  committed. It records every resolved unit with version, Hackage revision,
-  flag assignment and source hash, plus the toolchain fingerprint and the
-  index state or snapshot the plan came from. It is a serialisation of the
-  configured target graph (§8).
+  committed. Its contents and the resolution that produces it are decided
+  below (2026-10-10).
 - Hackage support means the incremental `01-index.tar` fetch, metadata
   revisions, preferred and deprecated versions, tarball hash verification,
   and `index-state` for reproducibility. Full hackage-security verification
@@ -211,19 +210,107 @@ grows, with semantics decided then.
   dependencies are the branch's dependencies). PubGrub's incompatibility
   explanations become the text of `latti why` and of resolution errors.
 
+**Decided (2026-10-10): universal resolution and the lock's contents.** An
+initial decision, chosen to be cheap to revisit; what would reopen each part
+is listed below.
+
+- **One resolution covers every declared platform:** one version per
+  package, one assignment of automatic flags, one compiler version.
+  Platform conditionals (`os()`, `arch()`) resolve as the union of their
+  dependencies; `impl()` is evaluated against the one compiler. A version
+  that is not buildable on a declared platform is rejected like a version
+  whose bounds do not fit, so a dependency on `unix` fails at lock time,
+  naming the package and the platform, rather than at build time on a
+  Windows machine.
+- **No forking.** Where platforms ask for incompatible versions, resolution
+  fails with an error naming the conditional. uv forks the resolution on
+  disjoint environment markers; Hackage gives no reason to (evidence below).
+- **Declared platforms** default to Linux, macOS and Windows on x86_64 and
+  AArch64. A project-file field narrows the set, as uv's `environments`
+  does; its name is decided with the rest of the field set (§4).
+- **What the lock records.** A header: lock format version, compiler
+  version, declared platforms, index state (and the snapshot with its hash,
+  once snapshots arrive). Then one entry per package in the plan, local
+  packages included: name, version, the package source it came from, the
+  pin for that source, and its automatic flag assignment. Pins: for Hackage,
+  the revision number, the hash of that revision's `.cabal` file and the
+  tarball hash (revisions are why a version alone does not identify a
+  package); for git, the commit; for a tarball URL, its hash; none for a
+  path.
+- **What it leaves out:** dependency edges, environment markers, forks,
+  configured units and unit ids, the toolchain installation fingerprint
+  (§10), the build profile. Each is derivable from the lock plus the pinned
+  `.cabal` files, or differs between machines that share a lock. Adding a
+  field later costs a format version bump; removing one is harder, hence the
+  minimal start.
+- **The lock is the committed subset of the resolved plan**, not a
+  serialisation of the configured target graph: the configured graph also
+  holds the toolchain, target platform and profile (§8), which differ
+  between machines sharing one lock. The resolved plan is a key in the store
+  (§11).
+- **The lock is an input to resolution.** Its entries are preferences, as in
+  cargo and uv, so adding a dependency does not move unrelated packages.
+  `--locked` fails if the lock would change.
+- **A list of constraints is not a lock.** cabal's freeze file is
+  re-solved under tighter bounds and records flags for the platform it was
+  generated on. Rejected.
+
+**Evidence (2026-10-10).** `platform-forks` (an executable in
+`cabal-parsing-description`) evaluates each library's conditionals on every
+platform and compares the dependencies, ranges and buildability, trying
+every flag assignment (defaults plus single flips above eight flags). Index
+of 2026-09-23: 153,822 `.cabal` files, 19,485 packages; 17,945 libraries at
+their latest version, 142,913 over all versions. Platforms: the six above,
+on GHC 9.12.4.
+
+| verdict across the six platforms | latest | all versions |
+|---|---|---|
+| same requirements everywhere | 17,600 | 136,383 |
+| extra dependencies only (`Win32`, `unix`) | 275 | 5,528 |
+| ranges differ but intersect | 8 | 79 |
+| one non-default flag assignment fits all | 6 | 136 |
+| fork needed: disjoint ranges | 1 | 8 |
+| fork needed: a flag must differ per platform | 0 | 0 |
+| unbuildable on some platform | 25 | 193 |
+| buildable nowhere | 30 | 586 |
+
+- The one fork at latest versions is `claferIG` (`HaXml ==1.24` on Windows,
+  `>=1.25.3` elsewhere), with no dependents. Across packages, platform
+  specific requirements on the same dependency with disjoint ranges and
+  disjoint platforms: 3 pairs, all on `base` or `time` bounds no current
+  GHC satisfies.
+- Coverage is the real problem: 94.1% of libraries build on all six
+  platforms once dependencies are followed; about 690 build on Linux but not
+  on Windows, almost all through an unconditional dependency on `unix`.
+- Across GHC 9.4 to 9.12 on Linux: 8 forks at latest versions (33 over all
+  versions, 10 packages). Three fork on `ghc` itself, which the compiler
+  fixes; the rest (`changeset`, `darcs`, `gf`, `splint`,
+  `verifiable-expressions`, `dataframe-hasktorch`) are real. One compiler
+  per lock avoids them.
+- Not modelled: system libraries (`pkgconfig-depends`, `extra-libraries`),
+  so coverage problems are understated; transitive figures follow
+  dependencies by name over latest versions.
+
+**Revisit when:**
+
+| deferred | reopen when |
+|---|---|
+| forking | a real project fails to lock because platforms disagree |
+| several compilers in one lock | a project wants one lock across GHC versions; until then CI jobs for other compilers resolve without `--locked`, as cargo users do for MSRV jobs |
+| dependency edges in the lock | lock diffs prove hard to review without them |
+| per-platform flag assignments | a package needs one (none does today) |
+
+**Rejected (2026-10-10).** Per-environment flag assignments recorded
+alongside a universal lock, proposed earlier: no package on Hackage needs
+one.
+
 **Proposed.**
 
 - Staging: snapshot-only resolution first, so builds run before the solver
   exists. Under the source model this is the degenerate case with no index
   source, so nothing is thrown away when the solver lands.
-- Lock shape: lock versions, revisions and hashes universally; record
-  per-environment flag assignments alongside, since conditional dependencies
-  can fork on OS, architecture and compiler. Needs a look at how often real
-  packages do so. uv's forking of the resolution on disjoint environment
-  markers is the reference technique if a universal lock is chosen.
-- The lock records, for each unit, which package source it came from.
-- `--locked` (fail if the lock would change), `latti update` (refresh the
-  index), `latti upgrade` (move locked versions).
+- `latti update` (refresh the index), `latti upgrade` (move locked
+  versions).
 
 ## 6. Tests and benchmarks
 
@@ -263,7 +350,7 @@ every component continuously anyway.
    package that does. Keep it that way; do not spread the dependency, and
    do not reimplement the value layer unless this is revisited. Whether
    `Cabal-syntax`'s *types* may serve as Lattice's package model above this
-   package is open (§16, item 9).
+   package is open (§16, item 8).
 2. The **`Cabal` library appears as source in the store**, as a dependency
    of Setup executables (§3) and possibly of future Hooks shims. Lattice
    never links it.
@@ -407,9 +494,10 @@ one module" and "link". `impl()` evaluation reads its flavour name from the
 toolchain description. Realistic second compiler: MicroHs.
 
 **Toolchain provisioning (decided).** Left to ghcup at the start; Lattice
-may manage GHC later. Lattice still records the GHC version and an
-installation fingerprint in the lock, and a pinned version resolves through
-ghcup's lookup on a fresh machine.
+may manage GHC later. Lattice still records the GHC version in the lock, and
+a pinned version resolves through ghcup's lookup on a fresh machine. The
+installation fingerprint is an input to action digests (§9), not part of the
+lock, since it differs between machines sharing one lock (2026-10-10).
 
 ## 11. Build-system primitives
 
@@ -441,9 +529,9 @@ In the paper's table Lattice is **cloud Shake**:
 - Self-tracking: the `.cabal` file, project file and toolchain are input
   keys; the task producing a unit's build tasks fetches and parses the
   `.cabal` file (the monadic self-tracking variant).
-- Everything is a key, including resolution: the solver's output is a value
-  and `latti.lock` is that value on disk; downloading a tarball is a task;
-  the index state is an input.
+- Everything is a key, including resolution: the resolved plan is a value
+  and `latti.lock` is its committed subset (§5, 2026-10-10); downloading a
+  tarball is a task; the index state is an input.
 - The module graph is recorded as a value the build depends on, never as
   ambient state, so adding an import is visible immediately.
 - Traces persist on disk, shared with the output store, so a fresh clone
@@ -553,14 +641,13 @@ matters in teams where some members use cabal.
 ## 16. Open questions
 
 1. Dev profile at `-O0` for local packages (§12).
-2. Universal lock versus per-environment flag assignments (§5).
-3. Snapshot-only resolution first, solver second (§5).
-4. Verify Hooks-via-Setup (§3).
-5. Unit of a compile action: one module, or one module in all ways (§11).
-6. Trace database format (§11).
-7. Priority of full hackage-security verification (§5).
-8. Review of the proposed command surface (§13).
-9. **`Cabal-syntax` as the package model.** §7 confines `Cabal-syntax` to
+2. Snapshot-only resolution first, solver second (§5).
+3. Verify Hooks-via-Setup (§3).
+4. Unit of a compile action: one module, or one module in all ways (§11).
+5. Trace database format (§11).
+6. Priority of full hackage-security verification (§5).
+7. Review of the proposed command surface (§13).
+8. **`Cabal-syntax` as the package model.** §7 confines `Cabal-syntax` to
    `cabal-parsing-description`, but the target graph, the solver and the
    lock all need a package-description model: names, versions, ranges,
    dependencies, flags, conditional trees. Two options. (a) `Cabal-syntax`'s

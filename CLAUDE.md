@@ -135,6 +135,10 @@ cabal run latti-projects         # end-to-end: builds latti/test/projects agains
 cd cabal-parsing-description
 cabal run gpd-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 cabal run gpd-differential -- ../../cabal-fields
+
+# how often Hackage would force a universal lock to fork (DESIGN.md §5)
+cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar --all-versions
 ```
 
 The bar for a parser change is **zero disagreements** with the reference on

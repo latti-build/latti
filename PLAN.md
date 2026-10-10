@@ -48,8 +48,11 @@ Numbered for reference; the order here is not the build order (see §3).
    (`DESIGN.md` §5).
 6. **Solver integration.** `pubgrub-hs` from proof of concept to solver:
    flags as decision variables, `build-tool-depends` and `setup-depends`,
-   sublibraries, ordered sources. Output is the configured target graph.
-   Lock file read and write; `--locked`.
+   sublibraries, ordered sources, and one resolution for every declared
+   platform with buildability on each as a constraint (`DESIGN.md` §5,
+   2026-10-10). Output is the resolved plan, from which piece 7 configures
+   the target graph. Lock file read and write, the lock being the plan's
+   committed subset; `--locked`.
 7. **Project and target graph.** Read `packages:` and `with-compiler:`;
    parse entry schemes; resolve conditionals into configured units; compute
    edges; target patterns.
@@ -97,10 +100,10 @@ store and materialisation a separate cheap step.
   the importers run.
 - What multi-output looks like when GHC writes `.hi` and `.o` together, and
   whether "one module in all ways" is one action or several (`DESIGN.md`
-  §16, item 5).
+  §16, item 4).
 - What the trace database must store and how fast it must be, before
   choosing WiredTiger, SQLite or a plain log. Start with an in-memory map
-  serialised on exit; decide after measuring (`DESIGN.md` §16, item 6).
+  serialised on exit; decide after measuring (`DESIGN.md` §16, item 5).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
@@ -172,7 +175,7 @@ on the chosen package, and the index updates through TUF.
 
 ## 4. Decisions the plan forces
 
-- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 9). Pieces
+- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 8). Pieces
   6 and 7 need names, versions, ranges, dependencies and conditional trees.
   `pubgrub-hs` already uses `Cabal-syntax`'s types for all of these. Either
   those types become Lattice's model, or `cabal-parsing-description`
