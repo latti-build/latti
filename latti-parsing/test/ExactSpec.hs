@@ -2,38 +2,37 @@
 {-# LANGUAGE RankNTypes #-}
 
 -- | Tests of exact printing (@EXACT.md@): the laws on every golden input,
--- golden tests of who owns which trivia, one or more per ownership rule, and
--- golden tests of edits, starting with the worked examples of §11.
+-- golden tests of where each trivia token is placed, one or more per
+-- placement rule, and golden tests of edits, starting with the worked
+-- examples of §11.
 module ExactSpec (exactFailures) where
 
 import Control.Monad (unless)
 import qualified Data.ByteString as B
-import Data.Foldable (toList)
-import Data.Functor (void)
 import qualified Data.ByteString.Char8 as B8
-import Latti.Fields.Exact.Edit
-import qualified Latti.Fields.Exact.Optics as L
-import Latti.Fields.Exact.Parse (parseDocument)
-import Latti.Fields.Exact.Style
-import Latti.Fields.Exact.Syntax
-import Latti.Fields.Exact.Trivia
-import Latti.Fields.Parser (readFields)
+import Data.Functor (void)
+import Data.List (intercalate)
+import Latti.Fields.Edit
+import qualified Latti.Fields.Optics as L
+import Latti.Fields.Parser (parseDocument, readFields)
+import Latti.Fields.Style
+import Latti.Fields.Syntax
 
 -- | Run everything; print and return the failures.
 exactFailures :: [B.ByteString] -> IO [String]
 exactFailures inputs = do
   let lawFailures = concatMap laws inputs
-      goldenFailures = concatMap golden ownership
+      goldenFailures = concatMap golden placement
       editFailures = concatMap editGolden edits
       bad = lawFailures ++ goldenFailures ++ editFailures
   mapM_ putStrLn bad
   unless (null lawFailures) $
     putStrLn (show (length lawFailures) ++ " exact-printing laws broken")
   putStrLn
-    ( show (length ownership - length goldenFailures)
+    ( show (length placement - length goldenFailures)
         ++ " of "
-        ++ show (length ownership)
-        ++ " ownership cases passed; "
+        ++ show (length placement)
+        ++ " placement cases passed; "
         ++ show (length edits - length editFailures)
         ++ " of "
         ++ show (length edits)
@@ -47,7 +46,7 @@ exactFailures inputs = do
 -- Laws
 -------------------------------------------------------------------------------
 
--- | Laws 1, 2, 4 and 6 of @EXACT.md@ §12 on one input.
+-- | Laws 1, 2 and 4 of @EXACT.md@ §12 on one input.
 laws :: B.ByteString -> [String]
 laws input = map (\m -> "LAW " ++ m ++ " on " ++ show input) $ case (readFields input, parseDocument input) of
   (Left e, Left e') -> ["2 (same error)" | e /= e']
@@ -58,202 +57,138 @@ laws input = map (\m -> "LAW " ++ m ++ " on " ++ show input) $ case (readFields 
       [ ["1 (round trip)" | render d /= input]
       , ["2 (same fields)" | documentFields d /= map void fs]
       , ["4 (normalise is the identity on a parse)" | normalise d /= d]
-      , ["6 (trivia views)" | t <- toList d, not (viewsRoundTrip t)]
       ]
+
+-------------------------------------------------------------------------------
+-- Placement
+-------------------------------------------------------------------------------
+
+-- | A document as one line of nested brackets: each node in parentheses,
+-- each token as its kind and text. The shape says which node holds which
+-- token, which is what the placement rules decide.
+shape :: Document Token -> String
+shape (Document cs) = "(doc" ++ concatMap child cs ++ ")"
   where
-    viewsRoundTrip (Token l _ r) =
-      renderLeading (viewLeading l) == l && renderTrailing (viewTrailing r) == r
+    child (Trivia t) = " " ++ tok t
+    child (Node i) = " " ++ item i
+    item (ItemField (FieldItem ind name bc colon value)) =
+      "(field" ++ toks ind ++ " " ++ tok name ++ toks bc ++ " " ++ tok colon ++ " " ++ val value ++ ")"
+    item (ItemSection (SectionItem ind name header body)) =
+      "(section" ++ toks ind ++ " " ++ tok name ++ toks header ++ " " ++ bod body ++ ")"
+    val (LayoutValue ts) = "(layout" ++ toks ts ++ ")"
+    val (BracedValue ts (Braced open inside close after)) = "(braced" ++ toks ts ++ " " ++ tok open ++ toks inside ++ " " ++ tok close ++ toks after ++ ")"
+    val (InlineValue ts) = "(inline" ++ toks ts ++ ")"
+    bod (LayoutBody cs') = "(layout" ++ concatMap child cs' ++ ")"
+    bod (BracedBody (Braced open cs' close after)) = "(braced " ++ tok open ++ concatMap child cs' ++ " " ++ tok close ++ toks after ++ ")"
+    toks = concatMap ((" " ++) . tok)
+    tok (Token k t) = case k of
+      Space -> "sp" ++ show (B8.unpack t)
+      Newline -> if t == "\n" then "nl" else "nl" ++ show (B8.unpack t)
+      Comment -> "c" ++ show (B8.unpack t)
+      Bom -> "bom"
+      Colon -> ":"
+      OpenBrace -> "{"
+      CloseBrace -> "}"
+      Line -> "l" ++ show (B8.unpack t)
+      Name -> show (B8.unpack t)
+      ArgName -> show (B8.unpack t)
+      ArgString -> show (B8.unpack t)
+      ArgOther -> show (B8.unpack t)
 
--------------------------------------------------------------------------------
--- Ownership
--------------------------------------------------------------------------------
+-- | A label, an input, and the shape of its document.
+data Placed = Placed String B.ByteString String
 
--- | A label, an input, and every token of its document as (leading, text,
--- trailing), in source order.
-data Ownership = Ownership String B.ByteString [(B.ByteString, B.ByteString, B.ByteString)]
-
-golden :: Ownership -> [String]
-golden (Ownership label input expected) = case parseDocument input of
-  Left e -> ["OWNERSHIP " ++ label ++ ": does not parse: " ++ show e]
+golden :: Placed -> [String]
+golden (Placed label input expected) = case parseDocument input of
+  Left e -> ["PLACEMENT " ++ label ++ ": does not parse: " ++ show e]
   Right d
     | actual == expected -> []
     | otherwise ->
-        [ "OWNERSHIP " ++ label
-            ++ "\n  expected: " ++ show expected
-            ++ "\n  actual:   " ++ show actual
+        [ "PLACEMENT " ++ label
+            ++ "\n  expected: " ++ expected
+            ++ "\n  actual:   " ++ actual
         ]
     where
-      actual = [(l, t, r) | Token l t r <- toList d]
+      actual = shape d
 
-ownership :: [Ownership]
-ownership =
-  [ Ownership
-      "rule 1: a comment after a section header belongs to the header"
+placement :: [Placed]
+placement =
+  [ Placed
+      "rule 1: trivia between siblings is the parent's; an item holds its indentation"
       "library -- main\n  a: b\n"
-      [ ("", "library", " -- main\n")
-      , ("  ", "a", "")
-      , ("", ":", " ")
-      , ("", "b", "\n")
-      , ("", "", "") -- end of a's value
-      , ("", "", "") -- end of library's body
-      , ("", "", "") -- end of file
-      ]
-  , Ownership
-      "rule 1: alignment padding belongs to the colon"
+      "(doc (section \"library\" sp\" \" c\"-- main\" (layout nl (field sp\"  \" \"a\" : (layout sp\" \" l\"b\")))) nl)"
+  , Placed
+      "rule 1: alignment padding is in the value"
       "name:    foo\nversion: 1\n"
-      [ ("", "name", "")
-      , ("", ":", "    ")
-      , ("", "foo", "\n")
-      , ("", "", "")
-      , ("", "version", "")
-      , ("", ":", " ")
-      , ("", "1", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
-      "rule 1: a gap without a newline is all trailing"
+      "(doc (field \"name\" : (layout sp\"    \" l\"foo\")) nl (field \"version\" : (layout sp\" \" l\"1\")) nl)"
+  , Placed
+      "rule 1: a braced section on one line"
       "library { a: b }\n"
-      [ ("", "library", " ")
-      , ("", "{", " ")
-      , ("", "a", "")
-      , ("", ":", " ")
-      , ("", "b ", "")
-      , ("", "}", "\n")
-      , ("", "", "")
-      ]
-  , Ownership
-      "rule 1: comments above an item are its leading trivia"
+      "(doc (section \"library\" sp\" \" (braced { (field sp\" \" \"a\" : (inline sp\" \" l\"b \")) })) nl)"
+  , Placed
+      "rule 1: a braced item runs to the end of its closing brace's line"
+      "library { a: b }  -- c\nname: x\n"
+      "(doc (section \"library\" sp\" \" (braced { (field sp\" \" \"a\" : (inline sp\" \" l\"b \")) } sp\"  \" c\"-- c\")) nl (field \"name\" : (layout sp\" \" l\"x\")) nl)"
+  , Placed
+      "rule 1: comments above an item are the block's, not the item's"
       "-- header\n\nname: foo\n-- about version\nversion: 1\n"
-      [ ("-- header\n\n", "name", "")
-      , ("", ":", " ")
-      , ("", "foo", "\n")
-      , ("", "", "")
-      , ("-- about version\n", "version", "")
-      , ("", ":", " ")
-      , ("", "1", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
+      "(doc c\"-- header\" nl nl (field \"name\" : (layout sp\" \" l\"foo\")) nl c\"-- about version\" nl (field \"version\" : (layout sp\" \" l\"1\")) nl)"
+  , Placed
+      "rule 1: the whitespace after an empty value is the value's"
+      "Extensions:     \nVersion: 1\n"
+      "(doc (field \"Extensions\" : (layout sp\"     \")) nl (field \"Version\" : (layout sp\" \" l\"1\")) nl)"
+  , Placed
+      "rule 1: a header comment on an empty section is the header's"
+      "library -- c\nname: foo\n"
+      "(doc (section \"library\" sp\" \" c\"-- c\" (layout)) nl (field \"name\" : (layout sp\" \" l\"foo\")) nl)"
+  , Placed
       "rule 2: a commented-out value line stays with its field"
       "build-depends:\n    base,\n    text\n    -- , containers\nexposed-modules: Foo\n"
-      [ ("", "build-depends", "")
-      , ("", ":", "\n")
-      , ("    ", "base,", "\n")
-      , ("    ", "text", "\n")
-      , ("    -- , containers\n", "", "")
-      , ("", "exposed-modules", "")
-      , ("", ":", " ")
-      , ("", "Foo", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
+      "(doc (field \"build-depends\" : (layout nl sp\"    \" l\"base,\" nl sp\"    \" l\"text\" nl sp\"    \" c\"-- , containers\")) nl (field \"exposed-modules\" : (layout sp\" \" l\"Foo\")) nl)"
+  , Placed
       "rule 2: the innermost block claims first; each takes what is indented past its name"
       "library\n  a:\n    x\n\n    -- c1\n\n  -- c2\n\n-- c3\nb: y"
-      [ ("", "library", "\n")
-      , ("  ", "a", "")
-      , ("", ":", "\n")
-      , ("    ", "x", "\n")
-      , ("\n    -- c1\n", "", "") -- end of a's value
-      , ("\n  -- c2\n", "", "") -- end of library's body
-      , ("\n-- c3\n", "b", "")
-      , ("", ":", " ")
-      , ("", "y", "")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
+      "(doc (section \"library\" (layout nl (field sp\"  \" \"a\" : (layout nl sp\"    \" l\"x\" nl nl sp\"    \" c\"-- c1\")) nl nl sp\"  \" c\"-- c2\")) nl nl c\"-- c3\" nl (field \"b\" : (layout sp\" \" l\"y\")))"
+  , Placed
       "rule 2: blank lines are claimed only before a claimed comment"
       "a:\n  x\n\nb: y\n"
-      [ ("", "a", "")
-      , ("", ":", "\n")
-      , ("  ", "x", "\n")
-      , ("", "", "")
-      , ("\n", "b", "")
-      , ("", ":", " ")
-      , ("", "y", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
-      "rule 2: a comment at the name's own indentation goes to the next token"
+      "(doc (field \"a\" : (layout nl sp\"  \" l\"x\")) nl nl (field \"b\" : (layout sp\" \" l\"y\")) nl)"
+  , Placed
+      "rule 2: a comment at the name's own indentation goes to the enclosing block"
       "library\n{\n  a: b\n  -- c\n}\n"
-      [ ("", "library", "\n")
-      , ("", "{", "\n")
-      , ("  ", "a", "")
-      , ("", ":", " ")
-      , ("", "b", "\n")
-      , ("", "", "")
-      , ("  -- c\n", "}", "\n")
-      , ("", "", "")
-      ]
-  , Ownership
+      "(doc (section \"library\" nl (braced { nl (field sp\"  \" \"a\" : (layout sp\" \" l\"b\")) nl sp\"  \" c\"-- c\" nl })) nl)"
+  , Placed
       "rule 2: an empty layout section claims the comments under it"
       "library\n  -- nothing yet\nname: foo\n"
-      [ ("", "library", "\n")
-      , ("  -- nothing yet\n", "", "")
-      , ("", "name", "")
-      , ("", ":", " ")
-      , ("", "foo", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
-      "rule 2: indentation counts a tab as one character"
+      "(doc (section \"library\" (layout nl sp\"  \" c\"-- nothing yet\")) nl (field \"name\" : (layout sp\" \" l\"foo\")) nl)"
+  , Placed
+      "rule 2: indentation counts a tab as one character: two tabs are not past a's two spaces, but past library's none"
       "library\n  a: x\n\t\t-- c\nb: y\n"
-      [ ("", "library", "\n")
-      , ("  ", "a", "")
-      , ("", ":", " ")
-      , ("", "x", "\n")
-      , ("", "", "") -- two tabs are not indented past a's two spaces
-      , ("\t\t-- c\n", "", "")
-      , ("", "b", "")
-      , ("", ":", " ")
-      , ("", "y", "\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
-      "rule 3: a final partial comment line goes to end of file"
+      "(doc (section \"library\" (layout nl (field sp\"  \" \"a\" : (layout sp\" \" l\"x\")) nl sp\"\\t\\t\" c\"-- c\")) nl (field \"b\" : (layout sp\" \" l\"y\")) nl)"
+  , Placed
+      "rule 2: a final comment line is claimed without a newline after it"
+      "a:\n  b\n  -- end"
+      "(doc (field \"a\" : (layout nl sp\"  \" l\"b\" nl sp\"  \" c\"-- end\")))"
+  , Placed
+      "a final comment at column 0 is the document's"
       "a: b\n\n-- end"
-      [ ("", "a", "")
-      , ("", ":", " ")
-      , ("", "b", "\n")
-      , ("", "", "")
-      , ("\n-- end", "", "")
-      ]
-  , Ownership
-      "rule 3: an empty file is one end-of-file token"
+      "(doc (field \"a\" : (layout sp\" \" l\"b\")) nl nl c\"-- end\")"
+  , Placed
+      "an empty file is an empty document"
       ""
-      [("", "", "")]
-  , Ownership
-      "rule 3: a file of trivia is all end of file"
+      "(doc)"
+  , Placed
+      "a file of trivia is all the document's"
       "-- only\n\n  "
-      [("-- only\n\n  ", "", "")]
-  , Ownership
-      "the BOM is a token; rule 1 gives it the rest of the first line"
+      "(doc c\"-- only\" nl nl sp\"  \")"
+  , Placed
+      "the BOM is the first token"
       "\xef\xbb\xbf-- h\nname: x\r\n"
-      [ ("", "\xef\xbb\xbf", "-- h\n")
-      , ("", "name", "")
-      , ("", ":", " ")
-      , ("", "x", "\r\n")
-      , ("", "", "")
-      , ("", "", "")
-      ]
-  , Ownership
+      "(doc bom c\"-- h\" nl (field \"name\" : (layout sp\" \" l\"x\")) nl\"\\r\\n\")"
+  , Placed
       "a quoted argument keeps its quotes"
       "flag \"x y\"\n  a: b\r"
-      [ ("", "flag", " ")
-      , ("", "\"x y\"", "\n")
-      , ("  ", "a", "")
-      , ("", ":", " ")
-      , ("", "b", "\r")
-      , ("", "", "")
-      , ("", "", "")
-      , ("", "", "")
-      ]
+      "(doc (section \"flag\" sp\" \" \"\\\"x y\\\"\" (layout nl (field sp\"  \" \"a\" : (layout sp\" \" l\"b\")))) nl\"\\r\")"
   ]
 
 -------------------------------------------------------------------------------
@@ -273,7 +208,7 @@ editGolden (EditCase label input edit expected)
       ]
   where
     actual = editDocument edit input
-    showResult = either show (unlines . map ("    | " ++) . lines . B8.unpack)
+    showResult = either show (intercalate "\n" . map ("    | " ++) . lines . B8.unpack)
 
 -- | Infer the document's style, and apply an edit that needs it.
 styled :: (Style -> Document Token -> Either EditError (Document Token)) -> Document Token -> Either EditError (Document Token)
@@ -358,6 +293,11 @@ edits =
       (styled $ \s -> L.sectionsNamed "library" [] (insertItem s Last (NewField "exposed-modules" ["Foo"])))
       (Right "library\n    exposed-modules: Foo\nname: foo\n")
   , EditCase
+      "inserting after a braced item with trailing spaces on its closing line"
+      "library\n  if x {\n    a: b\n  }   \n\nexecutable foo\n  main-is: X\n"
+      (styled $ \s -> L.sectionsNamed "library" [] (insertItem s Last (NewField "c" ["d"])))
+      (Right "library\n  if x {\n    a: b\n  }   \n  c: d\n\nexecutable foo\n  main-is: X\n")
+  , EditCase
       "a braced block written on one line has no layout"
       "library { exposed-modules: Foo }\n"
       (styled $ \s -> L.sectionsNamed "library" [] (insertItem s Last (NewField "build-depends" ["base"])))
@@ -423,10 +363,10 @@ edits =
       (Right . L.over (L.sectionsNamed "library" []) (deleteItems ((== "if") . itemName)))
       (Right "library\n  else {\n    x: 2\n  }\n")
   , EditCase
-      "deleting an item that shares its first line keeps that line's newline"
+      "deleting an item that shares its first line keeps that line's newline, and takes the space before its name"
       "library\n  if flag(a) {\n    x: 1\n  } else {\n    x: 2\n  }\n  y: 3\n"
       (Right . L.over (L.sectionsNamed "library" []) (deleteItems ((== "else") . itemName)))
-      (Right "library\n  if flag(a) {\n    x: 1\n  } \n  y: 3\n")
+      (Right "library\n  if flag(a) {\n    x: 1\n  }\n  y: 3\n")
   , EditCase
       "a next item indented further takes the deleted item's indentation"
       "library\n  build-depends:\n    base\n  if flag(a) { x: 1 }\n   else { x: 2 }\n"

@@ -13,10 +13,11 @@
 -- This is a @flatparse@ reimplementation of @Cabal-fields@' Parsec parser. The
 -- grammar is unchanged — it is reproduced in the @\$grammar@ section below, and
 -- specified in full in @GRAMMAR.md@. The parser itself is in the internal
--- module "Latti.Fields.Grammar", which says what changed underneath; it builds
--- a tree that records every token, and 'readFields' projects that tree to
--- 'Field's. "Latti.Fields.Exact.Parse" projects the same tree to a lossless
--- document, so the two cannot disagree about what a file means.
+-- module "Latti.Fields.Grammar", which says what changed underneath. It
+-- builds the lossless tree of "Latti.Fields.Syntax", holding every byte of
+-- the file; 'parseDocument' returns that tree, and 'readFields' projects it
+-- to 'Field's ("Latti.Fields.Project"), so the two cannot disagree about
+-- what a file means.
 module Latti.Fields.Parser
   ( -- * Types
     -- | The cabal-file AST, re-exported from "Latti.Fields.Field" for
@@ -41,14 +42,15 @@ module Latti.Fields.Parser
     -- ** Entry points
   , readFields
   , readFields'
+  , parseDocument
   ) where
 
 import qualified Data.ByteString as B
 import Latti.Fields.Field
 import Latti.Fields.Grammar
-import Latti.Fields.Lexer (Event (..), LexWarning (..), LexWarningType (..), lineMapOf, positionOf)
-import Latti.Fields.Position (Position (..), positionCol)
-import Latti.Fields.SpanTree (toField)
+import Latti.Fields.Lexer (LexWarning (..), LexWarningType (..))
+import Latti.Fields.Position (Position (..))
+import Latti.Fields.Project (projectFields)
 
 -- $setup
 -- >>> :set -XOverloadedStrings
@@ -143,39 +145,8 @@ readFields :: B.ByteString -> Either ParseError [Field Position]
 readFields s = fmap fst (readFields' s)
 
 -- | Like 'readFields' but also return lexer warnings.
+--
+-- This is a projection of 'parseDocument': the same parse, with the trivia
+-- forgotten and positions and warnings read off the tree.
 readFields' :: B.ByteString -> Either ParseError ([Field Position], [LexWarning])
-readFields' input = do
-  Parsed hasBom input' elems events <- parseTree input
-  let len = B.length input'
-      lm = lineMapOf input' events
-      fields = map (toField (positionOf lm len)) elems
-      warnings =
-        [LexWarning LexWarningBOM (Position 1 1) | hasBom]
-          ++ [LexWarning ty (positionOf lm len p) | EWarning ty p <- events]
-          ++ checkIndentation fields []
-  pure (fields, warnings)
-
--- | Check (recursively) that all fields inside a block are indented the same.
---
--- We have to do this as a post-processing check.
--- As the parser uses indentOfAtLeast approach, we don't know what is the "correct"
--- indentation for following fields.
---
--- To catch during parsing we would need to parse first field/section of a section
--- and then parse the following ones (softly) requiring the exactly the same indentation.
-checkIndentation :: [Field Position] -> [LexWarning] -> [LexWarning]
-checkIndentation [] = id
-checkIndentation (Field name _ : fs') = checkIndentation' (nameAnn name) fs'
-checkIndentation (Section name _ fs : fs') = checkIndentation fs . checkIndentation' (nameAnn name) fs'
-
--- | We compare adjacent fields to reduce the amount of reported indentation warnings.
-checkIndentation' :: Position -> [Field Position] -> [LexWarning] -> [LexWarning]
-checkIndentation' _ [] = id
-checkIndentation' pos (Field name _ : fs') = checkIndentation'' pos (nameAnn name) . checkIndentation' (nameAnn name) fs'
-checkIndentation' pos (Section name _ fs : fs') = checkIndentation'' pos (nameAnn name) . checkIndentation fs . checkIndentation' (nameAnn name) fs'
-
--- | Check that positions' columns are the same.
-checkIndentation'' :: Position -> Position -> [LexWarning] -> [LexWarning]
-checkIndentation'' a b
-  | positionCol a == positionCol b = id
-  | otherwise = (LexWarning LexInconsistentIndentation b :)
+readFields' input = projectFields <$> parseDocument input

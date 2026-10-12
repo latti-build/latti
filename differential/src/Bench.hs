@@ -16,8 +16,7 @@ import qualified "Cabal-fields" Distribution.Fields.Field as RefF
 import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
 import qualified "Cabal-fields" Distribution.Fields.Position as RefP
 import Data.Foldable (toList)
-import qualified "latti-parsing" Latti.Fields.Exact.Parse as Exact
-import qualified "latti-parsing" Latti.Fields.Exact.Syntax as Exact
+import qualified "latti-parsing" Latti.Fields.Syntax as Exact
 import qualified "latti-parsing" Latti.Fields.Field as NewF
 import qualified "latti-parsing" Latti.Fields.Parser as New
 import qualified "latti-parsing" Latti.Fields.Position as NewP
@@ -41,7 +40,7 @@ newSize = sum . map go
 
 -- Every token, every byte of trivia.
 docSize :: Exact.Document Exact.Token -> Int
-docSize = sum . map (\(Exact.Token l t r) -> B.length l + B.length t + B.length r) . toList
+docSize = sum . map (B.length . Exact.tokenText) . toList
 
 main :: IO ()
 main = do
@@ -63,9 +62,9 @@ main = do
       , bench "latti-parsing (flatparse)" $
           nf (map (either (const 0) newSize . New.readFields)) corpus
       , bench "latti-parsing parseDocument" $
-          nf (map (either (const 0) docSize . Exact.parseDocument)) corpus
+          nf (map (either (const 0) docSize . New.parseDocument)) corpus
       , bench "latti-parsing parseDocument + render" $
-          nf (map (either (const 0) (B.length . Exact.render) . Exact.parseDocument)) corpus
+          nf (map (either (const 0) (B.length . Exact.render) . New.parseDocument)) corpus
       ]
 
 collect :: FilePath -> IO [FilePath]

@@ -27,8 +27,7 @@
 -- by hand at each decision point (see the comments on the individual
 -- functions).
 --
--- Two things differ from the Alex version, both consequences of there being no
--- separate lexer pass any more:
+-- Three things differ from the Alex version:
 --
 -- * There is no @Lex@ monad. The lexer /is/ the parser: 'lexToken' is a
 --   @flatparse@ parser over the same input, so the \"token stream\" is never
@@ -38,14 +37,20 @@
 --   property the original got from keeping the lexer state inside Parsec's
 --   input stream.
 --
--- * Tokens carry a raw byte offset ('Pos') rather than a
---   'Latti.Fields.Position.Position'. Positions are recovered in one
---   pass at the end; see "Latti.Fields.LineMap" for why that is exact.
+-- * Nothing is skipped. Where Alex's rules swallow whitespace, a newline or a
+--   comment, this lexer returns it as a trivia 'Token', so that the parser
+--   can build a tree that holds every byte. The indentation of a line comes
+--   with the 'LIndent' lexeme that reports it, because which rule fires
+--   depends on the whole run (a run holding a non-breaking space is always
+--   indentation, never the whitespace before a comment or a brace).
+--
+-- * The lexer records nothing on the side: no warnings, no positions. Both
+--   are derived from the tree afterwards ("Latti.Fields.Project"), so the
+--   parser is pure.
 module Latti.Fields.Lexer
-  ( -- * Tokens
-    Token (..)
-  , LToken (..)
-  , describeToken
+  ( -- * Lexemes
+    Lexeme (..)
+  , describeLexeme
 
     -- * Warnings
   , LexWarning (..)
@@ -53,87 +58,71 @@ module Latti.Fields.Lexer
 
     -- * The parser monad
   , P
-  , Env (..)
-  , Events
-  , Event (..)
-  , addWarning
-  , addColumnFix
   , initialState
   , getMode
   , setMode
-  , eventsOf
 
     -- * Lexing
   , lexToken
 
     -- * Lexer modes
   , Mode (..)
-
-    -- * Resolving offsets
-  , lineMapOf
-  , positionOf
-
-    -- * Small combinators shared with the parser
-  , peeking
+  , bolOf
 
     -- * Debugging
   , ltest
+  , lexAll
   ) where
 
-import Control.Monad (when)
 import Control.Monad.ST (runST)
-import Data.Bits (bit, complement, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import Data.Foldable (traverse_)
-import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef)
 import Data.Word (Word8)
 import Latti.Fields.FlatParse
-import Latti.Fields.LineMap (ColumnFix (..), LineMap, mkLineMap, offsetToPosition)
 import Latti.Fields.Position (Position)
+import Latti.Fields.Syntax (Kind (..), Token (..))
 
 -------------------------------------------------------------------------------
--- Tokens
+-- Lexemes
 -------------------------------------------------------------------------------
 
--- | Tokens of the outer cabal file structure. Field values are treated
--- opaquely.
-data Token
-  = -- | Haskell-like identifier, number or operator
-    TokSym !B.ByteString
-  | -- | String in quotes
-    TokStr !B.ByteString
-  | -- | Operators and parens
-    TokOther !B.ByteString
-  | -- | Indentation token
-    Indent !Int
-  | -- | Lines after @:@
-    TokFieldLine !B.ByteString
-  | Colon
-  | OpenBrace
-  | CloseBrace
-  | EOF
-  | -- | Unrecognised input; carries the rest of the stream
-    LexicalError !B.ByteString
+-- | What one call of 'lexToken' returns.
+data Lexeme
+  = -- | a token, syntax or trivia
+    LToken !Token
+  | -- | the indentation of a line that holds something: its width in
+    -- characters (a tab or a non-breaking space counts one), and its bytes,
+    -- possibly none. Emitted in the modes that start a line in a layout
+    -- context; the parser decides whether the line continues the current
+    -- element
+    LIndent !Int !B.ByteString
+  | -- | end of input
+    LEOF
+  | -- | unrecognised input; carries the rest of the stream
+    LLexicalError !B.ByteString
   deriving (Eq, Show)
 
--- | A 'Token' tagged with the byte offset at which it starts.
-data LToken = L !Pos !Token
-  deriving (Eq, Show)
-
--- | A human-readable description of a token, used in parse errors.
-describeToken :: Token -> String
-describeToken t = case t of
-  TokSym s -> "symbol " ++ show s
-  TokStr s -> "string " ++ show s
-  TokOther s -> "operator " ++ show s
-  Indent _ -> "new line"
-  TokFieldLine _ -> "field content"
-  Colon -> "\":\""
-  OpenBrace -> "\"{\""
-  CloseBrace -> "\"}\""
-  EOF -> "end of file"
-  LexicalError is
+-- | A human-readable description of a lexeme, used in parse errors. Worded
+-- as @Cabal-fields@ words its tokens.
+describeLexeme :: Lexeme -> String
+describeLexeme l = case l of
+  LToken (Token k s) -> case k of
+    Name -> "symbol " ++ show s
+    ArgName -> "symbol " ++ show s
+    ArgString -> "string " ++ show (B.drop 1 (B.take (B.length s - 1) s))
+    ArgOther -> "operator " ++ show s
+    Line -> "field content"
+    Colon -> "\":\""
+    OpenBrace -> "\"{\""
+    CloseBrace -> "\"}\""
+    Space -> "whitespace"
+    Newline -> "new line"
+    Comment -> "comment"
+    Bom -> "byte-order mark"
+  LIndent _ _ -> "new line"
+  LEOF -> "end of file"
+  LLexicalError is
     | B.null is -> "character in input"
     | otherwise -> "character in input " ++ show (B8.head is)
 
@@ -143,7 +132,8 @@ describeToken t = case t of
 
 -- | The things the lexer and parser warn about. All of them concern the fields
 -- format itself; classifying and wording them for a user is left to the layer
--- above (see the README).
+-- above (see the README). They are derived from the parsed tree by
+-- "Latti.Fields.Project".
 data LexWarningType
   = -- | Encountered non breaking space
     LexWarningNBSP
@@ -168,129 +158,31 @@ data LexWarning
 -- The parser monad
 -------------------------------------------------------------------------------
 
--- | The reader environment: somewhere to put the things the lexer notices as
--- it goes that are not part of the token stream.
-newtype Env s = Env {envEvents :: STRef s Events}
+-- | The parser monad: the stateful parser of "Latti.Fields.FlatParse". The
+-- 'Int' state is the current lexer 'Mode' (an Alex start code, in the
+-- original); there is no reader environment.
+type P s e = ParserST s () e
 
--- | Events recorded so far, most recent first, paired with the length of the
--- list. See 'addWarning' for why the length is tracked.
-type Events = (Int, [Event])
-
--- | Something the lexer noticed, with its offset not yet resolved to a
--- 'Latti.Fields.Position.Position'.
-data Event
-  = -- | a warning to report to the caller
-    EWarning !LexWarningType !Pos
-  | -- | leading whitespace that was consumed as indentation and contained
-    -- non-breaking spaces: the start and end of the run, and how many. Only
-    -- the parse knows which runs these are, and columns after them shift left
-    -- by one per non-breaking space.
-    EColumnFix !Pos !Pos !Int
-  deriving (Eq, Show)
-
--- | The parser monad: the stateful parser of
--- "Latti.Fields.FlatParse".
---
--- The 'Int' state carries two things: the current lexer 'Mode' (an Alex start
--- code, in the original) in the low 'modeBits' bits, and the number of
--- warnings recorded so far in the rest. See 'addWarning'.
-type P s e = ParserST s (Env s) e
-
--- | How many low bits of the 'Int' state hold the lexer 'Mode'.
-modeBits :: Int
-modeBits = 3
-
--- | Mask selecting those bits.
-modeMask :: Int
-modeMask = bit modeBits - 1
-
--- | The state a parse starts in: 'BolSection', no warnings.
+-- | The state a parse starts in: 'BolSection'.
 initialState :: Int
 initialState = fromEnum BolSection
 
 -- | The current lexer mode.
 getMode :: P s e Mode
-getMode = fmap (toMode . (.&. modeMask)) get
+getMode = fmap toMode get
 {-# INLINE getMode #-}
 
--- | Switch the lexer mode, leaving the warning count alone.
+-- | Switch the lexer mode.
 setMode :: Mode -> P s e ()
-setMode m = modify (\st -> (st .&. complement modeMask) .|. fromEnum m)
+setMode m = put (fromEnum m)
 {-# INLINE setMode #-}
-
--- | Record a warning at a given offset.
---
--- Warnings do not fit in @flatparse@'s 'Int' state, so the list itself lives in
--- an 'STRef', which a backtracking parser cannot roll back. What /is/ rolled
--- back is the count in the 'Int' state — so a warning recorded by a speculative
--- branch is still logically retracted when that branch fails, and the next
--- write simply drops the entries the count says are no longer there.
---
--- That matters: @Cabal-fields@ keeps its warnings inside Parsec's input stream,
--- so they are restored along with everything else when Parsec backtracks, and
--- a warning from a token that is lexed but never consumed (the end-of-file
--- lookahead, most often) never reaches the caller. Accumulating warnings
--- unconditionally would report strictly more than the original does.
-addWarning :: LexWarningType -> Pos -> P s e ()
-addWarning ty pos = record (EWarning ty pos)
-
--- | Record that a run of leading whitespace containing non-breaking spaces was
--- consumed as indentation, so that later columns on that line can be corrected.
-addColumnFix :: Pos -> Pos -> Int -> P s e ()
-addColumnFix runStart runEnd nbsp = record (EColumnFix runStart runEnd nbsp)
-
-record :: Event -> P s e ()
-record e = do
-  Env ref <- ask
-  st <- get
-  let count = st `shiftR` modeBits
-  liftST $ modifySTRef' ref $ \(len, es) ->
-    let !count' = count + 1
-        !es' = if len > count then drop (len - count) es else es
-     in (count', e : es')
-  put (st + bit modeBits)
-
--- | The events a finished parse actually recorded, oldest first: the 'STRef'
--- may still hold entries from a branch that was later abandoned, and the final
--- count says how many of them count.
-eventsOf :: Int -> Events -> [Event]
-eventsOf finalState (len, es) = reverse (drop (len - count) es)
-  where
-    count = finalState `shiftR` modeBits
-
--------------------------------------------------------------------------------
--- Resolving offsets
---
--- A 'Pos' counts backwards from the end of the input; everything downstream
--- counts forwards from the start. These three are the only places that
--- conversion happens.
--------------------------------------------------------------------------------
-
--- | The offset from the start of an input of the given length.
-offsetOf :: Int -> Pos -> Int
-offsetOf len (Pos p) = len - p
-{-# INLINE offsetOf #-}
-
--- | Index the lines of an input, applying the column corrections that a parse
--- over it recorded.
-lineMapOf :: B.ByteString -> [Event] -> LineMap
-lineMapOf input events =
-  mkLineMap input [ColumnFix (off a) (off b) n | EColumnFix a b n <- events]
-  where
-    off = offsetOf (B.length input)
-
--- | Resolve a 'Pos' in an input of the given length to a source position.
-positionOf :: LineMap -> Int -> Pos -> Position
-positionOf lm len p = offsetToPosition lm (offsetOf len p)
-{-# INLINE positionOf #-}
 
 -------------------------------------------------------------------------------
 -- Lexer modes
 -------------------------------------------------------------------------------
 
 -- | Which lexing rules are in force. One constructor per Alex start code in
--- the original, in the same order; the value lives in the low 'modeBits' bits
--- of the parser's 'Int' state.
+-- the original, in the same order.
 data Mode
   = -- | start of a line, section context
     BolSection
@@ -306,14 +198,22 @@ data Mode
     InFieldBraces
   deriving (Bounded, Enum, Eq, Show)
 
--- | The mode a masked state word denotes. Only 'setMode' and 'initialState'
--- ever write those bits, so the argument is always in range; the two unused
--- bit patterns fall through to the last mode so that this stays total.
+-- | The mode a state word denotes. Only 'setMode' and 'initialState' ever
+-- write it, so the argument is always in range; anything else falls through
+-- to the last mode so that this stays total.
 toMode :: Int -> Mode
 toMode n
-  | n < fromEnum (maxBound :: Mode) = toEnum n
+  | n >= 0 && n < fromEnum (maxBound :: Mode) = toEnum n
   | otherwise = maxBound
 {-# INLINE toMode #-}
+
+-- | The start-of-line mode of a context.
+bolOf :: Mode -> Mode
+bolOf m = case m of
+  InSection -> BolSection
+  InFieldLayout -> BolFieldLayout
+  InFieldBraces -> BolFieldBraces
+  _ -> m
 
 -------------------------------------------------------------------------------
 -- Bytes
@@ -473,19 +373,6 @@ runLength f = do
   pure (a - b)
 {-# INLINE runLength #-}
 
--- | Run a parser, then undo everything it did.
---
--- @flatparse@'s 'lookahead' rewinds the input position but keeps the 'Int'
--- state, which for us would leak both the lexer mode and — worse — the warning
--- count out of a speculative lex.
-peeking :: P s e a -> P s e a
-peeking p = do
-  st <- get
-  x <- lookahead p
-  put st
-  pure x
-{-# INLINE peeking #-}
-
 -- | @nl = \\n | \\r\\n | \\r@
 newline :: P s e ()
 newline = withAnyWord8 $ \w ->
@@ -495,42 +382,48 @@ newline = withAnyWord8 $ \w ->
     | otherwise -> failed
 {-# INLINE newline #-}
 
--- | @$spacetab*@
-skipSpaceTab :: P s e ()
-skipSpaceTab = skipWhileByte isSpaceTab
-{-# INLINE skipSpaceTab #-}
-
--- | The rest of a comment: @$comment*@, stopping before the newline.
-skipCommentBody :: P s e ()
-skipCommentBody = skipWhileByte isComment
-{-# INLINE skipCommentBody #-}
-
 -- | @\"--\"@
 dashDash :: P s e ()
 dashDash = word8 hyphen >> word8 hyphen
 {-# INLINE dashDash #-}
 
--- | Consume @(@$spacetab@ | nbsp)*@, reporting its length in bytes, how many
--- non-breaking spaces it contained, and whether it contained a tab.
+-- | Consume @(@$spacetab@ | nbsp)*@, reporting its length in bytes and how
+-- many non-breaking spaces it contained.
 --
 -- This is the input to @checkLeadingWhitespace@ in the original: the emitted
 -- indentation is the length in /characters/, i.e. bytes minus one per NBSP.
-leadingWhitespace :: P s e (Int, Int, Bool)
-leadingWhitespace = go 0 0 False
+leadingWhitespace :: P s e (Int, Int)
+leadingWhitespace = go 0 0
   where
-    go !n !nbsp !hasTab =
-      (word8 space >> go (n + 1) nbsp hasTab)
-        <|> (word8 tab >> go (n + 1) nbsp True)
-        <|> (word8 nbspLead >> word8 nbspTrail >> go (n + 2) (nbsp + 1) hasTab)
-        <|> pure (n, nbsp, hasTab)
+    go !n !nbsp =
+      (word8 space >> go (n + 1) nbsp)
+        <|> (word8 tab >> go (n + 1) nbsp)
+        <|> (word8 nbspLead >> word8 nbspTrail >> go (n + 2) (nbsp + 1))
+        <|> pure (n, nbsp)
+
+-- | A token of the given kind from the bytes a parser consumes.
+token :: Kind -> P s e a -> P s e Lexeme
+token k p = do
+  bs <- byteStringOf p
+  pure (LToken (Token k bs))
+{-# INLINE token #-}
+
+-- | A newline token, switching to the given mode.
+newlineToken :: Mode -> P s e Lexeme
+newlineToken mode = do
+  t <- token Newline newline
+  setMode mode
+  pure t
+{-# INLINE newlineToken #-}
 
 -------------------------------------------------------------------------------
 -- The lexer proper
 -------------------------------------------------------------------------------
 
--- | Produce the next token, in whichever mode the 'Int' state currently
--- selects. Equivalent to the original's @lexToken@.
-lexToken :: P s e LToken
+-- | Produce the next lexeme, in whichever mode the 'Int' state currently
+-- selects. Equivalent to the original's @lexToken@, except that what the
+-- original skipped is returned as a trivia token.
+lexToken :: P s e Lexeme
 lexToken =
   getMode >>= \case
     BolSection -> lexBolSection
@@ -556,77 +449,94 @@ lexToken =
 -- strictly longer than rule 3, and rule 1 cannot match at all. That is why the
 -- three are tested first below. Rule 1 in turn beats rule 3 by the width of the
 -- newline.
-lexBolSection :: P s e LToken
-lexBolSection = loop
-  where
-    -- Note: a brace is reported at the /start of the line/, not at the brace,
-    -- because Alex's token position is the start of the match. Note also that
-    -- neither brace leaves this mode.
-    loop = do
-      start <- getPos
-      skipSpaceTab
-      branch dashDash (skipCommentBody >> loop) $
-        branch (word8 lbrace) (pure (L start OpenBrace)) $
-          branch (word8 rbrace) (pure (L start CloseBrace)) $
-            setPos start >> indentOrBlank start InSection loop
+--
+-- The whitespace of rules 2, 4 and 5 is returned on its own, as a 'Space',
+-- and the marker on the next call; at that point the run is empty and the
+-- same rule fires. A brace lexed this way leaves the mode unchanged, as in
+-- the original: what follows it on the line is still lexed as a line start.
+lexBolSection :: P s e Lexeme
+lexBolSection = do
+  n <- runLength isSpaceTab
+  marker <- lookahead (skip n >> markerAhead True)
+  if
+    | marker && n > 0 -> token Space (skip n)
+    | marker ->
+        branch (lookahead dashDash) (token Comment (dashDash >> skipCommentBody)) $
+          branch (word8 lbrace) (pure (LToken (Token OpenBrace (B8.pack "{")))) $
+            (word8 rbrace >> pure (LToken (Token CloseBrace (B8.pack "}"))))
+    | otherwise -> indentOrBlank InSection
+
+-- | Whether a comment or, if asked, a brace starts here.
+markerAhead :: Bool -> P s e Bool
+markerAhead braces =
+  peekByte >>= \case
+    Just w
+      | w == hyphen -> branch (lookahead dashDash) (pure True) (pure False)
+      | braces && (w == lbrace || w == rbrace) -> pure True
+    _ -> pure False
+{-# INLINE markerAhead #-}
+
+-- | @$comment*@
+skipCommentBody :: P s e ()
+skipCommentBody = skipWhileByte isComment
+{-# INLINE skipCommentBody #-}
 
 -- | Start of a line inside a layout-style field value. As 'lexBolSection'
 -- without the brace rules.
-lexBolFieldLayout :: P s e LToken
-lexBolFieldLayout = loop
-  where
-    loop = do
-      start <- getPos
-      skipSpaceTab
-      branch dashDash (skipCommentBody >> loop) $
-        setPos start >> indentOrBlank start InFieldLayout loop
+lexBolFieldLayout :: P s e Lexeme
+lexBolFieldLayout = do
+  n <- runLength isSpaceTab
+  marker <- lookahead (skip n >> markerAhead False)
+  if
+    | marker && n > 0 -> token Space (skip n)
+    | marker -> token Comment (dashDash >> skipCommentBody)
+    | otherwise -> indentOrBlank InFieldLayout
 
 -- | The shared tail of the two @bol@ modes that emit indentation: either this
--- line is blank (rule 1) and we go round again, or its leading whitespace is
--- the line's indentation (rule 3).
+-- line is blank (rule 1), or ends the input, or its leading whitespace is the
+-- line's indentation (rule 3).
+--
+-- A blank line's whitespace and its newline are two tokens, returned on two
+-- calls: after the whitespace the mode is unchanged, the run is then empty,
+-- and rule 1 fires again on the newline alone. The same goes for whitespace
+-- before the end of the input.
 indentOrBlank
-  :: Pos
-  -- ^ start of the line
-  -> Mode
+  :: Mode
   -- ^ mode to switch to once the indent is consumed
-  -> P s e LToken
-  -- ^ what to do with the next line, if this one is blank
-  -> P s e LToken
-indentOrBlank start mode continue = do
-  (len, nbsp, hasTab) <- leadingWhitespace
-  runEnd <- getPos
+  -> P s e Lexeme
+indentOrBlank mode = do
+  start <- getPos
+  (len, nbsp) <- leadingWhitespace
   branch
-    newline
-    ( do
-        -- checkWhitespace: a blank line is not indentation, so no tab warning,
-        -- and no column correction either — the position moves to the next line.
-        when (nbsp > 0) $ addWarning LexWarningNBSP start
-        continue
+    (lookahead newline)
+    (if len > 0 then setPos start >> token Space (skip len) else token Newline newline)
+    ( branch
+        eof
+        (if len > 0 then setPos start >> token Space (skip len) else pure LEOF)
+        ( do
+            ws <- unsafeSpanToByteString' start len
+            setMode mode
+            pure (LIndent (len - nbsp) ws)
+        )
     )
-    ( do
-        -- checkLeadingWhitespace: tab first, then NBSP, both at the line start,
-        -- and both even when this turns out to be the end of the input.
-        when hasTab $ addWarning LexWarningTab start
-        when (nbsp > 0) $ do
-          addWarning LexWarningNBSP start
-          addColumnFix start runEnd nbsp
-        branch eof (pure (L start EOF)) $ do
-          setMode mode
-          pure (L start (Indent (len - nbsp)))
-    )
+
+-- | The bytes from a position, of a given length. Consumes nothing.
+unsafeSpanToByteString' :: Pos -> Int -> P s e B.ByteString
+unsafeSpanToByteString' (Pos p) len = unsafeSpanToByteString (Span (Pos p) (Pos (p - len)))
+{-# INLINE unsafeSpanToByteString' #-}
 
 -- | Mid-line in section context.
 --
 -- Alex rules, in declaration order:
 --
--- > (1) $spacetab+     -- skipped
--- > (2) "--" $comment* -- skipped
--- > (3) @name          -> TokSym
--- > (4) @string        -> TokStr
--- > (5) @oplike        -> TokOther
--- > (6) $paren         -> TokOther
+-- > (1) $spacetab+     -> Space
+-- > (2) "--" $comment* -> Comment
+-- > (3) @name          -> Name
+-- > (4) @string        -> ArgString
+-- > (5) @oplike        -> ArgOther
+-- > (6) $paren         -> ArgOther
 -- > (7) ":" (8) "{" (9) "}"
--- > (10) @nl
+-- > (10) @nl           -> Newline
 --
 -- The only overlaps are: rule 2 against rules 3 and 5 (a token starting @--@:
 -- every byte a name or operator could match there is also a comment byte, so
@@ -634,41 +544,35 @@ indentOrBlank start mode continue = do
 -- always starts a comment); and rule 3 against rule 5 for a token starting with
 -- @-@ or @.@, which are both name and operator characters, where the longer run
 -- wins and a tie goes to the name.
-lexInSection :: P s e LToken
-lexInSection = loop
+--
+-- A name is returned as 'Name'; the parser reclassifies it as 'ArgName' where
+-- an argument is expected.
+lexInSection :: P s e Lexeme
+lexInSection = do
+  start <- getPos
+  peekByte >>= \case
+    Nothing -> pure LEOF
+    Just w
+      | isSpaceTab w -> token Space (skipWhileByte isSpaceTab)
+      | w == hyphen -> branch (lookahead dashDash) (token Comment (dashDash >> skipCommentBody)) nameOrOp
+      | w == lf || w == cr -> newlineToken BolSection
+      | w == colon -> token Colon (skip 1)
+      | w == lbrace -> token OpenBrace (skip 1)
+      | w == rbrace -> token CloseBrace (skip 1)
+      | w == quote -> lexString <|> lexicalError start
+      | isParen w -> token ArgOther (skip 1)
+      | otherwise -> nameOrOp
   where
-    loop = do
-      skipSpaceTab
+    nameOrOp = do
       start <- getPos
-      peekByte >>= \case
-        Nothing -> pure (L start EOF)
-        Just w
-          | w == hyphen -> branch dashDash (skipCommentBody >> loop) (nameOrOp start)
-          | w == lf || w == cr ->
-              newline >> setMode BolSection >> lexBolSection
-          | w == colon -> skip 1 >> pure (L start Colon)
-          | w == lbrace -> skip 1 >> pure (L start OpenBrace)
-          | w == rbrace -> skip 1 >> pure (L start CloseBrace)
-          | w == quote -> lexString start <|> lexicalError start
-          | isParen w -> do
-              bs <- byteStringOf (skip 1)
-              pure (L start (TokOther bs))
-          | otherwise -> nameOrOp start
-
-    nameOrOp start = do
       nameLen <- runLength isNameCore
       opLen <- runLength isSymbol
       if
-        | nameLen >= opLen, nameLen > 0 -> do
-            bs <- byteStringOf (skip nameLen)
-            pure (L start (TokSym bs))
-        | opLen > 0 -> do
-            bs <- byteStringOf (skip opLen)
-            pure (L start (TokOther bs))
+        | nameLen >= opLen, nameLen > 0 -> token Name (skip nameLen)
+        | opLen > 0 -> token ArgOther (skip opLen)
         | otherwise -> lexicalError start
 
--- | @\\\" ( $instr | \\\\ $instresc )* \\\"@, returning the bytes between the
--- quotes.
+-- | @\\\" ( $instr | \\\\ $instresc )* \\\"@, quotes included in the token.
 --
 -- Alex takes the longest match, and the regex is ambiguous: a backslash is
 -- itself an @$instr@ character, so @\\\"@ can be read either as an escaped
@@ -678,19 +582,18 @@ lexInSection = loop
 -- ends there. If the scan runs into a dead end the last such remembered end is
 -- the longest valid match. That is linear, where letting the combinators
 -- backtrack over each ambiguous backslash would be exponential.
-lexString :: forall s e. Pos -> P s e LToken
-lexString start = do
+lexString :: forall s e. P s e Lexeme
+lexString = do
+  start <- getPos
   word8 quote
-  contentStart <- getPos
   end <- spine Nothing
-  bs <- unsafeSpanToByteString (Span contentStart (back end 1))
+  bs <- unsafeSpanToByteString (Span start end)
   setPos end
-  pure (L start (TokStr bs))
+  pure (LToken (Token ArgString bs))
   where
     -- 'Pos' counts backwards from the end of the input, so moving forward in
     -- the buffer means subtracting.
     fwd (Pos p) n = Pos (p - n)
-    back (Pos p) n = Pos (p + n)
 
     spine :: Maybe Pos -> P s e Pos
     spine fallback = do
@@ -716,21 +619,18 @@ lexString start = do
 
     stop = maybe failed pure
 
--- | Mid-line inside a layout-style field value: leading whitespace is dropped
--- and the whole rest of the line — trailing whitespace included — is one
--- opaque token.
-lexInFieldLayout :: P s e LToken
+-- | Mid-line inside a layout-style field value: leading whitespace is a
+-- 'Space', and the whole rest of the line — trailing whitespace included —
+-- is one opaque 'Line'.
+lexInFieldLayout :: P s e Lexeme
 lexInFieldLayout = do
-  skipSpaceTab
   start <- getPos
   peekByte >>= \case
-    Nothing -> pure (L start EOF)
+    Nothing -> pure LEOF
     Just w
-      | w == lf || w == cr ->
-          newline >> setMode BolFieldLayout >> lexBolFieldLayout
-      | isFieldLayout1 w -> do
-          bs <- byteStringOf (skip 1 >> skipWhileByte isFieldLayout)
-          pure (L start (TokFieldLine bs))
+      | isSpaceTab w -> token Space (skipWhileByte isSpaceTab)
+      | w == lf || w == cr -> newlineToken BolFieldLayout
+      | isFieldLayout1 w -> token Line (skip 1 >> skipWhileByte isFieldLayout)
       | otherwise -> lexicalError start
 
 -- | Start of a line inside a brace-delimited field value.
@@ -741,21 +641,19 @@ lexInFieldLayout = do
 -- than the empty match, so they are tried first — and because nothing is
 -- consumed on the way out, a leading NBSP here is neither whitespace nor
 -- warned about.
-lexBolFieldBraces :: P s e LToken
-lexBolFieldBraces = loop
-  where
-    loop = do
-      start <- getPos
-      skipSpaceTab
-      branch dashDash (skipCommentBody >> loop) $ do
-        setPos start
-        (_, nbsp, _) <- leadingWhitespace
+lexBolFieldBraces :: P s e Lexeme
+lexBolFieldBraces = do
+  start <- getPos
+  n <- runLength isSpaceTab
+  marker <- lookahead (skip n >> markerAhead False)
+  if
+    | marker && n > 0 -> token Space (skip n)
+    | marker -> token Comment (dashDash >> skipCommentBody)
+    | otherwise -> do
+        (len, _) <- leadingWhitespace
         branch
-          newline
-          ( do
-              when (nbsp > 0) $ addWarning LexWarningNBSP start
-              loop
-          )
+          (lookahead newline)
+          (if len > 0 then setPos start >> token Space (skip len) else token Newline newline)
           ( do
               setPos start
               setMode InFieldBraces
@@ -763,75 +661,62 @@ lexBolFieldBraces = loop
           )
 
 -- | Mid-line inside a brace-delimited field value.
-lexInFieldBraces :: P s e LToken
+lexInFieldBraces :: P s e Lexeme
 lexInFieldBraces = do
-  skipSpaceTab
   start <- getPos
   peekByte >>= \case
-    Nothing -> pure (L start EOF)
+    Nothing -> pure LEOF
     Just w
-      | w == lbrace -> skip 1 >> pure (L start OpenBrace)
-      | w == rbrace -> skip 1 >> pure (L start CloseBrace)
-      | w == lf || w == cr ->
-          newline >> setMode BolFieldBraces >> lexBolFieldBraces
-      | isFieldBraces1 w -> do
-          bs <- byteStringOf (skip 1 >> skipWhileByte isFieldBraces)
-          pure (L start (TokFieldLine bs))
+      | isSpaceTab w -> token Space (skipWhileByte isSpaceTab)
+      | w == lbrace -> token OpenBrace (skip 1)
+      | w == rbrace -> token CloseBrace (skip 1)
+      | w == lf || w == cr -> newlineToken BolFieldBraces
+      | isFieldBraces1 w -> token Line (skip 1 >> skipWhileByte isFieldBraces)
       | otherwise -> lexicalError start
 
 -- | No rule matched. The original discards the remaining input and reports it
 -- with the token; we do the same so that the offending bytes reach the error
 -- message.
-lexicalError :: Pos -> P s e LToken
+lexicalError :: Pos -> P s e Lexeme
 lexicalError start = do
+  setPos start
   rest <- takeRest
-  pure (L start (LexicalError rest))
+  pure (LLexicalError rest)
 
 -------------------------------------------------------------------------------
 -- Debugging
 -------------------------------------------------------------------------------
 
--- | Lex a 'String' from a given start mode and print the warnings followed by
--- every token, as the original's @ltest@ does.
+-- | Lex a 'String' from a given start mode and print every lexeme, as the
+-- original's @ltest@ does. Trivia is printed too.
 --
 -- The mode is a 'Mode' rather than a raw Alex start code; there is no
 -- equivalent of Alex's code @0@, because the byte-order mark is stripped
 -- before parsing rather than lexed.
 --
 -- >>> ltest BolSection "foo: bar"
--- L (Position 1 1) (Indent 0)
--- L (Position 1 1) (TokSym "foo")
--- L (Position 1 4) Colon
--- L (Position 1 6) (TokSym "bar")
--- L (Position 1 9) EOF
+-- LIndent 0 ""
+-- LToken (Token Name "foo")
+-- LToken (Token Colon ":")
+-- LToken (Token Space " ")
+-- LToken (Token Name "bar")
+-- LEOF
 ltest :: Mode -> String -> IO ()
-ltest mode s = do
-  let (warnings, tokens) = lexAll mode (B8.pack s)
-  traverse_ print warnings
-  traverse_ (\(pos, t) -> putStrLn ("L (" ++ show pos ++ ") " ++ showsPrec 11 t "")) tokens
+ltest mode s = traverse_ print (lexAll mode (B8.pack s))
 
--- | Run the lexer over a whole input from a given start mode, resolving offsets
--- to positions. Exposed for 'ltest' and for testing the lexer on its own.
-lexAll :: Mode -> B.ByteString -> ([LexWarning], [(Position, Token)])
+-- | Run the lexer over a whole input from a given start mode. Exposed for
+-- 'ltest' and for testing the lexer on its own.
+lexAll :: Mode -> B.ByteString -> [Lexeme]
 lexAll mode input = runST $ do
-  ref <- newSTRef (0, [])
-  result <- runParserST (go id) (Env ref) (fromEnum mode) input
-  raw <- readSTRef ref
+  result <- runParserST (go id) () (fromEnum mode) input
   pure $ case result of
-    OK toks finalState _ -> (map toWarning warnings', map toTok toks)
-      where
-        events = eventsOf finalState raw
-        warnings' = [(ty, p) | EWarning ty p <- events]
-        lm = lineMapOf input events
-        toWarning (ty, p) = LexWarning ty (positionOf lm len p)
-        toTok (L p t) = (positionOf lm len p, t)
-    _ -> ([], [])
+    OK toks _ _ -> toks
+    _ -> []
   where
-    len = B.length input
-
-    go :: ([LToken] -> [LToken]) -> P s () [LToken]
+    go :: ([Lexeme] -> [Lexeme]) -> P s () [Lexeme]
     go acc = do
-      t@(L _ tk) <- lexToken
-      case tk of
-        EOF -> pure (acc [t])
+      t <- lexToken
+      case t of
+        LEOF -> pure (acc [t])
+        LLexicalError _ -> pure (acc [t])
         _ -> go (acc . (t :))

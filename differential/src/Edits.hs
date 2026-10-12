@@ -14,12 +14,11 @@ module Edits (editViolations, EditStats (..), noStats, addStats) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
-import Latti.Fields.Exact.Edit
-import qualified Latti.Fields.Exact.Optics as L
-import Latti.Fields.Exact.Parse (parseDocument)
-import Latti.Fields.Exact.Style
-import Latti.Fields.Exact.Syntax
-import Latti.Fields.Exact.Trivia (indentWidth)
+import Latti.Fields.Edit
+import qualified Latti.Fields.Optics as L
+import Latti.Fields.Parser (parseDocument)
+import Latti.Fields.Style
+import Latti.Fields.Syntax
 
 -- | How many edits were checked, and how many could not be expressed.
 data EditStats = EditStats {statChecked :: !Int, statNoLayout :: !Int}
@@ -97,7 +96,7 @@ checkContainer doc i =
       where
         itemsAtLineStart' d = maybe [] id (query i itemsAtLineStart d)
         local d = maybe (Local "" Nothing Nothing) id (query i (inferLocal style Nothing 0) d)
-        nameEnd f = indentWidth (tokenIndent (fieldItemName f)) + indentWidth (tokenText (fieldItemName f)) + 1
+        nameEnd f = indentWidth (itemIndent (ItemField f)) + indentWidth (tokenText (fieldItemName f)) + 1
 
     lineEdits j = case at i (\c -> snd (runCounter (L.fields (onNth j (insertValueLine style maxBound testName)) c) 0)) doc of
       Left (NoLayout _) -> ([], EditStats 1 1)
@@ -117,9 +116,9 @@ checkContainer doc i =
     -- whitespace after its colon gives that whitespace to the first line
     -- inserted, and deleting the line does not put it back.
     consumesPadding j = case drop j [f | ItemField f <- containerItems] of
-      FieldItem _ colon value : _ ->
-        null (valueTokens value) && B.any (\w -> w == 0x20 || w == 0x09 || w == 0xC2) (B.takeWhile (\w -> w /= 0x0A && w /= 0x0D) (tokenTrailing colon))
-      [] -> False
+      FieldItem _ _ _ _ value@(LayoutValue ts) : _ ->
+        null (valueLineTokens value) && any ((== Space) . tokenKind) (takeWhile ((/= Newline) . tokenKind) ts)
+      _ -> False
 
     deletion j = case at i (\c -> Right (deleteNth j c)) doc :: Either EditError (Document Token) of
       Right doc1 -> (law3 ("delete item " ++ show j) doc1, EditStats 1 0)
@@ -181,5 +180,4 @@ deleteNth j c = deleteItems ((== marker) . itemName) marked
     marked = either (const c) id (snd (runCounter (L.items (onNth j (Right . L.set (L.itemNameToken . L.text) marker)) c) 0))
 
 itemIndentOf :: Item Token -> B.ByteString
-itemIndentOf (ItemField f) = tokenIndent (fieldItemName f)
-itemIndentOf (ItemSection s) = tokenIndent (sectionItemName s)
+itemIndentOf = itemIndent

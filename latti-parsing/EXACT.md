@@ -1,18 +1,24 @@
 # Exact printing and editing
 
-Status: **implemented** (2026-10-09). Proposed and implemented the same day.
-Decided the same day: the default indentation step is four spaces (§9), names
-carry no meaning at this layer (below), and lexer warnings play no part in
-this API. Editing the entries of a list value was first placed in this package
-and moved out the same day, because it needs value syntax that the fields
-format does not define (see Non-goals). Where the implementation settled a
-detail differently from the first draft, this document now says what was
-built; [Changes made while implementing](#changes-made-while-implementing)
-lists each one and why.
+Status: **implemented** (2026-10-09), **rebuilt** (2026-10-12). Proposed and
+implemented the same day. Decided the same day: the default indentation step
+is four spaces (§9), names carry no meaning at this layer (below), and lexer
+warnings play no part in this API. Editing the entries of a list value was
+first placed in this package and moved out the same day, because it needs
+value syntax that the fields format does not define (see Non-goals).
+
+**Rebuilt 2026-10-12.** The first implementation attached trivia to tokens
+(each token carried its leading and trailing whitespace as bytes, the model
+of SwiftSyntax and Roslyn) and built the lossless tree after the parse, from
+positions. It was decided that the grammar should build the lossless tree
+directly and that trivia should be tokens in the tree, as in rowan. This
+document now describes that model; [Changes made while
+implementing](#changes-made-while-implementing) lists what each round of
+implementation settled differently from its draft, and why.
 
 This document designs an API for editing `.cabal` and `cabal.project` files
-without changing any byte the edit did not ask to change. It sits on top of the
-field layer that `GRAMMAR.md` specifies, and it uses the same parser.
+without changing any byte the edit did not ask to change. It sits on the
+field layer that `GRAMMAR.md` specifies, and it is what the parser produces.
 
 **Scope: the fields format only.** At this layer a file is a sequence of
 fields and sections, and a field is a name and a list of lines. Field and
@@ -28,8 +34,8 @@ belong to that step, not to this document.
 
 1. [Goals and non-goals](#goals-and-non-goals)
 2. [Prior art](#prior-art)
-3. [The model: tokens own trivia](#the-model-tokens-own-trivia)
-4. [Ownership rules](#ownership-rules)
+3. [The model: trivia are tokens](#the-model-trivia-are-tokens)
+4. [Placement rules](#placement-rules)
 5. [Types](#types)
 6. [Parsing and rendering](#parsing-and-rendering)
 7. [Navigation](#navigation)
@@ -52,6 +58,8 @@ belong to that step, not to this document.
   the input byte for byte. That includes the BOM, CR and CRLF line endings,
   tabs, non-breaking spaces, comments, blank lines, trailing whitespace, the
   original case of field names, and quotes around section arguments.
+- **One tree.** The parser builds the lossless tree and nothing else.
+  `readFields`, which `Cabal-fields` code expects, is a projection of it.
 - **Local edits.** An edit changes only the lines it is about. Everything
   else, comments included, is untouched.
 - **Structural edits.** Fields and sections can be added and removed, not just
@@ -80,12 +88,14 @@ belong to that step, not to this document.
   and can check an edited value against it. It builds on the line operations
   of §8 and on `valueLineAt` (§7).
 - **Files that do not parse.** `parseDocument` rejects exactly the inputs
-  `readFields` rejects, with the same error.
+  `readFields` rejects, with the same error. Error-tolerant trees with error
+  nodes, which rowan trees are, are out of scope: a recovery mode for an
+  editor can be added later as an extra constructor, which the typed tree
+  makes visible at every match.
 - **Warnings.** Nothing here returns or checks lexer warnings. `readFields'`
   remains the way to get them.
 - **Positions.** The tree carries no `Position`s, which an edit would make
-  stale. Render the result and run `readFields` on it when positions are
-  needed.
+  stale. `readFields` computes them from the tree when they are needed.
 
 ## Prior art
 
@@ -93,75 +103,90 @@ belong to that step, not to this document.
 |---|---|---|
 | `cabal-add` (used by the HLS "add dependency" action) | splices bytes into the original file at positions from `readFields` | edits do not compose; style is inferred by ad hoc rules on positions |
 | `cabal-fmt` | parses, reprints everything in one style, recovers comments by position | reformats the whole file |
-| `toml_edit` (`cargo add`, `uv add`) | lossless tree; every item carries raw prefix/suffix trivia and its original spelling; new items copy style from their neighbours | **the model followed here** |
+| `toml_edit` (`cargo add`, `uv add`) | lossless tree; every item carries raw prefix/suffix trivia and its original spelling; new items copy style from their neighbours | the editing model followed here |
 | Go `modfile`, `buildozer` | comments attached to a syntax tree; reprinted in the one canonical style | relies on a canonical format, which `.cabal` does not have |
-| rust-analyzer (`rowan`), Roslyn | lossless concrete syntax tree; trivia attached to tokens; Roslyn splits it into leading and trailing at the end of the line | the ownership rule used here |
+| rowan (rust-analyzer) | lossless concrete syntax tree built by the parser; whitespace and comments are tokens in the tree, children of the node that spans them | **the tree model followed here** |
+| SwiftSyntax, Roslyn | lossless tree built by the parser; trivia attached to tokens, split into leading and trailing at the end of the line | the model of the first implementation (2026-10-09) |
 
-## The model: tokens own trivia
+rowan and SwiftSyntax both put a homogeneous, kind-tagged tree underneath
+typed accessors. That layer serves incremental reparse, error-tolerant
+nesting and a tree builder shared across grammars, none of which Lattice
+needs. The tree here is typed throughout: in Haskell the typed tree already
+gives what the untyped layer gives them, and going untyped would make every
+accessor partial.
+
+## The model: trivia are tokens
 
 The lexer of `GRAMMAR.md` splits the input into two kinds of bytes:
 
-- **Tokens:** names, section arguments, `:`, `{`, `}`, and field lines.
+- **Syntax:** names, section arguments, `:`, `{`, `}`, and field lines.
 - **Trivia:** horizontal whitespace (space, tab, the UTF-8 non-breaking
   space), newlines, comments, and the BOM.
 
-Indentation and end-of-file are tokens to the parser, but they consume no
-bytes of their own beyond whitespace, so here they are trivia.
-
-The trivia between two tokens is fully determined by their byte spans: it is
-exactly the bytes from the end of one token to the start of the next.
-`latti-parsing`'s parser already locates every token by a byte offset into a
-single buffer. Recording each token's end offset as well is enough to recover
-all of it, with no re-lexing (§13).
-
-Every token stores its own text and the trivia it owns:
+Both are tokens. Where the Alex lexer skips whitespace, a newline or a
+comment, this lexer returns it, and the grammar puts it in the tree, in
+sequence with the syntax tokens, as a child of the node that spans it:
 
 ```haskell
 data Token = Token
-  { tokenLeading  :: !ByteString  -- whole trivia lines above, then the indentation
-  , tokenText     :: !ByteString  -- the token's exact source bytes
-  , tokenTrailing :: !ByteString  -- rest of its line, through the newline
+  { tokenKind :: !Kind
+  , tokenText :: !ByteString  -- the token's exact source bytes
   }
 ```
 
-The tree's node types take the token type as a parameter, and the derived
-`Foldable` visits tokens in source order. Every byte of the input belongs to
-exactly one token, so:
+Every byte of the input belongs to exactly one token, every constructor
+lists its fields in source order, and the derived `Foldable` visits tokens
+in source order, so:
 
 ```haskell
-render = toStrict . toLazyByteString . foldMap renderToken
+render = B.concat . map tokenText . toList
 ```
 
-All three `ByteString`s are slices of the input, so parsing copies nothing.
+Every token's text is a slice of the input, so parsing copies nothing.
+Indentation and end-of-file are tokens to the parser, but they consume no
+bytes of their own beyond whitespace, so here they are not tokens at all:
+indentation is a `Space` that follows a `Newline`, and the file ends where
+the document's children end. There are no zero-width tokens.
 
-## Ownership rules
+## Placement rules
 
-Exact printing works with any split of the trivia between neighbouring
-tokens. Editing does not: which token owns a comment decides whether deleting
-an item deletes the comment. The split is therefore fixed once, by three
-rules. The parser applies them, and `normalise` (§10) applies them again
+Exact printing works whatever node holds a trivia token. Editing does not:
+which node holds a comment decides whether deleting the node deletes the
+comment. The placement is therefore fixed once, by two rules. The grammar
+applies them as it builds the tree, and `normalise` (§10) applies them again
 after edits.
 
-**Rule 1: split at the end of the line.** Take the gap between two
-consecutive tokens `a` and `b`:
+**Rule 1: a node spans from its first syntax token to its last; an item also
+holds the whitespace in front of its name, and runs on to the end of its last
+line.** Every other token is a child of the innermost node whose span
+contains it, so trivia between two sibling nodes belongs to their parent. In
+a layout block an item is therefore tight: the newline in front of it, the
+comment lines above it and the blank lines between it and its neighbours are
+its siblings, each a whole line. Within a section, the header holds what lies
+between the name and the body, and a layout body starts at the newline that
+ends the header line.
 
-- If the gap contains a newline, `a`'s trailing trivia is the gap up to and
-  including the first newline. `b`'s leading trivia is the rest.
-- If it contains no newline, the whole gap is `a`'s trailing trivia.
+The two exceptions let an item be edited on its own. The whitespace directly
+in front of the name is the item's indentation, which the edits of §8 and the
+style inference of §9 read off the item rather than off its parent. The
+trivia after an item on its last line goes with the item: the whitespace
+after an empty value (`Extensions:     `) and a comment after a header
+(`library -- main`) are inside the item whether or not anything is under it,
+in the value and the header, and what follows a closing brace on its line
+(`}   `) is in `bracedAfter`; so an edit that fills the value or the body, or
+adds a line after the item, has the line to itself. A run of trivia with no
+newline in it is in front of an enclosing brace, and is the enclosing block's.
+The newline is the parent's.
 
-So a trailing comment on a section header (`library -- main`) belongs to the
-header, and alignment padding after a colon belongs to the colon.
+Nodes are deliberately not given the comment lines directly above them, as
+rust-analyzer's tree builder does for doc comments. The deletion rule of §8
+reads them from the siblings instead.
 
-A token's leading trivia is then zero or more whole lines (blank lines and
-comment lines), followed by the token's indentation. A layout item owns a run
-of whole lines: the comment lines directly above it, and its own lines.
-
-**Rule 2: comments at the end of a block belong to the block.** Some comment
-lines sit after the last line of a layout section or layout field value and
-before the next token. Those indented further than the section's or field's
-name belong to that section or field, not to the next token. They are stored
-in the block's *end token*, a zero-width token (empty text, empty trailing
-trivia) whose leading trivia holds them.
+**Rule 2: comment lines at the end of a layout block belong to the block.**
+Some comment lines sit after the last syntax token of a layout section body
+or a layout field value and before the next syntax token. Those indented
+further than the section's or the field's name extend the block: the block
+ends at its last such comment, and the newline after it is the parent's.
 
 This keeps commented-out lines with the field or section they were commented
 out of:
@@ -175,93 +200,92 @@ exposed-modules: Foo
 ```
 
 Indentation is measured as the lexer measures it: characters of leading
-whitespace, counting a tab or a non-breaking space as one. In practice a
-trivia comment line is indented with spaces and tabs only: the lexer
-recognises a comment line only after spaces and tabs, so a line that starts
-with a non-breaking space and then `--` is a field line inside a field value,
-and a parse error elsewhere. When several layout blocks
-end at the same point, the innermost one claims first, taking the longest run
-of lines indented further than its own name. Blank lines are claimed only
-when a claimed comment line follows them. Whatever is left goes to the next
-token.
+whitespace, counting a tab or a non-breaking space as one. A comment line is
+recognised only after spaces and tabs, as the lexer recognises it: a line
+that starts with a non-breaking space and then `--` is a field line inside a
+field value, and a parse error elsewhere. When several layout blocks end at
+the same point, the innermost one claims first, taking the longest run of
+lines indented further than its own name. Blank lines are claimed only when a
+claimed comment line follows them. A comment on the block's last line, before
+any newline, goes with the first claimed comment line. A final comment line
+is claimed whether or not a newline follows it. Whatever is left goes to the
+enclosing block.
 
-**Rule 3: what's left at the end of the file goes to the EOF token.** The
-document ends with a zero-width EOF token. Its leading trivia is whatever
-follows the last token's trailing trivia. It is the only token whose leading
-trivia may end in a partial line: a comment, or whitespace, with no final
-newline.
-
-The BOM, when present, is a token of its own whose text is the three BOM
-bytes.
+There is no third rule: the document holds everything, so what follows the
+last item of a file is the document's last children, and the BOM, when
+present, is its first.
 
 ## Types
 
 ```haskell
--- Latti.Fields.Exact.Syntax
+-- Latti.Fields.Syntax
 
-data Token = Token
-  { tokenLeading  :: !ByteString
-  , tokenText     :: !ByteString
-  , tokenTrailing :: !ByteString
-  }
-  deriving (Eq, Show)
+data Token = Token { tokenKind :: !Kind, tokenText :: !ByteString }
 
--- | A whole file.
-data Document ann = Document
-  { documentBom   :: !(Maybe ann)
-  , documentBlock :: !(Block ann)  -- ends in the EOF token
-  }
+data Kind
+  -- syntax
+  = Name                              -- a field or section name, as spelled
+  | ArgName | ArgString | ArgOther    -- a section argument; ArgString keeps its quotes
+  | Colon | OpenBrace | CloseBrace
+  | Line                              -- a field line, as the lexer takes it
+  -- trivia
+  | Space                             -- a run of spaces, tabs and non-breaking spaces
+  | Newline                           -- one line ending: \n, \r\n or \r
+  | Comment                           -- from "--" to the end of the line, newline excluded
+  | Bom                               -- the three bytes of the byte-order mark
 
--- | A list of items and the token that closes it: the zero-width end of a
--- layout body, the '}' of a braced one, or EOF at the top level.
-data Block ann = Block
-  { blockItems :: [Item ann]
-  , blockEnd   :: ann
-  }
+isTrivia :: Kind -> Bool
 
-data Item ann
-  = ItemField   !(FieldItem ann)
-  | ItemSection !(SectionItem ann)
+-- | A whole file: everything in it.
+newtype Document tok = Document [Child tok (Item tok)]
 
-data FieldItem ann = FieldItem
-  { fieldItemName  :: ann
-  , fieldItemColon :: ann
-  , fieldItemValue :: Value ann
-  }
+-- | One child of a sequence: a trivia token, or a node.
+data Child tok a = Trivia tok | Node a
 
-data Value ann
-  = LayoutValue (Lines ann)       -- the field starts its own line; any number of lines
-  | BracedValue ann (Lines ann)   -- '{', lines ending in '}'
-  | InlineValue (Maybe ann)       -- non-layout context: at most one line
+data Item tok = ItemField (FieldItem tok) | ItemSection (SectionItem tok)
 
--- | Field lines and the token that closes them: zero-width for a layout
--- value, '}' for a braced one.
-data Lines ann = Lines
-  { linesTokens :: [ann]
-  , linesEnd    :: ann
+data FieldItem tok = FieldItem
+  { fieldItemIndent      :: [tok]        -- the Space in front of the name, if any
+  , fieldItemName        :: tok          -- Name
+  , fieldItemBeforeColon :: [tok]        -- Space tokens; usually none
+  , fieldItemColon       :: tok          -- Colon
+  , fieldItemValue       :: Value tok    -- everything after the colon
   }
 
-data SectionItem ann = SectionItem
-  { sectionItemName :: ann
-  , sectionItemArgs :: [Arg ann]
-  , sectionItemBody :: Body ann
+data Value tok
+  = LayoutValue [tok]                      -- Line and trivia tokens, any number of lines
+  | BracedValue [tok] (Braced tok [tok])   -- trivia before '{'; '{', Line and trivia tokens, '}'
+  | InlineValue [tok]                      -- non-layout context: Space tokens and at most one Line
+
+data Braced tok a = Braced
+  { bracedOpen   :: tok                    -- OpenBrace
+  , bracedInside :: a
+  , bracedClose  :: tok                    -- CloseBrace
+  , bracedAfter  :: [tok]                  -- the trivia after '}' on its line
   }
 
-data Body ann
-  = LayoutBody (Block ann)        -- block ends in a zero-width token
-  | BracedBody ann (Block ann)    -- '{', block ending in '}'
+data SectionItem tok = SectionItem
+  { sectionItemIndent :: [tok]       -- the Space in front of the name, if any
+  , sectionItemName   :: tok         -- Name
+  , sectionItemHeader :: [tok]       -- the argument tokens and the trivia among and after them, up to the body
+  , sectionItemBody   :: Body tok
+  }
 
-data Arg ann = Arg !ArgKind ann   -- ArgString keeps its quotes in the token text
-
-data ArgKind = ArgName | ArgString | ArgOther
+data Body tok
+  = LayoutBody [Child tok (Item tok)]
+  | BracedBody (Braced tok [Child tok (Item tok)])
 ```
 
-Every type with an `ann` parameter derives `Eq`, `Show`, `Functor`,
-`Foldable` and `Traversable`. Every constructor lists its fields in source
-order. That is a documented invariant, because `render` depends on it.
+Every type derives `Eq` and `Show`; `Document`, `Item`, `FieldItem`,
+`Value`, `SectionItem` and `Body` are `Functor`, `Foldable` and `Traversable`
+over the token type, and every constructor lists its fields in source order.
+That is a documented invariant, because `render` depends on it. `Child` and
+`Braced` hold tokens on both sides of their other parameter, so they have no
+instances of their own; the tree's instances go through `traverseChild` and
+`traverseBraced`.
 
-The names deliberately differ from `Latti.Fields.Field`'s `Field`, `Name` and
-`FieldLine`, so both modules can be imported together.
+The names deliberately differ from `Latti.Fields.Field`'s `Field`, `Name`
+and `FieldLine`, so both modules can be imported together.
 
 Why each shape:
 
@@ -269,71 +293,66 @@ Why each shape:
   can therefore never take them along. The experiment in
   `cabal-fields-experiments` showed that it does otherwise: deleting a field
   with an empty value moved its colon onto the previous field's value.
-- **`Lines` and `Block` carry their closing token.** That gives Rule 2 a
-  token to put trivia in, and gives a deletion a place to leave comments it
-  must not delete.
+- **Sequences are lists of children.** A block, a value and a header are
+  each one list, trivia and syntax in source order. Where only tokens occur
+  the list is `[tok]` and the kind tells them apart; where nodes occur it is
+  `[Child tok (Item tok)]`.
 - **`InlineValue` is its own constructor.** In a non-layout context
   (`library { exposed-modules: Foo }`) a field value runs to the next brace
   and cannot take a second line. Edits need to know that without
   re-deriving it from trivia.
+- **Items hold their indentation.** It is what an edit on the item alone
+  needs most, and what a sibling copies (§9).
 
 **Token invariants.** These hold for anything `parseDocument` or `normalise`
 returns:
 
-- `tokenText` contains no newline. It is empty exactly for zero-width tokens
-  (block ends, value ends, EOF).
-- `tokenTrailing` is horizontal whitespace, then optionally a comment, then
-  optionally one newline. Nothing follows the newline.
-- `tokenLeading` is zero or more whole trivia lines, then horizontal
-  whitespace. The EOF token is the exception: its leading trivia may end in a
-  partial line. Zero-width tokens other than EOF have no partial line at all.
+- No token is empty, and only a `Newline` contains a newline.
+- A `Space` is a maximal run: two are never adjacent.
+- A `Comment` starts with `--` and runs to the end of its line.
+- Indentation is a `Space` that follows a `Newline`, the `Bom`, or the start
+  of the file. A blank line is a `Newline` preceded by a `Newline`, with at
+  most a `Space` between. A comment line is `Space`? `Comment` `Newline`?.
+- The token sequence of a document is exactly what the lexer produces for
+  its rendering, trivia included, and every slot holds the kinds it is meant
+  to: a name where a name goes, lines and trivia in a value, arguments and
+  trivia in a header, trivia alone among children.
 
 ## Parsing and rendering
 
 ```haskell
--- Latti.Fields.Exact.Parse
+-- Latti.Fields.Parser
 parseDocument :: ByteString -> Either ParseError (Document Token)
+readFields    :: ByteString -> Either ParseError [Field Position]
+readFields'   :: ByteString -> Either ParseError ([Field Position], [LexWarning])
 
--- Latti.Fields.Exact.Syntax
-render      :: Document Token -> ByteString
-renderToken :: Token -> Builder
+-- Latti.Fields.Syntax
+render       :: Document Token -> ByteString
+renderTokens :: Foldable t => t Token -> ByteString
 ```
 
-`parseDocument` runs the same parser as `readFields`. It fails exactly when
-`readFields` fails, with the same `ParseError`.
+`parseDocument` is the grammar's output. `readFields'` is a projection of it
+(`Latti.Fields.Project`): names are lower-cased with `mkName`, quoted
+arguments lose their quotes, `Line` tokens become `FieldLine`s. Positions
+come from one walk over the tokens, counting bytes and newlines, with the
+column correction the Alex lexer applies after a run of indentation holding
+non-breaking spaces. The same walk derives every warning: the BOM from the
+`Bom` token, non-breaking spaces and tabs from the indentation `Space`
+tokens, brace syntax from the `OpenBrace` tokens, and inconsistent
+indentation from the fields. Which runs count as indentation, and where a
+brace at a line start is reported, follow the lexer's start-of-line rules;
+the walk replays them over the trivia. There is one grammar and no second
+parser, so `readFields` cannot drift from `parseDocument`.
 
-Projections forget the layout and give back what `readFields` would have
-produced, minus positions:
+Projections without positions are in `Latti.Fields.Syntax`, for code that
+has the tree already:
 
 ```haskell
 documentFields :: Document Token -> [Field ()]
 itemField      :: Item Token -> Field ()
 itemName       :: Item Token -> FieldName    -- lower-cased exactly as mkName does
-argSectionArg  :: Arg Token -> SectionArg () -- ArgString loses its quotes
-lineBytes      :: Token -> ByteString        -- tokenText
-```
-
-Trivia is stored as raw bytes. A structured view is a total function on
-those bytes, needed only by code that has to look inside trivia:
-
-```haskell
--- Latti.Fields.Exact.Trivia
-data TriviaLine = TriviaLine
-  { triviaIndent  :: !ByteString         -- spaces, tabs, NBSP
-  , triviaComment :: !(Maybe ByteString) -- from "--" to the end of the line
-  , triviaNewline :: !ByteString         -- "\n", "\r\n", "\r", or "" at EOF
-  }
-
-data Leading  = Leading  { leadingLines :: [TriviaLine], leadingIndent :: !ByteString }
-data Trailing = Trailing { trailingSpace :: !ByteString
-                         , trailingComment :: !(Maybe ByteString)
-                         , trailingNewline :: !ByteString }
-
-viewLeading    :: ByteString -> Leading
-viewTrailing   :: ByteString -> Trailing
-renderLeading  :: Leading -> ByteString   -- renderLeading . viewLeading == id
-renderTrailing :: Trailing -> ByteString  -- renderTrailing . viewTrailing == id
-indentWidth    :: ByteString -> Int       -- characters, NBSP counted as one
+itemIndent     :: Item Token -> ByteString   -- the Space in front of the name, or nothing
+argSectionArg  :: Token -> SectionArg ()     -- ArgString loses its quotes
 ```
 
 ## Navigation
@@ -344,12 +363,14 @@ signature. No type synonyms are exported, so nothing clashes with `lens` or
 imported qualified, usually as `L`.
 
 ```haskell
--- Latti.Fields.Exact.Optics  (import qualified ... as L)
+-- Latti.Fields.Optics  (import qualified ... as L)
 
--- Something that holds a block of items: the document, or a section. The
--- block comes last among a container's tokens; edits rely on that.
+-- Something that holds a sequence of items: the document, or a section. The
+-- sequence comes last among a container's tokens; edits rely on that.
 class Traversable c => Container c where
-  block :: Functor f => (Block ann -> f (Block ann)) -> c ann -> f (c ann)
+  block           :: Functor f => ([Child ann (Item ann)] -> f [Child ann (Item ann)]) -> c ann -> f (c ann)
+  blockStartsLine :: c ann -> Bool   -- a document's sequence starts a line; a section's follows its header
+  blockBraced     :: c ann -> Bool
 
 instance Container Document
 instance Container SectionItem   -- either body kind
@@ -357,6 +378,7 @@ instance Container SectionItem   -- either body kind
 items          :: (Container c, Applicative f) => (Item ann -> f (Item ann)) -> c ann -> f (c ann)
 fields         :: (Container c, Applicative f) => (FieldItem ann -> f (FieldItem ann)) -> c ann -> f (c ann)
 sections       :: (Container c, Applicative f) => (SectionItem ann -> f (SectionItem ann)) -> c ann -> f (c ann)
+trivia         :: (Container c, Applicative f) => (ann -> f ann) -> c ann -> f (c ann)   -- the trivia among the items
 
 -- Direct children only, matched by name (case-insensitive, as mkName) and,
 -- for sections, by the projected argument bytes (quotes stripped).
@@ -365,13 +387,14 @@ sectionsNamed  :: (Container c, Applicative f) => FieldName -> [ByteString] -> (
 sectionsWhere  :: (Container c, Applicative f) => (SectionItem Token -> Bool) -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
 
 -- Tokens.
-itemNameToken  :: Functor f => (ann -> f ann) -> Item ann -> f (Item ann)
-fieldNameToken :: Functor f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
+itemNameToken    :: Functor f => (ann -> f ann) -> Item ann -> f (Item ann)
+fieldNameToken   :: Functor f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
 sectionNameToken :: Functor f => (ann -> f ann) -> SectionItem ann -> f (SectionItem ann)
-valueLines     :: Applicative f => (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
-valueLineAt    :: Applicative f => Int -> (ann -> f ann) -> FieldItem ann -> f (FieldItem ann)
-sectionArgs    :: Applicative f => (Arg ann -> f (Arg ann)) -> SectionItem ann -> f (SectionItem ann)
-text, leading, trailing :: Functor f => (ByteString -> f ByteString) -> Token -> f Token
+valueLines       :: Applicative f => (Token -> f Token) -> FieldItem Token -> f (FieldItem Token)   -- the Line tokens
+valueLineAt      :: Applicative f => Int -> (Token -> f Token) -> FieldItem Token -> f (FieldItem Token)
+sectionArgs      :: Applicative f => (Token -> f Token) -> SectionItem Token -> f (SectionItem Token) -- the argument tokens
+text             :: Functor f => (ByteString -> f ByteString) -> Token -> f Token
+kind             :: Functor f => (Kind -> f Kind) -> Token -> f Token
 
 -- The three helpers Lattice needs without depending on lens. Effectful
 -- updates need none: a traversal applied to an Either-returning function
@@ -403,7 +426,7 @@ Notes:
   rewrites a single line, such as the neighbour of a line it inserts. Neither
   can change how many lines a field has. Changing the number of lines goes
   through §8.
-- **`block` exposes the raw `[Item]`.** Editing that list directly bypasses
+- **`block` exposes the raw children.** Editing that list directly bypasses
   all trivia handling. It is there for the cases §8 does not cover.
 
 ## Editing
@@ -412,6 +435,12 @@ All editing functions are pure. A function that can meet a layout it cannot
 write into returns `Either EditError`, and composes through a traversal in
 the `Either` applicative: `L.sectionsNamed "library" [] (insertItem …) doc`.
 Deletion never fails.
+
+Edits work on lines. An item's indentation is its own, but the newline in
+front of it, the comment lines above it and the blank lines between it and
+its neighbours are its siblings in the container, so the edits that add or
+remove items take the container; the edits to the lines of a field's value
+take the field, which holds every token of its value.
 
 ### What callers describe
 
@@ -424,7 +453,7 @@ data NewItem
   | NewSection FieldName [NewArg] [NewItem]
   | Commented [ByteString] NewItem         -- comment lines above, without "-- "
 
-data NewArg = NewArg ArgKind ByteString    -- ArgString: unquoted, escapes not interpreted
+data NewArg = NewArg Kind ByteString       -- ArgName, ArgString or ArgOther; ArgString: unquoted, escapes not interpreted
 
 data Placement
   = First
@@ -459,16 +488,14 @@ matches is a decision for the layer that knows what the fields mean.
   none. The new item never gets more blank lines than the item it goes in
   front of has, so a tight group stays tight.
 - **Where the new item goes among the trivia.** In front of an item, it goes
-  after the trivia that is not that item's (everything up to its last blank
-  line: a file header, a comment about a group) and before the comments that
-  are. At the end of a block, it goes in front of the block end's trivia, so
-  comments that Rule 2 gave to the block stay with the block.
-- **Newline before.** If the token before the insertion point has no newline
-  in its trailing trivia (the last line of a file without a final newline),
-  the newline moves. The previous token gains one, and the new item's last
-  token goes without one, so the file still ends without a newline. This can
-  only be the end of a file: anywhere else, a token before the insertion
-  point without a newline means the following item shares its line, and the
+  after the lines that are not that item's (everything up to its last blank
+  line: a file header, a comment about a group) and before the comment lines
+  that are. At the end of a block, it goes in front of the lines that end
+  the block, so comments that Rule 2 gave to the block stay with the block.
+- **Newline before.** Every line of the tree begins with its newline, so a
+  new item at the end of a file without a final newline gets one in front
+  of it and none after, and the file still ends without one. In front of
+  an item whose line is shared with the one before it (`} else {`), the
   insertion fails with `NoLayout`.
 - **Into a braced block.** This works only if every existing item and the
   closing `}` start their own lines. Otherwise it fails with
@@ -478,30 +505,31 @@ matches is a decision for the layer that knows what the fields mean.
 - **Into an empty layout section.** The section's own indentation plus the
   style's indentation step.
 
-**Deletion** removes each matching item's tokens and decides what happens to
-its leading trivia:
+**Deletion** removes each matching item and decides what happens to the
+lines around it:
 
 - **Comment lines directly above the item,** with no blank line between,
-  belong to it and are deleted with it.
-- **Everything up to and including the last blank line** of its leading
-  trivia is not the item's: typically a file header, or a comment about the group. It is kept,
-  and moved to the leading trivia of the next token in the block (the next
-  item or the block's end token).
-- **Blank lines collapse.** Where kept lines meet the next token's own leading
-  trivia, the number of blank lines between them is the larger of the two
+  belong to it and are deleted with it. So are the newline in front of it,
+  its indentation, and the trivia after it on its last line (a comment after
+  a closing brace).
+- **Everything up to and including the last blank line** above it is not
+  the item's: typically a file header, or a comment about the group. It is
+  kept, and moved in front of the next item in the block, or to the end of
+  the block.
+- **Blank lines collapse.** Where kept lines meet the lines above the next
+  item, the number of blank lines between them is the larger of the two
   counts, not their sum. Deleting a section between two blank-line-separated
   sections therefore leaves one blank line, not two. On a tie the next
-  token's own blank lines are kept, byte for byte.
+  item's own blank lines are kept, byte for byte.
 - **Blank lines in front of the block end go.** They separated the deleted
   item from the one before it, and nothing follows them any more.
-- **Trailing trivia goes with the item.** That includes a comment after a
-  section header.
 - **A shared line is handed on.** An item that shares the deleted item's
   last line (`else { … }` after `if … { … }`) takes over the deleted item's
   line start and indentation; otherwise it would move to the column of
   whatever precedes, which can be a different section. The other way round,
   deleting an item that shares its first line with the one before it
-  (`else { … }`) leaves that line its newline.
+  (`else { … }`) leaves that line its newline, and takes the space in front
+  of its own name.
 - **A deeper next item is narrowed.** If the item after a deleted one is
   indented further than the deleted one, it takes the deleted item's
   indentation. Its own indentation may have been valid only because the
@@ -509,9 +537,9 @@ its leading trivia:
   `  if … { … }` would otherwise become a value line of a field at indent 2.
   Narrowing a sibling never moves it out of its block, and its children stay
   indented past it.
-- **Newline after.** Deleting the item that ends a file without a final
-  newline takes the newline from the token now before the end, so the file
-  still ends without one. This mirrors insertion.
+- **Newline after.** The newline after an item belongs to the line that
+  follows, so deleting the item that ends a file without a final newline
+  leaves the file ending without one. This mirrors insertion.
 
 ### Lines in a field value
 
@@ -530,6 +558,8 @@ deleteValueLines :: (ByteString -> Bool) -> FieldItem Token -> FieldItem Token
   line left to attach them to. The value's end comments (Rule 2) are kept. To
   keep interior comments, edit line by line.
 - **`InlineValue` takes zero or one line.** More fails with `NoLayout`.
+- **The whitespace after the colon of an empty value** is kept as the
+  padding before the new first line; it is often alignment.
 
 `insertValueLine` inserts before index `i`, clamped to the line count:
 
@@ -539,14 +569,16 @@ deleteValueLines :: (ByteString -> Bool) -> FieldItem Token -> FieldItem Token
   first line's column with spaces. If tabs or NBSPs make that column
   ambiguous, it uses the name's indentation plus the indentation step
   instead.
+- **In front of an inline first line** the new line takes the name's line,
+  and the old first line moves under it as a continuation line.
 - **An `InlineValue` that already has a line** fails with `NoLayout`.
 
 `deleteValueLines` follows the item deletion rules:
 
 - **Comment lines directly above** a deleted line go with it.
 - **Blank-line-separated comments** stay.
-- **Deleting a first line on the name's line** gives its newline to the
-  colon; the lines after it, if any, stay on their own lines.
+- **Deleting a first line on the name's line** gives its line to the colon;
+  the lines after it, if any, stay on their own lines.
 - **Deleting every line of a layout value** leaves `name:` with no value. That
   is valid syntax, and whether it is meaningful is the caller's business.
 
@@ -559,7 +591,7 @@ setSectionArgs :: [NewArg] -> SectionItem Token -> SectionItem Token
 - **Spacing.** The first argument keeps the spacing the old first argument
   had after the name (one space if there were no arguments). The rest are
   separated by one space. Whatever ended the header line (a comment, the
-  newline, the space before a brace) still ends it.
+  space before a brace) still ends it.
 - **One argument, one token.** Each `NewArg` must lex as one token:
   `NewArg ArgName "os(windows)"` lexes as four, so the check of §10 rejects
   it with `ResultDiffers`. Spelling conditions is the job of the layer that
@@ -580,7 +612,7 @@ that edits use. One code path then decides what Lattice's output looks like:
 ## Style inference
 
 ```haskell
--- Latti.Fields.Exact.Style
+-- Latti.Fields.Style
 data Style = Style
   { styleNewline    :: !ByteString  -- most frequent line ending; "\n" if the file has none
   , styleIndentStep :: !ByteString  -- most frequent child-minus-parent indentation; four spaces if none
@@ -611,7 +643,8 @@ locally, from the container it edits:
   before it, else the nearest.
   Bytes, not a width, so tab-indented files stay tab-indented. With no
   sibling, it is the container's indentation plus `styleIndentStep`, or none
-  at the top level.
+  at the top level. A section holds its own indentation (Rule 1), so this
+  works on a section reached through a traversal.
 - **Value alignment.** Some sibling fields have their first value line on the
   name's line, and their colons padded so the values start at the same
   column. If at least two share the most common column, and at least one of
@@ -630,8 +663,8 @@ locally, from the container it edits:
 
 ## Checked edits
 
-`normalise` re-applies the ownership rules of §4 to a whole document. It
-cannot change the rendered bytes; it only re-splits trivia between tokens:
+`normalise` re-applies the placement rules of §4 to a whole document. It
+cannot change the rendered bytes; it only moves trivia tokens between nodes:
 
 ```haskell
 normalise :: Document Token -> Document Token
@@ -639,10 +672,15 @@ normalise :: Document Token -> Document Token
 -- normalise . normalise == normalise
 ```
 
-The editing functions of §8 only promise to leave trivia in *some* gap. Rule 2
-depends on the indentation of an enclosing section that a single container
-cannot see. `normalise` is what restores the canonical split, and the checked
-entry points below run it.
+The editing functions of §8 only promise to leave trivia in *some* node.
+Rule 2 depends on what follows an item, which an edit on the item alone
+cannot see, and an edit on a container leaves what it took from a deleted
+item at the end of the container, where the enclosing block may claim it.
+`normalise` is what restores the canonical placement, and the checked entry
+points below run it. It loosens every item (the whitespace in front of the
+name becomes its indentation, the trivia after its last syntax token goes
+back to the sequence), and then places that trivia as the grammar would have,
+with the same function the grammar uses (§13).
 
 Types cannot prevent every broken edit:
 
@@ -677,7 +715,7 @@ in some other way.
 
 ## Worked examples
 
-Each example here becomes a golden test.
+Each example here is a golden test.
 
 **Inserting a field: alignment, and placement after the fields.**
 
@@ -765,9 +803,11 @@ The laws, each checked by the test plan below:
 
 1. **Round trip.** `render <$> parseDocument bs == Right bs`, whenever
    `readFields bs` succeeds.
-2. **Same parser.** `parseDocument bs` fails exactly when `readFields bs`
-   does, with the same error. Otherwise `documentFields` equals `map void` of
-   `readFields`.
+2. **Same parser.** `readFields` is a projection of `parseDocument`, so the
+   two accept and reject the same inputs with the same error by
+   construction. What is checked is that `documentFields` equals `map void`
+   of `readFields`, and that the fields and warnings of `readFields'` are
+   those of `Cabal-fields`.
 3. **Canonical form.** For any document `d` obtained from `parseDocument`
    followed by any sequence of edits, `parseDocument (render d) ==
    Right (normalise d)`. In words: what an edit builds is what you get back
@@ -783,12 +823,12 @@ The laws, each checked by the test plan below:
    not put it back. `foo:` and `foo: ` both become `foo: x`, so no deletion
    could tell which to restore, and restoring trailing whitespace in the
    common case would be worse than dropping it in this one.
-6. **Trivia views round-trip.** `renderLeading . viewLeading == id`, and the
-   same for `Trailing`.
+6. **Token and shape invariants.** The invariants of §5, on every parsed
+   document.
 
 The test plan follows the repository's rule: test a set by enumerating it.
 
-- **Laws 1, 2 and 4** run on:
+- **Laws 1, 2, 4 and 6** run on:
   - every file in the Hackage index;
   - the cabal repository's corpus;
   - both fuzzers in `differential/`;
@@ -801,75 +841,138 @@ The test plan follows the repository's rule: test a set by enumerating it.
   - insert a field and a section, check law 5, require `checkedRender` to
     succeed, and check directly that the new item is indented and aligned
     like its siblings;
+  - insert and delete a value line in every field, the same way;
   - delete every item, one at a time, and require `checkedRender` to succeed.
 
   That is a few million further parses, which is minutes, not hours. Any
   failure of the direct check is a style-inference bug.
-- **Golden tests:** the examples of §11, plus one per ownership rule.
+- **Golden tests:** the examples of §11, plus one per placement rule, each
+  pinning the shape of a document: which node holds which token.
 
-Where they run: laws 1, 2 and 4, and the token invariants of §5, are part of
-every `differential` check, so `--tar`, a directory, `--fuzz` and
-`--fuzz-lines` all cover them; `test/ExactSpec.hs` runs them on every golden
-input, including the 256 byte cases. `differential --edits` runs laws 3 and 5
-and the style checks, and also inserts and deletes a value line in every
-field. The golden tests are in `test/ExactSpec.hs`.
+Where they run: laws 1, 2, 4 and 6 are part of every `differential` check,
+so `--tar`, a directory, `--fuzz` and `--fuzz-lines` all cover them;
+`test/ExactSpec.hs` runs them on every golden input, including the 256 byte
+cases. `differential --edits` runs laws 3 and 5 and the style checks, and
+also inserts and deletes a value line in every field. The golden tests are
+in `test/ExactSpec.hs`.
 
 ## Implementation in the parser
 
-The lexer does not change. The parser changes as follows:
+1. **The lexer reports trivia instead of skipping it.** Every place the Alex
+   rules swallow whitespace, a newline or a comment line, `Latti.Fields.Lexer`
+   returns a trivia token. The rules themselves do not change, and neither
+   does `GRAMMAR.md`. The indentation of a line comes with the lexeme that
+   reports it, because which rule fires depends on the whole run: a run
+   holding a non-breaking space is always indentation, never the whitespace
+   before a comment or a brace. The lexer records nothing on the side: no
+   warnings, no positions, so the parser is pure.
+2. **The grammar collects each node's children in order.** Each token
+   consumer returns the trivia in front of its token along with it, and each
+   `many` that builds a list builds it with the trivia in place. The grammar
+   returns `Document Token` and nothing else. This is what SwiftSyntax's
+   parser does with its raw layout; rowan's parser emits events into a
+   separate builder, which exists for incremental reparse and error
+   recovery, neither of which Lattice needs.
+3. **Trailing trivia is placed after the fact, by the enclosing block.** The
+   trivia after an item is lexed by whatever follows the item, as in the
+   original, so that nothing is consumed out of turn and error positions
+   stay those of `Cabal-fields`: a parse that fails later fails at the same
+   place. Once a block's children are collected, `absorbAll` hands each item
+   the trivia after it, as far as Rule 1 (the rest of its header line) and
+   Rule 2 (the comment lines indented past its name) say it is the item's,
+   innermost block first; inside a section, the trivia after the last item
+   is left for the enclosing block, which sees it together with what
+   follows. Absorbing in two steps is not the same as absorbing once, so the
+   last item of a nested block is never absorbed early. `normalise` uses the
+   same function.
+4. **`readFields` projects the tree** in one walk (`Latti.Fields.Project`):
+   positions from counting bytes and newlines, warnings from replaying the
+   lexer's start-of-line rules over the trivia, with one subtlety: the
+   original reports nothing for the trivia after the last syntax token of a
+   file, because it only ever lexes that in a lookahead it then discards, so
+   neither does the projection.
 
-1. **Every token consumer returns its span.** That includes those that
-   currently return `()`: `tokColon`, `openBrace` and `closeBrace`. A brace at
-   the start of a line is reported at the line start (`GRAMMAR.md`), so its
-   span is the one byte before the position after the token.
-2. **The grammar functions build one internal tree.** It carries every
-   token's start and the shape `Document` needs: which values and bodies were
-   layout, braced or inline, as constructors of the element type so that the
-   tree costs one node per element. Ends need not be stored: names, field
-   lines and arguments are exact slices of the input (a quoted argument is
-   its contents and two quotes), and colons and braces are one byte. The
-   grammar moved from `Parser` to the internal module `Grammar`, because both
-   entry points have to run it and `Parser` is exposed.
-3. **`readFields'` projects that tree** to `[Field Position]`, as today.
-   `parseDocument` projects it to `Document Token`: slice the token texts,
-   split the gaps by Rule 1, then apply Rules 2 and 3. The trivia rules sit
-   in their own module, `Ownership`, which `normalise` reuses on a document
-   flattened back to tokens and gaps.
-
-There is one grammar and no second parser, so `parseDocument` cannot drift
-from `readFields`.
-
-**Requirement:** `cabal run bench` shows no regression in `readFields` beyond
-measurement noise. If recording spans costs a measurable amount, the grammar
-functions get a builder parameter that is specialised away (`INLINE`) for
-`readFields`. The README reports `parseDocument`'s own cost, measured.
-
-**Measured** (2026-10-09): see the README's "Is it faster?". Recording the
-colon and brace positions costs 0.6% more allocation for `readFields`.
+**Measured** (2026-10-12): see the README's "Is it faster?". On the
+benchmark corpus `parseDocument` costs about 1.3 times the first
+implementation's `readFields`, and `readFields`, now a projection of it,
+about 1.6 times; `parseDocument` itself is 1.7 times faster than the first
+implementation's, which reconstructed the trivia from positions in three
+passes.
 
 ## Modules
 
 | module | exposed | contents |
 |---|---|---|
-| `Latti.Fields.Exact.Syntax` | yes | `Token`, the tree types, `render`, projections |
-| `Latti.Fields.Exact.Parse` | yes | `parseDocument` |
-| `Latti.Fields.Exact.Trivia` | yes | structured views of trivia |
-| `Latti.Fields.Exact.Optics` | yes | `Container`, lenses and traversals, `over`, `set`, `toListOf` |
-| `Latti.Fields.Exact.Style` | yes | `Style`, `inferStyle`, `defaultStyle`; per-container inference |
-| `Latti.Fields.Exact.Edit` | yes | `NewItem`, `Placement`, item and line edits, `normalise`, `checkedRender`, `editDocument`, `newDocument` |
-| `Latti.Fields.Exact.Ownership` | no | Rules 1–3, shared by parsing and `normalise` |
-| `Latti.Fields.SpanTree` | no | the parser's internal tree and both projections |
-| `Latti.Fields.Grammar` | no | the grammar, moved out of `Parser` so that both entry points can run it; `ParseError` |
+| `Latti.Fields.Syntax` | yes | `Token`, `Kind`, the tree types, `render`, the projections without positions |
+| `Latti.Fields.Parser` | yes | `parseDocument`, `readFields`, `readFields'`, `ParseError`, the warning types |
+| `Latti.Fields.Optics` | yes | `Container`, lenses and traversals, `over`, `set`, `toListOf` |
+| `Latti.Fields.Style` | yes | `Style`, `inferStyle`, `defaultStyle`; per-container inference |
+| `Latti.Fields.Edit` | yes | `NewItem`, `Placement`, item and line edits, `normalise`, `checkedRender`, `editDocument`, `newDocument` |
+| `Latti.Fields.Placement` | no | the placement rules: Rule 2's claim, `absorbAll`, `normalise`; the line-level view of a sequence that `Edit` and `Style` share |
+| `Latti.Fields.Project` | no | the projection to `[Field Position]` and the warnings |
+| `Latti.Fields.Grammar` | no | the grammar, returning `Document Token`; `ParseError` |
 
-All are `Haskell2010` with the extensions spelled out, like `Parser.hs`
-(`RankNTypes` for the optics). Nothing here touches the four modules that
-mirror `Cabal-fields`. The README's "API differences" table gains a row for
-the additions.
+All are `Haskell2010` with the extensions spelled out (`RankNTypes` for the
+optics). `Latti.Fields.Field`, `.Position` and `.Pretty` mirror
+`Cabal-fields` and are unchanged. The README's "API differences" table has a
+row for the additions.
 
 ## Changes made while implementing
 
-Each settled on 2026-10-09, while implementing; the sections above already
-say what was built.
+### 2026-10-12: the parser builds the tree, and trivia are tokens
+
+Decided before implementing: the grammar builds the lossless tree directly,
+rather than reconstructing it from positions after the parse, and trivia are
+tokens in the tree rather than bytes attached to tokens. The tree stays
+typed. Settled while implementing:
+
+- **Items hold their indentation (§4, §5).** The draft made nodes tight,
+  with the indentation among the siblings. An edit on a section or a field
+  reached through a traversal then could not know its own indentation,
+  which `inferLocal` needs for an empty body and `insertValueLine` for a
+  continuation line. The whitespace directly in front of the name is now the
+  item's, mid-line too.
+- **An item runs to the end of its last line (§4).** With tight nodes, the
+  whitespace after `Extensions:     ` and the comment after `library --
+  main` with nothing under it sat in the parent, after the item, and filling
+  the value or the body put them after the new text. The same held for the
+  spaces after a closing brace (`}   `): inserting an item after the braced
+  one put them after the new item. Found by `differential --edits` on
+  Hackage (happstack-data 6.0.0), hence `bracedAfter`.
+- **Trailing trivia is absorbed, not consumed (§13).** The draft had the
+  grammar claim Rule 2's comment lines and the rest of a header line as it
+  went. The line fuzzer found that this moves error positions: a parse that
+  fails after the claim reports the failure past what the original never
+  consumed. `absorbAll` places the trivia after the enclosing block has
+  lexed it. Found by `differential --fuzz-lines`.
+- **Absorbing in two steps is not absorbing once (§13).** A first version
+  absorbed the last item of a nested block inside the block and again from
+  outside, and a blank line left behind by the first step cut a comment
+  line from the second step's claim. The line fuzzer found it as a failure
+  of law 4.
+- **Nothing after the last syntax token is warned about (§6).** The
+  original lexes the trivia at the end of a file only in lookaheads it
+  discards, so a blank line with a non-breaking space there is not warned
+  about. Found by `differential --fuzz-lines`.
+- **A final comment line is claimed without a newline after it (§4).** The
+  first implementation only claimed whole lines, so a commented-out last
+  line of a file went to the end-of-file token. There is no such token any
+  more, and the comment belongs with the block.
+- **Deleting a mid-line item takes the space before its name (§8).** With
+  the item's indentation its own, `} else {` loses the space with `else`,
+  where the first implementation left it on the brace's line.
+- **The projection is one walk (§6, §13).** A first version annotated the
+  tree with offsets, rendered it to build a line map, and flattened it to
+  scan the trivia: four passes, and six times the cost of the parse. One walk
+  that counts bytes and lines and replays the start-of-line rules costs
+  about a fifth of the parse.
+- **`render` concatenates** rather than going through a `Builder`; most
+  tokens are a few bytes, and the builder's per-chunk cost dominated.
+
+### 2026-10-09: the first implementation
+
+Each settled on 2026-10-09, while implementing the attached-trivia model.
+Those that concern layout still hold.
 
 - **Blank lines before a new item (§8).** The draft said they copy the item
   that will follow the new one. §11's first example contradicts that: the
@@ -880,14 +983,13 @@ say what was built.
   following item's, which only gives back the original if they were no more.
 - **Where an inserted item goes among the trivia (§8),** which the draft left
   open: after what is not the following item's, before what is, and in front
-  of a block end's trivia. Law 5 forces both: anything else would make a
+  of a block's end comments. Law 5 forces both: anything else would make a
   later deletion take comments that were not the new item's.
 - **Deletion drops blank lines in front of a block end, and mirrors the
   final-newline rule of insertion (§8).** Without either, deleting what was
   just inserted last would leave blank lines, or a final newline, behind.
 - **`Container` has `Traversable` as a superclass (§7).** Edits walk the
-  container's own tokens (a section's header, a document's byte-order mark)
-  to decide whether the insertion point starts a line.
+  container's own tokens to decide whether the insertion point starts a line.
 - **`fieldNameToken` and `sectionNameToken` (§7).** `fieldsNamed` focuses a
   `FieldItem`, not an `Item`, so renaming one needs a lens at that type.
 - **`Local` and `inferLocal` are exported (§9).** They are the per-container
@@ -895,7 +997,6 @@ say what was built.
 - **Non-breaking-space indentation of comments (§4).** The lexer never
   treats such a line as a comment, so Rule 2 never meets one; the golden test
   for indentation width uses tabs instead.
-- **A `Grammar` module (§13, §14).** Not in the draft's table; see §13.
 - **Deletion hands a shared line on (§8).** Found by `differential --edits`
   on Hackage: deleting `if … { … }` left the `else { … }` that followed it on
   the same line at column 0, outside its section.

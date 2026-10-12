@@ -13,16 +13,18 @@
 -- Portability :  portable
 --
 -- The grammar of cabal-style files, as @flatparse@ parsers building the
--- internal tree of "Latti.Fields.SpanTree".
+-- lossless tree of "Latti.Fields.Syntax".
 --
 -- This is a @flatparse@ reimplementation of @Cabal-fields@' Parsec parser. The
 -- grammar is unchanged — it is reproduced in "Latti.Fields.Parser", and
 -- specified in full in @GRAMMAR.md@ — and so is the shape of the code: each
--- grammar function here corresponds to the like-named function in the original.
+-- grammar function here corresponds to the like-named function in the
+-- original. What each function returns is different: the tree it builds
+-- holds every token, trivia included, placed by the rules of
+-- "Latti.Fields.Placement" as it is built.
 --
--- It is an internal module because both public entry points run it:
--- 'Latti.Fields.Parser.readFields' projects the tree to fields, and
--- 'Latti.Fields.Exact.Parse.parseDocument' projects it to a lossless document.
+-- It is an internal module: 'Latti.Fields.Parser.parseDocument' runs it, and
+-- 'Latti.Fields.Parser.readFields' projects the result.
 --
 -- The combinators come from "Latti.Fields.FlatParse", a vendored
 -- subset of the @flatparse@ package; see that module for why it is vendored
@@ -49,20 +51,18 @@ module Latti.Fields.Grammar
     ParseError (..)
 
     -- * Running the grammar
-  , Parsed (..)
-  , parseTree
+  , parseDocument
   ) where
 
-import Control.Monad.ST (ST, runST)
+import Control.Monad.ST (runST)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
-import Data.STRef (newSTRef, readSTRef)
-import Latti.Fields.Field
 import Latti.Fields.FlatParse
 import Latti.Fields.Lexer
-import Latti.Fields.LineMap (LineMap)
+import Latti.Fields.LineMap (mkLineMap, offsetToPosition)
+import Latti.Fields.Placement (absorbAll, absorbInterior)
 import Latti.Fields.Position (Position (..), showPos)
-import Latti.Fields.SpanTree
+import Latti.Fields.Syntax
 
 -------------------------------------------------------------------------------
 -- Errors
@@ -95,10 +95,6 @@ instance Show ParseError where
 -- every commit point, and all but the one that actually fires are thrown away.
 data PErr = PErr !Pos String String
 
-toParseError :: LineMap -> Int -> PErr -> ParseError
-toParseError lm len (PErr pos expecting found) =
-  ParseError (positionOf lm len pos) expecting found
-
 -- | Describe the input at the point of failure, for the error message.
 describeInput :: B.ByteString -> String
 describeInput rest
@@ -123,81 +119,77 @@ expect what p = do
   p `cut` PErr pos what (describeInput rest)
 {-# INLINE expect #-}
 
--- | Consume one token and interpret it, failing if it is not the wanted one.
-tokenWith :: (LToken -> Maybe a) -> Parser s a
-tokenWith f = lexToken >>= maybe failed pure . f
+-- | The trivia up to the next lexeme that is not trivia, and that lexeme.
+lexSyntax :: Parser s ([Token], Lexeme)
+lexSyntax = go []
+  where
+    go acc =
+      lexToken >>= \case
+        LToken t | isTrivia (tokenKind t) -> go (t : acc)
+        l -> pure (reverse acc, l)
+
+-- | Consume one lexeme and interpret it, failing if it is not the wanted one.
+-- The trivia in front of it comes with it.
+tokenWith :: (Lexeme -> Maybe a) -> Parser s ([Token], a)
+tokenWith f = do
+  (ts, l) <- lexSyntax
+  case f l of
+    Just a -> pure (ts, a)
+    Nothing -> failed
 {-# INLINE tokenWith #-}
 
-tokSym :: Parser s (Name Pos)
-tokSym = tokenWith $ \case L pos (TokSym x) -> Just (mkName pos x); _ -> Nothing
+-- | A token of the given kind.
+tokKind :: Kind -> Parser s ([Token], Token)
+tokKind k = tokenWith $ \case LToken t | tokenKind t == k -> Just t; _ -> Nothing
 
-tokIndent :: Parser s Int
-tokIndent = tokenWith $ \case L _ (Indent x) -> Just x; _ -> Nothing
+-- | The indentation of the next line that holds something: the trivia in
+-- front of it, its bytes as a token (none if it is empty), and its width.
+tokIndent :: Parser s ([Token], [Token], Int)
+tokIndent = do
+  (ts, (w, ws)) <- tokenWith $ \case LIndent w ws -> Just (w, ws); _ -> Nothing
+  pure (ts, [Token Space ws | not (B.null ws)], w)
 
--- | A colon, and where it is.
-tokColon :: Parser s Pos
-tokColon = tokenWith $ \case L pos Colon -> Just pos; _ -> Nothing
+tokColon :: Parser s ([Token], Token)
+tokColon = tokKind Colon
 
--- | An open brace: where the lexer reports it, and where it actually is.
---
--- The two differ for a brace that is the first thing on its line: the lexer
--- reports that one at the start of the line (@GRAMMAR.md@), and so does the
--- 'LexBraces' warning. Every brace is one byte, so the brace itself is the
--- byte before the position the lexer leaves off at.
-tokOpenBrace :: Parser s (Pos, Pos)
-tokOpenBrace = do
-  reported <- tokenWith $ \case L pos OpenBrace -> Just pos; _ -> Nothing
-  at <- braceBefore
-  pure (reported, at)
+-- | An open brace also records that brace syntax was used; that is derived
+-- from the tree now, so this is just the token.
+openBrace :: Parser s ([Token], Token)
+openBrace = tokKind OpenBrace
 
--- | A close brace, and where it actually is (see 'tokOpenBrace').
-tokCloseBrace :: Parser s Pos
-tokCloseBrace = do
-  tokenWith $ \case L _ CloseBrace -> Just (); _ -> Nothing
-  braceBefore
+closeBrace :: Parser s ([Token], Token)
+closeBrace = expect "\"}\"" (tokKind CloseBrace)
 
--- | The position of the byte just consumed.
-braceBefore :: Parser s Pos
-braceBefore = do
-  Pos end <- getPos
-  pure (Pos (end + 1))
-{-# INLINE braceBefore #-}
+tokFieldLine :: Parser s ([Token], Token)
+tokFieldLine = tokKind Line
 
-tokFieldLine :: Parser s (FieldLine Pos)
-tokFieldLine = tokenWith $ \case L pos (TokFieldLine s) -> Just (FieldLine pos s); _ -> Nothing
+-- | A section argument. The lexer returns an identifier as a 'Name'; here it
+-- is an argument, so it is reclassified.
+sectionArg :: Parser s [Token]
+sectionArg = do
+  (ts, t) <- tokenWith $ \case
+    LToken (Token Name x) -> Just (Token ArgName x)
+    LToken t@(Token ArgString _) -> Just t
+    LToken t@(Token ArgOther _) -> Just t
+    _ -> Nothing
+  pure (ts ++ [t])
 
-sectionArg :: Parser s (SectionArg Pos)
-sectionArg = tokenWith $ \case
-  L pos (TokSym x) -> Just (SecArgName pos x)
-  L pos (TokStr x) -> Just (SecArgStr pos x)
-  L pos (TokOther x) -> Just (SecArgOther pos x)
-  _ -> Nothing
+fieldSecName :: Parser s ([Token], Token)
+fieldSecName = tokKind Name
 
-fieldSecName :: Parser s (Name Pos)
-fieldSecName = tokSym
-
-fieldContent :: Parser s (FieldLine Pos)
+fieldContent :: Parser s ([Token], Token)
 fieldContent = tokFieldLine
 
--- | An open brace also records that brace syntax was used.
-openBrace :: Parser s Pos
-openBrace = do
-  (reported, at) <- tokOpenBrace
-  addWarning LexBraces reported
-  pure at
-
-closeBrace :: Parser s Pos
-closeBrace = expect "\"}\"" tokCloseBrace
-
 -- | Consume the indentation of the next element, provided it is at least
--- @ilevel@. Unlike the original this needs no @try@: @flatparse@ restores both
--- the input position and the lexer mode when an alternative fails.
-indentOfAtLeast :: Int -> Parser s Int
+-- @ilevel@: the trivia in front of it, the indentation, and its width.
+-- Unlike the original this needs no @try@: @flatparse@ restores both the
+-- input position and the lexer mode when an alternative fails.
+indentOfAtLeast :: Int -> Parser s ([Token], [Token], Int)
 indentOfAtLeast ilevel = do
-  j <- tokIndent
-  if j >= ilevel then pure j else failed
+  (ts, ind, j) <- tokIndent
+  if j >= ilevel then pure (ts, ind, j) else failed
 
--- | Run a parser with the lexer in a different mode, restoring 'in_section'
+-- | Run a parser with the lexer in a different mode, restoring 'InSection'
 -- afterwards. The parser uses this — and only this — to read field values.
 inLexerMode :: Mode -> Parser s a -> Parser s a
 inLexerMode mode p = do
@@ -206,66 +198,47 @@ inLexerMode mode p = do
   setMode InSection
   pure x
 
--- | The body of a field written in brace style, shared by the layout and the
--- inline cases: @'{' content '}'@, with the lexer in brace mode for the
--- content.
---
--- > fieldBraces ::= '{' content '}'
-fieldBraces :: Name Pos -> Pos -> Parser s Elem
-fieldBraces name colon = do
-  open <- openBrace
-  ls <- inLexerMode InFieldBraces (many fieldContent)
-  close <- closeBrace
-  pure (EBracedField name colon open ls close)
-
--- | The tail of a brace-style element list, after the opening brace: the
--- elements, then the closing brace. The optional indentation token is the one
--- the lexer emits for the line the closing brace sits on.
---
--- > bracedElements ::= elements '\n'? '}'
-bracedElements :: Name Pos -> [SectionArg Pos] -> Pos -> Parser s Elem
-bracedElements name args open = do
-  elems <- elements 0
-  optional_ tokIndent
-  close <- closeBrace
-  pure (EBracedSection name args open elems close)
-
 -------------------------------------------------------------------------------
 -- Cabal file grammar
 --
 -- The grammar is set out in "Latti.Fields.Parser" and in GRAMMAR.md.
 -------------------------------------------------------------------------------
 
--- | Top level of a file using cabal syntax.
-cabalStyleFile :: Parser s [Elem]
+-- | Top level of a file using cabal syntax: everything in it.
+cabalStyleFile :: Parser s [Child Token (Item Token)]
 cabalStyleFile = do
   es <- elements 0
-  eofP
-  pure es
+  trailing <- eofP
+  pure (absorbAll (es ++ map Trivia trailing))
 
 -- | Elements that live at the top level or inside a section, i.e. fields and
--- sections content.
+-- sections content, with the trivia among them.
 --
 -- > elements ::= element*
-elements :: Int -> Parser s [Elem]
-elements ilevel = many (element ilevel)
+elements :: Int -> Parser s [Child Token (Item Token)]
+elements ilevel = concat <$> many (element ilevel)
 
--- | An individual element, ie a field or a section. These can either use layout
--- style or braces style. For layout style then it must start on a line on its
--- own (so that we know its indentation level).
+-- | An individual element, ie a field or a section, with the trivia in front
+-- of it. The whitespace directly in front of the name is the element's own
+-- (its indentation); what comes before that is the enclosing block's. These
+-- can either use layout style or braces style. For layout style then it
+-- must start on a line on its own (so that we know its indentation level).
 --
 -- > element ::= '\n' name elementInLayoutContext
 -- >           |      name elementInNonLayoutContext
-element :: Int -> Parser s Elem
+element :: Int -> Parser s [Child Token (Item Token)]
 element ilevel =
   ( do
-      ilevel' <- indentOfAtLeast ilevel
-      name <- expect "field or section name" fieldSecName
-      elementInLayoutContext (ilevel' + 1) name
+      (t1, ind, ilevel') <- indentOfAtLeast ilevel
+      (t2, name) <- expect "field or section name" fieldSecName
+      item <- elementInLayoutContext (ilevel' + 1) (ind ++ t2) name
+      pure (map Trivia t1 ++ [Node item])
   )
     <|> ( do
-            name <- fieldSecName
-            elementInNonLayoutContext name
+            (t1, name) <- fieldSecName
+            let (before, ind) = span ((/= Space) . tokenKind) t1
+            item <- elementInNonLayoutContext ind name
+            pure (map Trivia before ++ [Node item])
         )
 
 -- | An element (field or section) that is valid in a layout context. In a
@@ -274,12 +247,12 @@ element ilevel =
 --
 -- > elementInLayoutContext ::= ':'  fieldLayoutOrBraces
 -- >                          | arg* sectionLayoutOrBraces
-elementInLayoutContext :: Int -> Name Pos -> Parser s Elem
-elementInLayoutContext ilevel name =
-  (tokColon >>= fieldLayoutOrBraces ilevel name)
+elementInLayoutContext :: Int -> [Token] -> Token -> Parser s (Item Token)
+elementInLayoutContext ilevel ind name =
+  (tokColon >>= \(bc, colon) -> fieldLayoutOrBraces ilevel ind name bc colon)
     <|> ( do
-            args <- many sectionArg
-            sectionLayoutOrBraces ilevel name args
+            header <- concat <$> many sectionArg
+            sectionLayoutOrBraces ilevel ind name header
         )
 
 -- | An element (field or section) that is valid in a non-layout context. In a
@@ -288,93 +261,126 @@ elementInLayoutContext ilevel name =
 --
 -- > elementInNonLayoutContext ::= ':' FieldInlineOrBraces
 -- >                             | arg* '\n'? '{' elements '\n'? '}'
-elementInNonLayoutContext :: Name Pos -> Parser s Elem
-elementInNonLayoutContext name =
-  (tokColon >>= fieldInlineOrBraces name)
+elementInNonLayoutContext :: [Token] -> Token -> Parser s (Item Token)
+elementInNonLayoutContext ind name =
+  (tokColon >>= \(bc, colon) -> fieldInlineOrBraces ind name bc colon)
     <|> ( do
-            args <- many sectionArg
-            open <- expect "\"{\"" openBrace
-            bracedElements name args open
+            header <- concat <$> many sectionArg
+            (t, open) <- expect "\"{\"" openBrace
+            bracedElements ind name (header ++ t) open
         )
 
 -- | The body of a field, using either layout style or braces style.
 --
 -- > fieldLayoutOrBraces ::= '\n'? '{' content '}'
 -- >                       | line? ('\n' line)*
-fieldLayoutOrBraces :: Int -> Name Pos -> Pos -> Parser s Elem
-fieldLayoutOrBraces ilevel name colon = fieldBraces name colon <|> fieldLayout
+fieldLayoutOrBraces :: Int -> [Token] -> Token -> [Token] -> Token -> Parser s (Item Token)
+fieldLayoutOrBraces ilevel ind name bc colon = fieldBraces ind name bc colon <|> fieldLayout
   where
     fieldLayout = inLexerMode InFieldLayout $ do
-      l <- optional fieldContent
-      ls <- many (indentOfAtLeast ilevel >> expect "field content" fieldContent)
-      pure $ case l of
-        Nothing -> ELayoutField name colon ls
-        Just l' -> ELayoutField name colon (l' : ls)
+      first <- optional fieldContent
+      rest <- many $ do
+        (t1, lineInd, _) <- indentOfAtLeast ilevel
+        (t2, l) <- expect "field content" fieldContent
+        pure (t1 ++ lineInd ++ t2 ++ [l])
+      let firstTokens = maybe [] (\(t, l) -> t ++ [l]) first
+      pure (ItemField (FieldItem ind name bc colon (LayoutValue (firstTokens ++ concat rest))))
 
 -- | The body of a section, using either layout style or braces style.
 --
 -- > sectionLayoutOrBraces ::= '\n'? '{' elements '\n'? '}'
 -- >                         | elements
-sectionLayoutOrBraces :: Int -> Name Pos -> [SectionArg Pos] -> Parser s Elem
-sectionLayoutOrBraces ilevel name args =
-  (openBrace >>= bracedElements name args)
-    <|> (ELayoutSection name args <$> elements ilevel)
+--
+-- For a layout body, the header runs to the end of its line and the body
+-- starts at the newline. What follows the last item, and the rest of the
+-- header line of a section with nothing under it, is lexed later by the
+-- enclosing block and handed back by 'absorbAll'.
+sectionLayoutOrBraces :: Int -> [Token] -> Token -> [Token] -> Parser s (Item Token)
+sectionLayoutOrBraces ilevel ind name header =
+  (openBrace >>= \(t, open) -> bracedElements ind name (header ++ t) open)
+    <|> ( do
+            es <- absorbInterior <$> elements ilevel
+            let (leading, rest) = span isTriviaChild es
+                (sameLine, afterLine) = break isNewlineChild leading
+            pure $ case rest of
+              [] -> ItemSection (SectionItem ind name header (LayoutBody []))
+              _ -> ItemSection (SectionItem ind name (header ++ [t | Trivia t <- sameLine]) (LayoutBody (afterLine ++ rest)))
+        )
+  where
+    isTriviaChild Trivia {} = True
+    isTriviaChild Node {} = False
+    isNewlineChild (Trivia t) = tokenKind t == Newline
+    isNewlineChild Node {} = False
 
 -- | The body of a field, using either inline style or braces.
 --
 -- > fieldInlineOrBraces ::= '\n'? '{' content '}'
 -- >                       | content
-fieldInlineOrBraces :: Name Pos -> Pos -> Parser s Elem
-fieldInlineOrBraces name colon =
-  fieldBraces name colon
-    <|> (EInlineField name colon <$> inLexerMode InFieldBraces (optional fieldContent))
+fieldInlineOrBraces :: [Token] -> Token -> [Token] -> Token -> Parser s (Item Token)
+fieldInlineOrBraces ind name bc colon =
+  fieldBraces ind name bc colon
+    <|> ( do
+            l <- inLexerMode InFieldBraces (optional fieldContent)
+            pure (ItemField (FieldItem ind name bc colon (InlineValue (maybe [] (\(t, x) -> t ++ [x]) l))))
+        )
 
--- | Require that no token but end-of-file follows.
-eofP :: Parser s ()
+-- | The body of a field written in brace style, shared by the layout and the
+-- inline cases: @'{' content '}'@, with the lexer in brace mode for the
+-- content.
+--
+-- > fieldBraces ::= '{' content '}'
+fieldBraces :: [Token] -> Token -> [Token] -> Token -> Parser s (Item Token)
+fieldBraces ind name bc colon = do
+  (t1, open) <- openBrace
+  ls <- inLexerMode InFieldBraces (many fieldContent)
+  (t2, close) <- closeBrace
+  pure (ItemField (FieldItem ind name bc colon (BracedValue t1 (Braced open (concatMap (\(t, l) -> t ++ [l]) ls ++ t2) close []))))
+
+-- | The tail of a brace-style element list, after the opening brace: the
+-- elements, then the closing brace. The optional indentation token is the one
+-- the lexer emits for the line the closing brace sits on.
+--
+-- > bracedElements ::= elements '\n'? '}'
+bracedElements :: [Token] -> Token -> [Token] -> Token -> Parser s (Item Token)
+bracedElements ind name header open = do
+  es <- elements 0
+  closeInd <- optional tokIndent
+  (t, close) <- closeBrace
+  let before = maybe [] (\(t1, i, _) -> t1 ++ i) closeInd ++ t
+  pure (ItemSection (SectionItem ind name header (BracedBody (Braced open (absorbAll (es ++ map Trivia before)) close []))))
+
+-- | Require that no token but end-of-file follows; the trivia before it.
+eofP :: Parser s [Token]
 eofP = do
   pos <- getPos
-  L _ t <- peeking lexToken
-  case t of
-    EOF -> pure ()
-    _ -> err (PErr pos "end of file" (describeToken t))
+  (ts, l) <- lexSyntax
+  case l of
+    LEOF -> pure ts
+    _ -> err (PErr pos "end of file" (describeLexeme l))
 
 -------------------------------------------------------------------------------
 -- Running the grammar
 -------------------------------------------------------------------------------
 
--- | A successful parse, before any projection.
-data Parsed = Parsed
-  { parsedBom :: !Bool
-  -- ^ whether the input started with a byte-order mark
-  , parsedInput :: !B.ByteString
-  -- ^ the input without the byte-order mark: every 'Pos' in the tree counts
-  -- back from the end of this
-  , parsedElems :: [Elem]
-  , parsedEvents :: [Event]
-  -- ^ what the lexer noticed on the way, oldest first
-  }
-
--- | Run the grammar over a whole file.
-parseTree :: B.ByteString -> Either ParseError Parsed
-parseTree input0 = runST run
+-- | Parse a file into a document that 'render's back to the same bytes.
+parseDocument :: B.ByteString -> Either ParseError (Document Token)
+parseDocument input0 = runST $ do
+  result <- runParserST cabalStyleFile () initialState input
+  pure $ case result of
+    -- An error abandons the parse, so nothing is known about which runs of
+    -- whitespace were indentation; the error position may be a column out
+    -- on a line indented with non-breaking spaces.
+    Err (PErr (Pos p) expecting found) ->
+      Left (ParseError (offsetToPosition (mkLineMap input) (len - p)) expecting found)
+    Fail -> Left (ParseError (Position 1 1) "a cabal file" (describeInput input))
+    OK cs _ _ -> Right (Document (bom ++ cs))
   where
     -- The Alex lexer starts in a mode whose only job is to swallow a
     -- byte-order mark and then reset the position as if it had not been there.
     -- Dropping the BOM up front is the same thing, and keeps every offset in
-    -- the parser relative to one buffer.
+    -- the parser relative to one buffer; the mark is the document's first
+    -- token.
     hasBom = "\xef\xbb\xbf" `B.isPrefixOf` input0
     input = if hasBom then B.drop 3 input0 else input0
+    bom = [Trivia (Token Bom (B.take 3 input0)) | hasBom]
     len = B.length input
-
-    run :: forall s. ST s (Either ParseError Parsed)
-    run = do
-      ref <- newSTRef (0, [])
-      result <- runParserST cabalStyleFile (Env ref) initialState input
-      raw <- readSTRef ref
-      pure $ case result of
-        -- An error abandons the parse, so nothing is known about which runs of
-        -- whitespace were indentation; the error position may be a column out
-        -- on a line indented with non-breaking spaces.
-        Err e -> Left (toParseError (lineMapOf input []) len e)
-        Fail -> Left (ParseError (Position 1 1) "a cabal file" (describeInput input))
-        OK elems finalState _ -> Right (Parsed hasBom input elems (eventsOf finalState raw))

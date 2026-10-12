@@ -634,7 +634,13 @@ from cabal's default. Leaning yes.
   again and checked before it is written. This is the `toml_edit` model that
   `cargo add` and `uv add` use, not cabal-add's position splicing or
   `cabal-fmt`'s reprinting. The API is specified in `latti-parsing/EXACT.md`
-  and implemented there (2026-10-09).
+  and implemented there (2026-10-09). Rebuilt 2026-10-12: the grammar builds
+  that tree directly, and trivia (whitespace, newlines, comments, the
+  byte-order mark) are tokens in the tree, children of the node that spans
+  them, as in rowan, rather than bytes attached to the neighbouring token;
+  the tree stays typed, and `readFields` is a projection of it. An item also
+  holds its indentation and the rest of its last line, so that it can be
+  edited on its own.
   That layer covers the fields format only: a field is a name and a list of
   lines, names repeat freely and carry no meaning. Exact printing of a
   `GenericPackageDescription`, which `add` and `remove` need, is a separate

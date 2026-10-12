@@ -2,67 +2,37 @@
 
 -- | Turning byte offsets into 1-indexed @row:column@ 'Position's.
 --
--- The @flatparse@ parser in "Latti.Fields.Parser" annotates everything
--- it builds with a raw byte offset, and only converts those offsets to
--- 'Position's once, at the end. This module holds the conversion.
---
--- Rows are just a matter of counting line terminators, and columns count
--- __bytes__, exactly as @Cabal-fields@' Alex lexer does — so a multi-byte UTF-8
--- character makes every later column on its line too large, in both
--- implementations. The one exception is a UTF-8 non-breaking space (@0xC2
--- 0xA0@) used as indentation, which counts as a single column: after consuming
--- a line's indentation the Alex lexer nudges its position by
--- @characters - bytes@, so every position from the end of that run onwards
--- shifts left by the number of non-breaking spaces in it.
---
--- Which runs of whitespace count as indentation is not decidable from the bytes
--- alone — it depends on the lexer mode, and hence on the parse — so the parser
--- reports them ('ColumnFix') and this module simply applies what it is told.
+-- The parser reports an error at a raw byte offset, and this module resolves
+-- it. Rows are a matter of counting line terminators, and columns count
+-- __bytes__, exactly as @Cabal-fields@' Alex lexer does — so a multi-byte
+-- UTF-8 character makes every later column on its line too large, in both
+-- implementations. The one exception in the original, a UTF-8 non-breaking
+-- space used as indentation counting as a single column, depends on the
+-- parse, and is applied by "Latti.Fields.Project" when it walks a parsed
+-- document; an error abandons the parse, so nothing is known about which
+-- runs of whitespace were indentation, and its position gets no correction.
 module Latti.Fields.LineMap
-  ( ColumnFix (..)
-  , LineMap
+  ( LineMap
   , mkLineMap
   , offsetToPosition
   ) where
 
 import Data.Array.Unboxed (UArray, bounds, listArray, (!))
 import qualified Data.ByteString as B
-import qualified Data.IntMap.Strict as IM
 import Data.Word (Word8)
 import Latti.Fields.Position (Position (..))
 
--- | One run of leading whitespace that the lexer consumed as indentation and
--- that contained at least one non-breaking space: where the run starts, where
--- it ends, and how many non-breaking spaces it holds. Offsets are from the
--- start of the input.
-data ColumnFix = ColumnFix !Int !Int !Int
-  deriving (Eq, Show)
+-- | A precomputed index of an input's lines: the offset of the first byte of
+-- each line.
+newtype LineMap = LineMap (UArray Int Int)
 
--- | A precomputed index of an input's lines, built once per parse.
-data LineMap = LineMap
-  { lmInput :: !B.ByteString
-  , lmStarts :: !(UArray Int Int)
-  -- ^ offset of the first byte of each line
-  , lmFixes :: !(IM.IntMap ColumnFix)
-  -- ^ line index (0-based) to the column correction on that line, if any
-  }
-
--- | Index the lines of an input, and record the column corrections the parse
--- reported. @O(n)@ in the length of the input.
+-- | Index the lines of an input. @O(n)@ in the length of the input.
 --
 -- A final line is always recorded for the offset just past the last line
 -- terminator, so that the end-of-input offset has a position too.
-mkLineMap :: B.ByteString -> [ColumnFix] -> LineMap
-mkLineMap bs fixes = lm {lmFixes = IM.fromList (map keyed fixes)}
+mkLineMap :: B.ByteString -> LineMap
+mkLineMap bs = LineMap (listArray (0, length starts - 1) starts)
   where
-    lm =
-      LineMap
-        { lmInput = bs
-        , lmStarts = listArray (0, length starts - 1) starts
-        , lmFixes = IM.empty
-        }
-    keyed fix@(ColumnFix start _ _) = (lineIndex lm start, fix)
-
     n = B.length bs
     starts = 0 : scanLines 0
 
@@ -88,33 +58,19 @@ mkLineMap bs fixes = lm {lmFixes = IM.fromList (map keyed fixes)}
 
 -- | The 1-indexed @row:column@ of a byte offset.
 offsetToPosition :: LineMap -> Int -> Position
-offsetToPosition lm !o = Position (li + 1) (o - st + 1 - correction)
+offsetToPosition lm@(LineMap starts) !o = Position (li + 1) (o - starts ! li + 1)
   where
     li = lineIndex lm o
-    st = lmStarts lm ! li
-    correction = case IM.lookup li (lmFixes lm) of
-      Nothing -> 0
-      Just (ColumnFix runStart runEnd nbsp)
-        | o >= runEnd -> nbsp
-        | o <= runStart -> 0
-        -- Inside the run. No token starts here in practice, but the run is
-        -- short, so a linear count is cheaper than another table.
-        | otherwise -> countNbsp runStart
-      where
-        countNbsp !i
-          | i >= o = 0
-          | B.index (lmInput lm) i == 0xC2 = 1 + countNbsp (i + 2)
-          | otherwise = countNbsp (i + 1)
 
 -- | Index of the line containing an offset: the largest @i@ with
 -- @starts ! i <= o@.
 lineIndex :: LineMap -> Int -> Int
-lineIndex lm !o = go lo hi
+lineIndex (LineMap starts) !o = go lo hi
   where
-    (lo, hi) = bounds (lmStarts lm)
+    (lo, hi) = bounds starts
     go !a !b
       | a >= b = a
-      | lmStarts lm ! m <= o = go m b
+      | starts ! m <= o = go m b
       | otherwise = go a (m - 1)
       where
         m = (a + b + 1) `div` 2

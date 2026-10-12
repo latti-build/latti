@@ -2,14 +2,23 @@
 
 ## Unreleased
 
-* Exact printing and editing (`EXACT.md`): `Latti.Fields.Exact.*` parses a
-  file into a lossless syntax tree that renders back byte for byte, edits it
-  (fields, sections, value lines, section arguments) in the style of the
-  surrounding file, and checks every result by parsing it again.
-* `parseDocument` and `readFields` run the same grammar, which now builds an
-  internal tree that both project; the grammar moved from
-  `Latti.Fields.Parser` to the internal `Latti.Fields.Grammar`. The public
-  API of `Latti.Fields.Parser` is unchanged.
+* The parser builds a lossless syntax tree (`EXACT.md`): `parseDocument`
+  returns a typed tree in which whitespace, newlines, comments and the
+  byte-order mark are tokens, children of the node that spans them, and
+  which renders back byte for byte. `readFields` and `readFields'` are a
+  projection of that tree: positions and warnings are read off it in one
+  walk, and the lexer records nothing on the side, so the parser is pure.
+  Their public API is unchanged.
+* Editing (`Latti.Fields.Edit`, `.Optics`, `.Style`): fields, sections,
+  value lines and section arguments are added, removed and rewritten in the
+  style of the surrounding file, and every result is checked by parsing it
+  again. First implemented on 2026-10-09 with trivia attached to tokens and
+  the tree reconstructed from positions after the parse; rebuilt on
+  2026-10-12 on the tree the parser builds, with trivia as tokens, after
+  which the `Latti.Fields.Exact.*` modules became `Latti.Fields.Syntax`,
+  `.Edit`, `.Optics` and `.Style`.
+* The grammar moved from `Latti.Fields.Parser` to the internal
+  `Latti.Fields.Grammar`.
 
 ## 0.1.0.0
 

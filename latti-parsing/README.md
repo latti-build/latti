@@ -24,17 +24,20 @@ by the fact that the *parser* has to drive the *lexer's* mode when it reaches a
 field value.
 
 Here there is one pass. `Latti.Fields.Lexer` is a set of `flatparse`
-parsers over the raw bytes, and `Latti.Fields.Parser` calls them directly,
-so no token stream is ever materialised. Three things follow:
+parsers over the raw bytes, and the grammar (`Latti.Fields.Grammar`, behind
+`Latti.Fields.Parser`) calls them directly, so no token stream is ever
+materialised. Three things follow:
 
 * **The lexer mode is `flatparse`'s `Int` state.** The parser switches it exactly
   where the original called `setStartCode`. Because that state is threaded
   functionally, it is restored on backtracking for free — which is the property
   the original got by hiding its lexer state inside Parsec's input stream.
 
-* **Positions are computed once, at the end.** Tokens carry raw byte offsets, and
-  `Latti.Fields.LineMap` resolves them to `Position`s in one pass. Nothing
-  about positions has to be threaded through, or backtracked with, the parser.
+* **Positions are computed once, at the end.** The parser builds a tree that
+  holds every byte of the file, whitespace and comments included (see [Exact
+  printing](#exact-printing)), and `readFields` walks it once to give each
+  name, argument and line its `Position`. Nothing about positions has to be
+  threaded through, or backtracked with, the parser.
 
 * **Commitment is explicit.** `flatparse`'s `<|>` always backtracks, where Parsec
   refuses to backtrack an alternative that consumed input. Every point where the
@@ -43,13 +46,13 @@ so no token stream is ever materialised. Three things follow:
   `Cabal-fields`: an unterminated `{` in a field value, for instance, would
   quietly re-parse as literal field text.
 
-Warnings needed a little more care. They cannot live in the `Int` state, so the
-list itself sits in an `STRef`, which backtracking cannot roll back — but the
-*count* of live warnings is packed into the `Int` state alongside the mode, so a
-warning recorded by a branch that later fails is still retracted. This matters
-more than it sounds: `Cabal-fields` never reports a warning from a token it
-lexed but did not consume (the end-of-file lookahead, most often), and
-accumulating them unconditionally reports strictly more than the original does.
+Warnings come from the same walk. The lexer records nothing on the side, so
+the parser is pure; the tabs, non-breaking spaces, blank lines and braces
+that `Cabal-fields` warns about are all in the tree, and the walk replays the
+lexer's start-of-line rules over the trivia to find them. One subtlety is
+reproduced on purpose: `Cabal-fields` never reports a warning from a token it
+lexed but did not consume (the end-of-file lookahead, most often), so nothing
+after the last syntax token of a file is warned about here either.
 
 ## API differences
 
@@ -60,7 +63,7 @@ accumulating them unconditionally reports strictly more than the original does.
 | `.LexerMonad` | the `Lex` state monad, the warning types, and `toPWarnings` | gone; `.Parser` exports the warning types (`LexWarning`, `LexWarningType`) |
 | `.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
 | `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
-| `.Exact.*` | — | new: a lossless syntax tree, exact printing and editing; see [Exact printing](#exact-printing) |
+| `.Syntax`, `.Edit`, `.Optics`, `.Style`; `parseDocument` in `.Parser` | — | new: the lossless syntax tree the parser builds, exact printing and editing; see [Exact printing](#exact-printing) |
 
 Code moving over from `Cabal-fields` renames its imports from
 `Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
@@ -196,24 +199,32 @@ On the 200 largest `.cabal` files in the cabal repository (375 KB), building the
 full `[Field Position]`:
 
 ```
-Cabal-fields (alex + parsec)   7.4 ms
-latti-parsing (vendored fp)    3.9 ms
+Cabal-fields (alex + parsec)   7.8 ms
+latti-parsing (vendored fp)    7.2 ms
 ```
 
-About 1.9× faster, and roughly 40% less allocation. Reproduce with
-`cd differential && cabal run bench -- ../../cabal-fields`.
+About the same, where the first implementation of this package, which built
+only the fields, was 1.9× faster (3.9 ms). The difference is the tree:
+`readFields` now parses the whole file into the lossless tree below, about a
+hundred thousand tokens for this corpus where the fields alone were a third
+of that, and then projects the fields out of it. The parse is 5.3 ms of the
+7.2 and the projection the rest. Reproduce with
+`cd differential && cabal run bench -- ../../cabal-fields`; the numbers above
+are one run, back to back, on a machine with a load average of 4, and the
+run-to-run noise is about 10%.
 
 ## Exact printing
 
-`Latti.Fields.Exact.*` reads a file into a syntax tree that keeps every byte:
-each token owns the whitespace and comments around it, by fixed ownership
-rules. Rendering an unedited tree gives back the input, byte for byte. Edits
-(add or delete a field or section, rewrite or insert value lines, change a
-section's arguments) touch only the lines they are about, and new syntax
-copies its indentation, alignment, spacing and line endings from the items
-around it. Every edited file is parsed again and checked before it is
-returned. `EXACT.md` is the design, and says where the implementation
-departed from the first draft.
+`parseDocument` reads a file into a syntax tree that keeps every byte: the
+whitespace, newlines, comments and byte-order mark are tokens in the tree,
+children of the node that spans them, placed by two rules (`EXACT.md` §4).
+Rendering an unedited tree gives back the input, byte for byte. Edits
+(`Latti.Fields.Edit`: add or delete a field or section, rewrite or insert
+value lines, change a section's arguments) touch only the lines they are
+about, and new syntax copies its indentation, alignment, spacing and line
+endings from the items around it (`Latti.Fields.Style`). Every edited file
+is parsed again and checked before it is returned. `EXACT.md` is the design,
+and says where each implementation departed from its draft.
 
 ```haskell
 editDocument
@@ -222,47 +233,51 @@ editDocument
   bytes
 ```
 
-`parseDocument` is not a second parser. The grammar builds one internal tree,
-and `readFields` and `parseDocument` are two projections of it, so they
-accept and reject exactly the same files, with the same errors.
+`readFields` is not a second parser: it is a projection of the tree
+`parseDocument` builds, so the two accept and reject exactly the same files,
+with the same errors.
 
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
-`differential/` makes. On all 201,025 `.cabal` files in today's Hackage index,
+`differential/` makes. On all 200,488 `.cabal` files in today's Hackage index,
 the cabal repository's 1,327 files, and 700k fuzzed inputs, rendering the
-parsed document gives back the input exactly, `parseDocument` agrees with
-`readFields`, and the ownership rules are a fixed point. `differential
---edits` then edits every container of every file: it inserts a field and a
-section, inserts and deletes a value line in every field, and deletes every
-item in turn, and requires each result to parse back to what was built, each
-insertion to be undone exactly by the matching deletion, and each new item to
-be indented and aligned like its siblings.
+parsed document gives back the input exactly, the fields and warnings are
+those of `Cabal-fields`, and the placement rules are a fixed point.
+`differential --edits` then edits every container of every file: it inserts
+a field and a section, inserts and deletes a value line in every field, and
+deletes every item in turn, and requires each result to parse back to what
+was built, each insertion to be undone exactly by the matching deletion, and
+each new item to be indented and aligned like its siblings.
 
 ```console
 $ cd differential
+$ cabal run differential -- --edits ../../cabal-fields
+checked 31671 edits on 1327 files (3 not expressible in the layout), 0 files breaking a law
 $ cabal run differential -- --edits --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-checked 16881191 edits on 201025 files (54997 not expressible in the layout), 0 files breaking a law
 ```
 
-The 54,997 edits "not expressible in the layout" are the ones the API refuses
+The edits "not expressible in the layout" are the ones the API refuses
 with `NoLayout`: a second line in an inline value, an item in a braced block
-written on one line. That run found four real bugs and one wrong law before it
-came back clean; `EXACT.md`'s last section lists them. It takes about three
-hours, because every check re-renders and re-parses the whole file several
-times.
+written on one line. The first implementation's run over the index found
+four real bugs and one wrong law before it came back clean, and this one's
+found one more (trailing spaces after a closing brace); `EXACT.md`'s last
+section lists them. The run over the whole index takes about three hours,
+because every check re-renders and re-parses the whole file several times;
+the rerun after that last fix was at 20,000 files with none breaking a law
+when this was written, and this line will carry its result when it is done.
 
-**Is it fast enough?** On the benchmark corpus below, `parseDocument` costs
-about 2.9 times `readFields`, and rendering the result back adds a little
-more:
+**Is it fast enough?** On the benchmark corpus above, `parseDocument` is the
+parse, `readFields` adds the projection, and rendering the tree back costs
+about as much again:
 
 ```
-readFields                  3.1 ms
-parseDocument               9.1 ms
-parseDocument + render     10.2 ms
+parseDocument               5.3 ms
+readFields                  7.2 ms
+parseDocument + render      8.3 ms
 ```
 
-Recording the extra positions `parseDocument` needs costs `readFields` 0.6%
-more allocation and no measurable time (3.10 ms against 3.17 ms before the
-change, back to back, within the run-to-run noise).
+The first implementation reconstructed the tree from positions after the
+parse, in three passes, and cost 9.1 ms for `parseDocument`; building it in
+the parser is 1.7× faster.
 
 ## Above the field layer
 
