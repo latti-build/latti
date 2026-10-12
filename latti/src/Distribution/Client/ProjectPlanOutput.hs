@@ -17,6 +17,7 @@ import Distribution.Client.DistDirLayout
 import Distribution.Client.HashValue (hashValue, showHashValue)
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectPlanning.Types
+import Latti.ConcretePlan
 import Distribution.Client.Types.ConfiguredId (confInstId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
@@ -73,29 +74,24 @@ import Distribution.Client.Utils (readMaybe)
 -- Writing plan.json files
 --
 
--- | Write out a representation of the elaborated install plan.
+-- | Write out a representation of the install plan, with the paths of
+-- its units in this build environment.
 --
 -- This is for the benefit of debugging and external tools like editors.
 writePlanExternalRepresentation ::
-    DistDirLayout ->
-    StoreDirLayout ->
-    ElaboratedInstallPlan ->
-    ElaboratedSharedConfig ->
+    BuildEnvironment ->
+    ConcreteInstallPlan ->
     IO ()
-writePlanExternalRepresentation
-    distDirLayout
-    storeDirLayout
-    elaboratedInstallPlan
-    elaboratedSharedConfig =
-        writeFileAtomic (distProjectCacheFile distDirLayout "plan.json")
-            $ BB.toLazyByteString
-                . J.encodeToBuilder
-            $ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSharedConfig
+writePlanExternalRepresentation env plan =
+    writeFileAtomic (distProjectCacheFile (envDistDirLayout env) "plan.json")
+        $ BB.toLazyByteString
+            . J.encodeToBuilder
+        $ encodePlanAsJson env plan
 
 -- | Renders a subset of the elaborated install plan in a semi-stable JSON
 -- format.
-encodePlanAsJson :: DistDirLayout -> StoreDirLayout -> ElaboratedInstallPlan -> ElaboratedSharedConfig -> J.Value
-encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSharedConfig =
+encodePlanAsJson :: BuildEnvironment -> ConcreteInstallPlan -> J.Value
+encodePlanAsJson BuildEnvironment{envShared = elaboratedSharedConfig, envDistDirLayout = distDirLayout} plan =
     -- TODO: [nice to have] include all of the sharedPackageConfig and all of
     --      the parts of the elaboratedInstallPlan
     J.object
@@ -107,21 +103,21 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
         , "compiler-abi" J..= jdisplay (compilerAbiTag (pkgConfigCompiler elaboratedSharedConfig))
         , "os" J..= jdisplay os
         , "arch" J..= jdisplay arch
-        , "install-plan" J..= installPlanToJ elaboratedInstallPlan
+        , "install-plan" J..= installPlanToJ plan
         ]
   where
     plat :: Platform
     plat@(Platform arch os) = pkgConfigPlatform elaboratedSharedConfig
 
-    installPlanToJ :: ElaboratedInstallPlan -> [J.Value]
+    installPlanToJ :: ConcreteInstallPlan -> [J.Value]
     installPlanToJ = map planPackageToJ . InstallPlan.toList
 
-    planPackageToJ :: ElaboratedPlanPackage -> J.Value
+    planPackageToJ :: ConcretePlanPackage -> J.Value
     planPackageToJ pkg =
         case pkg of
             InstallPlan.PreExisting ipi -> installedPackageInfoToJ ipi
-            InstallPlan.Configured elab -> elaboratedPackageToJ False elab
-            InstallPlan.Installed elab -> elaboratedPackageToJ True elab
+            InstallPlan.Configured unit -> elaboratedPackageToJ False unit
+            InstallPlan.Installed unit -> elaboratedPackageToJ True unit
     -- Note that the plan.json currently only uses the elaborated plan,
     -- not the improved plan. So we will not get the Installed state for
     -- that case, but the code supports it in case we want to use this
@@ -142,8 +138,8 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
             , "depends" J..= map jdisplay (installedDepends ipi)
             ]
 
-    elaboratedPackageToJ :: Bool -> ElaboratedConfiguredPackage -> J.Value
-    elaboratedPackageToJ isInstalled elab =
+    elaboratedPackageToJ :: Bool -> ConcreteUnit -> J.Value
+    elaboratedPackageToJ isInstalled unit@ConcreteUnit{unitPlan = elab} =
         J.object $
             [ "type"
                 J..= J.String
@@ -255,10 +251,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
                 . elabPkgDescription
 
         dist_dir :: FilePath
-        dist_dir =
-            distBuildDirectory
-                distDirLayout
-                (elabDistDirParams elaboratedSharedConfig elab)
+        dist_dir = distBuildDirectory distDirLayout (unitDistDirParams unit)
 
         bin_file :: ComponentDeps.Component -> [J.Pair]
         bin_file c = case c of
@@ -273,7 +266,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
             bin =
                 if isInplaceBuildStyle (elabBuildStyle elab)
                     then dist_dir </> "build" </> prettyShow s </> prettyShow s <.> exeExtension plat
-                    else InstallDirs.bindir (elabInstallDirs storeDirLayout elaboratedSharedConfig elab) </> prettyShow s <.> exeExtension plat
+                    else InstallDirs.bindir (unitInstallDirs unit) </> prettyShow s <.> exeExtension plat
 
         flib_file' :: Pretty a => a -> [J.Pair]
         flib_file' s =
@@ -282,7 +275,7 @@ encodePlanAsJson distDirLayout storeDirLayout elaboratedInstallPlan elaboratedSh
             bin =
                 if isInplaceBuildStyle (elabBuildStyle elab)
                     then dist_dir </> "build" </> prettyShow s </> ("lib" ++ prettyShow s) <.> dllExtension plat
-                    else InstallDirs.bindir (elabInstallDirs storeDirLayout elaboratedSharedConfig elab) </> ("lib" ++ prettyShow s) <.> dllExtension plat
+                    else InstallDirs.bindir (unitInstallDirs unit) </> ("lib" ++ prettyShow s) <.> dllExtension plat
 
     comp2str :: ComponentDeps.Component -> String
     comp2str = prettyShow

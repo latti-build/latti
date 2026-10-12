@@ -48,6 +48,7 @@ import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig
 import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.DistDirLayout
+import Latti.ConcretePlan
 import Distribution.Client.FetchUtils
 import Distribution.Client.GlobalFlags (RepoContext)
 import Distribution.Client.InstallPlan (
@@ -167,65 +168,64 @@ import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog
 -- the 'ElaboratedInstallPlan' with packages switched to the
 -- 'InstallPlan.Installed' state when we find that they're already up to date.
 rebuildTargetsDryRun ::
-    DistDirLayout ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
+    BuildEnvironment ->
+    ConcreteInstallPlan ->
     IO BuildStatusMap
-rebuildTargetsDryRun distDirLayout@DistDirLayout{..} shared =
+rebuildTargetsDryRun BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{..}} =
     -- Do the various checks to work out the 'BuildStatus' of each package
     foldMInstallPlanDepOrder dryRunPkg
   where
     dryRunPkg ::
-        ElaboratedPlanPackage ->
+        ConcretePlanPackage ->
         [BuildStatus] ->
         IO BuildStatus
     dryRunPkg (InstallPlan.PreExisting _pkg) _depsBuildStatus =
         return BuildStatusPreExisting
     dryRunPkg (InstallPlan.Installed _pkg) _depsBuildStatus =
         return BuildStatusInstalled
-    dryRunPkg (InstallPlan.Configured pkg) depsBuildStatus = do
-        mloc <- checkFetched (elabPkgSourceLocation pkg)
+    dryRunPkg (InstallPlan.Configured unit) depsBuildStatus = do
+        mloc <- checkFetched (elabPkgSourceLocation (unitPlan unit))
         case mloc of
             Nothing -> return BuildStatusDownload
             Just (SourceDirectory srcdir) ->
                 -- For the case of a user-managed local dir, irrespective of the
                 -- build style, we build from that directory and put build
                 -- artifacts under the shared dist directory.
-                dryRunLocalPkg pkg depsBuildStatus srcdir
+                dryRunLocalPkg unit depsBuildStatus srcdir
             Just (SourceTarball tarball) ->
-                dryRunTarballPkg pkg depsBuildStatus tarball
+                dryRunTarballPkg unit depsBuildStatus tarball
 
     dryRunTarballPkg ::
-        ElaboratedConfiguredPackage ->
+        ConcreteUnit ->
         [BuildStatus] ->
         FilePath ->
         IO BuildStatus
-    dryRunTarballPkg pkg depsBuildStatus tarball =
-        case elabBuildStyle pkg of
+    dryRunTarballPkg unit depsBuildStatus tarball =
+        case elabBuildStyle (unitPlan unit) of
             BuildAndInstall -> return (BuildStatusUnpack tarball)
             BuildInplaceOnly{} -> do
                 -- TODO: [nice to have] use a proper file monitor rather
                 -- than this dir exists test
                 exists <- doesDirectoryExist srcdir
                 if exists
-                    then dryRunLocalPkg pkg depsBuildStatus srcdir
+                    then dryRunLocalPkg unit depsBuildStatus srcdir
                     else return (BuildStatusUnpack tarball)
       where
         srcdir :: FilePath
-        srcdir = distUnpackedSrcDirectory (packageId pkg)
+        srcdir = distUnpackedSrcDirectory (packageId unit)
 
     dryRunLocalPkg ::
-        ElaboratedConfiguredPackage ->
+        ConcreteUnit ->
         [BuildStatus] ->
         FilePath ->
         IO BuildStatus
-    dryRunLocalPkg pkg depsBuildStatus srcdir = do
+    dryRunLocalPkg unit depsBuildStatus srcdir = do
         -- Go and do lots of I/O, reading caches and probing files to work out
         -- if anything has changed
         change <-
             checkPackageFileMonitorChanged
                 packageFileMonitor
-                pkg
+                (unitPlan unit)
                 srcdir
                 depsBuildStatus
         case change of
@@ -237,11 +237,7 @@ rebuildTargetsDryRun distDirLayout@DistDirLayout{..} shared =
                 return (BuildStatusUpToDate buildResult)
       where
         packageFileMonitor :: PackageFileMonitor
-        packageFileMonitor =
-            newPackageFileMonitor
-                shared
-                distDirLayout
-                (elabDistDirParams shared pkg)
+        packageFileMonitor = newPackageFileMonitor distDirLayout (unitDistDirParams unit)
 
 -- | A specialised traversal over the packages in an install plan.
 --
@@ -283,12 +279,12 @@ foldMInstallPlanDepOrder visit =
 
 improveInstallPlanWithUpToDatePackages ::
     BuildStatusMap ->
-    ElaboratedInstallPlan ->
-    ElaboratedInstallPlan
+    ConcreteInstallPlan ->
+    ConcreteInstallPlan
 improveInstallPlanWithUpToDatePackages pkgsBuildStatus =
     InstallPlan.installed canPackageBeImproved
   where
-    canPackageBeImproved :: ElaboratedConfiguredPackage -> Bool
+    canPackageBeImproved :: ConcreteUnit -> Bool
     canPackageBeImproved pkg =
         case Map.lookup (installedUnitId pkg) pkgsBuildStatus of
             Just BuildStatusUpToDate{} -> True
@@ -319,10 +315,8 @@ improveInstallPlanWithUpToDatePackages pkgsBuildStatus =
 rebuildTargets ::
     Verbosity ->
     ProjectConfig ->
-    DistDirLayout ->
-    StoreDirLayout ->
-    ElaboratedInstallPlan ->
-    ElaboratedSharedConfig ->
+    BuildEnvironment ->
+    ConcreteInstallPlan ->
     BuildStatusMap ->
     BuildTimeSettings ->
     IO BuildOutcomes
@@ -331,13 +325,12 @@ rebuildTargets
     ProjectConfig
         { projectConfigBuildOnly = config
         }
-    distDirLayout@DistDirLayout{..}
-    storeDirLayout
-    installPlan
-    sharedPackageConfig@ElaboratedSharedConfig
-        { pkgConfigCompiler = compiler
-        , pkgConfigCompilerProgs = progdb
+    env@BuildEnvironment
+        { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler}
+        , envPrograms = progdb
+        , envDistDirLayout = DistDirLayout{..}
         }
+    installPlan
     pkgsBuildStatus
     buildSettings@BuildTimeSettings
         { buildSettingNumJobs
@@ -393,13 +386,11 @@ rebuildTargets
 
                                 rebuildTarget
                                     verbosity
-                                    distDirLayout
-                                    storeDirLayout
+                                    env
                                     buildSettings
                                     downloadMap
                                     registerLock
                                     cacheLock
-                                    sharedPackageConfig
                                     installPlan
                                     ipiTVar
                                     pkg
@@ -414,8 +405,8 @@ rebuildTargets
             -- all the package dbs we may need to create
             (Set.toList . Set.fromList)
                 [ pkgdb
-                | InstallPlan.Configured elab <- InstallPlan.toList installPlan
-                , pkgdb <- elabPackageDBStack sharedPackageConfig elab
+                | InstallPlan.Configured unit <- InstallPlan.toList installPlan
+                , pkgdb <- unitPackageDBStack unit
                 ]
 
         offlineError :: BuildOutcomes
@@ -444,7 +435,9 @@ rebuildTargets
 
         packagesToDownload :: [ElaboratedConfiguredPackage]
         packagesToDownload =
-            [ elab | InstallPlan.Configured elab <- InstallPlan.reverseTopologicalOrder installPlan, isRemote $ elabPkgSourceLocation elab
+            [ elab
+            | InstallPlan.Configured ConcreteUnit{unitPlan = elab} <- InstallPlan.reverseTopologicalOrder installPlan
+            , isRemote $ elabPkgSourceLocation elab
             ]
           where
             isRemote :: PackageLocation -> Bool
@@ -501,30 +494,26 @@ createPackageDBIfMissing _ _ _ _ = return ()
 -- | Given all the context and resources, (re)build an individual package.
 rebuildTarget ::
     Verbosity ->
-    DistDirLayout ->
-    StoreDirLayout ->
+    BuildEnvironment ->
     BuildTimeSettings ->
     AsyncFetchMap ->
     MVar () ->
     MVar () ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
+    ConcreteInstallPlan ->
     TVar InstalledPackageIndex ->
-    ElaboratedReadyPackage ->
+    ConcreteReadyPackage ->
     BuildStatus ->
     IO BuildResult
 rebuildTarget
     verbosity
-    distDirLayout@DistDirLayout{distBuildDirectory}
-    storeDirLayout
+    env@BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{distBuildDirectory}}
     buildSettings
     downloadMap
     registerLock
     cacheLock
-    sharedPackageConfig
     plan
     ipiTVar
-    rpkg@(ReadyPackage pkg)
+    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     pkgBuildStatus =
             -- We rely on the 'BuildStatus' to decide which phase to start from:
             case pkgBuildStatus of
@@ -575,7 +564,7 @@ rebuildTarget
                 distDirLayout
                 tarball
                 (packageId pkg)
-                (elabDistDirParams sharedPackageConfig pkg)
+                (unitDistDirParams unit)
                 (elabBuildStyle pkg)
                 (elabPkgDescriptionOverride pkg)
                 $ case elabBuildStyle pkg of
@@ -597,7 +586,7 @@ rebuildTarget
                 srcdir
                 builddir
           where
-            distdir = distBuildDirectory (elabDistDirParams sharedPackageConfig pkg)
+            distdir = distBuildDirectory (unitDistDirParams unit)
             builddir =
                 makeSymbolicPath $
                     makeRelative (normalise $ getSymbolicPath srcdir) distdir
@@ -607,12 +596,10 @@ rebuildTarget
         buildAndInstall srcdir builddir =
             buildAndInstallUnpackedPackage
                 verbosity
-                distDirLayout
-                storeDirLayout
+                env
                 buildSettings
                 registerLock
                 cacheLock
-                sharedPackageConfig
                 plan
                 rpkg
                 ipiTVar
@@ -624,12 +611,10 @@ rebuildTarget
             -- TODO: [nice to have] use a relative build dir rather than absolute
             buildInplaceUnpackedPackage
                 verbosity
-                distDirLayout
-                storeDirLayout
+                env
                 buildSettings
                 registerLock
                 cacheLock
-                sharedPackageConfig
                 plan
                 rpkg
                 ipiTVar
@@ -652,7 +637,7 @@ rebuildTarget
 asyncDownloadPackages ::
     Verbosity ->
     ((RepoContext -> IO a) -> IO a) ->
-    ElaboratedInstallPlan ->
+    ConcreteInstallPlan ->
     BuildStatusMap ->
     (AsyncFetchMap -> IO a) ->
     IO a
@@ -669,7 +654,7 @@ asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
     pkgsToDownload =
         ordNub $
             [ elabPkgSourceLocation elab
-            | InstallPlan.Configured elab <-
+            | InstallPlan.Configured ConcreteUnit{unitPlan = elab} <-
                 InstallPlan.reverseTopologicalOrder installPlan
             , let uid = installedUnitId elab
                   pkgBuildStatus = Map.findWithDefault (error "asyncDownloadPackages") uid pkgsBuildStatus

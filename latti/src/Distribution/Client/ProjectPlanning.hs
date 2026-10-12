@@ -10,30 +10,33 @@
 -- |
 -- /Elaborated: worked out with great care and nicety of detail; executed with great minuteness: elaborate preparations; elaborate care./
 --
--- In this module we construct an install plan that includes all the information needed to execute it.
+-- In this module we construct an install plan in which every policy
+-- decision is made: what to build, how each unit is configured, what it
+-- depends on, what its identity is.
 --
--- Building a project is therefore split into two phases:
+-- Building a project is therefore split into three phases:
 --
--- 1. The construction of the install plan (which as far as possible should be pure), done here.
--- 2. The execution of the plan, done in "ProjectBuilding"
+-- 1. The construction of the install plan, which is pure, done here. It
+--    is cached, locked and compared, so it says nothing about where
+--    anything is on this machine.
+-- 2. Attaching the build environment to it, once, after it is pruned to
+--    the targets: "Latti.ConcretePlan".
+-- 3. The execution of the concrete plan, done in "ProjectBuilding".
 --
--- To achieve this we need a representation of this fully elaborated install plan; this representation
--- consists of two parts:
+-- The plan has two parts:
 --
 -- * A 'ElaboratedInstallPlan'. This is a 'GenericInstallPlan' with a
 --   representation of source packages that includes a lot more detail about
 --   that package's individual configuration
 --
--- * A 'ElaboratedSharedConfig'. Some package configuration is the same for
---   every package in a plan. Rather than duplicate that info every entry in
---   the 'GenericInstallPlan' we keep that separately.
+-- * A 'ElaboratedSharedConfig'. The compiler and platform the plan is
+--   for, the same for every package in it. If packages were ever built
+--   with different compilers or for different platforms, these would
+--   become per-package.
 --
--- The division between the shared and per-package config is not set in stone
--- for all time. For example if we wanted to generalise the install plan to
--- describe a situation where packages are built with different compilers or
--- for different platforms, then those would no longer be shared between all
--- packages but would have to be per-package (probably with some sanity
--- condition on the graph structure).
+-- The build environment (the configured programs, the store, the project's
+-- build directory, the package dbs) is returned beside the plan by
+-- 'rebuildInstallPlan', built every run and never cached with it.
 module Distribution.Client.ProjectPlanning (
     -- * Types for the elaborated install plan
     ElaboratedInstallPlan,
@@ -70,21 +73,10 @@ module Distribution.Client.ProjectPlanning (
     elabBuildTargetWholeComponents,
     configureCompiler,
 
-    -- * Setup.hs CLI flags for building
-    setupHsCommonFlags,
-    setupHsConfigureFlags,
-    setupHsConfigureArgs,
-    setupHsBuildFlags,
-    setupHsBuildArgs,
-    setupHsTestFlags,
-    setupHsTestArgs,
-    setupHsCopyFlags,
-    setupHsRegisterFlags,
+    -- * The unit hash
     packageHashInputs,
     elabPackageHashInputs,
-
-    -- * Path construction
-    binDirectoryFor,
+    userInstallDirTemplates,
 ) where
 
 import Distribution.Pretty (Pretty (..), prettyShow)
@@ -111,7 +103,7 @@ import Distribution.Client.GlobalFlags (RepoContext (..))
 import Distribution.Client.HashValue
 import Distribution.Client.PackageHash
 import Distribution.Client.ProjectConfig
-import Distribution.Client.ProjectPlanOutput
+import Latti.ConcretePlan (BuildEnvironment, buildEnvironment)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     NonSetupLibDepSolverPlanPackage (..),
     mkDefaultSetupDeps,
@@ -129,8 +121,6 @@ import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..) )
 import Distribution.Client.Types.PackageSpecifier
     ( pkgSpecifierTarget )
-import Distribution.Client.Types.ReadyPackage
-    ( GenericReadyPackage(ReadyPackage) )
 import Distribution.Client.Types.Repo
     ( Repo(RepoSecure), repoName )
 import Distribution.Client.Types.SourcePackageDb
@@ -147,10 +137,6 @@ import Distribution.CabalSpecVersion
 import Distribution.Utils.LogProgress
 import Distribution.Utils.MapAccum
 import Distribution.Utils.NubList
-import Distribution.Utils.Path hiding (
-    (<.>),
-    (</>),
- )
 
 import qualified Hackage.Security.Client as Sec
 
@@ -187,7 +173,6 @@ import Distribution.Types.ComponentName
 import Distribution.Types.DependencySatisfaction (
     DependencySatisfaction (..),
  )
-import Distribution.Types.GivenComponent
 import Distribution.Types.LibraryName
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.PackageVersionConstraint
@@ -238,93 +223,8 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import Distribution.Client.Errors
-import System.FilePath
 import Text.PrettyPrint ((<+>))
 import qualified Text.PrettyPrint as Disp
-
--- | Check that an 'ElaboratedConfiguredPackage' actually makes
--- sense under some 'ElaboratedSharedConfig'.
-sanityCheckElaboratedConfiguredPackage ::
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    a ->
-    a
-sanityCheckElaboratedConfiguredPackage
-    sharedConfig
-    elab =
-        ( case elabPkgOrComp elab of
-            ElabPackage pkg -> sanityCheckElaboratedPackage elab pkg
-            ElabComponent comp -> sanityCheckElaboratedComponent elab comp
-        )
-            -- The assertion below fails occasionally for unknown reason
-            -- so it was muted until we figure it out, otherwise it severely
-            -- hinders our ability to share and test development builds of cabal-install.
-            -- Tracking issue: https://github.com/haskell/cabal/issues/6006
-            --
-            -- either a package is being built inplace, or the
-            -- 'installedPackageId' we assigned is consistent with
-            -- the 'hashedInstalledPackageId' we would compute from
-            -- the elaborated configured package
-            . assert
-                ( isInplaceBuildStyle (elabBuildStyle elab)
-                    || elabComponentId elab
-                        == hashedInstalledPackageId
-                            (elabPackageHashInputs sharedConfig elab)
-                )
-            -- the stanzas explicitly disabled should not be available
-            . assert
-                ( optStanzaSetNull $
-                    optStanzaKeysFilteredByValue (maybe False not) (elabStanzasRequested elab)
-                        `optStanzaSetIntersection` elabStanzasAvailable elab
-                )
-            -- either a package is built inplace, or we are not attempting to
-            -- build any test suites or benchmarks (we never build these
-            -- for remote packages!)
-            . assert
-                ( isInplaceBuildStyle (elabBuildStyle elab)
-                    || optStanzaSetNull (elabStanzasAvailable elab)
-                )
-
-sanityCheckElaboratedComponent ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedComponent ->
-    a ->
-    a
-sanityCheckElaboratedComponent
-    elab
-    ElaboratedComponent{..} =
-        -- Should not be building bench or test if not inplace.
-        assert
-            ( isInplaceBuildStyle (elabBuildStyle elab)
-                || case compComponentName of
-                    Nothing -> True
-                    Just (CLibName _) -> True
-                    Just (CExeName _) -> True
-                    -- This is interesting: there's no way to declare a dependency
-                    -- on a foreign library at the moment, but you may still want
-                    -- to install these to the store
-                    Just (CFLibName _) -> True
-                    Just (CBenchName _) -> False
-                    Just (CTestName _) -> False
-            )
-
-sanityCheckElaboratedPackage ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedPackage ->
-    a ->
-    a
-sanityCheckElaboratedPackage
-    elab
-    ElaboratedPackage{} =
-        -- we should only have enabled stanzas that actually can be built
-        -- (according to the solver)
-        assert (elabStanzasEnabled elab `optStanzaSetIsSubset` elabStanzasAvailable elab)
-            -- the stanzas that the user explicitly requested should be
-            -- enabled (by the previous test, they are also available)
-            . assert
-                ( optStanzaKeysFilteredByValue (fromMaybe False) (elabStanzasRequested elab)
-                    `optStanzaSetIsSubset` elabStanzasEnabled elab
-                )
 
 -- $readingTheProjectConfiguration
 --
@@ -564,11 +464,12 @@ rebuildInstallPlan ::
     -- ("Latti.LockedPlan").
     LockUse ->
     Maybe InstalledPackageIndex ->
-    -- | @(improvedPlan, elaboratedPlan, _, _, _)@
+    -- | @(improvedPlan, elaboratedPlan, _, _, _, _)@
     IO
         ( ElaboratedInstallPlan -- with store packages
         , ElaboratedInstallPlan -- with source packages
         , ElaboratedSharedConfig
+        , BuildEnvironment
         , IndexUtils.TotalIndexState
         , IndexUtils.ActiveRepos
         )
@@ -589,7 +490,7 @@ rebuildInstallPlan
                 lockMonitored = lockUseKey lockUse
 
             -- The overall improved plan is cached
-            rerunIfChanged
+            (improvedPlan, elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <- rerunIfChanged
                 verbosity
                 fileMonitorImprovedPlan
                 -- react to changes in the project config,
@@ -608,7 +509,7 @@ rebuildInstallPlan
                             )
                             $ do
                                 compilerEtc <- phaseConfigureCompiler projectConfig
-                                _ <- phaseConfigurePrograms projectConfig compilerEtc
+                                progdb <- phaseConfigurePrograms projectConfig compilerEtc
                                 (solverPlan, pkgConfigDB, totalIndexState, activeRepos) <-
                                     phaseRunSolver
                                         projectConfig
@@ -622,12 +523,12 @@ rebuildInstallPlan
                                     phaseElaboratePlan
                                         projectConfig
                                         compilerEtc
+                                        progdb
                                         pkgConfigDB
                                         solverPlan
                                         localPackages
                                         (usedLock lockUse)
 
-                                phaseMaintainPlanOutputs elaboratedPlan elaboratedShared
                                 return (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
 
                     -- The improved plan changes each time we install something, whereas
@@ -636,11 +537,19 @@ rebuildInstallPlan
                     improvedPlan <- phaseImprovePlan elaboratedPlan elaboratedShared
 
                     return (improvedPlan, elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
+
+            -- The build environment is where this plan is executed, not
+            -- part of it: it is built every run, from the compiler and
+            -- programs (cached on their own) and the layouts, and never
+            -- cached with the plan.
+            env <- phaseBuildEnvironment projectConfig elaboratedShared
+            return (improvedPlan, elaboratedPlan, elaboratedShared, env, totalIndexState, activeRepos)
       where
         fileMonitorSolverPlan = newFileMonitorInCacheDir "solver-plan"
         fileMonitorSourceHashes = newFileMonitorInCacheDir "source-hashes"
         fileMonitorElaboratedPlan = newFileMonitorInCacheDir "elaborated-plan"
         fileMonitorImprovedPlan = newFileMonitorInCacheDir "improved-plan"
+        fileMonitorPrograms = newFileMonitorInCacheDir "programs"
 
         newFileMonitorInCacheDir :: Eq a => FilePath -> FileMonitor a b
         newFileMonitorInCacheDir = newFileMonitor . distProjectCacheFile
@@ -670,7 +579,7 @@ rebuildInstallPlan
         phaseConfigurePrograms ::
             ProjectConfig ->
             (Compiler, Platform, ProgramDb) ->
-            Rebuild ()
+            Rebuild ProgramDb
         phaseConfigurePrograms projectConfig (_, _, compilerProgDb) = do
             -- Users are allowed to specify program locations independently for
             -- each package (e.g. to use a particular version of a pre-processor
@@ -680,6 +589,38 @@ rebuildInstallPlan
                 checkBadPerPackageCompilerPaths
                     (configuredPrograms compilerProgDb)
                     (getMapMappend (projectConfigSpecificPackage projectConfig))
+            -- Configure every known program once for the whole project,
+            -- rather than once per package. Cached on its own: the
+            -- configured programs are part of the build environment, which
+            -- is rebuilt every run, and the probes are not free.
+            rerunIfChanged
+                verbosity
+                fileMonitorPrograms
+                (programDbSignature compilerProgDb)
+                $ do
+                    progdb <- liftIO $ configureAllKnownPrograms verbosity compilerProgDb
+                    monitorFiles (programsMonitorFiles progdb)
+                    return progdb
+
+        -- The build environment: the configured programs, the layouts, the
+        -- install-dir templates and the package dbs, for the plan's compiler.
+        phaseBuildEnvironment ::
+            ProjectConfig ->
+            ElaboratedSharedConfig ->
+            Rebuild BuildEnvironment
+        phaseBuildEnvironment projectConfig@ProjectConfig{projectConfigShared} shared = do
+            compilerEtc <- phaseConfigureCompiler projectConfig
+            progdb <- phaseConfigurePrograms projectConfig compilerEtc
+            defaultInstallDirs <- liftIO $ userInstallDirTemplates (pkgConfigCompiler shared)
+            let installDirs = fmap Cabal.fromFlag $ fmap Flag defaultInstallDirs <> projectConfigInstallDirs projectConfigShared
+            return $
+                buildEnvironment
+                    shared
+                    progdb
+                    distDirLayout
+                    cabalStoreDirLayout
+                    installDirs
+                    (projectConfigPackageDBs projectConfigShared)
 
         -- TODO: [required eventually] find/configure other programs that the
         -- user specifies.
@@ -854,6 +795,8 @@ rebuildInstallPlan
         phaseElaboratePlan ::
             ProjectConfig ->
             (Compiler, Platform, ProgramDb) ->
+            -- | Every known program, configured
+            ProgramDb ->
             Maybe PkgConfigDb ->
             SolverInstallPlan ->
             [PackageSpecifier (SourcePackage PackageLocation)] ->
@@ -870,7 +813,8 @@ rebuildInstallPlan
                 , projectConfigSpecificPackage
                 , projectConfigBuildOnly
                 }
-            (compiler, platform, compilerProgDb)
+            (compiler, platform, _)
+            configuredCompilerProgDb
             pkgConfigDB
             solverPlan
             localPackages
@@ -895,11 +839,6 @@ rebuildInstallPlan
                                 getPackageSourceHashes verbosity withRepoCtx unpinned
                 let sourcePackageHashes = Map.union pinnedHashes lookedUpHashes
 
-                defaultInstallDirs <- liftIO $ userInstallDirTemplates compiler
-                let installDirs = fmap Cabal.fromFlag $ fmap Flag defaultInstallDirs <> projectConfigInstallDirs projectConfigShared
-                -- Configure the compiler ProgramDb now (once for the entire project),
-                -- to avoid repeatedly doing this once per package.
-                configuredCompilerProgDb <- liftIO $ configureAllKnownPrograms verbosity compilerProgDb
                 (elaboratedPlan, elaboratedShared) <-
                     liftIO . runLogProgress verbosity $
                         elaborateInstallPlan
@@ -908,12 +847,9 @@ rebuildInstallPlan
                             compiler
                             configuredCompilerProgDb
                             pkgConfigDB
-                            distDirLayout
-                            cabalStoreDirLayout
                             solverPlan
                             localPackages
                             sourcePackageHashes
-                            installDirs
                             projectConfigShared
                             projectConfigAllPackages
                             projectConfigLocalPackages
@@ -928,23 +864,6 @@ rebuildInstallPlan
                         verbosity
                         projectConfigShared
                         projectConfigBuildOnly
-
-        -- Update the files we maintain that reflect our current build environment.
-        -- In particular we maintain a JSON representation of the elaborated
-        -- install plan (but not the improved plan since that reflects the state
-        -- of the build rather than just the input environment).
-        --
-        phaseMaintainPlanOutputs ::
-            ElaboratedInstallPlan ->
-            ElaboratedSharedConfig ->
-            Rebuild ()
-        phaseMaintainPlanOutputs elaboratedPlan elaboratedShared = liftIO $ do
-            debug verbosity "Updating plan.json"
-            writePlanExternalRepresentation
-                distDirLayout
-                cabalStoreDirLayout
-                elaboratedPlan
-                elaboratedShared
 
         -- Improve the elaborated install plan. The elaborated plan consists
         -- mostly of source packages (with full nix-style hashed ids). Where
@@ -1562,12 +1481,9 @@ elaborateInstallPlan ::
     -- | __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
     ProgramDb ->
     Maybe PkgConfigDb ->
-    DistDirLayout ->
-    StoreDirLayout ->
     SolverInstallPlan ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId PackageSourceHash ->
-    InstallDirs.InstallDirTemplates ->
     ProjectConfigShared ->
     PackageConfig ->
     PackageConfig ->
@@ -1579,12 +1495,9 @@ elaborateInstallPlan
     compiler
     compilerProgDb
     pkgConfigDB
-    distDirLayout
-    storeDirLayout
     solverPlan
     localPackages
     sourcePackageHashes
-    defaultInstallDirs
     sharedPackageConfig
     allPackagesConfig
     localPackagesConfig
@@ -1599,12 +1512,9 @@ elaborateInstallPlan
                 compiler
                 compilerProgDb
                 pkgConfigDB
-                distDirLayout
-                storeDirLayout
                 solverPlan
                 localPackages
                 sourcePackageHashes
-                defaultInstallDirs
                 sharedPackageConfig
                 allPackagesConfig
                 localPackagesConfig
@@ -1624,8 +1534,6 @@ data ElaborationContext = ElaborationContext
     , ectxCompilerProgDb :: ProgramDb
     -- ^ __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
     , ectxPkgConfigDb :: Maybe PkgConfigDb
-    , ectxDistDirLayout :: DistDirLayout
-    , ectxStoreDirLayout :: StoreDirLayout
     , ectxSolverPlan :: SolverInstallPlan
     , ectxSourceHashes :: Map PackageId PackageSourceHash
     , ectxShared :: ElaboratedSharedConfig
@@ -1653,12 +1561,9 @@ elaborationContext ::
     Compiler ->
     ProgramDb ->
     Maybe PkgConfigDb ->
-    DistDirLayout ->
-    StoreDirLayout ->
     SolverInstallPlan ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId PackageSourceHash ->
-    InstallDirs.InstallDirTemplates ->
     ProjectConfigShared ->
     PackageConfig ->
     PackageConfig ->
@@ -1670,12 +1575,9 @@ elaborationContext
     compiler
     compilerProgDb
     pkgConfigDB
-    distDirLayout
-    storeDirLayout
     solverPlan
     localPackages
     sourcePackageHashes
-    defaultInstallDirs
     sharedPackageConfig
     allPackagesConfig
     localPackagesConfig
@@ -1685,19 +1587,12 @@ elaborationContext
             , ectxCompiler = compiler
             , ectxCompilerProgDb = compilerProgDb
             , ectxPkgConfigDb = pkgConfigDB
-            , ectxDistDirLayout = distDirLayout
-            , ectxStoreDirLayout = storeDirLayout
             , ectxSolverPlan = solverPlan
             , ectxSourceHashes = sourcePackageHashes
             , ectxShared =
                 ElaboratedSharedConfig
                     { pkgConfigPlatform = platform
                     , pkgConfigCompiler = compiler
-                    , pkgConfigCompilerProgs = compilerProgDb
-                    , pkgConfigInstallDirTemplates = defaultInstallDirs
-                    , pkgConfigStorePackageDBs =
-                        storePackageDBStack storeDirLayout compiler (projectConfigPackageDBs sharedPackageConfig)
-                    , pkgConfigInplacePackageDB = distPackageDB distDirLayout (compilerId compiler)
                     }
             , ectxProjectConfig = sharedPackageConfig
             , ectxOptions = opts
@@ -1990,6 +1885,32 @@ solvedPackage
             , solvedStanzasAvailable = stanzas
             }
 
+-- | Normalise program arguments with 'programNormaliseArgs', for the
+-- version of each program as configured, so that two argument lists that
+-- mean the same thing compare equal. The unit hash and the file monitors
+-- see the result ('cfgProgramArgsNormalised'); configure gets the
+-- arguments as written.
+normaliseProgramArgs ::
+    ProgramDb ->
+    PD.PackageDescription ->
+    Map String [String] ->
+    Map String [String]
+normaliseProgramArgs compilerProgDb pkgDesc = Map.mapMaybeWithKey lookupFilter
+  where
+    knownProgramDb = addKnownPrograms builtinPrograms compilerProgDb
+
+    removeEmpty :: [String] -> Maybe [String]
+    removeEmpty [] = Nothing
+    removeEmpty xs = Just xs
+
+    lookupFilter :: String -> [String] -> Maybe [String]
+    lookupFilter n args = removeEmpty $ case lookupKnownProgram n knownProgramDb of
+        Just p -> programNormaliseArgs p (getVersion p) pkgDesc args
+        Nothing -> args
+
+    getVersion :: Program -> Maybe Version
+    getVersion p = lookupProgram p knownProgramDb >>= programVersion
+
 -- | The second layer of a plan node: the project configuration applied to
 -- one solved package. The solver's dependencies are consulted once, to
 -- choose the Setup CLI version. Also returns the warnings to emit for the
@@ -2072,17 +1993,14 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
 
     cfgDumpBuildInfo = optFlag NoDumpBuildInfo packageConfigDumpBuildInfo
 
+    -- Only the project configuration's program paths: where the compiler's
+    -- programs are is a fact of the build environment, which the concrete
+    -- plan adds, with the compiler's paths overriding these (the
+    -- user-supplied config for the compiler was already taken into account
+    -- when configuring it).
+    cfgProgramPaths = perPkgOptionMapLast (ectxOptions ctx) pkgid packageConfigProgramPaths
     -- Combine the configured compiler prog settings with the user-supplied
-    -- config. For the compiler progs any user-supplied config was taken
-    -- into account earlier when configuring the compiler so its ok that
-    -- our configured settings for the compiler override the user-supplied
-    -- config here.
-    cfgProgramPaths =
-        Map.fromList
-            [ (programId prog, programPath prog)
-            | prog <- configuredPrograms compilerProgDb
-            ]
-            <> perPkgOptionMapLast (ectxOptions ctx) pkgid packageConfigProgramPaths
+    -- config.
     cfgProgramArgs =
         -- Workaround for <https://github.com/haskell/cabal/issues/4010>
         --
@@ -2108,8 +2026,8 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
                     ]
                 )
                 (perPkgOptionMapMappend (ectxOptions ctx) pkgid packageConfigProgramArgs)
+    cfgProgramArgsNormalised = normaliseProgramArgs compilerProgDb cfgPkgDescription cfgProgramArgs
     cfgProgramPathExtra = perPkgOptionNubList (ectxOptions ctx) pkgid packageConfigProgramPathExtra
-    cfgConfiguredPrograms = configuredPrograms compilerProgDb
     cfgConfigureScriptArgs = optList packageConfigConfigureArgs
     cfgExtraLibDirs = optList packageConfigExtraLibDirs
     cfgExtraLibDirsStatic = optList packageConfigExtraLibDirsStatic
@@ -2269,7 +2187,7 @@ elaboratePackage ctx mapDep spkg =
             (_, comps) <-
                 mapAccumM
                     (elaborateComponent pelab)
-                    (Map.empty, Map.empty, Map.empty)
+                    (Map.empty, Map.empty)
                     (map fst src_comps)
             case NE.nonEmpty (notPerComponentReasons ctx pd src_comps) of
                 Nothing -> do
@@ -2392,30 +2310,24 @@ setupComponent pelab
     compExeDependencies :: [a]
     compExeDependencies = []
 
-    compExeDependencyPaths :: [a]
-    compExeDependencyPaths = []
-
     compPkgConfigDependencies :: [a]
     compPkgConfigDependencies = []
 
 -- | Elaborate one component of a package into a plan node, threading the
--- configured and linked components of the package so far, and the
--- directories of its executables.
+-- configured and linked components of the package so far.
 elaborateComponent ::
     PackageElaboration ->
     ( ConfiguredComponentMap
     , LinkedComponentMap
-    , Map ComponentId FilePath
     ) ->
     Cabal.Component ->
     LogProgress
         ( ( ConfiguredComponentMap
           , LinkedComponentMap
-          , Map ComponentId FilePath
           )
         , ElaboratedConfiguredPackage
         )
-elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
+elaborateComponent pelab (cc_map, lc_map) comp =
     addProgressCtx
         ( text "In the stanza"
             <+> quotes (text (componentNameStanza cname))
@@ -2442,12 +2354,6 @@ elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
                     map
                         annotatedIdToConfiguredId
                         (cc_exe_deps cc0)
-                compExeDependencyPaths =
-                    [ (annotatedIdToConfiguredId aid', path)
-                    | aid' <- cc_exe_deps cc0
-                    , Just paths <- [Map.lookup (ann_id aid') exe_map1]
-                    , path <- paths
-                    ]
                 -- The linked dependencies are only known after
                 -- mix-in linking, in step 5. They are not part of
                 -- the hash.
@@ -2529,9 +2435,8 @@ elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
             -- 6. Construct the updated local maps
             let cc_map' = extendConfiguredComponentMap cc cc_map
                 lc_map' = extendLinkedComponentMap lc lc_map
-                exe_map' = Map.insert cid (inplace_bin_dir elab) exe_map
 
-            return ((cc_map', lc_map', exe_map'), elab)
+            return ((cc_map', lc_map'), elab)
   where
     ctx = pelabContext pelab
     mapDep = pelabMapDep pelab
@@ -2556,14 +2461,6 @@ elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
         concatMap mapDep
             $ ordNubBy (pkgName . packageId)
             $ external_exe_dep_sids ++ external_lib_dep_sids
-
-    external_exe_map =
-        Map.fromList $
-            [ (getComponentId pkg, paths)
-            | pkg <- external_exe_dep_pkgs
-            , let paths = planPackageExePaths ctx pkg
-            ]
-    exe_map1 = Map.union external_exe_map $ fmap (\x -> [x]) exe_map
 
     external_lib_cc_map =
         Map.fromListWith Map.union $
@@ -2592,14 +2489,6 @@ elaborateComponent pelab (cc_map, lc_map, exe_map) comp =
                 (Cabal.componentBuildInfo comp)
         ]
 
-    inplace_bin_dir elab =
-        binDirectoryFor
-            (ectxDistDirLayout ctx)
-            (ectxStoreDirLayout ctx)
-            (ectxShared ctx)
-            elab
-            $ maybe "" prettyShow (Cabal.componentNameString cname)
-
 -- | Given a 'SolverId' referencing a dependency on a library, return
 -- the 'ElaboratedPlanPackage' corresponding to the library.  This
 -- returns at most one result.
@@ -2608,39 +2497,6 @@ elaborateLibSolverId ::
     SolverId ->
     [ElaboratedPlanPackage]
 elaborateLibSolverId mapDep = filter (matchPlanPkg (== CLibName LMainLibName)) . mapDep
-
--- | Given an 'ElaboratedPlanPackage', return the paths to where the
--- executables that this package represents would be installed.
--- The only case where multiple paths can be returned is the inplace
--- monolithic package one, since there can be multiple exes and each one
--- has its own directory.
-planPackageExePaths :: ElaborationContext -> ElaboratedPlanPackage -> [FilePath]
-planPackageExePaths ctx =
-    -- Pre-existing executables are assumed to be in PATH
-    -- already.  In fact, this should be impossible.
-    InstallPlan.foldPlanPackage (const []) $ \elab ->
-        let
-            executables :: [FilePath]
-            executables =
-                case elabPkgOrComp elab of
-                    -- Monolithic mode: all exes of the package
-                    ElabPackage _ ->
-                        unUnqualComponentName . PD.exeName
-                            <$> PD.executables (elabPkgDescription elab)
-                    -- Per-component mode: just the selected exe
-                    ElabComponent comp ->
-                        case fmap
-                            Cabal.componentNameString
-                            (compComponentName comp) of
-                            Just (Just n) -> [prettyShow n]
-                            _ -> [""]
-         in
-            binDirectoryFor
-                (ectxDistDirLayout ctx)
-                (ectxStoreDirLayout ctx)
-                (ectxShared ctx)
-                elab
-                <$> executables
 
 -- | Elaborate a package that cannot be built per component into one plan
 -- node for the whole package, from the nodes its components would have
@@ -2711,15 +2567,10 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
     isExt confid = confSrcId confid /= pkgid
     filterExt = filter isExt
 
-    filterExt' :: [(ConfiguredId, a)] -> [(ConfiguredId, a)]
-    filterExt' = filter (isExt . fst)
-
     pkgLibDependencies =
         buildComponentDeps (filterExt . compLibDependencies)
     pkgExeDependencies =
         buildComponentDeps (filterExt . compExeDependencies)
-    pkgExeDependencyPaths =
-        buildComponentDeps (filterExt' . compExeDependencyPaths)
 
     -- TODO: Why is this flat?
     pkgPkgConfigDependencies =
@@ -3677,8 +3528,6 @@ pruneInstallPlanPass2 pkgs =
                                         CD.filterDeps keepNeeded (pkgLibDependencies pkg)
                                     , pkgExeDependencies =
                                         CD.filterDeps keepNeeded (pkgExeDependencies pkg)
-                                    , pkgExeDependencyPaths =
-                                        CD.filterDeps keepNeeded (pkgExeDependencyPaths pkg)
                                     }
                     ElabComponent comp -> ElabComponent comp
             }
@@ -3747,261 +3596,6 @@ userInstallDirTemplates compiler = do
         (compilerFlavor compiler)
         True -- user install
         False -- unused
-
--- TODO: [code cleanup] perhaps reorder this code
--- based on the ElaboratedInstallPlan + ElaboratedSharedConfig,
--- make the various Setup.hs {configure,build,copy} flags
-setupHsConfigureFlags ::
-    Monad m =>
-    -- | How to transform a path which is relative to cabal-install cwd to one which
-    -- is relative to the route of the package about to be compiled. The simplest way
-    -- to do this is to convert the potentially relative path into an absolute path.
-    (FilePath -> m (SymbolicPath Pkg (Dir PkgDB))) ->
-    StoreDirLayout ->
-    ElaboratedInstallPlan ->
-    ElaboratedReadyPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    m Cabal.ConfigFlags
-setupHsConfigureFlags
-    mkSymbolicPath
-    storeDirLayout
-    plan
-    ( ReadyPackage
-            elab@ElaboratedConfiguredPackage
-                { elabPackage = SolvedPackage{..}
-                , elabConfiguration = PackageConfiguration{..}
-                , ..
-                }
-        )
-    sharedConfig@ElaboratedSharedConfig{..}
-    configCommonFlags = do
-        -- explicitly clear, then our package db stack
-        -- TODO: [required eventually] have to do this differently for older Cabal versions
-        configPackageDBs <-
-            (traverse . traverse . traverse)
-                mkSymbolicPath
-                (Nothing : map Just (elabPackageDBStack sharedConfig elab))
-        return $
-            sanityCheckElaboratedConfiguredPackage
-                sharedConfig
-                elab
-                Cabal.ConfigFlags{..}
-      where
-        Cabal.ConfigFlags
-            { configVanillaLib
-            , configSharedLib
-            , configStaticLib
-            , configBytecodeLib
-            , configDynExe
-            , configFullyStaticExe
-            , configGHCiLib
-            , -- configProfExe -- overridden
-            configProfLib
-            , configProfShared
-            , -- , configProf -- overridden
-            configProfDetail
-            , configProfLibDetail
-            , configCoverage
-            , configLibCoverage
-            , configRelocatable
-            , configOptimization
-            , configSplitSections
-            , configSplitObjs
-            , configStripExes
-            , configStripLibs
-            , configDebugInfo
-            } = LBC.buildOptionsConfigFlags cfgBuildOptions
-        configProfExe = mempty
-        configProf = toFlag $ LBC.withProfExe cfgBuildOptions
-
-        configInstantiateWith = Map.toList elabInstantiatedWith
-
-        configDeterministic = mempty -- doesn't matter, configIPID/configCID overridese
-        configIPID = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (prettyShow elabComponentId)
-            ElabComponent _ -> mempty
-        configCID = case elabPkgOrComp of
-            ElabPackage _ -> mempty
-            ElabComponent _ -> toFlag elabComponentId
-
-        configProgramPaths = Map.toList cfgProgramPaths
-        configProgramArgs = Map.toList cfgProgramArgs
-        configProgramPathExtra = toNubList cfgProgramPathExtra
-        configHcFlavor = toFlag (compilerFlavor pkgConfigCompiler)
-        configHcPath = mempty -- we use configProgramPaths instead
-        configHcPkg = mempty -- we use configProgramPaths instead
-        configDumpBuildInfo = toFlag cfgDumpBuildInfo
-
-        configConfigurationsFlags = solvedFlagAssignment
-        configConfigureArgs = cfgConfigureScriptArgs
-        configExtraLibDirs = fmap makeSymbolicPath cfgExtraLibDirs
-        configExtraLibDirsStatic = fmap makeSymbolicPath cfgExtraLibDirsStatic
-        configExtraFrameworkDirs = fmap makeSymbolicPath cfgExtraFrameworkDirs
-        configExtraIncludeDirs = fmap makeSymbolicPath cfgExtraIncludeDirs
-        configProgPrefix = maybe (Flag (Cabal.toPathTemplate "")) toFlag cfgProgPrefix
-        configProgSuffix = maybe (Flag (Cabal.toPathTemplate "")) toFlag cfgProgSuffix
-
-        configInstallDirs =
-            fmap
-                (toFlag . InstallDirs.toPathTemplate)
-                (elabInstallDirs storeDirLayout sharedConfig elab)
-
-        -- we only use configDependencies, unless we're talking to an old Cabal
-        -- in which case we use configConstraints
-        -- NB: This does NOT use InstallPlan.depends, which includes executable
-        -- dependencies which should NOT be fed in here (also you don't have
-        -- enough info anyway)
-        --
-        configDependencies = map cidToGivenComponent (elabLibDependencies elab)
-
-        -- Promised dependencies exist for the multi-repl, which latti does
-        -- not have: every dependency is built before its dependents.
-        configPromisedDependencies = []
-
-        configConstraints =
-            case elabPkgOrComp of
-                ElabPackage _ ->
-                    [ thisPackageVersionConstraint srcid
-                    | ConfiguredId srcid _ _uid <- elabLibDependencies elab
-                    ]
-                ElabComponent _ -> []
-
-        configTests = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (TestStanzas `optStanzaSetMember` elabStanzasEnabled elab)
-            ElabComponent _ -> mempty
-        configBenchmarks = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (BenchStanzas `optStanzaSetMember` elabStanzasEnabled elab)
-            ElabComponent _ -> mempty
-
-        configExactConfiguration = toFlag True
-        configFlagError = mempty -- TODO: [research required] appears not to be implemented
-        configScratchDir = mempty -- never use
-        configUserInstall = mempty -- don't rely on defaults
-        configPrograms_ = mempty -- never use, shouldn't exist
-        configUseResponseFiles = mempty
-        configAllowDependingOnPrivateLibs = Flag $ not $ libraryVisibilitySupported pkgConfigCompiler
-        configIgnoreBuildTools = mempty
-
-        cidToGivenComponent :: ConfiguredId -> GivenComponent
-        cidToGivenComponent (ConfiguredId srcid mb_cn cid) = GivenComponent (packageName srcid) ln cid
-          where
-            ln = case mb_cn of
-                Just (CLibName lname) -> lname
-                Just _ -> error "non-library dependency"
-                Nothing -> LMainLibName
-
-        configCoverageFor = determineCoverageFor elab plan
-
-setupHsConfigureArgs ::
-    ElaboratedConfiguredPackage ->
-    [String]
-setupHsConfigureArgs (ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage _}) = []
-setupHsConfigureArgs elab@(ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent comp}) =
-    [showComponentTarget (packageId elab) (ComponentTarget cname WholeComponent)]
-  where
-    cname =
-        fromMaybe
-            (error "setupHsConfigureArgs: trying to configure setup")
-            (compComponentName comp)
-
-setupHsCommonFlags ::
-    Verbosity ->
-    Maybe (SymbolicPath CWD (Dir Pkg)) ->
-    SymbolicPath Pkg (Dir Dist) ->
-    [String] ->
-    Bool ->
-    Cabal.CommonSetupFlags
-setupHsCommonFlags verbosity mbWorkDir builddir targets keepTempFiles =
-    Cabal.CommonSetupFlags
-        { setupDistPref = toFlag builddir
-        , setupVerbosity = toFlag $ verbosityFlags verbosity
-        , setupCabalFilePath = mempty
-        , setupWorkingDir = maybeToFlag mbWorkDir
-        , setupTargets = targets
-        , setupKeepTempFiles = toFlag keepTempFiles
-        }
-
-setupHsBuildFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    Cabal.BuildFlags
-setupHsBuildFlags _ _ common =
-    Cabal.BuildFlags
-        { buildCommonFlags = common
-        , buildProgramPaths = mempty -- unused, set at configure time
-        , buildProgramArgs = mempty -- unused, set at configure time
-        , buildNumJobs = mempty -- TODO: [nice to have] sometimes want to use toFlag (Just numBuildJobs),
-        , -- latti parallelises over packages, not within a Setup build: no
-          -- GHC job semaphore is shared with the Setup script.
-          buildUseSemaphore = mempty
-        }
-
-setupHsBuildArgs :: ElaboratedConfiguredPackage -> [String]
-setupHsBuildArgs elab@(ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage _})
-    -- Fix for #3335, don't pass build arguments if it's not supported
-    | elabSetupScriptCliVersion elab >= mkVersion [1, 17] =
-        map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
-    | otherwise =
-        []
-setupHsBuildArgs (ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent _}) =
-    []
-
-setupHsTestFlags ::
-    ElaboratedConfiguredPackage ->
-    Cabal.CommonSetupFlags ->
-    Cabal.TestFlags
-setupHsTestFlags ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}} common =
-    Cabal.TestFlags
-        { testCommonFlags = common
-        , testMachineLog = maybeToFlag cfgTestMachineLog
-        , testHumanLog = maybeToFlag cfgTestHumanLog
-        , testShowDetails = maybe (Flag Cabal.Always) toFlag cfgTestShowDetails
-        , testKeepTix = toFlag cfgTestKeepTix
-        , testWrapper = maybeToFlag cfgTestWrapper
-        , testFailWhenNoTestSuites = toFlag cfgTestFailWhenNoTestSuites
-        , testOptions = cfgTestTestOptions
-        }
-
-setupHsTestArgs :: ElaboratedConfiguredPackage -> [String]
--- TODO: Does the issue #3335 affects test as well
-setupHsTestArgs elab =
-    mapMaybe (showTestComponentTarget (packageId elab)) (elabTestTargets elab)
-
-setupHsCopyFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    FilePath ->
-    Cabal.CopyFlags
-setupHsCopyFlags _ _ common destdir =
-    Cabal.CopyFlags
-        { copyCommonFlags = common
-        , copyDest = toFlag (InstallDirs.CopyTo destdir)
-        }
-
-setupHsRegisterFlags ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedSharedConfig ->
-    Cabal.CommonSetupFlags ->
-    FilePath ->
-    Cabal.RegisterFlags
-setupHsRegisterFlags
-    ElaboratedConfiguredPackage{..}
-    _
-    common
-    pkgConfFile =
-        Cabal.RegisterFlags
-            { registerCommonFlags = common
-            , regPackageDB = mempty -- misfeature
-            , regGenScript = mempty -- never use
-            , regGenPkgConf = toFlag (Just (makeSymbolicPath pkgConfFile))
-            , regInPlace = case elabBuildStyle of
-                BuildInplaceOnly{} -> toFlag True
-                BuildAndInstall -> toFlag False
-            , regPrintId = mempty -- never use
-            }
 
 -- | The inputs to a unit's hash: the layers that precede its identity. What
 -- the solver decided, the configuration applied to it, and its
@@ -4075,7 +3669,7 @@ packageHashConfigInputs ::
     SolvedPackage ->
     PackageConfiguration ->
     PackageHashConfigInputs
-packageHashConfigInputs shared@ElaboratedSharedConfig{..} SolvedPackage{solvedFlagAssignment} cfg =
+packageHashConfigInputs ElaboratedSharedConfig{..} SolvedPackage{solvedFlagAssignment} cfg =
     PackageHashConfigInputs
         { pkgHashCompilerId = compilerId pkgConfigCompiler
         , pkgHashCompilerABI = compilerAbiTag pkgConfigCompiler
@@ -4127,7 +3721,7 @@ packageHashConfigInputs shared@ElaboratedSharedConfig{..} SolvedPackage{solvedFl
         , pkgHashHaddockUseUnicode = cfgHaddockUseUnicode
         }
   where
-    PackageConfiguration{..} = normalisePackageConfiguration shared cfg
+    PackageConfiguration{..} = normalisePackageConfiguration cfg
     LBC.BuildOptions{..} = cfgBuildOptions
 
 -- | Given the 'InstalledPackageIndex' for a nix-style package store, and an
@@ -4150,78 +3744,3 @@ improveInstallPlanWithInstalledPackages installedPkgIdSet =
 -- TODO: decide what to do if we encounter broken installed packages,
 -- since overwriting is never safe.
 
--- Path construction
-------
-
--- | The path to the directory that contains a specific executable.
--- NB: For inplace NOT InstallPaths.bindir installDirs; for an
--- inplace build those values are utter nonsense.  So we
--- have to guess where the directory is going to be.
--- Fortunately this is "stable" part of Cabal API.
--- But the way we get the build directory is A HORRIBLE
--- HACK.
-binDirectoryFor ::
-    DistDirLayout ->
-    StoreDirLayout ->
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    FilePath ->
-    FilePath
-binDirectoryFor layout storeLayout config package exe = case elabBuildStyle package of
-    BuildAndInstall -> InstallDirs.bindir (elabInstallDirs storeLayout config package)
-    BuildInplaceOnly{} -> inplaceBinRoot layout config package </> exe
-
--- | The path to the @build@ directory for an inplace build.
-inplaceBinRoot ::
-    DistDirLayout ->
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    FilePath
-inplaceBinRoot layout config package =
-    distBuildDirectory layout (elabDistDirParams config package)
-        </> "build"
-
---------------------------------------------------------------------------------
--- Configure --coverage-for flags
-
--- The list of non-pre-existing libraries without module holes, i.e. the
--- main library and sub-libraries components of all the local packages in
--- the project that are dependencies of the components being built and that do
--- not require instantiations or are instantiations.
-determineCoverageFor ::
-    -- | The package or component being configured
-    ElaboratedConfiguredPackage ->
-    ElaboratedInstallPlan ->
-    Flag [UnitId]
-determineCoverageFor configuredPkg plan =
-    Flag
-        $ mapMaybe
-            ( \case
-                InstallPlan.Installed elab
-                    | shouldCoverPkg elab -> Just $ elabUnitId elab
-                InstallPlan.Configured elab
-                    | shouldCoverPkg elab -> Just $ elabUnitId elab
-                _ -> Nothing
-            )
-        $ Graph.toList
-        $ InstallPlan.toGraph plan
-  where
-    libDeps = elabLibDependencies configuredPkg
-    shouldCoverPkg
-        elab@ElaboratedConfiguredPackage
-            { elabModuleShape
-            , elabPackage = SolvedPackage{solvedPkgId = pkgSID, solvedLocalToProject}
-            } =
-        solvedLocalToProject
-            && not (isIndefiniteOrInstantiation elabModuleShape)
-            -- TODO(#9493): We can only cover libraries in the same package
-            -- as the testsuite
-            && elabPkgSourceId configuredPkg == pkgSID
-            -- Libraries only! We don't cover testsuite modules, so we never need
-            -- the paths to their mix dirs. Furthermore, we do not install testsuites...
-            && maybe False (\case CLibName{} -> True; CNotLibName{} -> False) (elabComponentName elab)
-            -- We only want coverage for libraries which are dependencies of the given one
-            && pkgSID `elem` map confSrcId libDeps
-
-    isIndefiniteOrInstantiation :: ModuleShape -> Bool
-    isIndefiniteOrInstantiation = not . Set.null . modShapeRequires

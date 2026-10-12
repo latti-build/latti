@@ -87,6 +87,8 @@ import Distribution.Client.DistDirLayout (
     mkCabalDirLayout,
  )
 import qualified Distribution.Client.InstallPlan as InstallPlan
+import Distribution.Client.ProjectPlanOutput (writePlanExternalRepresentation)
+import Latti.ConcretePlan
 import Distribution.Client.ProjectBuilding (
     BuildFailure (..),
     BuildFailureReason (..),
@@ -118,7 +120,6 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
     ElaboratedPackageOrComponent (..),
-    ElaboratedReadyPackage,
     ElaboratedSharedConfig (..),
     elabBuildTargets,
     elabConfiguredName,
@@ -231,7 +232,7 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
     -- bring the lock up to date with the plan. The lock comes from the plan
     -- with source packages: in the improved plan, packages already in the
     -- store are no longer 'Configured'.
-    (elaboratedPlan, sourcePlan, elaboratedShared, totalIndexState, _) <-
+    (elaboratedPlan, sourcePlan, elaboratedShared, env, totalIndexState, _) <-
         rebuildInstallPlan
             verbosity
             ctxDistDirLayout
@@ -244,8 +245,12 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
         either (dieNoWrap verbosity) pure $
             lockFromPlan root sourcePlan elaboratedShared totalIndexState
     updateLock verbosity root optDryRun optLocked oldLock newLock
+    -- plan.json describes the plan with source packages in this build
+    -- environment; it is maintained on every run, not cached with the plan,
+    -- because the environment is not.
+    writePlanExternalRepresentation env (concretise env sourcePlan)
     unless (command == Lock) $
-        buildTargets verbosity ctx command optDryRun optTargets elaboratedPlan elaboratedShared
+        buildTargets verbosity ctx command optDryRun optTargets elaboratedPlan env
 
 -- | Phases 2 to 5: select the targets in the plan, find what is out of date,
 -- print the plan, build.
@@ -256,9 +261,9 @@ buildTargets ::
     Bool ->
     [Target] ->
     ElaboratedInstallPlan ->
-    ElaboratedSharedConfig ->
+    BuildEnvironment ->
     IO ()
-buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaboratedPlan elaboratedShared = do
+buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaboratedPlan env = do
 
     -- Phase 2: select what the targets ask for.
     let (select, action) = case command of
@@ -274,15 +279,17 @@ buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaborat
         then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
             notice verbosity "No test suites to run."
         else do
-            let prunedPlan = pruneInstallPlanToTargets action selectedTargets elaboratedPlan
+            -- The plan so far is pure: what to build. From here on it is
+            -- concrete: where things are in this build environment.
+            let prunedPlan = concretise env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
 
             -- Phase 3: find out what is out of date.
-            pkgsBuildStatus <- rebuildTargetsDryRun ctxDistDirLayout elaboratedShared prunedPlan
+            pkgsBuildStatus <- rebuildTargetsDryRun env prunedPlan
             let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
             debugNoWrap verbosity (InstallPlan.showInstallPlan planToExecute)
 
             -- Phase 4: say what will happen.
-            printPlan verbosity ctx optDryRun elaboratedShared planToExecute pkgsBuildStatus
+            printPlan verbosity ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
 
             -- Phase 5: do it.
             unless optDryRun $ do
@@ -290,10 +297,8 @@ buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaborat
                     rebuildTargets
                         verbosity
                         ctxProjectConfig
-                        ctxDistDirLayout
-                        (cabalStoreDirLayout ctxCabalDirLayout)
+                        env
                         planToExecute
-                        elaboratedShared
                         pkgsBuildStatus
                         ctxBuildSettings
                 reportBuildFailures verbosity planToExecute buildOutcomes
@@ -361,7 +366,7 @@ printPlan ::
     BaseContext ->
     Bool ->
     ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
+    ConcreteInstallPlan ->
     BuildStatusMap ->
     IO ()
 printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus
@@ -390,8 +395,8 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
                 Flag MaximumOptimisation -> "2"
                 NoFlag -> "1"
 
-    showPkgAndReason :: ElaboratedReadyPackage -> String
-    showPkgAndReason (ReadyPackage elab) =
+    showPkgAndReason :: ConcreteReadyPackage -> String
+    showPkgAndReason (ReadyPackage ConcreteUnit{unitPlan = elab}) =
         unwords $
             filter
                 (not . null)
@@ -456,16 +461,16 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
 --
 -- Dropped relative to cabal-install: printing the build log inline, the
 -- "simple case" that prints nothing, POSIX signal names, build reports.
-reportBuildFailures :: Verbosity -> ElaboratedInstallPlan -> BuildOutcomes -> IO ()
+reportBuildFailures :: Verbosity -> ConcreteInstallPlan -> BuildOutcomes -> IO ()
 reportBuildFailures verbosity plan buildOutcomes
     | null failures = pure ()
     | otherwise = dieNoWrap verbosity message
   where
     failures :: [(ElaboratedConfiguredPackage, BuildFailure)]
     failures =
-        [ (elab, failure)
+        [ (unitPlan unit, failure)
         | (uid, Left failure) <- Map.toList buildOutcomes
-        , InstallPlan.Configured elab <- toList (InstallPlan.lookup plan uid)
+        , InstallPlan.Configured unit <- toList (InstallPlan.lookup plan uid)
         ]
 
     (dependentFailures, directFailures) =
@@ -527,7 +532,7 @@ reportBuildFailures verbosity plan buildOutcomes
 
     ultimateDependents :: UnitId -> [String]
     ultimateDependents uid =
-        [ elabPlanPackageName verbosity pkg
+        [ elabPlanPackageName verbosity (elaboratedPlanPackage pkg)
         | pkg <- InstallPlan.reverseDependencyClosure plan [uid]
         , installedUnitId pkg /= uid
         , null (InstallPlan.revDirectDeps plan (installedUnitId pkg))

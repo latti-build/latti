@@ -31,6 +31,7 @@ library
     autogen-modules:  Paths_latti
     other-modules:    Paths_latti
     exposed-modules:
+        Latti.ConcretePlan
         Latti.Directories
         Latti.Lock
         Latti.LockedPlan
@@ -60,6 +61,7 @@ library
         Distribution.Client.PackageHash
         Distribution.Client.ProjectBuilding
         Distribution.Client.ProjectBuilding.PackageFileMonitor
+        Distribution.Client.ProjectBuilding.SetupFlags
         Distribution.Client.ProjectBuilding.Types
         Distribution.Client.ProjectBuilding.UnpackedPackage
         Distribution.Client.ProjectConfig

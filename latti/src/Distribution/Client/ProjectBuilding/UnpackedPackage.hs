@@ -41,12 +41,14 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Verbosity
 
 import Distribution.Client.PackageHash (renderPackageHashInputs)
+import Distribution.Client.ProjectBuilding.SetupFlags
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig.Types
-import Distribution.Client.ProjectPlanning
+import Distribution.Client.ProjectPlanning (elabPackageHashInputs)
 import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.RebuildMonad
 import Distribution.Client.Store
+import Latti.ConcretePlan
 
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
@@ -194,16 +196,14 @@ data PackageBuildingPhase r where
 -- receives as an argument t'PackageBuildingPhase')
 buildAndRegisterUnpackedPackage ::
     Verbosity ->
-    DistDirLayout ->
-    StoreDirLayout ->
+    BuildEnvironment ->
     BuildTimeSettings ->
     -- | Serialises registration
     MVar () ->
     -- | Serialises access to the setup executable cache
     MVar () ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
-    ElaboratedReadyPackage ->
+    ConcreteInstallPlan ->
+    ConcreteReadyPackage ->
     -- | Running 'InstalledPackageIndex', updated as @cabal-install@ registers
     -- packages
     TVar InstalledPackageIndex ->
@@ -215,18 +215,20 @@ buildAndRegisterUnpackedPackage ::
     IO ()
 buildAndRegisterUnpackedPackage
     verbosity
-    distDirLayout@DistDirLayout{distTempDirectory}
-    storeDirLayout
+    env@BuildEnvironment
+        { envShared =
+            pkgshared@ElaboratedSharedConfig
+                { pkgConfigCompiler = compiler
+                , pkgConfigPlatform = platform
+                }
+        , envPrograms = progdb
+        , envDistDirLayout = DistDirLayout{distTempDirectory}
+        }
     BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
     cacheLock
-    pkgshared@ElaboratedSharedConfig
-        { pkgConfigCompiler = compiler
-        , pkgConfigPlatform = platform
-        , pkgConfigCompilerProgs = progdb
-        }
     plan
-    rpkg@(ReadyPackage pkg)
+    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     ipiTVar
     srcdir
     builddir
@@ -344,8 +346,8 @@ buildAndRegisterUnpackedPackage
         -- The build tools the plan provides go on the PATH of every Setup
         -- phase, ahead of extra-prog-path: that one overrides the normal
         -- PATH but not them. Their data directories go in the environment.
-        extraPathEnv = elabExeDependencyPaths pkg ++ cfgProgramPathExtra (elabConfiguration pkg)
-        extraEnvOverrides = dataDirsEnvironmentForPlan distDirLayout plan
+        extraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
+        extraEnvOverrides = dataDirsEnvironment env plan
 
         mbWorkDir = Just srcdir
         commonFlags targets =
@@ -355,24 +357,23 @@ buildAndRegisterUnpackedPackage
         configureFlags =
             setupHsConfigureFlags
                 (fmap makeSymbolicPath . canonicalizePath)
-                storeDirLayout
+                env
                 plan
-                rpkg
-                pkgshared
+                unit
                 (commonFlags configureArgs)
         configureArgs = setupHsConfigureArgs pkg
 
         buildCommand = Cabal.buildCommand defaultProgramDb
-        buildFlags = setupHsBuildFlags pkg pkgshared (commonFlags buildArgs)
+        buildFlags = setupHsBuildFlags (commonFlags buildArgs)
         buildArgs = setupHsBuildArgs pkg
 
-        copyFlags destdir = setupHsCopyFlags pkg pkgshared (commonFlags copyArgs) destdir
+        copyFlags destdir = setupHsCopyFlags (commonFlags copyArgs) destdir
         -- In theory, we could want to copy less things than those that were
         -- built, but instead, we simply copy the targets that were built.
         copyArgs = buildArgs
 
         registerFlags pkgConfDest =
-            setupHsRegisterFlags pkg pkgshared (commonFlags []) pkgConfDest
+            setupHsRegisterFlags pkg (commonFlags []) pkgConfDest
 
         testCommand = Cabal.testCommand
         testFlags = setupHsTestFlags pkg (commonFlags testArgs)
@@ -438,7 +439,8 @@ buildAndRegisterUnpackedPackage
                         buildType
                         setupProgDb
                         pkgshared
-                        rpkg
+                        pkg
+                        (unitPackageDBStack unit)
                         ipi
                         configureArgs
                     )
@@ -508,7 +510,7 @@ buildAndRegisterUnpackedPackage
                 { useCabalLibVersion = cabalLibVersion
                 , useCompiler = compiler
                 , usePlatform = platform
-                , usePackageDB = elabPackageDBStack pkgshared pkg
+                , usePackageDB = unitPackageDBStack unit
                 , useProgramDb = progdb
                 , useDistPref = builddir
                 , useWorkingDir = srcdir
@@ -967,14 +969,12 @@ isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"
 
 buildInplaceUnpackedPackage ::
     Verbosity ->
-    DistDirLayout ->
-    StoreDirLayout ->
+    BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
     MVar () ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
-    ElaboratedReadyPackage ->
+    ConcreteInstallPlan ->
+    ConcreteReadyPackage ->
     TVar InstalledPackageIndex ->
     BuildStatusRebuild ->
     SymbolicPath CWD (Dir Pkg) ->
@@ -982,14 +982,12 @@ buildInplaceUnpackedPackage ::
     IO BuildResult
 buildInplaceUnpackedPackage
     verbosity
-    distDirLayout@DistDirLayout{distPackageCacheDirectory}
-    storeDirLayout
+    env@BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{distPackageCacheDirectory}}
     buildSettings
     registerLock
     cacheLock
-    pkgshared
     plan
-    rpkg@(ReadyPackage pkg)
+    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     ipiTVar
     buildStatus
     srcdir
@@ -1005,12 +1003,10 @@ buildInplaceUnpackedPackage
 
         buildAndRegisterUnpackedPackage
             verbosity
-            distDirLayout
-            storeDirLayout
+            env
             buildSettings
             registerLock
             cacheLock
-            pkgshared
             plan
             rpkg
             ipiTVar
@@ -1038,7 +1034,7 @@ buildInplaceUnpackedPackage
                                 then do
                                     ipkg <-
                                         runRegister
-                                            (elabPackageDBStack pkgshared pkg)
+                                            (unitPackageDBStack unit)
                                             Cabal.defaultRegisterOptions
                                     -- Keep the per-project running InstalledPackageIndex up to date.
                                     -- See (ProjIPI2) from Note [Per-project InstalledPackageIndex]
@@ -1062,9 +1058,9 @@ buildInplaceUnpackedPackage
         buildResult :: BuildResultMisc
         buildResult = (docsResult, testsResult)
 
-        dparams = elabDistDirParams pkgshared pkg
+        dparams = unitDistDirParams unit
 
-        packageFileMonitor = newPackageFileMonitor pkgshared distDirLayout dparams
+        packageFileMonitor = newPackageFileMonitor distDirLayout dparams
 
         withFileMonitor :: IO [MonitorFilePath] -> IO ()
         withFileMonitor runAction = do
@@ -1093,12 +1089,7 @@ buildInplaceUnpackedPackage
                         listSimple
 
             let dep_monitors =
-                    map monitorFileHashed $
-                        elabInplaceDependencyBuildCacheFiles
-                            distDirLayout
-                            pkgshared
-                            plan
-                            pkg
+                    map monitorFileHashed (unitInplaceDependencyBuildCacheFiles unit)
             updatePackageBuildFileMonitor
                 packageFileMonitor
                 (getSymbolicPath srcdir)
@@ -1139,33 +1130,32 @@ buildInplaceUnpackedPackage
 
 buildAndInstallUnpackedPackage ::
     Verbosity ->
-    DistDirLayout ->
-    StoreDirLayout ->
+    BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
     MVar () ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
-    ElaboratedReadyPackage ->
+    ConcreteInstallPlan ->
+    ConcreteReadyPackage ->
     TVar InstalledPackageIndex ->
     SymbolicPath CWD (Dir Pkg) ->
     SymbolicPath Pkg (Dir Dist) ->
     IO BuildResult
 buildAndInstallUnpackedPackage
     verbosity
-    distDirLayout
-    storeDirLayout@StoreDirLayout
-        { storePackageDBStack
+    env@BuildEnvironment
+        { envShared =
+            pkgshared@ElaboratedSharedConfig
+                { pkgConfigCompiler = compiler
+                , pkgConfigPlatform = platform
+                }
+        , envStoreDirLayout = storeDirLayout
+        , envStorePackageDBs = storePackageDBs
         }
     buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
     registerLock
     cacheLock
-    pkgshared@ElaboratedSharedConfig
-        { pkgConfigCompiler = compiler
-        , pkgConfigPlatform = platform
-        }
     plan
-    rpkg@(ReadyPackage pkg)
+    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     ipiTVar
     srcdir
     builddir = do
@@ -1186,12 +1176,10 @@ buildAndInstallUnpackedPackage
 
         buildAndRegisterUnpackedPackage
             verbosity
-            distDirLayout
-            storeDirLayout
+            env
             buildSettings
             registerLock
             cacheLock
-            pkgshared
             plan
             rpkg
             ipiTVar
@@ -1220,13 +1208,11 @@ buildAndInstallUnpackedPackage
                                         ++ prettyShow uid
                             | otherwise = do
                                 assert
-                                    ( elabPackageDBStack pkgshared pkg
-                                        == storePackageDBStack compiler (elabPackageDbs pkg)
-                                    )
+                                    (unitPackageDBStack unit == storePackageDBs)
                                     (return ())
                                 ipkg <-
                                     runRegister
-                                        (elabPackageDBStack pkgshared pkg)
+                                        (unitPackageDBStack unit)
                                         Cabal.defaultRegisterOptions
                                             { Cabal.registerMultiInstance = True
                                             , Cabal.registerSuppressFilesCheck = True
@@ -1241,7 +1227,7 @@ buildAndInstallUnpackedPackage
                             storeDirLayout
                             compiler
                             uid
-                            (copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy)
+                            (copyPkgFiles verbosity pkgshared unit runCopy)
                             registerPkg
 
                     -- Keep the per-project running InstalledPackageIndex TVar up to date.
@@ -1324,16 +1310,15 @@ buildAndInstallUnpackedPackage
 -- | The copy part of the installation phase when doing build-and-install
 copyPkgFiles ::
     Verbosity ->
-    StoreDirLayout ->
     ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
+    ConcreteUnit ->
     -- | The 'runCopy' function which invokes ./Setup copy for the
     -- given filepath
     (FilePath -> IO ()) ->
     -- | The temporary dir file path
     FilePath ->
     IO (FilePath, [FilePath])
-copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy tmpDir = do
+copyPkgFiles verbosity pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} runCopy tmpDir = do
     let tmpDirNormalised = normalise tmpDir
     runCopy tmpDirNormalised
     -- Note that the copy command has put the files into
@@ -1341,7 +1326,7 @@ copyPkgFiles verbosity storeDirLayout pkgshared pkg runCopy tmpDir = do
     -- the store knows which dir will be the final store entry.
     let prefix =
             normalise $
-                dropDrive (InstallDirs.prefix (elabInstallDirs storeDirLayout pkgshared pkg))
+                dropDrive (InstallDirs.prefix unitInstallDirs)
         entryDir = tmpDirNormalised </> prefix
 
     -- if there weren't anything to build, it might be that directory is not created

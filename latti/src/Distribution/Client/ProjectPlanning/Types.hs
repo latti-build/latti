@@ -50,20 +50,13 @@ module Distribution.Client.ProjectPlanning.Types (
     elabTestTargets,
     elabBenchTargets,
     elabStanzasEnabled,
-    elabDistDirParams,
-    elabInstallDirs,
-    elabPackageDBStack,
-    storePackageInstallDirs,
-    elabExeDependencyPaths,
     elabLibDependencies,
     elabOrderLibDependencies,
     elabExeDependencies,
     elabOrderExeDependencies,
     elabSetupDependencies,
     elabPkgConfigDependencies,
-    elabInplaceDependencyBuildCacheFiles,
     elabRequiresRegistration,
-    dataDirsEnvironmentForPlan,
     elabPlanPackageName,
     elabConfiguredName,
     elabComponentName,
@@ -103,7 +96,6 @@ import Distribution.Pretty (Pretty (..), prettyShow)
 
 import Distribution.Client.PackageHash
 
-import Distribution.Client.DistDirLayout
 import Distribution.Client.InstallPlan (
     GenericInstallPlan,
     GenericPlanPackage (..),
@@ -128,16 +120,13 @@ import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.ModuleName (ModuleName)
 import Distribution.Package
 import qualified Distribution.PackageDescription as Cabal
-import Distribution.Simple.Build.PathsModule (pkgPathEnvVar)
 import qualified Distribution.Simple.BuildTarget as Cabal
 import Distribution.Simple.Compiler
 import Distribution.Simple.InstallDirs (PathTemplate)
-import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.LocalBuildInfo (
     ComponentName (..),
     LibraryName (..),
  )
-import Distribution.Simple.Program
 import Distribution.Simple.Setup (
     DumpBuildInfo (..),
     HaddockTarget,
@@ -150,32 +139,25 @@ import Distribution.Solver.Types.OptionalStanza
 import Distribution.System
 import Distribution.Types.ComponentRequestedSpec
 import qualified Distribution.Types.LocalBuildConfig as LBC
-import Distribution.Types.PackageDescription (PackageDescription (..))
 import Distribution.Types.PkgconfigVersion
-import Distribution.Utils.Path (getSymbolicPath)
 import Distribution.Version
 
-import Control.Monad (guard)
 import Data.Binary (Binary)
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (fold)
 import qualified Data.List.NonEmpty as NE
-import qualified Data.Map as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (mapMaybe)
 import qualified Data.Monoid as Mon
 import Distribution.Utils.Structured (Structured)
 import Distribution.Verbosity
 import GHC.Generics (Generic)
-import System.FilePath ((</>))
 import Text.PrettyPrint (hsep, parens, text)
 
--- | The combination of an elaborated install plan plus a
--- 'ElaboratedSharedConfig' contains all the details necessary to be able
--- to execute the plan without having to make further policy decisions.
---
--- It does not include dynamic elements such as resources (such as http
--- connections).
+-- | What to build: every policy decision is made, for the compiler and
+-- platform of its 'ElaboratedSharedConfig', and nothing about where
+-- anything is on this machine. Executing it takes the build environment:
+-- "Latti.ConcretePlan" joins the two into the concrete plan the builder
+-- runs.
 type ElaboratedInstallPlan =
     GenericInstallPlan
         InstalledPackageInfo
@@ -218,29 +200,16 @@ showElaboratedInstallPlan = InstallPlan.showInstallPlan_gen showNode
 
         local_deps cfg = [pretty (confInstId uid) | uid <- elabLibDependencies cfg]
 
--- TODO: [code cleanup] decide if we really need this, there's not much in it
+-- | What the plan is for, shared by every node: the compiler and the
+-- platform. Both are inputs of every unit hash. Nothing here says where
+-- anything is on this machine: the program paths, the store, the project's
+-- build directory and the package dbs are the 'Latti.ConcretePlan.BuildEnvironment',
+-- which is never part of the plan.
 data ElaboratedSharedConfig = ElaboratedSharedConfig
     { pkgConfigPlatform :: Platform
     , pkgConfigCompiler :: Compiler -- TODO: [code cleanup] replace with CompilerInfo
-    , pkgConfigCompilerProgs :: ProgramDb
-    -- ^ All known programs configured once for the project: the compiler
-    -- (e.g. ghc & ghc-pkg) plus associated tools (hsc2hs, haddock, hpc,
-    -- runghc) and toolchain programs (ar, ld, strip). Once constructed,
-    -- only the 'configuredPrograms' are used.
-    , pkgConfigInstallDirTemplates :: InstallDirs.InstallDirTemplates
-    -- ^ The install directory templates for inplace builds: the compiler's
-    -- user defaults overridden by the project's @install-dirs@ settings.
-    -- Store builds ignore them; see 'storePackageInstallDirs'.
-    , pkgConfigStorePackageDBs :: PackageDBStackCWD
-    -- ^ The package databases every unit builds against: the global db, the
-    -- project's extra dbs, and the store db.
-    , pkgConfigInplacePackageDB :: PackageDBCWD
-    -- ^ The project's own package db, where inplace units register. See
-    -- 'elabPackageDBStack'.
     }
-    deriving (Generic, Show)
-
--- TODO: [code cleanup] no Eq instance
+    deriving (Eq, Generic, Show)
 
 instance Binary ElaboratedSharedConfig
 instance Structured ElaboratedSharedConfig
@@ -316,14 +285,25 @@ data PackageConfiguration = PackageConfiguration
     -- warn if ALL local packages don't have any tests.)
     , cfgPackageDbs :: [Maybe PackageDBCWD]
     -- ^ The extra package dbs the project configuration asks for. Part of
-    -- the unit's hash. The stack actually used is 'elabPackageDBStack'.
+    -- the unit's hash. The stack actually used is the concrete unit's
+    -- ('Latti.ConcretePlan.unitPackageDBStack').
     , -- TODO: make per-component variants of these flags
       cfgBuildOptions :: LBC.BuildOptions
     , cfgDumpBuildInfo :: DumpBuildInfo
     , cfgProgramPaths :: Map String FilePath
+    -- ^ The program paths the project configuration sets for this package.
+    -- The compiler's own programs are not here: where they are is a fact
+    -- of the build environment, added at configure time.
     , cfgProgramArgs :: Map String [String]
+    -- ^ The program arguments the package is configured with: the
+    -- compiler's configured arguments plus the project configuration's.
+    , cfgProgramArgsNormalised :: Map String [String]
+    -- ^ 'cfgProgramArgs' as the unit hash and the file monitors see them:
+    -- normalised with 'programNormaliseArgs' for the version of each
+    -- program, so that two argument lists that mean the same thing
+    -- compare equal. Computed once, when the package is configured, so the
+    -- plan carries what its identity needs without the program db.
     , cfgProgramPathExtra :: [FilePath]
-    , cfgConfiguredPrograms :: [ConfiguredProgram]
     , cfgConfigureScriptArgs :: [String]
     , cfgExtraLibDirs :: [FilePath]
     , cfgExtraLibDirsStatic :: [FilePath]
@@ -539,38 +519,14 @@ elabBenchTargets = targetsBench . elabTargets
 elabStanzasEnabled :: ElaboratedConfiguredPackage -> OptionalStanzaSet
 elabStanzasEnabled = targetsStanzasEnabled . elabTargets
 
--- | Normalise the program arguments so that two configurations that mean
--- the same thing compare equal; used by the unit hash and the file
--- monitors.
-normalisePackageConfiguration ::
-    ElaboratedSharedConfig ->
-    PackageConfiguration ->
-    PackageConfiguration
-normalisePackageConfiguration ElaboratedSharedConfig{pkgConfigCompilerProgs} cfg =
-    cfg{cfgProgramArgs = Map.mapMaybeWithKey lookupFilter (cfgProgramArgs cfg)}
-  where
-    knownProgramDb = addKnownPrograms builtinPrograms pkgConfigCompilerProgs
+-- | A configuration as the unit hash and the file monitors see it: the
+-- program arguments replaced by their normalised form, so that two
+-- configurations that mean the same thing compare equal.
+normalisePackageConfiguration :: PackageConfiguration -> PackageConfiguration
+normalisePackageConfiguration cfg = cfg{cfgProgramArgs = cfgProgramArgsNormalised cfg}
 
-    pkgDesc :: PackageDescription
-    pkgDesc = cfgPkgDescription cfg
-
-    removeEmpty :: [String] -> Maybe [String]
-    removeEmpty [] = Nothing
-    removeEmpty xs = Just xs
-
-    lookupFilter :: String -> [String] -> Maybe [String]
-    lookupFilter n args = removeEmpty $ case lookupKnownProgram n knownProgramDb of
-        Just p -> programNormaliseArgs p (getVersion p) pkgDesc args
-        Nothing -> args
-
-    getVersion :: Program -> Maybe Version
-    getVersion p = lookupProgram p knownProgramDb >>= programVersion
-
-normaliseConfiguredPackage ::
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    ElaboratedConfiguredPackage
-normaliseConfiguredPackage shared = onConfiguration (normalisePackageConfiguration shared)
+normaliseConfiguredPackage :: ElaboratedConfiguredPackage -> ElaboratedConfiguredPackage
+normaliseConfiguredPackage = onConfiguration normalisePackageConfiguration
 
 -- | The package/component contains/is a library and so must be registered
 elabRequiresRegistration :: ElaboratedConfiguredPackage -> Bool
@@ -633,56 +589,6 @@ elabRequiresRegistration elab =
     is_lib (CLibName _) = True
     is_lib _ = False
 
--- | Construct the environment needed for the data files to work.
--- This consists of a separate @*_datadir@ variable for each
--- inplace package in the plan.
-dataDirsEnvironmentForPlan ::
-    DistDirLayout ->
-    ElaboratedInstallPlan ->
-    [(String, Maybe FilePath)]
-dataDirsEnvironmentForPlan distDirLayout =
-    mapMaybe
-        ( InstallPlan.foldPlanPackage
-            (const Nothing)
-            (dataDirEnvVarForPackage distDirLayout)
-        )
-        . InstallPlan.toList
-
--- | Construct an environment variable that points
--- the package's datadir to its correct location.
--- This might be:
--- * 'Just' the package's source directory plus the data subdirectory
---   for inplace packages.
--- * 'Nothing' for packages installed in the store (the path was
---   already included in the package at install/build time).
-dataDirEnvVarForPackage ::
-    DistDirLayout ->
-    ElaboratedConfiguredPackage ->
-    Maybe (String, Maybe FilePath)
-dataDirEnvVarForPackage distDirLayout pkg =
-    case elabBuildStyle pkg of
-        BuildAndInstall -> Nothing
-        BuildInplaceOnly{} ->
-            Just
-                ( pkgPathEnvVar (elabPkgDescription pkg) "datadir"
-                , Just dataDirPath
-                )
-  where
-    srcPath (LocalUnpackedPackage path) = path
-    srcPath (RepoTarballPackage _repo _packageId) = unpackedPath
-    unpackedPath =
-        distUnpackedSrcDirectory distDirLayout $ elabPkgSourceId pkg
-    rawDataDir = getSymbolicPath $ dataDir (elabPkgDescription pkg)
-    pkgDir = srcPath (elabPkgSourceLocation pkg)
-    dataDirPath
-        | null rawDataDir =
-            pkgDir
-        | otherwise =
-            pkgDir </> rawDataDir
-
--- NB: rawDataDir may be absolute, in which case
--- (</>) drops its first argument.
-
 instance Package ElaboratedConfiguredPackage where
     packageId = elabPkgSourceId
 
@@ -730,111 +636,6 @@ elabConfiguredName verbosity elab
             ++ prettyShow (packageId elab)
     | otherwise =
         prettyShow (elabUnitId elab)
-
--- | The install directories of a unit in the store: a directory named by
--- the unit id, with a fixed layout underneath.
-storePackageInstallDirs ::
-    StoreDirLayout ->
-    Compiler ->
-    UnitId ->
-    InstallDirs.InstallDirs FilePath
-storePackageInstallDirs
-    StoreDirLayout
-        { storePackageDirectory
-        , storeDirectory
-        }
-    compiler
-    unitid =
-        InstallDirs.InstallDirs
-            { InstallDirs.prefix = prefix
-            , InstallDirs.bindir = bindir
-            , InstallDirs.libdir = libdir
-            , InstallDirs.libsubdir = ""
-            , -- Note: on macOS, we place libraries into
-              --       @store/lib@ to work around the load
-              --       command size limit of macOSs mach-o linker.
-              --       See also @PackageHash.hashedInstalledPackageIdVeryShort@
-              InstallDirs.dynlibdir =
-                if buildOS == OSX then store </> "lib" else libdir
-            , InstallDirs.bytecodelibdir = libdir
-            , InstallDirs.flibdir = libdir
-            , InstallDirs.libexecdir = prefix </> "libexec"
-            , InstallDirs.libexecsubdir = ""
-            , InstallDirs.includedir = libdir </> "include"
-            , InstallDirs.datadir = datadir
-            , InstallDirs.datasubdir = ""
-            , InstallDirs.docdir = docdir
-            , InstallDirs.mandir = datadir </> "man"
-            , InstallDirs.htmldir = htmldir
-            , InstallDirs.haddockdir = htmldir
-            , InstallDirs.sysconfdir = prefix </> "etc"
-            }
-      where
-        store = storeDirectory compiler
-        prefix = storePackageDirectory compiler unitid
-        bindir = prefix </> "bin"
-        libdir = prefix </> "lib"
-        datadir = prefix </> "share"
-        docdir = datadir </> "doc"
-        htmldir = docdir </> "html"
-
--- | Where a unit's files go once built: a store directory named by the unit
--- id, or the project's install-dir templates for an inplace unit. A view of
--- the unit and the layouts, not a field of the plan, so instantiation can
--- change a unit's id or build style without rewriting anything else.
-elabInstallDirs ::
-    StoreDirLayout ->
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    InstallDirs.InstallDirs FilePath
-elabInstallDirs storeDirLayout elaboratedShared elab
-    | isInplaceBuildStyle (elabBuildStyle elab) =
-        -- use the ordinary default install dirs
-        ( InstallDirs.absoluteInstallDirs
-            (elabPkgSourceId elab)
-            (elabUnitId elab)
-            (compilerInfo (pkgConfigCompiler elaboratedShared))
-            InstallDirs.NoCopyDest
-            (pkgConfigPlatform elaboratedShared)
-            (pkgConfigInstallDirTemplates elaboratedShared)
-        )
-            { -- absoluteInstallDirs sets these as 'undefined' but we have
-              -- to use them as "Setup.hs configure" args
-              InstallDirs.libsubdir = ""
-            , InstallDirs.libexecsubdir = ""
-            , InstallDirs.datasubdir = ""
-            }
-    | otherwise =
-        -- use special simplified install dirs
-        storePackageInstallDirs
-            storeDirLayout
-            (pkgConfigCompiler elaboratedShared)
-            (elabUnitId elab)
-
--- | The package db stack a unit is configured, built and registered with. A
--- store unit sees the store dbs; an inplace unit sees those plus the
--- project's own db. Derived from the build style rather than stored, so a
--- unit whose build style changes (instantiation can make a store unit
--- inplace) needs no other field rewritten.
-elabPackageDBStack :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> PackageDBStackCWD
-elabPackageDBStack shared elab
-    | isInplaceBuildStyle (elabBuildStyle elab) =
-        pkgConfigStorePackageDBs shared ++ [pkgConfigInplacePackageDB shared]
-    | otherwise = pkgConfigStorePackageDBs shared
-
-elabDistDirParams :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> DistDirParams
-elabDistDirParams shared elab =
-    DistDirParams
-        { distParamUnitId = installedUnitId elab
-        , distParamComponentId = elabComponentId elab
-        , distParamPackageId = elabPkgSourceId elab
-        , distParamComponentName = case elabPkgOrComp elab of
-            ElabComponent comp -> compComponentName comp
-            ElabPackage _ -> Nothing
-        , distParamCompilerId = compilerId (pkgConfigCompiler shared)
-        , distParamPlatform = pkgConfigPlatform shared
-        , distParamOptimization = LBC.withOptimization $ elabBuildOptions elab
-        }
 
 -- | The full set of dependencies which dictate what order we
 -- need to build things in the install plan: "order dependencies"
@@ -888,16 +689,6 @@ elabExeDependencies elab = map confInstId $
         ElabPackage pkg -> CD.nonSetupDeps (pkgExeDependencies pkg)
         ElabComponent comp -> compExeDependencies comp
 
--- | This returns the paths of all the executables we depend on; we
--- must add these paths to PATH before invoking the setup script.
--- (This is usually what you want, not 'elabExeDependencies', if you
--- actually want to build something.)
-elabExeDependencyPaths :: ElaboratedConfiguredPackage -> [FilePath]
-elabExeDependencyPaths elab =
-    case elabPkgOrComp elab of
-        ElabPackage pkg -> map snd $ CD.nonSetupDeps (pkgExeDependencyPaths pkg)
-        ElabComponent comp -> map snd (compExeDependencyPaths comp)
-
 -- | The setup dependencies (the library dependencies of the setup executable;
 -- note that it is not legal for setup scripts to have executable
 -- dependencies at the moment.)
@@ -914,39 +705,6 @@ elabPkgConfigDependencies ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackag
     pkgPkgConfigDependencies pkg
 elabPkgConfigDependencies ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent comp} =
     compPkgConfigDependencies comp
-
--- | The cache files of all our inplace dependencies which,
--- when updated, require us to rebuild.  See #4202 for
--- more details.  Essentially, this is a list of filepaths
--- that, if our dependencies get rebuilt, will themselves
--- get updated.
---
--- Note: the hash of these cache files gets built into
--- the build cache ourselves, which means that we end
--- up tracking transitive dependencies!
---
--- Note: This tracks the "build" cache file, but not
--- "registration" or "config" cache files.  Why not?
--- Arguably we should...
---
--- Note: This is a bit of a hack, because it is not really
--- the hashes of the SOURCES of our (transitive) dependencies
--- that we should use to decide whether or not to rebuild,
--- but the output BUILD PRODUCTS.  The strategy we use
--- here will never work if we want to implement unchanging
--- rebuilds.
-elabInplaceDependencyBuildCacheFiles ::
-    DistDirLayout ->
-    ElaboratedSharedConfig ->
-    ElaboratedInstallPlan ->
-    ElaboratedConfiguredPackage ->
-    [FilePath]
-elabInplaceDependencyBuildCacheFiles layout sconf plan root_elab =
-    go =<< InstallPlan.directDeps plan (nodeKey root_elab)
-  where
-    go = InstallPlan.foldPlanPackage (const []) $ \elab -> do
-        guard (isInplaceBuildStyle (elabBuildStyle elab))
-        return $ distPackageCacheFile layout (elabDistDirParams sconf elab) "build"
 
 -- | Some extra metadata associated with an
 -- 'ElaboratedConfiguredPackage' which indicates that the "package"
@@ -979,9 +737,6 @@ data ElaboratedComponent = ElaboratedComponent
     -- internal executables).
     , compPkgConfigDependencies :: [(PkgconfigName, Maybe PkgconfigVersion)]
     -- ^ The @pkg-config@ dependencies of the component
-    , compExeDependencyPaths :: [(ConfiguredId, FilePath)]
-    -- ^ The paths all our executable dependencies will be installed
-    -- to once they are installed.
     , compOrderLibDependencies :: [UnitId]
     -- ^ The UnitIds of the libraries (identifying elaborated packages/
     -- components) that must be built before this project.  This
@@ -1015,8 +770,6 @@ data ElaboratedPackage = ElaboratedPackage
     -- a library registration
     , pkgExeDependencies :: ComponentDeps [ConfiguredId]
     -- ^ Dependencies on executable packages.
-    , pkgExeDependencyPaths :: ComponentDeps [(ConfiguredId, FilePath)]
-    -- ^ Paths where executable dependencies live.
     , pkgPkgConfigDependencies :: [(PkgconfigName, Maybe PkgconfigVersion)]
     -- ^ Dependencies on @pkg-config@ packages.
     -- NB: this is NOT per-component (although it could be)

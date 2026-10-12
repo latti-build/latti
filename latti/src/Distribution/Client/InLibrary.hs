@@ -14,8 +14,6 @@ where
 import Distribution.Backpack.DescribeUnitId (setupMessage')
 import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.FileMonitor ( MonitorFilePath )
-import Distribution.Client.Types.ReadyPackage
-    ( GenericReadyPackage(ReadyPackage) )
 
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Compiler (Compiler, PackageDBStackCWD)
@@ -78,9 +76,13 @@ data LibraryConfigureInputs = LibraryConfigureInputs
 libraryConfigureInputsFromElabPackage ::
     VerbosityHandles ->
     BuildType ->
+    -- | The package's program db, not the environment's: the compiler's
+    -- programs plus the builtin ones, on the package's search path.
     ProgramDb ->
     ElaboratedSharedConfig ->
-    ElaboratedReadyPackage ->
+    ElaboratedConfiguredPackage ->
+    -- | The package db stack the unit is configured with.
+    PackageDBStackCWD ->
     InstalledPackageIndex ->
     -- | targets
     [String] ->
@@ -89,13 +91,12 @@ libraryConfigureInputsFromElabPackage
     verbHandles
     bt
     progDb
-    -- NB: don't use the ProgramDb from the ElaboratedSharedConfig;
-    -- that one is only for the compiler itself and not for the package.
-    shared@ElaboratedSharedConfig
+    ElaboratedSharedConfig
         { pkgConfigPlatform = plat
         , pkgConfigCompiler = compil
         }
-    (ReadyPackage pkg)
+    pkg
+    packageDBs
     ipi
     userTargets =
         LibraryConfigureInputs
@@ -122,7 +123,7 @@ libraryConfigureInputsFromElabPackage
                     , LBC.withPrograms = progDb
                     , LBC.withBuildOptions = elabBuildOptions pkg
                     }
-            , packageDBStack = elabPackageDBStack shared pkg
+            , packageDBStack = packageDBs
             , packageDescription = pkgDescr
             , gPackageDescription = gpkgDescr
             , flagAssignment = elabFlagAssignment pkg

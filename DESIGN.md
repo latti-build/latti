@@ -779,6 +779,19 @@ that it links the package. Reason: the whole build path is now in one place
 and can be replaced function by function as the milestones land, instead
 of behind a package boundary.
 
+**Decided (2026-10-12).** The prototype's plan is pure. The elaborated plan
+and its nodes hold what to build for one compiler and platform and nothing
+about the machine: no program paths, no store or build directory, no
+package db; the unit hash is a function of the node alone. The build
+environment (configured programs, store and build-directory layouts,
+install-dir templates, package dbs) is a separate value, built every run
+and never cached, locked or serialised. A concrete plan, the pure plan
+with each unit's directories and paths attached, is made once after
+pruning and is what the dry run, the build and `plan.json` consume. This
+is cargo's `Unit`/`CompilationFiles` split and the static target graph of
+§8; it is what the per-module build graph will take as input.
+`latti/README.md`, "The plan node", has the details.
+
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache
 root, and no longer shares cabal-install's (`$CABAL_DIR/packages` or its
