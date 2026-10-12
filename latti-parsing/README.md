@@ -258,7 +258,7 @@ case select (Path [Step Child (Named "library") [], Step Child (Named "build-dep
 ```
 
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
-`differential/` makes. On all 200,488 `.cabal` files in today's Hackage index,
+`differential/` makes. On all 201,135 `.cabal` files in today's Hackage index,
 the cabal repository's 1,327 files, and 700k fuzzed inputs, rendering the
 parsed document gives back the input exactly, the fields and warnings are
 those of `Cabal-fields`, and the placement rules are a fixed point. The same
@@ -277,6 +277,7 @@ $ cd differential
 $ cabal run differential -- --edits ../../cabal-fields
 checked 31671 edits on 1327 files (3 not expressible in the layout), 0 files breaking a law
 $ cabal run differential -- --edits --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+checked 16894013 edits on 201135 files (54997 not expressible in the layout), 0 files breaking a law
 ```
 
 The edits "not expressible in the layout" are the ones the API refuses
@@ -284,10 +285,10 @@ with `NoLayout`: a second line in an inline value, an item in a braced block
 written on one line. The first implementation's run over the index found
 four real bugs and one wrong law before it came back clean, and this one's
 found one more (trailing spaces after a closing brace); `EXACT.md`'s last
-section lists them. The run over the whole index takes about three hours,
-because every check re-renders and re-parses the whole file several times;
-the rerun after that last fix was at 20,000 files with none breaking a law
-when this was written, and this line will carry its result when it is done.
+section lists them. The run over the whole index takes about an hour and
+three quarters, because every check re-renders and re-parses the whole file
+several times; the run above, with the cursor laws included, is from
+2026-10-12.
 
 **Is it fast enough?** On the benchmark corpus above, `parseDocument` is the
 parse, `readFields` adds the projection, and rendering the tree back costs
