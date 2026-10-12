@@ -71,7 +71,6 @@ module Distribution.Client.ProjectPlanning (
     configureCompiler,
 
     -- * Setup.hs CLI flags for building
-    setupHsScriptOptions,
     setupHsCommonFlags,
     setupHsConfigureFlags,
     setupHsConfigureArgs,
@@ -121,7 +120,6 @@ import Distribution.Client.ProjectPlanning.SetupPolicy (
  )
 import Distribution.Client.ProjectPlanning.Types as Ty
 import Distribution.Client.RebuildMonad
-import Distribution.Client.SetupWrapper
 import Distribution.Client.Store
 import Distribution.Client.Types.ConfiguredId
     ( ConfiguredId(..),
@@ -219,7 +217,6 @@ import qualified Distribution.Solver.Types.ComponentDeps as CD
 
 import qualified Distribution.Utils.Graph as Graph
 
-import Control.Concurrent.MVar (MVar)
 import Control.Exception (assert)
 import Control.Monad (liftM2, when)
 import Control.Monad.IO.Class (liftIO)
@@ -3738,68 +3735,6 @@ mapConfiguredPackage f (InstallPlan.Installed pkg) =
     InstallPlan.Installed (f pkg)
 mapConfiguredPackage _ (InstallPlan.PreExisting pkg) =
     InstallPlan.PreExisting pkg
-
--- The other aspects of our Setup.hs policy lives here where we decide on
--- the 'SetupScriptOptions'.
---
--- Our current policy for the 'SetupCustomImplicitDeps' case is that we
--- try to make the implicit deps cover everything, and we don't allow the
--- compiler to pick up other deps. This may or may not be sustainable, and
--- we might have to allow the deps to be non-exclusive, but that itself would
--- be tricky since we would have to allow the Setup access to all the packages
--- in the store and local dbs.
-
-setupHsScriptOptions ::
-    ElaboratedReadyPackage ->
-    ElaboratedInstallPlan ->
-    ElaboratedSharedConfig ->
-    DistDirLayout ->
-    SymbolicPath CWD (Dir Pkg) ->
-    SymbolicPath Pkg (Dir Dist) ->
-    MVar () ->
-    SetupScriptOptions
--- TODO: Fix this so custom is a separate component.  Custom can ALWAYS
--- be a separate component!!! See #9986.
-setupHsScriptOptions
-    (ReadyPackage elab@ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}, ..})
-    plan
-    shared@ElaboratedSharedConfig{..}
-    distdir
-    srcdir
-    builddir
-    cacheLock =
-        SetupScriptOptions
-            { useCabalLibVersion = cfgSetupScriptCliVersion
-            , useCompiler = pkgConfigCompiler
-            , usePlatform = pkgConfigPlatform
-            , usePackageDB = elabPackageDBStack shared elab
-            , useDependencies =
-                [ (uid, srcid)
-                | ConfiguredId srcid (Just (CLibName LMainLibName)) uid <-
-                    elabSetupDependencies elab
-                ]
-            , useVersionMacros = cfgSetupScriptStyle == SetupCustomExplicitDeps
-            , useProgramDb = pkgConfigCompilerProgs
-            , useDistPref = builddir
-            , useLoggingHandle = Nothing -- this gets set later
-            , useWorkingDir = srcdir
-            , useExtraPathEnv = elabExeDependencyPaths elab ++ cfgProgramPathExtra
-            , -- note that the above adds the extra-prog-path directly following the elaborated
-              -- dep paths, so that it overrides the normal path, but _not_ the elaborated extensions
-              -- for build-tools-depends.
-              useExtraEnvOverrides = dataDirsEnvironmentForPlan distdir plan
-            , setupCacheLock = cacheLock
-            , isMainLibOrExeComponent = case elabPkgOrComp of
-                -- if it's a package, it's all together, so we have to assume it's
-                -- at least a library or executable.
-                ElabPackage _ -> True
-                -- if it's a component, we have to check if it's a Main Library or Executable
-                -- as opposed to SubLib, FLib, Test, Bench, or Setup component.
-                ElabComponent (ElaboratedComponent{compSolverName = CD.ComponentLib}) -> True
-                ElabComponent (ElaboratedComponent{compSolverName = CD.ComponentExe _}) -> True
-                -- everything else is not a main lib or exe component
-                ElabComponent _ -> False
-            }
 
 -- | To be used for the input for elaborateInstallPlan.
 --

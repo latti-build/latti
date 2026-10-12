@@ -302,11 +302,11 @@ register flags lbi _args = Cabal.register pkgDescr lbi flags
 
 -- latti never runs a @build-type: Hooks@ package in-library: such packages
 -- always go through an external Setup executable (see
--- "Distribution.Client.SetupWrapper"). cabal-install instead talks to a
--- separately compiled hooks executable through the @hooks-exe@ package; that
--- protocol is not carried over. So the only build types that reach this
--- module are Simple and Configure, and their hooks are Cabal's own. Pre-build
--- hooks are Cabal's 'builtinPreBuildHooks'.
+-- "Distribution.Client.ProjectBuilding.UnpackedPackage"). cabal-install
+-- instead talks to a separately compiled hooks executable through the
+-- @hooks-exe@ package; that protocol is not carried over. So the only build
+-- types that reach this module are Simple and Configure, and their hooks are
+-- Cabal's own. Pre-build hooks are Cabal's 'builtinPreBuildHooks'.
 buildTypeSetupHooks :: BuildType -> SetupHooks
 buildTypeSetupHooks bt = case bt of
     Configure -> autoconfSetupHooks

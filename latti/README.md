@@ -116,8 +116,8 @@ differences are deliberate:
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
-cabal-install is 90 modules and about 45,000 lines. latti keeps 53 of them,
-about 25,000 lines, under their cabal-install module names. They are not
+cabal-install is 90 modules and about 45,000 lines. latti keeps 52 of them,
+about 24,000 lines, under their cabal-install module names. They are not
 kept diffable against upstream (`DESIGN.md` §17, 2026-10-08): the planner's
 node type and its elaboration were restructured, see [The plan
 node](#the-plan-node). latti adds 3,700 lines of its own: `Latti.*`, `app/`
@@ -149,10 +149,15 @@ and `test/`.
   tarballs, tarball URLs and `source-repository-package` checkouts, with
   `Types.SourceRepo`, `HttpUtils.downloadURI` and their error constructors.
   Git and URL sources (`DESIGN.md` §4) will be built anew;
-- `SetupWrapper`'s fallback that searched the installed package index for
-  a Cabal library to compile a Setup script against. The planner always
-  decides that version: it adds a Cabal setup dependency to every Hooks
-  package, and fixes the spec version for everything else;
+- `SetupWrapper`. It decided at every phase, from the build type and the
+  Cabal version, whether a package's Setup runs in-library or through a
+  Setup executable; the planner had already decided that
+  (`SetupScriptStyle`), so `UnpackedPackage` now reads the decision once,
+  at configure, and runs the phases either way. With it went the fallback
+  that searched the installed package index for a Cabal library to compile
+  a Setup script against. The planner always decides that version: it adds
+  a Cabal setup dependency to every Hooks package, and fixes the spec
+  version for everything else;
 - GHCJS: the Setup script is compiled with GHC, and the Cabal-version
   table and the shared-library default know only GHC;
 - the `hooks-exe` dependency, and `echo`, `edit-distance`, `parsec`,
@@ -167,8 +172,8 @@ and `test/`.
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase (see [The plan node](#the-plan-node)); `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), solves around it when it does not fit, or solves when there is none; elaboration takes the source hashes from the lock and looks up only the rest; `planPackages` became `solverParams`, the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | export `validateSolverResult` and the fields of `DepResolverParams`, for the plan built from a lock; `resolveDependencies` fails with a `ResolverFailure`, which carries the conflict set; `hashValueFromBytes` |
 | `RebuildMonad` | every `rerunIfChanged` cache also monitors the running executable, by path and content, so a new `latti` plans again |
-| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking |
-| `SetupWrapper`, `InLibrary` | one entry point, `setupWrapper`, for the phases latti runs, always on a plan node; the Cabal version of a Setup is the planner's choice, never searched for; Hooks never in-library; no `hooks-exe` |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | read the layered node; install directories and package db stacks are computed from it, not stored; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose |
+| `InLibrary` | the phases latti runs, always on a plan node; Hooks never in-library; no `hooks-exe` |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
 | `Tar` | `createTarGzFile` and `extractTarGzFile` from `Compat.Tar`, for `tar` 0.7 only |
