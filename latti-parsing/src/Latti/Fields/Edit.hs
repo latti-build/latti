@@ -35,6 +35,7 @@ module Latti.Fields.Edit
     -- * Items in a container
   , insertItem
   , deleteItems
+  , deleteItemAt
 
     -- * Lines in a field value
   , setValueLines
@@ -61,7 +62,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import Data.Char (toUpper)
 import Data.Either (fromRight)
-import Data.List (findIndex, sortOn)
+import Data.List (findIndex, sortOn, zip4)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Latti.Fields.Field (FieldName)
 import Latti.Fields.Optics (Container (..), blockOf, set)
@@ -101,6 +102,9 @@ data Placement
     Before (Item Token -> Bool)
   | -- | after the last match; 'Last' if none matches
     After (Item Token -> Bool)
+  | -- | before the item with this index among the container's items, clamped
+    -- to their number; what "Latti.Fields.Cursor" uses
+    AtIndex Int
 
 placementIndex :: Placement -> [Item Token] -> Int
 placementIndex p is = case p of
@@ -109,6 +113,7 @@ placementIndex p is = case p of
   AfterFields -> fromMaybe n (findIndex isSection is)
   Before f -> fromMaybe n (findIndex f is)
   After f -> maybe n (\j -> n - j) (findIndex f (reverse is))
+  AtIndex k -> max 0 (min n k)
   where
     n = length is
     isSection ItemSection {} = True
@@ -234,13 +239,23 @@ insertItem style placement new c
 -- takes the deleted one's indentation, which keeps it from becoming part of
 -- the field before.
 deleteItems :: Container c => (Item Token -> Bool) -> c Token -> c Token
-deleteItems p c
-  | not (any p is) = c
+deleteItems p = deleteItemsWhere (const p)
+
+-- | Delete the item with the given index among a container's items, and
+-- nothing else, by the rules of 'deleteItems'. Out of range, nothing
+-- changes.
+deleteItemAt :: Container c => Int -> c Token -> c Token
+deleteItemAt k = deleteItemsWhere (\j _ -> j == k)
+
+-- | 'deleteItems', with the predicate also given each item's index.
+deleteItemsWhere :: Container c => (Int -> Item Token -> Bool) -> c Token -> c Token
+deleteItemsWhere p c
+  | not (or (zipWith p [0 ..] is)) = c
   | otherwise = unlined gaps' is' c
   where
     (gaps, is) = lined c
     final = last gaps
-    (gaps', is') = go (gapTail (firstGap gaps)) (gapVirtual (firstGap gaps)) Nothing Nothing Nothing (zip3 gaps is (drop 1 gaps))
+    (gaps', is') = go (gapTail (firstGap gaps)) (gapVirtual (firstGap gaps)) Nothing Nothing Nothing (zip4 [0 ..] gaps is (drop 1 gaps))
 
     -- tailKept: the tail for the next kept gap.
     -- virtual: whether the next kept gap starts the document.
@@ -251,8 +266,8 @@ deleteItems p c
     -- their lines, for the next item if it is indented further.
     go tailKept virtual carry handOn narrow triples = case triples of
       [] -> ([Gap tailKept (mergeIntoEnd carry (gapWhole final)) (gapPartial final) virtual], [])
-      (g, i, next) : rest
-        | p i ->
+      (j, g, i, next) : rest
+        | p j i ->
             let (notOwned, _) = splitOwned (mergeKept carry (gapWhole g))
                 starts = isJust (gapPartial g)
                 nextShares = not (null rest) && isNothing (gapPartial next)

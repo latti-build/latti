@@ -9,11 +9,16 @@
 --   was built ('checkedRender', law 3), and that the new item is indented and
 --   aligned like its siblings;
 -- * insert and delete a value line in every field, the same way;
--- * delete every item, one at a time, and require 'checkedRender' to succeed.
+-- * delete every item, one at a time, and require 'checkedRender' to succeed;
+-- * for every item, check that inserting before or after it, or deleting it,
+--   through a cursor is the container edit at that index, and that the new
+--   item is in focus (law 10, @EXACT.md@ §15); likewise 'insertFirst' and
+--   'insertLast' on the container's own cursor.
 module Edits (editViolations, EditStats (..), noStats, addStats) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
+import Latti.Fields.Cursor
 import Latti.Fields.Edit
 import qualified Latti.Fields.Optics as L
 import Latti.Fields.Parser (parseDocument)
@@ -48,6 +53,8 @@ checkContainer doc i =
     ]
       ++ map lineEdits [0 .. fieldCount - 1]
       ++ map deletion [0 .. itemCount - 1]
+      ++ map cursorLaws [0 .. itemCount - 1]
+      ++ [containerCursorLaws]
   where
     style = inferStyle doc
     combine (a, s) (b, t) = (a ++ b, addStats s t)
@@ -120,9 +127,37 @@ checkContainer doc i =
         null (valueLineTokens value) && any ((== Space) . tokenKind) (takeWhile ((/= Newline) . tokenKind) ts)
       _ -> False
 
-    deletion j = case at i (\c -> Right (deleteNth j c)) doc :: Either EditError (Document Token) of
+    deletion j = case deleteAt j of
       Right doc1 -> (law3 ("delete item " ++ show j) doc1, EditStats 1 0)
       Left e -> ([here ++ "delete item " ++ show j ++ ": " ++ show e], EditStats 1 0)
+    deleteAt j = at i (\c -> Right (deleteItemAt j c)) doc :: Either EditError (Document Token)
+
+    -- Law 10: an edit through a cursor is the container edit at the focus's
+    -- index. The comparisons are on trees, so they cost no parse.
+    newField = NewField testName ["a"]
+    cursors = containerCursors doc i
+    cursorLaws j = case drop j cursors of
+      [] -> ([here ++ "no cursor for item " ++ show j], noStats)
+      cj : _ ->
+        ( concat
+            [ [here ++ "insertAfter " ++ show j ++ " is not insertItem at " ++ show (j + 1) ++ " (law 10)" | (fromCursor <$> insertAfter style newField cj) /= at i (insertItem style (AtIndex (j + 1)) newField) doc]
+            , [here ++ "insertBefore " ++ show j ++ " is not insertItem at " ++ show j ++ " (law 10)" | (fromCursor <$> insertBefore style newField cj) /= at i (insertItem style (AtIndex j) newField) doc]
+            , [here ++ "insertAfter " ++ show j ++ " does not focus the new item" | Right c <- [insertAfter style newField cj], itemName (focus c) /= testName]
+            , [here ++ "delete " ++ show j ++ " is not deleteItemAt (law 10)" | either id fromCursor (delete cj) /= either (const doc) id (deleteAt j)]
+            ]
+        , noStats
+        )
+    containerCursorLaws
+      | i == 0 = ([], noStats)
+      | otherwise = case drop (i - 1) (select (Path [Step Descendant AnySection []]) doc) of
+          [] -> ([here ++ "no cursor for the container"], noStats)
+          sc : _ ->
+            ( concat
+                [ [here ++ "insertFirst is not insertItem First (law 10)" | (fromCursor <$> insertFirst style newField sc) /= at i (insertItem style First newField) doc]
+                , [here ++ "insertLast is not insertItem Last (law 10)" | (fromCursor <$> insertLast style newField sc) /= at i (insertItem style Last newField) doc]
+                ]
+            , noStats
+            )
 
     law3 what doc1 = case checkedRender doc1 of
       Left e -> [here ++ what ++ ": " ++ show e ++ "\n" ++ indent (render doc1)]
@@ -171,13 +206,14 @@ countSections c = sum [1 + countSections s | ItemSection s <- L.toListOf L.items
 onNth :: Int -> (a -> Either e a) -> a -> Counter e a
 onNth j f x = Counter $ \n -> (n + 1, if n == j then f x else Right x)
 
--- | Delete the item with the given index, and nothing else: items can be
--- equal, so it is renamed to a marker first and deleted by name.
-deleteNth :: L.Container c => Int -> c Token -> c Token
-deleteNth j c = deleteItems ((== marker) . itemName) marked
-  where
-    marker = "x-latti-deleted"
-    marked = either (const c) id (snd (runCounter (L.items (onNth j (Right . L.set (L.itemNameToken . L.text) marker)) c) 0))
+-- | Cursors at the items of the container with the given number, numbered
+-- as 'at' numbers containers: 0 is the document, and its sections follow in
+-- pre-order, which is the order a 'Descendant' step yields them in.
+containerCursors :: Document Token -> Int -> [Cursor]
+containerCursors doc 0 = select (Path [Step Child AnyItem []]) doc
+containerCursors doc i = case drop (i - 1) (select (Path [Step Descendant AnySection []]) doc) of
+  sc : _ -> child sc
+  [] -> []
 
 itemIndentOf :: Item Token -> B.ByteString
 itemIndentOf = itemIndent

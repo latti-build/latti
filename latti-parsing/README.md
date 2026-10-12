@@ -64,6 +64,7 @@ after the last syntax token of a file is warned about here either.
 | `.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
 | `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
 | `.Syntax`, `.Edit`, `.Optics`, `.Style`; `parseDocument` in `.Parser` | — | new: the lossless syntax tree the parser builds, exact printing and editing; see [Exact printing](#exact-printing) |
+| `.Cursor` | — | new: a zipper over that tree, with XPath-style paths; see [Cursors and paths](#cursors-and-paths) |
 
 Code moving over from `Cabal-fields` renames its imports from
 `Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
@@ -237,16 +238,39 @@ editDocument
 `parseDocument` builds, so the two accept and reject exactly the same files,
 with the same errors.
 
+### Cursors and paths
+
+The traversals edit every match at once. `Latti.Fields.Cursor` is for what
+falls between them and the container edits: one of several items with the
+same name, an edit relative to a position, keeping hold of what an edit
+produced, and the byte offset of an item, which the tree does not store. A
+`Cursor` is a zipper with one item in focus; a `Path` is a sequence of
+XPath-style steps (axis, test, predicates) that selects cursors in document
+order, or, when it uses only the child axis, doubles as a traversal.
+Positions are zero-based. Cursor edits delegate to the container edits, so
+the whitespace rules have one implementation (`EXACT.md` §15).
+
+```haskell
+-- the second build-depends in library, then a field after it, in focus
+case select (Path [Step Child (Named "library") [], Step Child (Named "build-depends") [At 1]]) doc of
+  c : _ -> fromCursor <$> insertAfter (inferStyle doc) (NewField "ghc-options" ["-Wall"]) c
+  [] -> Right doc
+```
+
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
 `differential/` makes. On all 200,488 `.cabal` files in today's Hackage index,
 the cabal repository's 1,327 files, and 700k fuzzed inputs, rendering the
 parsed document gives back the input exactly, the fields and warnings are
-those of `Cabal-fields`, and the placement rules are a fixed point.
+those of `Cabal-fields`, and the placement rules are a fixed point. The same
+runs check the cursor laws of §15 on every item: zipping a cursor up after
+any move gives the document back, a child-axis path agrees with its
+traversal, and every item's offset finds it again.
 `differential --edits` then edits every container of every file: it inserts
 a field and a section, inserts and deletes a value line in every field, and
 deletes every item in turn, and requires each result to parse back to what
 was built, each insertion to be undone exactly by the matching deletion, and
-each new item to be indented and aligned like its siblings.
+each new item to be indented and aligned like its siblings; for every item
+it also checks that the cursor edits are the container edits at that index.
 
 ```console
 $ cd differential

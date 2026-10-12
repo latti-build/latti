@@ -1,13 +1,16 @@
--- | The laws of @latti-parsing/EXACT.md@ §12 that hold for any input, and the
--- token invariants of its §5. None of them needs the reference: they compare
--- 'parseDocument' with this package's own 'readFields'.
+-- | The laws of @latti-parsing/EXACT.md@ §12 that hold for any input, the
+-- token invariants of its §5, and the cursor laws of its §15. None of them
+-- needs the reference: they compare 'parseDocument' with this package's own
+-- 'readFields'.
 module Exact (exactViolations) where
 
 import qualified Data.ByteString as B
 import Data.Word (Word8)
 import Data.Foldable (toList)
 import Data.Functor (void)
+import Latti.Fields.Cursor
 import Latti.Fields.Edit (normalise)
+import qualified Latti.Fields.Optics as L
 import qualified Latti.Fields.Parser as New
 import Latti.Fields.Syntax
 
@@ -20,6 +23,10 @@ import Latti.Fields.Syntax
 -- * Law 4: 'normalise' is the identity on what 'parseDocument' returns.
 -- * The token invariants, and that the tree's shape places every token
 --   where the placement rules say.
+-- * Laws 7, 8 and 9 of §15, on every item: zipping a cursor up, after any
+--   move, gives the document back; a child-axis path agrees with its
+--   traversal; the offset of every item finds it again, and its extent
+--   slices its bytes out of the input.
 exactViolations :: B.ByteString -> [String]
 exactViolations bs = case (New.readFields bs, New.parseDocument bs) of
   (Left e, Left e')
@@ -34,7 +41,36 @@ exactViolations bs = case (New.readFields bs, New.parseDocument bs) of
       , ["normalise changes a parsed document" | normalise d /= d]
       , tokenInvariants d
       , shapeInvariants d
+      , cursorLaws bs d
       ]
+
+-- | Laws 7, 8 and 9 of @EXACT.md@ §15.
+cursorLaws :: B.ByteString -> Document Token -> [String]
+cursorLaws bs d =
+  concat
+    [ ["law 7: zipping up cursor " ++ show (indexPath c) ++ " is not the identity" | c <- cursors, fromCursor c /= d]
+    , ["law 7: a move from cursor " ++ show (indexPath c) ++ " changes the document" | c <- cursors, m <- moves c, fromCursor m /= d]
+    , ["law 8: path " ++ showPath p ++ " disagrees with its traversal" | p <- lawfulPaths, not (agrees p)]
+    , ["law 9: cursorAt (offset) misses cursor " ++ show (indexPath c) | c <- cursors, cursorAt (offset c) d /= Just c]
+    , ["law 9: the extent of cursor " ++ show (indexPath c) ++ " does not slice its bytes" | c <- cursors, let (a, b) = extent c, B.take (b - a) (B.drop a bs) /= renderTokens (focus c)]
+    ]
+  where
+    cursors = select (Path [Step Descendant AnyItem []]) d
+    moves c = concatMap ($ c) [parent, child, followingSibling, precedingSibling, ancestor, descendant]
+    agrees p = case traversal p of
+      Just t -> map focus (select p d) == L.toListOf t d
+      Nothing -> False
+    -- Child-axis paths: the shapes, and every name in the file.
+    lawfulPaths =
+      [ Path [Step Child AnyItem []]
+      , Path [Step Child AnySection [], Step Child AnyField []]
+      , Path [Step Child AnySection [At 0], Step Child AnyItem [AtLast]]
+      ]
+        ++ [Path [Step Child AnySection [Has (Path [Step Child (Named n) []])], Step Child (Named n) []] | n <- names]
+        ++ [Path [Step Child (Named n) [At 1]] | n <- names]
+    names = dedupe (map itemName (L.universe d))
+    dedupe (x : xs) = x : dedupe (filter (/= x) xs)
+    dedupe [] = []
 
 tokenInvariants :: Document Token -> [String]
 tokenInvariants d = concat (zipWith check [0 :: Int ..] tokens) ++ adjacency
@@ -56,10 +92,10 @@ tokenInvariants d = concat (zipWith check [0 :: Int ..] tokens) ++ adjacency
 -- | Every slot holds the kinds it is meant to: names where names go, lines
 -- in values, arguments and trivia in headers, trivia only among children.
 shapeInvariants :: Document Token -> [String]
-shapeInvariants (Document cs) = concatMap child cs
+shapeInvariants (Document cs) = concatMap kid cs
   where
-    child (Trivia t) = ["syntax token among children: " ++ show t | not (isTrivia (tokenKind t))]
-    child (Node i) = item i
+    kid (Trivia t) = ["syntax token among children: " ++ show t | not (isTrivia (tokenKind t))]
+    kid (Node i) = item i
     item (ItemField (FieldItem ind name bc colon value)) =
       concat
         [ indent ind
@@ -77,8 +113,8 @@ shapeInvariants (Document cs) = concatMap child cs
         , ["section name is " ++ show name | tokenKind name /= Name]
         , ["in a header: " ++ show t | t <- header, not (argKind (tokenKind t) || isTrivia (tokenKind t))]
         , case body of
-            LayoutBody cs' -> concatMap child cs'
-            BracedBody (Braced open cs' close after) -> brace OpenBrace open ++ concatMap child cs' ++ brace CloseBrace close ++ trivia after
+            LayoutBody cs' -> concatMap kid cs'
+            BracedBody (Braced open cs' close after) -> brace OpenBrace open ++ concatMap kid cs' ++ brace CloseBrace close ++ trivia after
         ]
     lines' ts = ["in a value: " ++ show t | t <- ts, tokenKind t /= Line, not (isTrivia (tokenKind t))]
     indent ts = ["indentation is " ++ show ts | not (all ((== Space) . tokenKind) ts) || length ts > 1]

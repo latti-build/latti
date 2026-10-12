@@ -6,6 +6,8 @@ is four spaces (§9), names carry no meaning at this layer (below), and lexer
 warnings play no part in this API. Editing the entries of a list value was
 first placed in this package and moved out the same day, because it needs
 value syntax that the fields format does not define (see Non-goals).
+A cursor (zipper) API with XPath-style paths was proposed and implemented
+the same day (2026-10-12, §15).
 
 **Rebuilt 2026-10-12.** The first implementation attached trivia to tokens
 (each token carried its leading and trailing whitespace as bytes, the model
@@ -46,7 +48,8 @@ belong to that step, not to this document.
 12. [Laws and tests](#laws-and-tests)
 13. [Implementation in the parser](#implementation-in-the-parser)
 14. [Modules](#modules)
-15. [Changes made while implementing](#changes-made-while-implementing)
+15. [Cursors and paths](#cursors-and-paths)
+16. [Changes made while implementing](#changes-made-while-implementing)
 
 ---
 
@@ -908,6 +911,7 @@ passes.
 | `Latti.Fields.Optics` | yes | `Container`, lenses and traversals, `over`, `set`, `toListOf` |
 | `Latti.Fields.Style` | yes | `Style`, `inferStyle`, `defaultStyle`; per-container inference |
 | `Latti.Fields.Edit` | yes | `NewItem`, `Placement`, item and line edits, `normalise`, `checkedRender`, `editDocument`, `newDocument` |
+| `Latti.Fields.Cursor` | yes | `Cursor`, the moves and axes, `offset`, `extent`, `cursorAt`, `Path` and its evaluators, the cursor edits (§15) |
 | `Latti.Fields.Placement` | no | the placement rules: Rule 2's claim, `absorbAll`, `normalise`; the line-level view of a sequence that `Edit` and `Style` share |
 | `Latti.Fields.Project` | no | the projection to `[Field Position]` and the warnings |
 | `Latti.Fields.Grammar` | no | the grammar, returning `Document Token`; `ParseError` |
@@ -917,7 +921,329 @@ optics). `Latti.Fields.Field`, `.Position` and `.Pretty` mirror
 `Cabal-fields` and are unchanged. The README's "API differences" table has a
 row for the additions.
 
+## Cursors and paths
+
+Status: **implemented** (2026-10-12). Proposed and implemented the same
+day. Decided the same day: cursors focus items only, positions are
+zero-based and in document order, the predicate set is closed, and cursor
+edits delegate to the container edits of §8 (below). What implementation
+settled differently from the draft is in §16.
+
+The traversals of §7 edit every match at once, which is what a traversal
+means, and the edits of §8 take a container and place a new item by a
+predicate. Four things fall between them:
+
+- **One of several matches.** Names repeat, so "the second `build-depends`
+  in `library`" is a legitimate target. The only way to reach it today is
+  the raw `block` list.
+- **Edits relative to a position.** Insert after this item, delete this
+  item, without re-finding it by a predicate that might match another.
+- **Keeping hold of what an edit produced.** `insertItem` returns the
+  container; finding the new item again means a second lookup by name.
+  rowan needs annotations and a mapping for this (`SyntaxEditor`,
+  rust-analyzer); a zipper gets it for free, since the new item is the focus.
+- **Offsets on demand.** The tree carries no positions, because an edit
+  would make them stale (§1). A cursor computes the focus's offset from its
+  context when asked, so "the item at this byte" and "the field on line n"
+  are answered without storing anything. This is what `cabal-add` and the
+  HLS cabal plugin work from.
+
+A cursor is a zipper over the tree: an item in focus, and everything around
+it. rowan's red tree is the same structure, and its own source describes it
+as a zipper; this is the pure version. It is small here because the tree has
+two kinds of container (the document, and a section with either body) and
+fields are leaves.
+
+### The model: a path selects items
+
+If you squint, the fields format is XML without mixed content: items with
+names that repeat freely, sections holding items, fields holding text, and
+comments as nodes, in one document order. XPath is the query language for
+that shape, and its semantics are borrowed here:
+
+- **A step yields a sequence of items, in document order, without
+  duplicates.** A step is `Cursor -> [Cursor]`; a path is their composition
+  in the list monad.
+- **A step is an axis, a test and predicates.** The axis says where to
+  look, the test which items count, the predicates which of those to keep.
+- **The traversals of §7 are this language restricted to the child axis.**
+  `L.sectionsNamed "library" [] . L.fieldsNamed "build-depends"` is
+  `/library/build-depends`. The same path evaluates two ways: to cursors
+  (any axis) or to a traversal (child axis only; see Evaluation).
+
+What is not borrowed: one-based positions, and the reversed counting XPath
+uses on backward axes; attributes and namespaces, since section arguments
+are positional; the XPath 2 type system and string functions. Section
+arguments are matched as `sectionsNamed` matches them, by their projected
+bytes.
+
+### Types
+
+```haskell
+-- Latti.Fields.Cursor
+
+-- | An item, and everything around it. Abstract.
+data Cursor
+
+-- Entering and leaving.
+toCursor   :: Document Token -> Maybe Cursor   -- the first item, if there is one
+fromCursor :: Cursor -> Document Token         -- zip up; the tree, edits included
+focus      :: Cursor -> Item Token
+indexPath  :: Cursor -> [Int]                  -- the focus's place as indices from the root
+
+-- Moves, one step.
+up, down, left, right :: Cursor -> Maybe Cursor   -- the enclosing section; the first item in the focus; the previous and next item at the same level
+
+-- Axes. Each yields its items in document order.
+self, parent, ancestor, child, descendant,
+  followingSibling, precedingSibling :: Cursor -> [Cursor]
+
+-- Offsets, in bytes of the rendered document.
+offset   :: Cursor -> Int                         -- where the focus's indentation starts
+extent   :: Cursor -> (Int, Int)                  -- offset, and where its last line ends
+cursorAt :: Int -> Document Token -> Maybe Cursor -- the innermost item whose extent holds the byte
+
+-- Paths.
+data Path = Path [Step]
+data Step = Step Axis Test [Pred]
+data Axis = Child | Descendant | Parent | Ancestor | FollowingSibling | PrecedingSibling | Self
+data Test
+  = AnyItem                    -- *
+  | AnyField                   -- field()
+  | AnySection                 -- section()
+  | Named FieldName            -- a field or section with this name, compared as mkName compares
+  | FieldNamed FieldName       -- field(name)
+  | SectionNamed FieldName     -- section(name)
+data Pred
+  = At Int                     -- [i]: the i-th of the step's items, zero-based, in document order
+  | AtLast                     -- [last()]
+  | Has Path                   -- [path]: the path, from the item, yields something
+  | Args [ByteString]          -- [args = …]: a section whose projected arguments are exactly these
+  | Where (Item Token -> Bool) -- the escape hatch; prints as [?]
+
+select     :: Path -> Document Token -> [Cursor]
+selectFrom :: Path -> Cursor -> [Cursor]
+showPath   :: Path -> String                     -- /library/build-depends[1]
+traversal  :: Path -> Maybe (forall f. Applicative f => (Item Token -> f (Item Token)) -> Document Token -> f (Document Token))
+```
+
+Internally the cursor is the focus, its left siblings reversed, its right
+siblings, and a frame: the top, or a section minus its children together
+with that section's own siblings and frame. Siblings are the raw children
+of the container, trivia and items; a move skips the trivia, and an edit
+through the cursor rebuilds the container and lets `Edit` decompose it.
+
+The document is the context of a path's first step, and it is not an item.
+So `parent` of a top-level item is empty, `ancestor` stops at top-level
+items, and `Child` from the document yields the top-level items.
+
+Why these shapes:
+
+- **Items only.** The focus is always an item. The trivia between items is
+  reachable as the gaps on either side of the focus, and every consumer so
+  far wants an item. Comments are nodes in this model, as they are in XPath
+  (`comment()`), so a comment focus can be added later without changing the
+  shape of what exists.
+- **An AST, not bare functions.** A `Path` value can be printed, which gives
+  error messages their location ("no field at `/library/build-depends`"),
+  can be evaluated as a traversal when that is lawful, and can be given a
+  parser later if a command-line surface wants one. Bare `Cursor ->
+  [Cursor]` functions compose but cannot be shown. The one function-valued
+  predicate, `Where`, is the escape hatch, and prints as such.
+- **Zero-based, document-order positions.** Consistent with `valueLineAt`,
+  and one rule instead of XPath's two. On a backward axis `At 0` is
+  therefore the first in the file and `AtLast` the nearest to the focus.
+- **`cursorAt` finds the innermost item.** An item's extent is its own
+  lines (Rule 1), so a blank line between two fields of a section is in
+  neither field; `cursorAt` then yields the section, or `Nothing` at the
+  top level. Offsets are bytes because that is what an editor hands over;
+  a line and column come from the same walk `readFields` uses (§6), should
+  a caller want them.
+
+### Evaluation
+
+`select` evaluates a path from the document, step by step, each step from
+every cursor the previous one yielded, in document order and without
+duplicates. A `Descendant` or `Ancestor` step from two cursors can reach
+the same item twice; the duplicate is dropped, as XPath's node-set
+semantics drop it.
+
+`traversal` gives the same path as a §7 traversal, so that an edit can be
+applied to every match in one pass. It is defined only for paths whose
+axes, in `Has` predicates too, are all `Child`: any other axis can reach
+one item from two contexts, and a traversal that visits a focus twice is
+not lawful. For such paths it returns `Nothing`. As with `fieldsNamed`, a
+traversal with predicates is lawful only if the update keeps the match
+(§7).
+
+The two agree where both exist:
+
+```haskell
+map focus (select p d) == L.toListOf t d    -- whenever traversal p == Just t
+```
+
+### Editing through a cursor
+
+```haskell
+insertBefore, insertAfter :: Style -> NewItem -> Cursor -> Either EditError Cursor  -- the focus moves to the new item
+insertFirst,  insertLast  :: Style -> NewItem -> Cursor -> Either EditError Cursor  -- into the focused section
+delete :: Cursor -> Either (Document Token) Cursor  -- the focus moves to the following sibling, else the preceding, else the parent
+modify  :: (Item Token -> Item Token) -> Cursor -> Cursor
+modifyM :: Functor f => (Item Token -> f (Item Token)) -> Cursor -> f Cursor
+modifyField   :: Applicative f => (FieldItem Token -> f (FieldItem Token)) -> Cursor -> f Cursor      -- a section is left alone
+modifySection :: Applicative f => (SectionItem Token -> f (SectionItem Token)) -> Cursor -> f Cursor  -- a field is left alone
+```
+
+**The rule: cursor edits delegate to the container edits.** Everything hard
+about an edit is in §8 and §9, and it is implemented once, in `insertItem`
+and `deleteItems`, which take a container. A cursor edit rebuilds the
+focused item's container from its frame and siblings, applies the
+container edit, and focuses the result by index. Two additions to §8 make
+that possible, both small:
+
+```haskell
+data Placement = … | AtIndex Int                       -- among the container's items; clamped
+deleteItemAt :: Container c => Int -> c Token -> c Token
+```
+
+Consequences:
+
+- `insertFirst` and `insertLast` on a field fail with `NoLayout`, since a
+  field has no block to lay items out in.
+- `modify` and `modifyM` are for the token lenses; `modifyField` and
+  `modifySection` for the line edits of §8 and `setSectionArgs`, which take
+  the item at its own type: `modifyField (insertValueLine s 2 "Foo.Baz")` on
+  a field focus. None of them can change how many items there are.
+- `delete` returns the document when it deleted the last item, since no
+  item is left to focus.
+- Laws 3 and 5 of §12 hold for cursor edits because a cursor edit is a
+  container edit. `checkedRender` and `editDocument` are unchanged: a caller
+  zips up and checks as before.
+
+**One edit per cursor.** A cursor holds the whole rest of the tree as its
+context, so after an edit through one cursor, every other cursor from the
+same `select` is stale: zipping it up gives a document without the edit.
+The rule is to re-select after each edit. That is what `latti add` needs,
+and what the worked example below does. XQuery Update's pending update
+list, and rust-analyzer's `SyntaxEditor`, solve the general problem by
+collecting edits against a snapshot and applying them at once, with
+conflict rules; a cursor reduces to a path of indices from the root, which
+is what such a batch would key on. Not built until something needs it.
+
+### Worked example
+
+Add a line to a field, creating the field if there is none, in every
+`library` section, through cursors:
+
+```haskell
+addLine :: Style -> FieldName -> ByteString -> Document Token -> Either EditError (Document Token)
+addLine s name line = go 0
+  where
+    libraries i = Path [Step Child (SectionNamed "library") [Args [], At i]]
+    go i doc = case select (libraries i) doc of
+      [] -> Right doc
+      lib : _ -> do
+        doc' <- fromCursor <$> case selectFrom (Path [Step Child (FieldNamed name) []]) lib of
+          f : _ -> modifyField (insertValueLine s maxBound line) f
+          [] -> insertLast s (NewField name [line]) lib
+        go (i + 1) doc'
+```
+
+Compared with §11's traversal version, this chooses the first field of the
+name where there are several, and re-selects between edits. The traversal
+version edits every field of the name at once in one pass. Both are
+correct; they mean different things.
+
+### Laws and tests
+
+7. **Zipping is the identity.** `fromCursor <$> toCursor d == Just d` for
+   any document with an item, and `fromCursor (m c) == fromCursor c` for
+   every cursor `m` reaches from `c` along any axis.
+8. **Paths agree with traversals.** `map focus (select p d) == L.toListOf t
+   d` whenever `traversal p == Just t`.
+9. **Offsets round-trip.** `cursorAt (offset c) (fromCursor c) == Just c`
+   for every item cursor `c`, and `render (fromCursor c)` sliced at
+   `extent c` is `renderTokens (focus c)`.
+10. **Cursor edits are container edits.** `fromCursor <$> insertAfter s n c`
+    equals the document with `insertItem s (AtIndex (k + 1)) n` applied to
+    the focus's container, where `k` is the focus's index among that
+    container's items; likewise `insertBefore` with `k`, and `delete` with
+    `deleteItemAt k`.
+
+Where they run: laws 7, 8 and 9 on every item of every input `differential`
+checks (the Hackage index, the cabal corpus, both fuzzers) and on every
+golden input in `test/ExactSpec.hs`; law 10 alongside law 5 in
+`differential --edits`, for every item of every container, and
+`insertFirst` and `insertLast` against `First` and `Last` on every section;
+golden tests in `test/ExactSpec.hs` for `showPath` and `select` on each
+axis and predicate over a small nested document, for `cursorAt` at a byte
+inside an item, in a gap between items, on a header line's newline, and in
+the trivia at the end of a file, and for each cursor edit, including where
+the focus lands.
+
+### Prior art
+
+| tool | what it is | what is taken |
+|---|---|---|
+| rowan's red tree (`cursor.rs`) | a zipper over the immutable green tree; parent pointers and offsets computed on the way down | the structure; here pure, and typed |
+| XPath 1.0 | axes, node tests, predicates; a step yields a node set in document order | the semantics of a step, the axis names, positional and existence predicates |
+| `xmlstarlet ed` | update, insert before, insert after, append child, delete, at every match of a path | the shape of a path-driven edit command, should `latti` grow one |
+| XQuery Update Facility; rust-analyzer's `SyntaxEditor` | edits collected against a snapshot, applied at once, with conflict rules | the model for batching, deferred; `before`, `after`, `as first into`, `as last into` are the placements of §8 |
+| `toml_edit`, Go `modfile`, `buildozer` | lookup by key path | not applicable: names repeat, so a path is positions or a walk |
+| `zippers`, `Control.Zipper` | generic zippers over lenses | not used: no dependencies, and two container kinds make a hand-written one about a hundred lines |
+
+### Not in this proposal
+
+- **A string syntax for paths.** `showPath` prints; nothing parses. A
+  parser is a small addition if a command-line surface wants
+  `/library/build-depends[1]`, and the AST is shaped so that the two would
+  correspond one to one.
+- **Batched edits** (above).
+- **A comment focus**, and **a cursor over value lines.** `valueLineAt` and
+  the line edits already take the focused field through `modifyM`.
+- **Positions as lines and columns.** Bytes are what an editor gives; the
+  conversion exists in the projection (§6) and can be exposed when needed.
+
+### Module
+
+| module | exposed | contents |
+|---|---|---|
+| `Latti.Fields.Cursor` | yes | `Cursor`, the axes, `offset`, `extent`, `cursorAt`, `Path` and its evaluators, the cursor edits |
+
+It depends on `Syntax`, `Optics` (for `Container`), `Edit` and `Style`, and
+on nothing new. `Edit` gained `AtIndex` and `deleteItemAt` for it.
+
 ## Changes made while implementing
+
+### 2026-10-12: cursors and paths
+
+Settled while implementing §15, the same day it was drafted:
+
+- **`AtLast`, not `Last` (§15).** `Last` is a `Placement` in `Edit`, and the
+  two modules are meant to be imported together.
+- **`traversal` is for `Child` alone (§15).** The draft allowed `Self` too.
+  A `Self` step at the start of a path would select the document, which is
+  not an item, and anywhere else it says nothing a predicate cannot; it was
+  not worth a special case in the traversal. `Has` predicates are held to
+  the same rule, since the traversal evaluates them without the item's
+  surroundings.
+- **`traversal` chooses its applicative at the call (§15).** A rank-2 type
+  inside `Maybe` would need a wrapper type to unwrap at every use; the
+  applicative is a type variable of `traversal` instead, which fixes it for
+  the one use the result typically has.
+- **The moves and `indexPath` are exported (§15).** The axes are defined by
+  the moves, and callers want `right` more often than `followingSibling`.
+  `indexPath` is how `select` sorts and deduplicates, and what a batch of
+  edits would key on; it is also how the tests say where a focus is.
+- **`modifyField` and `modifySection` (§15).** The line edits take a
+  `FieldItem`, not an `Item`; the draft's example did not type-check.
+- **Siblings are raw children, not gaps (§15).** The gap form needs the
+  whole container to know whether a gap starts a line, and `insertItem`
+  decomposes the container again anyway. Raw children keep the cursor
+  simple; a move costs the trivia it skips.
+- **`delete` on an item a cursor cannot reach again.** When the deleted
+  item was the last in the document, no item is left to focus; the document
+  comes back as the `Left`, rather than a `Maybe` that loses it.
 
 ### 2026-10-12: the parser builds the tree, and trivia are tokens
 

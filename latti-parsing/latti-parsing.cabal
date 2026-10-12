@@ -52,6 +52,7 @@ library
     -- .Parser exports here; and .Warning and .Source, which belong to the
     -- package-description layer.
     exposed-modules:
+        Latti.Fields.Cursor
         Latti.Fields.Edit
         Latti.Fields.Field
         Latti.Fields.Optics
