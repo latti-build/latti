@@ -20,13 +20,14 @@
 --
 -- Each phase of a package's build runs through Cabal's Setup interface, in
 -- one of two ways the planner chose for the package ('SetupScriptStyle'):
--- directly in the Cabal library latti links, for Simple packages whose
--- spec version it knows, and otherwise through a Setup executable
--- compiled against the Cabal the solver picked. This module reads that
--- choice once, at configure, and runs the phases either way. The
--- in-library path has no configure step: its 'Cabal.LocalBuildInfo' is
--- projected from the plan node by "Latti.Provider", and the only thing
--- this module adds to it is the unit's programs ('unitProgramDb').
+-- directly in the Cabal library latti links, for Simple and Configure
+-- packages, and otherwise through a Setup executable compiled against
+-- the Cabal the solver picked. This module reads that choice once, at
+-- configure, and runs the phases either way. The in-library path has no
+-- configure step: its 'Cabal.LocalBuildInfo' is projected from the plan
+-- node by "Latti.Provider", and all this module adds to it is the unit's
+-- programs ('unitProgramDb') and, for a Configure unit, what its
+-- configure script says ('InLibrary.configureAction').
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     buildInplaceUnpackedPackage,
     buildAndInstallUnpackedPackage,
@@ -238,22 +239,23 @@ buildAndRegisterUnpackedPackage
     delegate = do
         -- Configure phase. How this package's Setup runs is the planner's
         -- decision, 'elabSetupScriptStyle', and this is the one place
-        -- that reads it: in-library for a Simple package whose spec
-        -- version latti knows, through a Setup executable for the rest.
-        -- The phases after configure are the same either way. In-library
-        -- there is nothing to configure: the 'Cabal.LocalBuildInfo' is a
-        -- function of the plan, so skipping configure and running it
-        -- are the same computation.
+        -- that reads it: in-library for a Simple or Configure package,
+        -- through a Setup executable for the rest. The phases after
+        -- configure are the same either way. In-library there is nothing
+        -- to configure: the 'Cabal.LocalBuildInfo' is a function of the
+        -- plan, so skipping configure and running it are the same
+        -- computation, except that a skipped configure does not run a
+        -- Configure unit's script again.
         configured <-
             delegate $ case elabSetupScriptStyle pkg of
                 SetupNonCustomInternalLib ->
                     PBConfigurePhase
                         { runConfigure =
                             annotateFailure mlogFile ConfigureFailed $
-                                inLibrary <$> projectInLibrary
+                                inLibrary <$> projectInLibrary True
                         , skipConfigure =
                             annotateFailure mlogFile ConfigureFailed $
-                                inLibrary <$> projectInLibrary
+                                inLibrary <$> projectInLibrary False
                         }
                 _ ->
                     PBConfigurePhase
@@ -332,13 +334,15 @@ buildAndRegisterUnpackedPackage
         -- line, so the flags of an external Setup are filtered for it.
         cabalLibVersion = elabSetupScriptCliVersion pkg
 
+        buildType = PD.buildType (elabPkgDescription pkg)
+
         -- Configure's configure script can only affect the main library
         -- and the executables, through their .buildinfo files, so only
-        -- those components run it: the other components of a Configure
-        -- package are built as Simple.
-        buildType = case (PD.buildType (elabPkgDescription pkg), isMainLibOrExeComponent) of
-            (Configure, False) -> Simple
-            (bt, _) -> bt
+        -- those units run it: the other components of a Configure
+        -- package are built as Simple. Each of those units runs it in its
+        -- own build directory, as cabal-install's per-component build
+        -- does; DESIGN.md §3 has it run once per package.
+        runsConfigureScript = buildType == Configure && isMainLibOrExeComponent
         isMainLibOrExeComponent = case elabPkgOrComp pkg of
             -- A package built all together has at least a library or an
             -- executable.
@@ -410,25 +414,30 @@ buildAndRegisterUnpackedPackage
 
         -- The unit's 'Cabal.LocalBuildInfo': the projection of its plan
         -- node ("Latti.Provider"), given the one thing that is found on
-        -- this machine rather than read off the plan, its programs.
-        projectInLibrary :: IO Cabal.LocalBuildInfo
-        projectInLibrary = withLogging $ \v _ -> do
+        -- this machine rather than read off the plan, its programs; then,
+        -- for a Configure unit, its configure action, run again or not.
+        projectInLibrary :: Bool -> IO Cabal.LocalBuildInfo
+        projectInLibrary rerunScript = withLogging $ \v _ -> do
             debug v $ "Using the in-library build for " ++ prettyShow pkgid
             unitProgs <- unitProgramDb v env plan unit
             index <-
                 either (dieNoWrap v . render) return $
                     dependencyIndex provs plan unit
-            runLogProgress v $
-                localBuildInfo
-                    v
-                    env
-                    plan
-                    index
-                    unit
-                    srcdir
-                    builddir
-                    unitProgs
-                    buildSettingKeepTempFiles
+            lbi <-
+                runLogProgress v $
+                    localBuildInfo
+                        v
+                        env
+                        plan
+                        index
+                        unit
+                        srcdir
+                        builddir
+                        unitProgs
+                        buildSettingKeepTempFiles
+            if runsConfigureScript
+                then InLibrary.configureAction v rerunScript lbi
+                else return lbi
 
         -- Setup executable ---------------------------------------------
 

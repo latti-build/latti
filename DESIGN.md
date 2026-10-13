@@ -1062,7 +1062,13 @@ packages to Setup mode (the setup-script style, the per-package unit, the
 implicit Cabal setup dependency) are undone, and the configure-script
 action returns, as an action whose `.buildinfo` output is merged after the
 projection of `Latti.Provider`, which stays pure; only the register action
-of a Configure unit takes the artifact as a second input. Hooks packages
+of a Configure unit takes the artifact as a second input. Done the same
+day: Configure units build in-library again, through Cabal's
+`runConfigureScript`, with the `.buildinfo` read through
+`cabal-parsing-description` and merged after the projection. One
+departure remains: the units of the main library and of each executable
+each run the script in their own build directory, as cabal-install does,
+rather than once per package. Hooks packages
 keep going through a Setup executable until `latti-hooks` exists. With
 `custom-setup` required (§3), the implicit setup-dependency machinery goes
 too: the implicit setup style, the synthesised default dependencies with

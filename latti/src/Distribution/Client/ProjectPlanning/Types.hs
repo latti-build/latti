@@ -799,8 +799,7 @@ data NotPerComponentReason
     deriving (Eq, Generic, Show)
 
 data NotPerComponentBuildType
-    = CuzConfigureBuildType
-    | CuzCustomBuildType
+    = CuzCustomBuildType
     | CuzHooksBuildType
     deriving (Eq, Generic, Show)
 
@@ -816,7 +815,6 @@ whyNotPerComponent :: NotPerComponentReason -> String
 whyNotPerComponent = \case
     CuzBuildType bt ->
         "build-type is " ++ case bt of
-            CuzConfigureBuildType -> "Configure"
             CuzCustomBuildType -> "Custom"
             CuzHooksBuildType -> "Hooks"
     CuzCabalSpecVersion -> "cabal-version is less than 1.8"

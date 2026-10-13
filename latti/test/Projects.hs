@@ -81,6 +81,18 @@ projects =
         , ColdLock
         ]
     , Project
+        "configure"
+        [ Latti ["build"]
+        , RunsAndPrints "configured" "library configured\nexecutable configured\n"
+        , UpToDate ["build", "--locked"]
+        , -- A source change rebuilds without configuring again: the
+          -- .buildinfo of the first run must still be merged.
+          Edit "app/Main.hs" "putStrLn library" "putStrLn (library ++ \"!\")"
+        , Latti ["build", "--locked"]
+        , RunsAndPrints "configured" "library configured!\nexecutable configured\n"
+        , ColdLock
+        ]
+    , Project
         "custom"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]

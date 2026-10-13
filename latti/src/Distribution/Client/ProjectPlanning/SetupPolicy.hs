@@ -74,12 +74,6 @@ packageSetupScriptStyle pkg
     -- Here we could fail but we are optimist and build an external setup script.
     | specVersion pkg > cabalSpecLatest =
         SetupNonCustomExternalLib
-    -- A Configure package runs its configure script and reads the
-    -- .buildinfo it writes before it can be built, which is a configure
-    -- step; the in-library build has none (DESIGN.md §8), so it goes
-    -- through a Setup executable like Custom and Hooks (DESIGN.md §3).
-    | buildType pkg == Configure =
-        SetupNonCustomExternalLib
     | otherwise =
         SetupNonCustomInternalLib
   where

@@ -353,8 +353,7 @@ planFromLock platform cinfo installed sources roots lock = do
     -- dependencies in a namespace of their own, where it prefers a
     -- package installed with the compiler (a Setup is never a target), so
     -- a Setup that needs Cabal gets the compiler's Cabal even when the
-    -- lock has a newer one, which is what keeps Cabal's own dependencies
-    -- (process, a Configure package) out of a cycle. Within the namespace
+    -- lock has a newer one. Within the namespace
     -- every goal is one instance, so when another setup dependency's
     -- locked closure already brings a version of this name in, that
     -- version it is: Cabal-hooks brings the locked Cabal to a Hooks

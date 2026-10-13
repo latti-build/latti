@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for an autoconf script: ignores its arguments and writes a
+# .buildinfo for the library and the executable in the current directory.
+cat > configured.buildinfo <<'BUILDINFO'
+cpp-options: -DCONFIGURED_LIB
+
+executable: configured
+cpp-options: -DCONFIGURED_EXE
+BUILDINFO

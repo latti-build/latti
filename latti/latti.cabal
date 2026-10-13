@@ -182,6 +182,7 @@ library
         Distribution.Simple.Command
         Distribution.Simple.Compiler
         Distribution.Simple.Configure
+        Distribution.Simple.ConfigureScript
         Distribution.Simple.Errors
         Distribution.Simple.FileMonitor.Types
         Distribution.Simple.Flag

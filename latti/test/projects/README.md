@@ -29,6 +29,7 @@ included, starts empty each time. It is not part of `cabal test`.
 |---|---|
 | `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a store build, an inplace build, and running a test |
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan` |
+| `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
 | `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against Cabal from the store |
 | `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, and the Cabal dependency the planner adds to every Hooks package, so the Setup compiles against Cabal from the store |
 

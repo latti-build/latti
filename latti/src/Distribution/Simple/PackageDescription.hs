@@ -31,10 +31,8 @@ import qualified Data.ByteString as BS
 import Data.List (groupBy)
 import Distribution.Fields.ParseResult
 import Distribution.PackageDescription
-import Distribution.PackageDescription.Parsec
-  ( parseGenericPackageDescription
-  , parseHookedBuildInfo
-  )
+import Distribution.PackageDescription.Flat (parseHookedBuildInfo)
+import Distribution.PackageDescription.Parsec (parseGenericPackageDescription)
 import Distribution.Parsec.Error (showPErrorWithSource)
 import Distribution.Parsec.Source
 import Distribution.Parsec.Warning

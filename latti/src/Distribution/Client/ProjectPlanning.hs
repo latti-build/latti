@@ -2275,13 +2275,10 @@ notPerComponentReasons ctx pd g =
     -- (See #9986 for more information about this task.)
     cuz_buildtype =
         case PD.buildType pd of
-            -- A Configure package runs through a Setup executable
-            -- (DESIGN.md §3), like Custom and Hooks: its configure
-            -- script runs once, for the whole package, and the Setup's
-            -- dependencies are the package's setup dependencies.
-            -- cabal-install built it per component, configuring the
-            -- script into the main library only.
-            PD.Configure -> [CuzBuildType CuzConfigureBuildType]
+            -- A Configure package builds in-library, per component, like
+            -- a Simple one (DESIGN.md §3): the units of its main library
+            -- and its executables run the configure script first.
+            PD.Configure -> []
             PD.Custom -> [CuzBuildType CuzCustomBuildType]
             PD.Make -> error "build-type: Make is no longer supported"
             PD.Simple -> []
@@ -2309,8 +2306,8 @@ notPerComponentReasons ctx pd g =
             []
         | otherwise = [CuzDisablePerComponent]
 
--- | The Setup component of a Configure, Custom or Hooks package: the
--- packages its Setup executable is compiled against. It is not a plan
+-- | The Setup component of a Custom or Hooks package: the packages its
+-- Setup executable is compiled against. It is not a plan
 -- node: it only contributes its dependencies to the package's
 -- 'ComponentDeps' in 'elaborateWholePackage'.
 --
@@ -2318,7 +2315,7 @@ notPerComponentReasons ctx pd g =
 -- have to add dependencies on this from all other components
 setupComponent :: PackageElaboration -> Maybe ElaboratedComponent
 setupComponent pelab
-    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Configure, PD.Custom, PD.Hooks] =
+    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Custom, PD.Hooks] =
         Just ElaboratedComponent{..}
     | otherwise = Nothing
   where
