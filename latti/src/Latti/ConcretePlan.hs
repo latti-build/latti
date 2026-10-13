@@ -28,6 +28,8 @@ module Latti.ConcretePlan (
     -- * The build environment
     BuildEnvironment (..),
     buildEnvironment,
+    pkgConfigKey,
+    queryPkgConfig,
 
     -- * The concrete plan
     ConcreteInstallPlan,
@@ -54,16 +56,21 @@ import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.PathsModule (pkgPathEnvVar)
 import Distribution.Simple.Compiler
+import Distribution.Simple.Configure (ccLdOptionsBuildInfo)
 import qualified Distribution.Simple.InstallDirs as InstallDirs
-import Distribution.Simple.Program (ProgramDb, programId, programPath)
+import Distribution.Simple.Program (ProgramDb, getDbProgramOutput, pkgConfigProgram, programId, programPath, requireProgramVersion)
 import Distribution.Simple.Program.Db (configuredPrograms)
+import Distribution.Simple.Utils (ordNub)
 import Distribution.System (OS (..), buildOS)
 import Distribution.Types.ComponentName (componentNameString)
 import qualified Distribution.Types.LocalBuildConfig as LBC
+import Distribution.Types.PkgconfigDependency (PkgconfigDependency (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Path (getSymbolicPath)
+import Distribution.Verbosity (Verbosity, lessVerbose, modifyVerbosityFlags)
+import Distribution.Version (mkVersion, orLaterVersion)
 
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
@@ -102,6 +109,14 @@ data BuildEnvironment = BuildEnvironment
     -- ^ Scratch space for the build: where a store unit's tarball is
     -- unpacked, and where a Setup's register output is read back from.
     -- Nothing in it outlives the build.
+    , envPkgConfigBuildInfo :: Map [PkgconfigName] PD.BuildInfo
+    -- ^ What @pkg-config@ says about each set of packages a component of
+    -- the plan names in @pkgconfig-depends@: the include and library
+    -- directories, libraries and options its @--cflags@ and @--libs@
+    -- give, as the build info they add to the component's. A fact about
+    -- this machine, asked once per set ('queryPkgConfig'), keyed by
+    -- 'pkgConfigKey'. Cabal's configure asked per package, at configure
+    -- time; the unit's analysis reads the answer from here instead.
     }
 
 buildEnvironment ::
@@ -113,8 +128,10 @@ buildEnvironment ::
     [Maybe PackageDBCWD] ->
     -- | The scratch directory.
     FilePath ->
+    -- | What pkg-config says, 'queryPkgConfig'.
+    Map [PkgconfigName] PD.BuildInfo ->
     BuildEnvironment
-buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir =
+buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir pkgConfigBuildInfo =
     BuildEnvironment
         { envShared = shared
         , envPrograms = progdb
@@ -122,9 +139,50 @@ buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir
         , envInstallDirTemplates = templates
         , envStorePackageDBs = storePackageDBStack storeDirLayout compiler projectPackageDBs
         , envTempDirectory = tmpdir
+        , envPkgConfigBuildInfo = pkgConfigBuildInfo
         }
   where
     compiler = pkgConfigCompiler shared
+
+-- | The pkg-config packages a component depends on, as the key of
+-- 'envPkgConfigBuildInfo': in the order they are named, without repeats,
+-- which is how Cabal's configure asked pkg-config about them.
+pkgConfigKey :: PD.BuildInfo -> [PkgconfigName]
+pkgConfigKey bi = ordNub [name | PkgconfigDependency name _ <- PD.pkgconfigDepends bi]
+
+-- | Ask @pkg-config@ about every set of packages the components of these
+-- units name, once per set. The versions were checked by the solver; this
+-- asks only for the flags. Nothing is asked when no component has a
+-- @pkgconfig-depends@, so a plan without one needs no pkg-config.
+queryPkgConfig :: Verbosity -> ProgramDb -> [ElaboratedConfiguredPackage] -> IO (Map [PkgconfigName] PD.BuildInfo)
+queryPkgConfig verbosity progdb0 units
+    | null keys = return Map.empty
+    | otherwise = do
+        (_, _, progdb) <-
+            requireProgramVersion
+                (modifyVerbosityFlags lessVerbose verbosity)
+                pkgConfigProgram
+                (orLaterVersion (mkVersion [0, 9, 0]))
+                progdb0
+        let pkgconfig = getDbProgramOutput (modifyVerbosityFlags lessVerbose verbosity) pkgConfigProgram progdb
+        Map.fromList <$> sequence
+            [ do
+                ccflags <- pkgconfig ("--cflags" : pkgs)
+                ldflags <- pkgconfig ("--libs" : pkgs)
+                ldflagsStatic <- pkgconfig ("--libs" : "--static" : pkgs)
+                return (key, ccLdOptionsBuildInfo (words ccflags) (words ldflags) (words ldflagsStatic))
+            | key <- keys
+            , let pkgs = map prettyShow key
+            ]
+  where
+    keys =
+        ordNub
+            [ key
+            | elab <- units
+            , bi <- PD.allBuildInfo (elabPkgDescription elab)
+            , let key = pkgConfigKey bi
+            , not (null key)
+            ]
 
 --------------------------------------------------------------------------------
 -- The concrete plan

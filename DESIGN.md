@@ -263,7 +263,13 @@ is listed below.
   Hooks setups included), the plan built from the lock is byte for byte the
   solver's (`plan.json`, 127 units here). Both paths sort each package's
   dependency lists, since the solver's order is an accident of its search
-  and the configure arguments of a `Setup` build follow it.
+  and the configure arguments of a `Setup` build follow it. A setup
+  dependency is resolved as the solver resolves it, in the Setup's own
+  namespace (2026-10-13): to the package installed with the compiler when
+  one satisfies it, unless another setup dependency's locked closure
+  already brings a version of that name in; lock-first resolution gave a
+  Configure package that Cabal depends on the locked Cabal for its Setup,
+  and a cycle.
 - **A lock that does not fit the project is solved around (2026-10-10)**,
   as cargo and uv do, instead of being an error. Planning from the lock
   names each mismatch (a dependency with no locked or installed package, an
@@ -457,7 +463,7 @@ by suspension.
 **Decided.** A target is a *configured* component: the same component under
 two flag assignments is two nodes.
 
-**Proposed (2026-10-13). Analysis yields a provider; there is no configure
+**Decided (2026-10-13). Analysis yields a provider; there is no configure
 step.** Buck2's analysis of a target is a pure function of the target's
 attributes and the *providers* of its dependencies, and its result is itself
 a set of providers plus actions. Lattice adopts the same shape for a
@@ -503,15 +509,16 @@ linking wants the library directories of the closure for rpaths and the
 records while building the later ones. None of these needs anything that is
 not in the provider.
 
-What this removes from the prototype (§17): the per-project installed
-package index that `ProjectBuilding` keeps in a shared variable (one
-`ghc-pkg dump` at startup, an insert after every registration, a read
+What this removed from the prototype (§17, 2026-10-13): the per-project
+installed package index that `ProjectBuilding` kept in a shared variable
+(one `ghc-pkg dump` at startup, an insert after every registration, a read
 before every configure); the flattening of a plan node into `ConfigFlags`
 and Cabal's `configureFinal` parsing it back; and the `setup-config` file
-each unit writes and re-reads, since a `LocalBuildInfo` that is a function
+each unit wrote and re-read, since a `LocalBuildInfo` that is a function
 of the plan need not be persisted. Until the build phases are replaced too,
-the projection still has to produce a full `LocalBuildInfo`, because
-`Build`, `Register`, `Install` and `Test` consume it.
+the projection still produces a full `LocalBuildInfo`, because `Build`,
+`Register`, `Install` and `Test` consume it; `latti/README.md` describes
+`Latti.Provider`.
 
 **Proposed.** Keep an *unconfigured* target graph as a first stage, answering
 "what packages are in this workspace" without solving, for `latti add` and
@@ -851,6 +858,23 @@ builder reads the concrete plan and the environment and nothing else. This
 is cargo's `Unit`/`CompilationFiles` split and the static target graph of
 §8; it is what the per-module build graph will take as input.
 `latti/README.md`, "The plan node", has the details.
+
+**Decided (2026-10-13).** The prototype's in-library build has no
+configure step (§8). A unit's `LocalBuildInfo` is projected from its plan
+node and the build environment by `Latti.Provider`, and the installed
+package index it is built against holds the registration records of the
+units in its dependency closure, computed from their nodes, or read off
+the node for a pre-existing unit. Nothing is read from a package db at
+build time, nothing is persisted between runs, and the only build-time
+inputs are the unit's programs, found on its search path. `Configure`
+packages therefore go through a Setup executable, as §3 decides and as
+Custom and Hooks already did; the prototype had run them in-library, per
+component, configuring the script into the main library only. What
+`pkg-config` says about the plan's `pkgconfig-depends` is asked once, when
+the build environment is made, and is part of it. The inherited configure
+pipeline (`computePackageInfo`, `configureFinal`, the hooks runners, the
+persisted build config) and `Distribution.Simple.ConfigureScript` were
+deleted.
 
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache

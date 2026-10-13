@@ -4,6 +4,9 @@
 module Distribution.Utils.LogProgress
   ( LogProgress
   , runLogProgress
+  , runLogProgressPure
+  , LogMsg (..)
+  , putLogMsg
   , warnProgress
   , infoProgress
   , dieProgress
@@ -54,21 +57,41 @@ runLogProgress verbosity (LogProgress m) =
         , le_context = []
         }
     step_fn :: LogMsg -> IO a -> IO a
-    step_fn (WarnMsg doc) go = do
-      -- Log the warning to the stderr handle, but flush the stdout handle first,
-      -- to prevent interleaving (see Distribution.Simple.Utils.warnMessage).
-      let h = verbosityErrorHandle verbosity
-          flags = verbosityFlags verbosity
-      hFlush (verbosityChosenOutputHandle verbosity)
-      hPutStr h $ withOutputMarker flags (render doc ++ "\n")
-      go
-    step_fn (InfoMsg doc) go = do
-      -- Don't mark 'infoProgress' messages (mostly Backpack internals)
-      hPutStrLn (verbosityChosenOutputHandle verbosity) (render doc)
-      go
+    step_fn msg go = putLogMsg verbosity msg >> go
     fail_fn :: ErrMsg -> IO a
     fail_fn doc = do
       dieNoWrap verbosity (render doc)
+
+-- | Run 'LogProgress' without doing anything: the result or the error
+-- message, together with the messages it would have logged at this
+-- verbosity, for the caller to print with 'putLogMsg' when it sees fit.
+-- This is what makes a computation in 'LogProgress' usable as a pure
+-- function, such as one that is forced from inside a lazy map.
+runLogProgressPure :: Verbosity -> LogProgress a -> ([LogMsg], Either Doc a)
+runLogProgressPure verbosity (LogProgress m) =
+  foldProgress step_fn fail_fn done_fn (m env)
+  where
+    env =
+      LogEnv
+        { le_verbosity = verbosity
+        , le_context = []
+        }
+    step_fn msg (msgs, r) = (msg : msgs, r)
+    fail_fn doc = ([], Left doc)
+    done_fn x = ([], Right x)
+
+-- | Print one message the way 'runLogProgress' does.
+putLogMsg :: Verbosity -> LogMsg -> IO ()
+putLogMsg verbosity (WarnMsg doc) = do
+  -- Log the warning to the stderr handle, but flush the stdout handle first,
+  -- to prevent interleaving (see Distribution.Simple.Utils.warnMessage).
+  let h = verbosityErrorHandle verbosity
+      flags = verbosityFlags verbosity
+  hFlush (verbosityChosenOutputHandle verbosity)
+  hPutStr h $ withOutputMarker flags (render doc ++ "\n")
+putLogMsg verbosity (InfoMsg doc) =
+  -- Don't mark 'infoProgress' messages (mostly Backpack internals)
+  hPutStrLn (verbosityChosenOutputHandle verbosity) (render doc)
 
 -- | Output a warning trace message in 'LogProgress'.
 warnProgress :: Doc -> LogProgress ()

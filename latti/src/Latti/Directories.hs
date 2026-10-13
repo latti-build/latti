@@ -17,17 +17,20 @@ module Latti.Directories (
 import System.Directory (
     XdgDirectory (..),
     getXdgDirectory,
+    makeAbsolute,
  )
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 
 -- | latti's cache root: @LATTI_CACHE_DIR@ if set, otherwise the XDG cache
--- directory @latti@ (on Windows, under @%LOCALAPPDATA%@).
+-- directory @latti@ (on Windows, under @%LOCALAPPDATA%@). Always absolute:
+-- the store's paths end up in registration records and build products,
+-- which must not depend on where latti was started.
 defaultLattiCacheDir :: IO FilePath
 defaultLattiCacheDir = do
     mDir <- lookupEnv "LATTI_CACHE_DIR"
     case mDir of
-        Just dir | not (null dir) -> return dir
+        Just dir | not (null dir) -> makeAbsolute dir
         _ -> getXdgDirectory XdgCache "latti"
 
 -- | The global store of built packages.

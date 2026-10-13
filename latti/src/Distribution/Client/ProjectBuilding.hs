@@ -81,10 +81,8 @@ import qualified Data.Set as Set
 import qualified Text.PrettyPrint as Disp
 
 import Control.Concurrent.MVar (MVar, newMVar)
-import Control.Concurrent.STM (TVar, newTVarIO)
 import Control.Exception (assert, handle, throwIO)
-import qualified Distribution.Client.IndexUtils as IndexUtils
-import Distribution.Simple.PackageIndex (InstalledPackageIndex)
+import Latti.Provider (Providers, providers)
 import System.Directory (doesDirectoryExist, doesFileExist, renameDirectory)
 import System.FilePath (makeRelative, normalise, takeDirectory, (<.>), (</>))
 
@@ -350,18 +348,13 @@ rebuildTargets
             createDirectoryIfMissingVerbose verbosity True envTempDirectory
             traverse_ (createPackageDBIfMissing verbosity compiler progdb) packageDBsToUse
 
-            -- Populate the running InstalledPackageIndex by doing a single
-            -- bulk read at startup. This allows us to obtain the
-            -- InstalledPackageInfo of every 'PreExisting' and 'Installed' unit
-            -- in the plan, regardless of how they ended up in the PackageDBs.
-            -- See (ProjIPI1) in Note [Per-project InstalledPackageIndex].
-            initialIPI <-
-                -- NB: 'getInstalledPackages' returns an error when there are no
-                -- PackageDBs, so we handle that case explicitly first.
-                if null packageDBsToUse
-                    then return mempty
-                    else IndexUtils.getInstalledPackages verbosity compiler packageDBsToUse progdb
-            ipiTVar <- newTVarIO initialIPI
+            -- The analysis of the plan: what each unit's dependents may
+            -- know about it, computed from the plan and the environment
+            -- as each unit's build asks for it. Nothing is read from the
+            -- package dbs: a pre-existing unit's record is on its plan
+            -- node, a built unit's is a function of its node. See
+            -- "Latti.Provider".
+            let provs = providers env installPlan
 
             -- Before traversing the install plan, preemptively find all packages that
             -- will need to be downloaded and start downloading them.
@@ -391,7 +384,7 @@ rebuildTargets
                                     registerLock
                                     cacheLock
                                     installPlan
-                                    ipiTVar
+                                    provs
                                     pkg
                                     pkgBuildStatus
       where
@@ -443,34 +436,6 @@ rebuildTargets
             isRemote RepoTarballPackage{} = True
             isRemote LocalUnpackedPackage{} = False
 
-{- Note [Per-project InstalledPackageIndex]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-In cabal-install, we keep a running InstalledPackageIndex, used for the whole
-project, containing all registered units relevant to the project.
-
-We do this to avoid repeatedly querying @ghc-pkg@ on a per-package basis when
-configuring individual packages.
-
-  (ProjIPI1)
-    We initialise the index with a single @ghc-pkg dump@ invocation, which
-    queries all the package DBs that the plan touches. This single read
-    replaces the per-package query that 'computePackageInfo' would otherwise
-    perform.
-
-    This robustly handles the case of resuming an interrupted build.
-
-  (ProjIPI2)
-    During execution, each time we register a library, we insert its
-    InstalledPackageInfo into the index, so that subsequent packages that
-    depend on it have it available, without needing to re-query @ghc-pkg@.
-
-  (ProjIPI3)
-    Before configuring a package, we read the running InstalledPackageIndex
-    and pass it to Cabal's 'computePackageInfoFromIndex' instead of
-    'computePackageInfo', skipping the expensive per-package @ghc-pkg dump@
-    invocation.
--}
-
 -- | Create a package DB if it does not currently exist. Note that this action
 -- is /not/ safe to run concurrently.
 createPackageDBIfMissing ::
@@ -499,7 +464,7 @@ rebuildTarget ::
     MVar () ->
     MVar () ->
     ConcreteInstallPlan ->
-    TVar InstalledPackageIndex ->
+    Providers ->
     ConcreteReadyPackage ->
     BuildStatus ->
     IO BuildResult
@@ -511,7 +476,7 @@ rebuildTarget
     registerLock
     cacheLock
     plan
-    ipiTVar
+    provs
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     pkgBuildStatus =
             -- We rely on the 'BuildStatus' to decide which phase to start from:
@@ -597,7 +562,7 @@ rebuildTarget
                 cacheLock
                 plan
                 rpkg
-                ipiTVar
+                provs
                 srcdir
                 builddir
 
@@ -612,7 +577,7 @@ rebuildTarget
                 cacheLock
                 plan
                 rpkg
-                ipiTVar
+                provs
                 buildStatus
                 srcdir
                 builddir

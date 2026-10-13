@@ -93,10 +93,13 @@ differences are deliberate:
 - **`hackage:NAME` packages are targets.** A bare `latti build` builds their
   libraries and executables too. They build into the store like any
   dependency, and their test suites are never built.
-- **Setup methods.** Simple and Configure packages run in-library, as in
-  cabal-install. Hooks packages always get an external Setup executable:
-  cabal-install's in-library Hooks support needs the `hooks-exe` protocol,
-  which was not carried over. Custom packages are unchanged.
+- **Setup methods.** Simple packages run in-library, and in-library there
+  is no configure step: the `LocalBuildInfo` the build phases consume is a
+  projection of the plan node (`Latti.Provider`, `DESIGN.md` §8).
+  Configure, Custom and Hooks packages go through a Setup executable
+  (`DESIGN.md` §3). cabal-install runs Configure packages in-library, per
+  component, and Hooks packages through the `hooks-exe` protocol, which
+  was not carried over.
 - **Configuration defaults are fixed.** The compiler is GHC. The only
   repository is hackage.haskell.org, verified with hackage-security against
   the root keys cabal-install ships. The solver settings are cabal-install's
@@ -173,8 +176,8 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders moved to `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), solves around it when it does not fit, or solves when there is none; elaboration takes the source hashes from the lock and looks up only the rest; `planPackages` became `solverParams`, the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | export `validateSolverResult` and the fields of `DepResolverParams`, for the plan built from a lock; `resolveDependencies` fails with a `ResolverFailure`, which carries the conflict set; `hashValueFromBytes` |
 | `RebuildMonad` | every `rerunIfChanged` cache also monitors the running executable, by path and content, so a new `latti` plans again |
-| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; none of them imports `DistDirLayout`: a unit's build, cache and source directories are fields of the concrete unit, the scratch directory is the environment's, and `plan.json`'s path is passed in; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose |
-| `InLibrary` | the phases latti runs, always on a plan node; Hooks never in-library; no `hooks-exe` |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; none of them imports `DistDirLayout`: a unit's build, cache and source directories are fields of the concrete unit, the scratch directory is the environment's, and `plan.json`'s path is passed in; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose. The in-library configure phase is the projection of `Latti.Provider` plus the unit's programs, found on its search path (`unitProgramDb`); it is the same computation whether configure is "run" or "skipped", nothing is persisted, and the running installed package index that `ProjectBuilding` kept in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration) is gone |
+| `InLibrary` | the build, copy, register and test phases latti runs in-library, on the projected `LocalBuildInfo`; no configure, no hooks: only Simple packages come here |
 | `ProjectBuilding.SetupFlags` | the `setupHs*` flag builders of `ProjectPlanning`, with its sanity checks and `determineCoverageFor`, rendering a concrete unit as Setup flags |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
@@ -191,9 +194,10 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
 | `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks |
-| `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files; solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
+| `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so `process`, a Configure package that Cabal depends on, gets the compiler's Cabal for its Setup and no cycle, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs); solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
 | `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, package db stack, build, cache and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
 | `Latti.Directories` | latti's cache root and the directories under it |
+| `Latti.Provider` | the analysis of a unit (`DESIGN.md` §8): its *provider*, the registration records of its libraries computed from its node and install directories before it is built, or read off the node for a pre-existing unit; and `localBuildInfo`, the projection of a concrete unit, its dependency closure's providers and its programs into the `LocalBuildInfo` the inherited build phases consume. The component graph inside it is still built by Cabal's Backpack configure, which is the planner's own linking code run once more. The providers of a plan are a lazy map, each computed from its dependencies' |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
@@ -213,7 +217,7 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
 
 - `Distribution.Simple` (`defaultMain` and the `UserHooks` interface) and
   `Distribution.Simple.UserHooks`. latti calls each phase directly through
-  `Distribution.Client.InLibrary`, where `autoconfSetupHooks` now lives;
+  `Distribution.Client.InLibrary`;
 - GHCJS and UHC: `Distribution.Simple.GHCJS`, `Distribution.Simple.UHC` and
   the dispatch on compiler flavour in `Build`, `Configure`, `Install` and
   `Register`, which now know GHC only;
@@ -230,9 +234,18 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
 - `sdist`: `Distribution.Simple.SrcDist` keeps only `listPackageSources`,
   which the file monitor uses; the `Clean`, `SDist` and `Hscolour` flag
   modules go with it;
-- `Distribution.Simple.Configure.configure` and `preConfigurePackage`, the
-  `Setup.hs` entry point that rediscovers the compiler and re-solves the
-  package. latti enters at `configureFinal`, as cabal-install does;
+- the configure phase of `Distribution.Simple.Configure` (2026-10-13):
+  `configure` and `preConfigurePackage`, the `Setup.hs` entry point that
+  rediscovers the compiler and re-solves the package, and with them
+  `computePackageInfo`, `configureFinal`, `configurePackage`,
+  `configureComponents`, the dependency selection, the hooks runners, the
+  `pkg-config` query and the persisted `setup-config`
+  (`writePersistBuildConfig` and its readers), 1,500 lines. What remains
+  is what the planner, the environment and `Latti.Provider` call: the
+  compiler probes, `getInstalledPackages`, `adjustBuildOptions`, the
+  required-program and `pkg-config` flag helpers, the foreign-library
+  check. `Distribution.Simple.ConfigureScript` went with it: a Configure
+  package's script runs inside its Setup executable;
 - `cabalGitInfo`, `cabalCompilerInfo` and the `Paths_Cabal` dependency.
   `cabalVersion` is the constant 3.18.1.0, the release this code comes from;
   the planner uses it for every in-library Setup and as the lower bound of
@@ -426,7 +439,22 @@ the builder:
 - `cabal run latti-projects` against an empty store: all four projects
   pass.
 
-Not checked: Windows.
+Run on 2026-10-13, after the in-library configure step was replaced by
+the projection of `Latti.Provider` and Configure packages moved to Setup
+mode:
+
+- `cabal build all`: zero warnings. `cabal test latti`: the `projectfile`
+  suite, 91 cases, and the `lock` suite, 53 cases.
+- `cabal run latti-projects` against an empty store: all four projects
+  pass. `hooks` now builds `process-1.6.30.0` (Configure) through a Setup
+  executable compiled against the compiler's Cabal, and plans it again
+  from the lock the same way. No `setup-config` file is written anywhere
+  under `dist-latti`.
+- The plan's pre-existing units include `rts`, `ghc-prim`, `ghc-bignum`
+  and `base`, so the closure a unit is configured against is complete
+  without a package db read.
+
+Not checked: Windows; a package with `pkgconfig-depends`.
 
 ## Building
 

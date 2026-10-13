@@ -20,10 +20,13 @@
 --
 -- Each phase of a package's build runs through Cabal's Setup interface, in
 -- one of two ways the planner chose for the package ('SetupScriptStyle'):
--- directly in the Cabal library latti links, for Simple and Configure
--- packages whose spec version it knows, and otherwise through a Setup
--- executable compiled against the Cabal the solver picked. This module
--- reads that choice once, at configure, and runs the phases either way.
+-- directly in the Cabal library latti links, for Simple packages whose
+-- spec version it knows, and otherwise through a Setup executable
+-- compiled against the Cabal the solver picked. This module reads that
+-- choice once, at configure, and runs the phases either way. The
+-- in-library path has no configure step: its 'Cabal.LocalBuildInfo' is
+-- projected from the plan node by "Latti.Provider", and the only thing
+-- this module adds to it is the unit's programs ('unitProgramDb').
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     buildInplaceUnpackedPackage,
     buildAndInstallUnpackedPackage,
@@ -49,6 +52,7 @@ import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.RebuildMonad
 import Distribution.Client.Store
 import Latti.ConcretePlan
+import Latti.Provider (Providers, dependencyIndex, localBuildInfo)
 
 import Distribution.Client.FileMonitor
 import qualified Distribution.Client.InLibrary as InLibrary
@@ -80,13 +84,12 @@ import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.Macros ( generatePackageVersionMacros )
 import Distribution.Simple.BuildPaths ( exeExtension )
+import Distribution.Simple.BuildToolDepends (desugarBuildTool, getAllToolDependencies, isInternal)
 import Distribution.Simple.Command (CommandUI (..), commandShowOptions)
 import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
-import Distribution.Simple.PackageIndex (InstalledPackageIndex)
-import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess ( ppUnlit, runSimplePreProcessor )
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
@@ -99,8 +102,12 @@ import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Types.BuildType
 import Distribution.Types.ComponentName ( ComponentName(..) )
+import Distribution.Types.ExeDependency (ExeDependency (..))
+import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
 import Distribution.Types.LibraryName ( LibraryName(..) )
 import Distribution.Types.ModuleRenaming (defaultRenaming)
+import Distribution.Types.UnqualComponentName (unUnqualComponentName)
+import Distribution.Utils.LogProgress (runLogProgress)
 import Distribution.Utils.NubList ( toNubListR )
 import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 
@@ -124,9 +131,7 @@ import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Lazy as Map
 
 import Control.Concurrent.MVar (MVar, withMVar)
-import Control.Concurrent.STM (TVar, atomically, modifyTVar, readTVarIO)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, assert, catches, onException, throwIO)
-import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath (dropDrive, normalise, takeDirectory, (<.>), (</>))
 import System.IO (Handle, IOMode (AppendMode), hPutStr, withFile)
@@ -137,6 +142,8 @@ import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
 import Data.Functor (void)
 import Data.List (isPrefixOf)
+import Data.Maybe (isNothing)
+import Text.PrettyPrint (render)
 import Data.Traversable (for)
 
 -- | The phases of a package's build after configure, as the configure
@@ -182,9 +189,6 @@ data PackageBuildingPhase r where
             PackageDBStackCWD ->
             Cabal.RegisterOptions ->
             IO InstalledPackageInfo
-        , getInstalledPackageInfo :: IO InstalledPackageInfo
-        -- ^ Compute the 'InstalledPackageInfo' from the build output,
-        -- without registering with @ghc-pkg@. Deterministic.
         } ->
         PackageBuildingPhase ()
     PBTestPhase :: {runTest :: IO ()} -> PackageBuildingPhase ()
@@ -203,9 +207,8 @@ buildAndRegisterUnpackedPackage ::
     MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
-    -- | Running 'InstalledPackageIndex', updated as @cabal-install@ registers
-    -- packages
-    TVar InstalledPackageIndex ->
+    -- | The providers of the plan's units, for the in-library build.
+    Providers ->
     SymbolicPath CWD (Dir Pkg) ->
     SymbolicPath Pkg (Dir Dist) ->
     -- | The path to an /initialized/ log file
@@ -216,7 +219,7 @@ buildAndRegisterUnpackedPackage
     verbosity
     env@BuildEnvironment
         { envShared =
-            pkgshared@ElaboratedSharedConfig
+            ElaboratedSharedConfig
                 { pkgConfigCompiler = compiler
                 , pkgConfigPlatform = platform
                 }
@@ -228,25 +231,29 @@ buildAndRegisterUnpackedPackage
     cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
-    ipiTVar
+    provs
     srcdir
     builddir
     mlogFile
     delegate = do
         -- Configure phase. How this package's Setup runs is the planner's
         -- decision, 'elabSetupScriptStyle', and this is the one place
-        -- that reads it: in-library for a Simple or Configure package
-        -- whose spec version latti knows, through a Setup executable for
-        -- the rest. The phases after configure are the same either way.
+        -- that reads it: in-library for a Simple package whose spec
+        -- version latti knows, through a Setup executable for the rest.
+        -- The phases after configure are the same either way. In-library
+        -- there is nothing to configure: the 'Cabal.LocalBuildInfo' is a
+        -- function of the plan, so skipping configure and running it
+        -- are the same computation.
         configured <-
             delegate $ case elabSetupScriptStyle pkg of
                 SetupNonCustomInternalLib ->
                     PBConfigurePhase
                         { runConfigure =
                             annotateFailure mlogFile ConfigureFailed $
-                                inLibrary <$> configureInLibrary
+                                inLibrary <$> projectInLibrary
                         , skipConfigure =
-                            inLibrary <$> previousInLibraryConfigure
+                            annotateFailure mlogFile ConfigureFailed $
+                                inLibrary <$> projectInLibrary
                         }
                 _ ->
                     PBConfigurePhase
@@ -301,7 +308,6 @@ buildAndRegisterUnpackedPackage
                                 ipkg
                                 registerOpts
                         return ipkg
-                , getInstalledPackageInfo = getIpkg
                 }
 
         -- Test phase
@@ -402,70 +408,27 @@ buildAndRegisterUnpackedPackage
                     InLibrary.test (verbosityHandles v) testFlags lbi testArgs
                 }
 
-        configureInLibrary :: IO Cabal.LocalBuildInfo
-        configureInLibrary = withLogging $ \v _ -> do
-            debug v $ "Using in-library setup method with build-type " ++ show buildType
-            flags <- configureFlags
-            let verbHandles = verbosityHandles v
-            -- Start from the pre-configured compiler ProgramDb, augmented
-            -- with all builtin programs (restored as unconfigured).
-            -- This ensures:
-            --   (a) configureAllKnownPrograms inside configureFinal skips
-            --       compiler programs (already configured at project level),
-            --   (b) builtin preprocessors like alex and happy are present as
-            --       unconfigured programs, so configureFinal's
-            --       configureAllKnownPrograms can find them using the
-            --       per-package search path (respecting extra-prog-path).
-            -- See (1) in Note [Constructing the ProgramDb].
-
-            -- Apply per-package user-supplied program args/paths.
-            -- See (2)(a) in Note [Constructing the ProgramDb]
-            baseProgDb <-
-                -- Use 'mkProgramDb' to pass user-supplied per-package
-                -- program options (--PROG-options=...).
-                Cabal.mkProgramDb verbHandles flags (restoreProgramDb builtinPrograms progdb)
-            setupProgDb <-
-                prependProgramSearchPath v extraPathEnv extraEnvOverrides baseProgDb
-            -- Read the project InstalledPackageIndex to avoid needing to
-            -- query @ghc-pkg@ to obtain it. See (ProjIPI3) in
-            -- Note [Per-project InstalledPackageIndex] in
-            -- Distribution.Client.ProjectBuilding.
-            ipi <- readTVarIO ipiTVar
-            lbi0 <-
-                InLibrary.configure
-                    ( InLibrary.libraryConfigureInputsFromElabPackage
-                        verbHandles
-                        buildType
-                        setupProgDb
-                        pkgshared
-                        pkg
-                        (unitPackageDBStack unit)
-                        ipi
-                        configureArgs
-                    )
-                    flags
-            -- See (2)(b) in Note [Constructing the ProgramDb]
-            progs1 <- updatePathProgDb v (Cabal.withPrograms lbi0)
-            let lbi = lbi0{Cabal.withPrograms = progs1}
-            -- Write the LocalBuildInfo to disk, for a later run that skips
-            -- configure ('previousInLibraryConfigure').
-            Cabal.writePersistBuildConfig mbWorkDir builddir lbi
-            return lbi
-
-        -- The 'Cabal.LocalBuildInfo' of the configure being skipped. That
-        -- configure ran in-library against this same Cabal: the planner's
-        -- choice is part of the plan node the package's file monitor
-        -- compares, so a different choice reconfigures instead.
-        previousInLibraryConfigure :: IO Cabal.LocalBuildInfo
-        previousInLibraryConfigure = do
-            lbi <- Cabal.getPersistBuildConfig mbWorkDir builddir
-            -- Restore info about unconfigured programs, since it is not
-            -- serialized.
-            return
-                lbi
-                    { Cabal.withPrograms =
-                        restoreProgramDb builtinPrograms (Cabal.withPrograms lbi)
-                    }
+        -- The unit's 'Cabal.LocalBuildInfo': the projection of its plan
+        -- node ("Latti.Provider"), given the one thing that is found on
+        -- this machine rather than read off the plan, its programs.
+        projectInLibrary :: IO Cabal.LocalBuildInfo
+        projectInLibrary = withLogging $ \v _ -> do
+            debug v $ "Using the in-library build for " ++ prettyShow pkgid
+            unitProgs <- unitProgramDb v env plan unit
+            index <-
+                either (dieNoWrap v . render) return $
+                    dependencyIndex provs plan unit
+            runLogProgress v $
+                localBuildInfo
+                    v
+                    env
+                    plan
+                    index
+                    unit
+                    srcdir
+                    builddir
+                    unitProgs
+                    buildSettingKeepTempFiles
 
         -- Setup executable ---------------------------------------------
 
@@ -524,43 +487,58 @@ buildAndRegisterUnpackedPackage
                 , setupCacheLock = cacheLock
                 }
 
-{- Note [Constructing the ProgramDb]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-When using the in-library method for configuring a package, we want to start off
-with the information cabal-install already has in hand, such as the compiler.
-Specifically, we skip 'Cabal.Distribution.Simple.preConfigurePackage', which
-includes the call to 'configCompilerEx'.
+-- | The programs a unit builds with: the one input of its
+-- 'Cabal.LocalBuildInfo' that is found on this machine at build time
+-- rather than read off the plan, because where a preprocessor or a build
+-- tool is depends on the unit's search path, and that path includes the
+-- build tools the plan builds for it.
+--
+-- Starting from the environment's programs (the compiler and its tools,
+-- configured once for the project), every builtin program (alex, happy,
+-- hsc2hs, ...) is restored as unconfigured, so it can be found on the
+-- unit's path; the project configuration's program paths and arguments
+-- for this package are applied; the unit's path is prepended: the
+-- executables it depends on first, then @extra-prog-path@; the data
+-- directories of the plan's inplace units go in the environment; every
+-- known program is configured, so the ones on the path are found and the
+-- ones the compiler configured already are kept; the build tools the
+-- package requires that the plan does not build (legacy @build-tools@ on
+-- the whitelist, and @build-tool-depends@ on packages not in the plan)
+-- must be found, or the build fails here; and the path is pushed into
+-- the configured programs' environment, so a program the compiler runs
+-- at compile time (a Template Haskell splice) finds them too.
+unitProgramDb :: Verbosity -> BuildEnvironment -> ConcreteInstallPlan -> ConcreteUnit -> IO ProgramDb
+unitProgramDb verbosity BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPlan = pkg} = do
+    let progdb0 =
+            userSpecifyArgss (Map.toList (elabProgramArgs pkg))
+                . userSpecifyPaths (Map.toList (unitProgramPaths unit))
+                $ restoreProgramDb builtinPrograms envPrograms
+    progdb1 <- prependProgramSearchPath verbosity extraPaths (dataDirsEnvironment plan) progdb0
+    progdb2 <- configureAllKnownPrograms (modifyVerbosityFlags lessVerbose verbosity) progdb1
+    progdb3 <- Cabal.configureRequiredPrograms verbosity requiredBuildTools progdb2
+    updatePathProgDb verbosity progdb3
+  where
+    extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
 
-To obtain a program database with all the required information, we do a few
-things:
-
-  (1) We retrieve the pre-configured compiler program database (typically
-      containing ghc, ghc-pkg, haddock, and toolchain programs such as ar, ld),
-      and restore all builtin programs (alex, happy, hsc2hs, ...) as unconfigured
-      entries on top of it.
-
-      This serves two purposes:
-
-        (a) The compiler programs (ghc, ghc-pkg, haddock, hsc2hs, ...) that were
-            already configured at the project level appear in 'configuredProgs'.
-            The 'configureAllKnownPrograms' call inside the Cabal per-package
-            'configureFinal' skips them, saving redundant work.
-
-        (b) Builtin preprocessors (e.g. alex, happy) are NOT configured at the
-            project level; restoring them here means the call to
-            'configureAllKnownPrograms' in 'configureFinal' can find them using
-            the per-package search path (including 'extra-prog-path').
-
-  (2)
-    (a) When building a package with internal build tools, we must ensure that
-        these build tools are available in PATH, with appropriate environment
-        variable overrides for their data directory. To do this, we call
-        'prependProgramSearchPath'.
-
-    (b) Moreover, these programs must be available in the search paths for the
-        compiler itself, in case they are run at compile-time (e.g. with a Template
-        Haskell splice). We achieve this using 'updatePathProgDb'.
--}
+    -- Cabal's configure required these; 'requiredBuildTools' in
+    -- 'Distribution.Simple.Configure.configurePackage'.
+    requiredBuildTools :: [LegacyExeDependency]
+    requiredBuildTools = do
+        bi <- PD.enabledBuildInfos pkgDescr (elabEnabledSpec pkg)
+        let externBuildToolDeps =
+                [ LegacyExeDependency (unUnqualComponentName eName) versionRange
+                | buildTool@(ExeDependency _ eName versionRange) <-
+                    getAllToolDependencies pkgDescr bi
+                , not $ isInternal pkgDescr buildTool
+                ]
+            unknownBuildTools =
+                [ buildTool
+                | buildTool <- PD.buildTools bi
+                , isNothing (desugarBuildTool pkgDescr buildTool)
+                ]
+        externBuildToolDeps ++ unknownBuildTools
+      where
+        pkgDescr = elabPkgDescription pkg
 
 --------------------------------------------------------------------------------
 
@@ -974,7 +952,7 @@ buildInplaceUnpackedPackage ::
     MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
-    TVar InstalledPackageIndex ->
+    Providers ->
     BuildStatusRebuild ->
     SymbolicPath CWD (Dir Pkg) ->
     SymbolicPath Pkg (Dir Dist) ->
@@ -987,7 +965,7 @@ buildInplaceUnpackedPackage
     cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory})
-    ipiTVar
+    provs
     buildStatus
     srcdir
     builddir = do
@@ -1005,7 +983,7 @@ buildInplaceUnpackedPackage
             cacheLock
             plan
             rpkg
-            ipiTVar
+            provs
             srcdir
             builddir
             Nothing -- no log file for inplace builds!
@@ -1032,10 +1010,6 @@ buildInplaceUnpackedPackage
                                         runRegister
                                             (unitPackageDBStack unit)
                                             Cabal.defaultRegisterOptions
-                                    -- Keep the per-project running InstalledPackageIndex up to date.
-                                    -- See (ProjIPI2) from Note [Per-project InstalledPackageIndex]
-                                    -- in Distribution.Client.ProjectBuilding.
-                                    atomically $ modifyTVar ipiTVar (PackageIndex.insert ipkg)
                                     return (Just ipkg)
                                 else return Nothing
 
@@ -1130,7 +1104,7 @@ buildAndInstallUnpackedPackage ::
     MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
-    TVar InstalledPackageIndex ->
+    Providers ->
     SymbolicPath CWD (Dir Pkg) ->
     SymbolicPath Pkg (Dir Dist) ->
     IO BuildResult
@@ -1150,7 +1124,7 @@ buildAndInstallUnpackedPackage
     cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
-    ipiTVar
+    provs
     srcdir
     builddir = do
         createDirectoryIfMissingVerbose verbosity True (interpretSymbolicPath (Just srcdir) builddir)
@@ -1176,7 +1150,7 @@ buildAndInstallUnpackedPackage
             cacheLock
             plan
             rpkg
-            ipiTVar
+            provs
             srcdir
             builddir
             mlogFile
@@ -1188,12 +1162,8 @@ buildAndInstallUnpackedPackage
                     noticeProgress ProgressBuilding
                     _monitors <- runBuild
                     return ()
-                PBInstallPhase{runCopy, runRegister, getInstalledPackageInfo} -> do
+                PBInstallPhase{runCopy, runRegister} -> do
                     noticeProgress ProgressInstalling
-
-                    -- Create an IORef used to retrieve the InstalledPackageInfo computed
-                    -- by running "register".
-                    ipkgRef <- newIORef Nothing
 
                     let registerPkg
                             | not (elabRequiresRegistration pkg) =
@@ -1204,15 +1174,13 @@ buildAndInstallUnpackedPackage
                                 assert
                                     (unitPackageDBStack unit == storePackageDBs)
                                     (return ())
-                                ipkg <-
+                                void $
                                     runRegister
                                         (unitPackageDBStack unit)
                                         Cabal.defaultRegisterOptions
                                             { Cabal.registerMultiInstance = True
                                             , Cabal.registerSuppressFilesCheck = True
                                             }
-                                -- Write the InstalledPackageInfo to the IORef
-                                writeIORef ipkgRef (Just ipkg)
 
                     -- Actual installation
                     void $
@@ -1223,20 +1191,6 @@ buildAndInstallUnpackedPackage
                             uid
                             (copyPkgFiles verbosity pkgshared unit runCopy)
                             registerPkg
-
-                    -- Keep the per-project running InstalledPackageIndex TVar up to date.
-                    -- This must run regardless of whether newStoreEntry won or lost the
-                    -- race (UseNewStoreEntry/UseExistingStoreEntry).
-                    --
-                    -- See (ProjIPI2) in Note [Per-project InstalledPackageIndex].
-                    when (elabRequiresRegistration pkg) $ do
-                        -- If we won the race, we use the InstalledPackageInfo that was
-                        -- computed by 'runRegister'. If we lost, then we fall back to
-                        -- 'getInstalledPackageInfo' which re-runs 'Cabal register'
-                        -- (takes ~100ms).
-                        mipkg <- readIORef ipkgRef
-                        ipkg <- maybe getInstalledPackageInfo return mipkg
-                        atomically $ modifyTVar ipiTVar (PackageIndex.insert ipkg)
 
                 -- No tests on install
                 PBTestPhase{} -> return ()

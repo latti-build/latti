@@ -103,7 +103,8 @@ import Distribution.Client.GlobalFlags (RepoContext (..))
 import Distribution.Client.HashValue
 import Distribution.Client.PackageHash
 import Distribution.Client.ProjectConfig
-import Latti.ConcretePlan (BuildEnvironment, buildEnvironment)
+import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
+import System.Directory (makeAbsolute)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     NonSetupLibDepSolverPlanPackage (..),
     mkDefaultSetupDeps,
@@ -542,7 +543,7 @@ rebuildInstallPlan
             -- part of it: it is built every run, from the compiler and
             -- programs (cached on their own) and the layouts, and never
             -- cached with the plan.
-            env <- phaseBuildEnvironment projectConfig elaboratedShared
+            env <- phaseBuildEnvironment projectConfig elaboratedShared improvedPlan
             return (improvedPlan, elaboratedPlan, elaboratedShared, env, totalIndexState, activeRepos)
       where
         fileMonitorSolverPlan = newFileMonitorInCacheDir "solver-plan"
@@ -603,26 +604,47 @@ rebuildInstallPlan
                     return progdb
 
         -- The build environment: the configured programs, the store, the
-        -- install-dir templates, the package dbs and the scratch directory,
+        -- install-dir templates, the package dbs, the scratch directory
+        -- and what pkg-config says about the plan's pkgconfig-depends,
         -- for the plan's compiler. The scratch directory is under the
         -- project's build directory for now, where cabal-install keeps it.
+        -- The package dbs are made absolute here: they end up in the
+        -- registration records the analysis computes.
         phaseBuildEnvironment ::
             ProjectConfig ->
             ElaboratedSharedConfig ->
+            ElaboratedInstallPlan ->
             Rebuild BuildEnvironment
-        phaseBuildEnvironment projectConfig@ProjectConfig{projectConfigShared} shared = do
+        phaseBuildEnvironment projectConfig@ProjectConfig{projectConfigShared} shared plan = do
             compilerEtc <- phaseConfigureCompiler projectConfig
             progdb <- phaseConfigurePrograms projectConfig compilerEtc
             defaultInstallDirs <- liftIO $ userInstallDirTemplates (pkgConfigCompiler shared)
             let installDirs = fmap Cabal.fromFlag $ fmap Flag defaultInstallDirs <> projectConfigInstallDirs projectConfigShared
+            packageDBs <-
+                liftIO $
+                    (traverse . traverse . traverse)
+                        makeAbsolute
+                        (projectConfigPackageDBs projectConfigShared)
+            -- Every unit the plan builds or has built: an installed
+            -- unit's provider is computed from its node too.
+            pkgConfigBuildInfo <-
+                liftIO $
+                    queryPkgConfig
+                        verbosity
+                        progdb
+                        [ elab
+                        | node <- InstallPlan.toList plan
+                        , elab <- InstallPlan.foldPlanPackage (const []) pure node
+                        ]
             return $
                 buildEnvironment
                     shared
                     progdb
                     cabalStoreDirLayout
                     installDirs
-                    (projectConfigPackageDBs projectConfigShared)
+                    packageDBs
                     (distTempDirectory distDirLayout)
+                    pkgConfigBuildInfo
 
         -- TODO: [required eventually] find/configure other programs that the
         -- user specifies.
@@ -2253,10 +2275,13 @@ notPerComponentReasons ctx pd g =
     -- (See #9986 for more information about this task.)
     cuz_buildtype =
         case PD.buildType pd of
-            PD.Configure -> []
-            -- Configure is supported, but we only support configuring the
-            -- main library in cabal. Other components will need to depend
-            -- on the main library for configured data.
+            -- A Configure package runs through a Setup executable
+            -- (DESIGN.md §3), like Custom and Hooks: its configure
+            -- script runs once, for the whole package, and the Setup's
+            -- dependencies are the package's setup dependencies.
+            -- cabal-install built it per component, configuring the
+            -- script into the main library only.
+            PD.Configure -> [CuzBuildType CuzConfigureBuildType]
             PD.Custom -> [CuzBuildType CuzCustomBuildType]
             PD.Make -> error "build-type: Make is no longer supported"
             PD.Simple -> []
@@ -2284,7 +2309,8 @@ notPerComponentReasons ctx pd g =
             []
         | otherwise = [CuzDisablePerComponent]
 
--- | The Setup component of a Custom or Hooks package. It is not a plan
+-- | The Setup component of a Configure, Custom or Hooks package: the
+-- packages its Setup executable is compiled against. It is not a plan
 -- node: it only contributes its dependencies to the package's
 -- 'ComponentDeps' in 'elaborateWholePackage'.
 --
@@ -2292,7 +2318,7 @@ notPerComponentReasons ctx pd g =
 -- have to add dependencies on this from all other components
 setupComponent :: PackageElaboration -> Maybe ElaboratedComponent
 setupComponent pelab
-    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Custom, PD.Hooks] =
+    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Configure, PD.Custom, PD.Hooks] =
         Just ElaboratedComponent{..}
     | otherwise = Nothing
   where

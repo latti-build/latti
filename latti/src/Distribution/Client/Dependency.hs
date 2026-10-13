@@ -726,7 +726,10 @@ setImplicitSetupInfo mdeps buildty msetupinfo =
                             }
                 | otherwise -> Nothing
   where
-    hasSetupStanza = buildty == PD.Custom || buildty == PD.Hooks
+    -- A Configure package's Setup is compiled against Cabal too: latti
+    -- runs it through a Setup executable (DESIGN.md §3), so its setup
+    -- dependencies are the solver's to pick like a Custom package's.
+    hasSetupStanza = buildty `elem` [PD.Configure, PD.Custom, PD.Hooks]
 
 -- | If a package has a custom setup then we need to add a setup-depends
 -- on Cabal.

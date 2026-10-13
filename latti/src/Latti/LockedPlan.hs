@@ -64,6 +64,7 @@ import Distribution.Simple.BuildToolDepends (getAllToolDependencies)
 import qualified Distribution.Simple.PackageIndex as SI
 import Distribution.System (Platform)
 import Distribution.Types.Component (componentBuildInfo, componentBuildable, componentName)
+import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.ComponentRequestedSpec (componentEnabled)
 import Distribution.Types.Dependency (Dependency (..))
 import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
@@ -289,10 +290,11 @@ planFromLock platform cinfo installed sources roots lock = do
                 , dep@(Dependency name _ _) <- targetBuildDepends (componentBuildInfo c)
                 , name /= self
                 ]
-                    ++ [ (CD.ComponentSetup, libraryDep pid dep)
+                    ++ [ (CD.ComponentSetup, setupDep pid dep others)
                        | Just sbi <- [setupBuildInfo (packageDescription gpd)]
-                       , dep@(Dependency name _ _) <- setupDepends sbi
-                       , name /= self
+                       , let setupDeps = [d | d@(Dependency name _ _) <- setupDepends sbi, name /= self]
+                       , dep@(Dependency name _ _) <- setupDeps
+                       , let others = [d | d@(Dependency n _ _) <- setupDeps, n /= name]
                        ]
             -- The solver desugars legacy build-tools against the
             -- unconfigured description, which lists no executables; so
@@ -346,6 +348,72 @@ planFromLock platform cinfo installed sources roots lock = do
                                 Left (prettyShow pid ++ ": " ++ lockFileName ++ " has no value for the automatic flag " ++ prettyShow (flagName f))
                 )
                 declared
+
+    -- A setup dependency. The solver resolves a package's setup
+    -- dependencies in a namespace of their own, where it prefers a
+    -- package installed with the compiler (a Setup is never a target), so
+    -- a Setup that needs Cabal gets the compiler's Cabal even when the
+    -- lock has a newer one, which is what keeps Cabal's own dependencies
+    -- (process, a Configure package) out of a cycle. Within the namespace
+    -- every goal is one instance, so when another setup dependency's
+    -- locked closure already brings a version of this name in, that
+    -- version it is: Cabal-hooks brings the locked Cabal to a Hooks
+    -- package's Setup.
+    setupDep :: PackageIdentifier -> Dependency -> [Dependency] -> Either String [SolverId]
+    setupDep from dep@(Dependency name range libs) others =
+        case [pid | pid <- lockedClosure others, pkgName pid == name] of
+            pid : _
+                | pkgVersion pid `withinRange` range -> Right [PlannedId pid]
+                | otherwise ->
+                    Left
+                        ( prettyShow from
+                            ++ " needs "
+                            ++ prettyShow dep
+                            ++ " for its Setup, and its other setup dependencies bring in "
+                            ++ prettyShow pid
+                        )
+            [] -> case installedDep from dep name range (toList libs) of
+                Right ids -> Right ids
+                Left _ -> libraryDep from dep
+
+    -- The locked packages these dependencies reach through the library
+    -- dependencies of locked packages: what the solver links a setup
+    -- namespace to once it has chosen a locked package in it. Setup
+    -- dependencies are not followed (each Setup is its own namespace),
+    -- which also keeps this from recursing into 'setupDep'.
+    lockedClosure :: [Dependency] -> [PackageIdentifier]
+    lockedClosure = go Set.empty . concatMap lockedChoice
+      where
+        lockedChoice (Dependency name range _) =
+            [PackageIdentifier name v | v <- filter (`withinRange` range) (Map.findWithDefault [] name available)]
+        go seen [] = Set.toList seen
+        go seen (pid : rest)
+            | Set.member pid seen = go seen rest
+            | otherwise = go (Set.insert pid seen) (concatMap lockedChoice (lockedLibDepends pid) ++ rest)
+
+    -- The build-depends of a locked package's library components, with
+    -- its locked flags, for this platform and compiler.
+    lockedLibDepends :: PackageIdentifier -> [Dependency]
+    lockedLibDepends pid = either (const []) id $ do
+        srcpkg <- maybe (Left ()) Right (CI.lookupPackageId sources pid)
+        let gpd = srcpkgDescription srcpkg
+            entry = case Map.lookup (pkgName pid) locals of
+                Just _ -> lookupLocal (pkgName pid)
+                Nothing -> Map.lookup pid (lockPackages lock)
+        flags <- either (const (Left ())) Right (flagAssignment pid gpd entry)
+        (pd, _) <- either (const (Left ())) Right (finalizePD flags (enableStanzas mempty) (const Satisfied) platform cinfo [] gpd)
+        pure
+            [ dep
+            | c <- pkgComponents pd
+            , componentBuildable c
+            , isLib c
+            , dep@(Dependency name _ _) <- targetBuildDepends (componentBuildInfo c)
+            , name /= pkgName pid
+            ]
+      where
+        isLib c = case componentName c of
+            CLibName _ -> True
+            _ -> False
 
     -- A library dependency: the locked (or local) version that satisfies
     -- it; failing that, a package installed with the compiler.
