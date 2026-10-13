@@ -853,7 +853,13 @@ from cabal's default. Leaning yes.
   under `NO_COLOR`, exit code zero only on success, standard flag names
   (`--help`, `--version`, `--quiet`, `--verbose`, `--dry-run`), no
   prompts when stdin is not a terminal, and error messages that say what
-  went wrong and what to do about it.
+  went wrong and what to do about it. Jeff Dickey's *12 Factor CLI Apps*
+  (2018) is the companion reference and adds three rules: flags rather
+  than positional arguments wherever a command takes more than one kind
+  of input, tabular output that fits the terminal width with
+  `--columns`, `--no-headers` and `--no-truncate`, and configuration and
+  cache under the platform's directories (XDG on Unix, the known folders
+  on Windows, §14).
 - **`latti run` is modelled on `uv run`, not `cabal run`.** It builds
   whatever the command needs, then executes an arbitrary command with
   workspace executables and build tools on the PATH and a GHC package
@@ -1127,6 +1133,8 @@ cost is one download of the index for latti alone.
   Haskell Foundation tech proposal 060, *Replacing the Cabal Custom build
   type*.
 - *Command Line Interface Guidelines*, <https://clig.dev> (§13).
+- Jeff Dickey, *12 Factor CLI Apps* (2018),
+  <https://jdxcode.medium.com/12-factor-cli-apps-dd3c227a0e46> (§13).
 - uv (cache and `uv run` semantics), cargo (lock file, dev-dependencies,
   resolver v2 lesson), Go (build cache and trimming), pnpm (content-
   addressed store with hard links).
