@@ -68,7 +68,7 @@ dead in practice, and (initially) foreign libraries.
 | `Simple` (or omitted) | natively: Lattice drives the compiler itself (§10) |
 | `Configure` | natively, plus one *configure action*: Lattice runs the package's `configure` script and merges the `.buildinfo` it writes into the main library's and executables' build info |
 | `Hooks` | natively, the package's hooks run through `latti-hooks` (proposed below); **Setup mode** until `latti-hooks` exists |
-| `Custom` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the documented `Setup` command-line interface (configure, build, copy, register) |
+| `Custom` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the `Setup` command-line interface (configure, build, copy, register), one component at a time where the Setup's Cabal allows it ("The Setup contract", below) |
 
 **In one paragraph each (2026-10-13).** *Configure*: Lattice compiles
 nothing for it. It runs `sh configure` with the closure's include and
@@ -82,8 +82,10 @@ autoconf scripts warn about unrecognised `--with-*` options rather than
 fail. The one guard is the general one: a `cabal-version` newer than
 Lattice's parser is an error for any package. *Custom*: the author's
 `Setup.hs`, compiled against the declared `setup-depends`, run as a
-separate process through the Setup command line; the whole package is one
-unit and one opaque action. *Hooks*: the package has `SetupHooks.hs` and
+separate process through the Setup command line; each component is one
+unit and one opaque action when the Setup's Cabal is 2.0 or newer, and
+the whole package is one unit otherwise ("The Setup contract", below).
+*Hooks*: the package has `SetupHooks.hs` and
 no `Setup.hs`. Until `latti-hooks` exists, Lattice generates a one-line
 `Setup.hs` calling `defaultMainWithSetupHooks setupHooks`, compiles it
 with `SetupHooks.hs` against the declared `setup-depends` plus the
@@ -102,6 +104,53 @@ hooks executable Lattice calls at the nine hook points. In that state
   to the version shipped with the GHC in use; honour `setup-depends`.
 - Lattice passes the component id and dependency unit ids into `Setup
   configure`, so unit identity and store keys remain Lattice's.
+
+**Decided (2026-10-13). The Setup contract.** On paper, `build-type:
+Custom` makes `Setup.hs` an arbitrary program, and a build tool may rely
+on nothing beyond the `Setup` command-line interface. The contract in use
+is narrower, and has been for a long time. With few exceptions, if any,
+a Custom `Setup.hs` on Hackage is Cabal's `defaultMain` or
+`defaultMainWithHooks` with a `UserHooks` value, and cabal-install itself
+depends on that: `cabal
+list-bin`, for one, reports where Setup's *build* put an executable, which
+no interface promises (only the location after `copy` is promised).
+Likewise, the Cabal manual reserves per-component builds for Simple and
+Hooks, yet cabal-install builds Configure packages per component, and
+haskell.nix has built Custom packages per component for years,
+`cardano-node` among them, without trouble. Lattice takes the practice as
+the contract. It aims to add what it can on top of the packages that
+exist, and spends no effort on the Cabal/cabal-install separation where
+that separation holds only on paper. Concretely:
+
+- Lattice assumes `Setup.hs` is Cabal's main and accepts the command line
+  of the Cabal in its setup closure: `--cid`, `--dependency`,
+  `--exact-configuration`, `--package-db`, `--builddir`, component
+  targets. A Setup that is not Cabal's is not supported (§15). cabal-install
+  does not support one in practice either, so nothing in use is lost.
+- **Per component.** When the Cabal in the setup closure is 2.0 or newer,
+  the first with component targets and `--cid`, each component of a Custom
+  package is a unit of its own, configured, built, copied and registered
+  by its own Setup invocations. The actions stay opaque, but there is one
+  per component rather than one per package, so store keys (§9), providers
+  (§8) and target patterns (§13) see components, as they do for every
+  other build type, and a Custom package's test suite is an action of its
+  own. With an older Cabal the whole package is one unit, as before. Since
+  `custom-setup` is required (below), the version is in the lock and the
+  choice is deterministic.
+- **The install location is the contract; the build directory is not.**
+  Lattice reads a Setup-mode unit's outputs only from what `copy` and
+  `register` produce in the directories Lattice passed in. It never looks
+  inside Setup's build directory, so it never has to guess as `list-bin`
+  does.
+- `build-type: Make` is not supported (one package on Hackage, §15).
+
+Still to verify (§16, item 9): some hooks reach across components at
+configure time. `cabal-doctest`, the most common Custom Setup, writes a
+module for the test suite from the library's configuration. Per-component
+Setup mode is to be exercised on a `cabal-doctest` package (`PLAN.md`, M4)
+before it is relied on. If a package's hooks turn out to need the whole
+package configured at once, the fallback for that package is per-package
+Setup mode; how such a package is recognised is part of the same question.
 
 **Decided (2026-10-13). `custom-setup` is required.** A Custom or Hooks
 package without a `custom-setup` stanza carrying `setup-depends` is
@@ -566,7 +615,8 @@ by suspension.
   cross-compilation and Lattice's GHC-side helpers (§10): the dependency
   plugin, the persistent worker, Setup executables and `alex` run on the
   execution platform; libraries build for the target platform.
-- Setup mode is a unit whose analysis yields one opaque action. A
+- A Setup-mode unit (a component, or a whole package under a Cabal older
+  than 2.0, §3) is one whose analysis yields one opaque action. A
   Configure unit's analysis yields the configure action (§3) in front of
   the usual ones; a Hooks unit's yields the rule actions its hooks
   executable reports, in front of the compiles that consume their outputs.
@@ -665,8 +715,9 @@ workspace plans in one pass before anything compiles.
   roots.
 - Toolchain fingerprint, flags, profile and target platform are inputs to
   the action digest, not directory layers.
-- A Setup-mode package is one coarse action whose output is a whole
-  installed package.
+- A Setup-mode unit is one coarse action whose output is a whole installed
+  component, or a whole installed package under a Cabal older than 2.0
+  (§3).
 - Constructive traces (§11) make a shared remote cache a later addition, not
   a redesign.
 
@@ -865,6 +916,10 @@ plus a Windows CI job from the first commit:
   there is no per-project build directory at all (§9).
 - A new package manifest format (§2).
 - A template marketplace for `latti new`.
+- A `Setup.hs` that is not Cabal's `defaultMain` or `defaultMainWithHooks`
+  (§3, "The Setup contract"). Allowed on paper, absent from Hackage, and
+  not supported by cabal-install in practice either.
+- `build-type: Make` (one package on Hackage).
 
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction
@@ -900,6 +955,10 @@ matters in teams where some members use cabal.
    `Cabal-syntax` types throughout (package names, versions, ranges, flags,
    descriptions, conditional trees), so (b) means converting there too.
    Must be settled before the target graph is built (`PLAN.md` M1).
+9. Per-component Setup mode on a package whose hooks reach across
+   components, `cabal-doctest` first (§3, "The Setup contract"; `PLAN.md`
+   M4). To settle: whether it works unchanged, and if not, how a package
+   that needs per-package Setup mode is recognised.
 
 ## 17. The `latti/` prototype
 
@@ -1020,6 +1079,10 @@ package flags. No `Cabal` in the closure means `Cabal-hooks` is missing
 from `setup-depends`, and the error says so. `latti-hooks` will be added
 the same way, as a GHC-side helper from the store (§10), never as an
 entry in the package's `setup-depends`.
+
+**Noted (2026-10-13).** The prototype builds a Custom package as one
+per-package unit, as cabal-install does. Per-component Setup mode (§3) is
+M4 work in `PLAN.md`, not a prototype change.
 
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache

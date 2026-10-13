@@ -58,7 +58,9 @@ Numbered for reference; the order here is not the build order (see §3).
    edges; target patterns.
 8. **Setup mode, the configure action, `latti-hooks`.** Setup mode, for
    Custom: compile `Setup.hs` against Cabal from the store; drive
-   configure, build, copy, register with our component and unit ids. The
+   configure, build, copy, register with our component and unit ids, one
+   component at a time when that Cabal is 2.0 or newer (`DESIGN.md` §3,
+   "The Setup contract"); read outputs only from `copy` and `register`. The
    configure action, for Configure: run the script with the closure's
    include and library directories, merge `.buildinfo` (`DESIGN.md` §3).
    `latti-hooks` and its protocol, for Hooks, when a Hooks package appears
@@ -184,12 +186,13 @@ proof, and a locked project builds identically on a second machine.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
 heavy package; the configure action (piece 8) verified on `network`
-(Configure) and Setup mode on a `cabal-doctest` package (Custom);
+(Configure) and per-component Setup mode on a `cabal-doctest` package
+(Custom, `DESIGN.md` §16 item 9);
 Hooks-via-Setup was checked in the prototype on 2026-10-08;
 Hackage index through `haskell-tuf` against the real repository.
 
 **Done when** `network` builds through the configure action, a Custom
-package through Setup mode, the worker beats one-shot
+package through per-component Setup mode, the worker beats one-shot
 on the chosen package, and the index updates through TUF.
 
 ### Across all milestones
