@@ -172,6 +172,12 @@ Observed in the existing code; follow them in new code.
 - **Honest READMEs.** Each package README answers "is it the same parser?" and
   "is it faster?" with measured numbers, and says plainly when the answer is
   no.
+- **The CLI follows clig.dev** (`DESIGN.md` §13). Use the `cli-guidelines`
+  skill for any work on `latti`'s commands, flags, help, output, errors or
+  exit codes; it lives in `~/.claude/skills/`, not in this repository, so
+  read <https://clig.dev> directly if it is missing. Decisions in
+  `DESIGN.md` §13 override the guide, and a deliberate departure from it is
+  recorded there with its reason.
 - Language: `Haskell2010` for libraries, `GHC2021` for executables. Every
   component imports the `warnings` common stanza (`-Wall -Widentities
   -Wcompat -Wincomplete-uni-patterns`). Libraries build with `-O2`.
