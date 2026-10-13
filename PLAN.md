@@ -56,8 +56,13 @@ Numbered for reference; the order here is not the build order (see §3).
 7. **Project and target graph.** Read `packages:` and `with-compiler:`;
    parse entry schemes; resolve conditionals into configured units; compute
    edges; target patterns.
-8. **Setup mode.** Compile `Setup.hs` against Cabal from the store; drive
-   configure, build, copy, register with our component and unit ids.
+8. **Setup mode, the configure action, `latti-hooks`.** Setup mode, for
+   Custom: compile `Setup.hs` against Cabal from the store; drive
+   configure, build, copy, register with our component and unit ids. The
+   configure action, for Configure: run the script with the closure's
+   include and library directories, merge `.buildinfo` (`DESIGN.md` §3).
+   `latti-hooks` and its protocol, for Hooks, when a Hooks package appears
+   in a real plan.
 9. **Environment and `latti run`.** Per-project package database pointing
    into the store, hard-linked binaries, GHC environment file, PATH
    assembly.
@@ -134,7 +139,7 @@ and `latti run` as `uv run`, without a solver.
 source; a snapshot as the resolution (the degenerate case of `DESIGN.md`
 §5); tarball fetch and hash; store packages built with the same engine;
 `latti run ghci` seeing the environment. Setup mode is not yet needed if
-the chosen test project avoids Configure and Custom dependencies.
+the chosen test project avoids Custom dependencies.
 
 **Done when** `cabal-parsing-description` builds under `latti` against a
 snapshot, with `Cabal-syntax` coming from a source rather than a sibling
@@ -178,11 +183,13 @@ proof, and a locked project builds identically on a second machine.
 **Proves** the remaining infrastructure.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
-heavy package; Setup mode (piece 8) verified on `network` (Configure) and a
-`cabal-doctest` package (Custom), and the Hooks-via-Setup claim checked;
+heavy package; the configure action (piece 8) verified on `network`
+(Configure) and Setup mode on a `cabal-doctest` package (Custom);
+Hooks-via-Setup was checked in the prototype on 2026-10-08;
 Hackage index through `haskell-tuf` against the real repository.
 
-**Done when** `network` builds through Setup mode, the worker beats one-shot
+**Done when** `network` builds through the configure action, a Custom
+package through Setup mode, the worker beats one-shot
 on the chosen package, and the index updates through TUF.
 
 ### Across all milestones

@@ -61,8 +61,10 @@ this repository:
   layer unless the decision is revisited. The `latti/` prototype is the one
   documented exception (`DESIGN.md` §17); it does not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
-  of Setup executables for Configure, Custom and Hooks packages. Lattice never
-  links it.
+  of Setup executables for Custom packages (and Hooks packages until
+  `latti-hooks` exists) and of `latti-hooks` itself. Lattice never links it.
+  Configure packages are built natively, with a configure action
+  (`DESIGN.md` §3).
 - **Windows is tier 1 from day one.** Lattice's own code never relies on
   Unix-only features or semantics. `DESIGN.md` §14 lists the concrete rules.
 - **Per-module compilation, a global action-keyed store, no per-project build

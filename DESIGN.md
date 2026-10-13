@@ -61,12 +61,14 @@ dead in practice, and (initially) foreign libraries.
 
 ## 3. Build types
 
-**Decided (2026-09-18).**
+**Decided (2026-09-18; revised 2026-10-13).**
 
 | build-type | how Lattice builds it |
 |---|---|
 | `Simple` (or omitted) | natively: Lattice drives the compiler itself (§10) |
-| `Configure`, `Custom`, `Hooks` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the documented `Setup` command-line interface (configure, build, copy, register) |
+| `Configure` | natively, plus one *configure action*: Lattice runs the package's `configure` script and merges the `.buildinfo` it writes into the main library's and executables' build info |
+| `Hooks` | natively, the package's hooks run through `latti-hooks` (proposed below); **Setup mode** until `latti-hooks` exists |
+| `Custom` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the documented `Setup` command-line interface (configure, build, copy, register) |
 
 - Setup mode is intended for packages built into the store. A local
   workspace package may use it, with a warning naming the package and the
@@ -76,9 +78,68 @@ dead in practice, and (initially) foreign libraries.
   to the version shipped with the GHC in use; honour `setup-depends`.
 - Lattice passes the component id and dependency unit ids into `Setup
   configure`, so unit identity and store keys remain Lattice's.
-- A native Hooks path (a Lattice-generated shim compiled against
-  `Cabal-hooks`, speaking a protocol of our design) is a possible later
-  optimisation, not a prerequisite.
+
+**Configure (revised 2026-10-13).** A Configure package is a Simple package
+plus one action. Its inputs are the `configure` script, the toolchain and
+the include and library directories of the dependency closure, taken from
+the providers (§8); its output is the `<package>.buildinfo` file. The merge
+applies to the main library and the executables only, as Cabal's does;
+test suites and benchmarks are unaffected. `.buildinfo` is read with
+`Cabal-syntax`'s parser through `cabal-parsing-description` (§7). The
+action runs once per package, not once per component, and needs `sh` on
+the search path, on Windows too (§14), exactly as Setup mode would have.
+The provider of a Configure unit carries the `.buildinfo` artifact (§8):
+what the script adds to `extra-libraries` and `ld-options` reaches the
+registration record through it, and the dependents through the record. It
+is cargo's `build.rs` for a `-sys` crate and a Buck2 genrule feeding a
+library. Reasons for the revision: cabal-install runs Configure packages
+in-library itself and compiles a Setup only for Custom; the action is
+about 150 lines and needs nothing from `Cabal`; and `process`, a Configure
+package `Cabal` depends on, otherwise needs a Setup executable, which puts
+a Setup-mode package inside Cabal's own closure (it is why the setup
+namespace rule in §5 was needed). Setup mode for Configure was in force
+from 2026-09-18 to 2026-10-13; the prototype implemented it on the last
+day and is to undo it (§17).
+
+**Hooks: `latti-hooks` (proposed 2026-10-13).** The Hooks protocol as
+Cabal 3.17 defines it: the build tool compiles a hooks executable from the
+package's `SetupHooks.hs` against `Cabal-hooks` (which links `Cabal`), and
+runs it once per hook call with two pipes and a hook name, exchanging
+`Data.Binary` encodings of Cabal's own records (`LocalBuildInfo`,
+`ConfigFlags`, `Component`, `TargetInfo`), with no schema and a handshake
+that compares MD5 structure hashes of those records. cabal-install speaks
+it in-library when the hashes match its own Cabal and falls back to a
+Setup executable otherwise. A build tool that does not link the same Cabal
+cannot speak it at all. Lattice therefore owns the wire:
+
+- `latti-hooks-protocol`: Lattice's wire types for the nine hooks
+  (version; pre- and post-configure package; pre-configure component;
+  pre-build rules, run rule dependencies, run rule; post-build component;
+  install component), a hand-written JSON codec and an explicit protocol
+  version. Depends on boot libraries only. It is the only hooks package
+  `latti` links, and the protocol is public.
+- `latti-hooks`: the shim. Depends on the protocol package, `Cabal` and
+  `Cabal-hooks`, and exports a `hooksMain` taking the package's
+  `SetupHooks` value, so the generated main is the one line cabal-install
+  writes, with our module in place of Cabal's. Built in the store once per
+  Cabal version, against the Cabal the package's `SetupHooks.hs` is
+  compiled with. It constructs Cabal's records from the unit, its flags,
+  directories and programs and its dependencies' providers (the projection
+  `Latti.Provider` makes today, §8 and §17, moves here) and translates the
+  answers back. Cabal's records never leave this process; when Cabal
+  changes them, only the shim changes.
+- Transport: one process per unit build, requests and responses with ids
+  over stdin and stdout; not one process per call, and no inherited
+  descriptors (§14).
+- Rule commands stay opaque: a static-pointer key plus the argument bytes,
+  valid only for the executable that produced them, so the rule graph is
+  keyed by that executable's hash. Lattice schedules the graph as ordinary
+  actions (§8); the shim only runs commands.
+- Configure, build, copy and register are not in the protocol; they are
+  Lattice's. A Hooks package is a Simple package plus callbacks, and only
+  the component diff and the pre-build rules change what is built.
+
+Nothing is built until a Hooks package appears in a real plan.
 
 **Rationale.** Over the latest version of every package in the Hackage index
 (local copy dated 2026-06-25):
@@ -92,17 +153,16 @@ dead in practice, and (initially) foreign libraries.
 | Make | 1 |
 
 Configure is rare but sits under `network`, `streamly`, `unix-time`,
-`resolv` and several boot libraries. Custom is mostly `cabal-doctest`
-(harmless) but also configure-time code generation (`gi-*`, `ghc-paths`,
-`entropy`), so "treat Custom as Simple" is unsound in general. The Hooks
-protocol exchanges Cabal's own types, so a build tool cannot speak it without
-Cabal on its side. Setup mode covers all three with one mechanism, keeps
-Cabal out of Lattice's own dependency tree, and costs nothing for store
+`resolv` and several boot libraries, `process` among them. Custom is mostly
+`cabal-doctest` (harmless) but also configure-time code generation (`gi-*`,
+`ghc-paths`, `entropy`), so "treat Custom as Simple" is unsound in general,
+and cabal-install too always compiles a Setup for it. Setup mode keeps
+Cabal out of Lattice's own dependency tree and costs nothing for store
 packages, which are built once per configuration.
 
-**To verify.** That a `build-type: Hooks` package can be built through a
-`Setup.hs` calling the setup-hooks entry point (Cabal ≥ 3.14 is believed to
-keep this for backward compatibility).
+**Verified (2026-10-08).** A `build-type: Hooks` package builds through a
+`Setup.hs` calling the setup-hooks entry point: the `hooks` fixture under
+`latti/test/projects` does, with `Cabal-hooks` as a setup dependency (§17).
 
 ## 4. Project model
 
@@ -269,7 +329,8 @@ is listed below.
   one satisfies it, unless another setup dependency's locked closure
   already brings a version of that name in; lock-first resolution gave a
   Configure package that Cabal depends on the locked Cabal for its Setup,
-  and a cycle.
+  and a cycle (with Configure native, §3, that case no longer arises; the
+  rule stands for every setup dependency).
 - **A lock that does not fit the project is solved around (2026-10-10)**,
   as cargo and uv do, instead of being an error. Planning from the lock
   names each mismatch (a dependency with no locked or installed package, an
@@ -415,8 +476,9 @@ every component continuously anyway.
    `Cabal-syntax`'s *types* may serve as Lattice's package model above this
    package is open (§16, item 8).
 2. The **`Cabal` library appears as source in the store**, as a dependency
-   of Setup executables (§3) and possibly of future Hooks shims. Lattice
-   never links it.
+   of Setup executables and of `latti-hooks`, the Hooks shim (§3). Lattice
+   never links it; `latti` links `latti-hooks-protocol`, which does not
+   depend on it.
 
 ## 8. Target graph and build graph
 
@@ -431,7 +493,10 @@ and the toolchain description, with no compiler run. Conditional trees
 (`os()`, `arch()`, `impl()`, flags) are resolved when the graph is
 configured; they play the role Buck2 gives to configurations and platforms.
 A unit's list of modules is static (`exposed-modules`, `other-modules`,
-`hs-source-dirs`).
+`hs-source-dirs`). One exception: a Hooks unit's pre-configure component
+hook (§3) may add generated modules. The diff is settled before the unit's
+module graph is extracted and is confined to the unit, so it is a dynamic
+output in the sense below, not a new kind of edge.
 
 **Build graph.** Analysis of one configured unit yields its actions: extract
 the module graph, compile each module, link, write the package database
@@ -458,7 +523,10 @@ by suspension.
   cross-compilation and Lattice's GHC-side helpers (§10): the dependency
   plugin, the persistent worker, Setup executables and `alex` run on the
   execution platform; libraries build for the target platform.
-- Setup mode is a unit whose analysis yields one opaque action.
+- Setup mode is a unit whose analysis yields one opaque action. A
+  Configure unit's analysis yields the configure action (§3) in front of
+  the usual ones; a Hooks unit's yields the rule actions its hooks
+  executable reports, in front of the compiles that consume their outputs.
 
 **Decided.** A target is a *configured* component: the same component under
 two flag assignments is two nodes.
@@ -494,13 +562,16 @@ configured unit.
   configuration, install directories, build-option downgrades, language and
   extension checks) or a fact about the machine (build tools on the search
   path, `pkg-config` queries), which belongs in the build environment,
-  computed once. After §3 sends `Configure` to Setup mode, nothing dynamic
-  remains.
+  computed once. A Configure package's script is its own action (§3), not
+  part of configure, so nothing dynamic remains.
 - Where a provider has to carry an artifact instead of a value, it is the
-  build-script shape, and it is confined: a Setup-mode unit's `configure`
-  script may add `extra-libraries` and `ld-options`, so its provider holds
-  the registration file `Setup register` emits (its directories are still
-  Lattice's, since Lattice passes them in, §3).
+  build-script shape, and it is confined: a `configure` script may add
+  `extra-libraries` and `ld-options`, so a Configure unit's provider holds
+  the `.buildinfo` its configure action writes, and the register action
+  takes the provider and that artifact (revised 2026-10-13, §3). A
+  Setup-mode unit's provider holds the registration file `Setup register`
+  emits (its directories are still Lattice's, since Lattice passes them in,
+  §3).
 
 Consumers the provider has to satisfy, taken from the inherited build code:
 `hsc2hs` and `c2hs` want the include directories of the dependency closure;
@@ -594,7 +665,7 @@ snapshot.
   project's Unix-socket orchestrator and its client. Fallback is single-shot
   GHC with identical arguments. Template Haskell heavy code gains most.
 - **GHC-side helpers are a core mechanism.** The dependency plugin, the
-  worker plugin, Setup executables and Hooks shims are all Haskell packages
+  worker plugin, Setup executables and `latti-hooks` are all Haskell packages
   that Lattice builds against the project's GHC into the store on first use,
   and runs on the execution platform. One implementation, one name.
 - **Ordering.** GHC's finder classifies an import as home or external by
@@ -752,10 +823,10 @@ plus a Windows CI job from the first commit:
 - A new package manifest format (§2).
 - A template marketplace for `latti new`.
 
-**Deferred, not cut.** `foreign-library`; native Hooks; cross-compilation
-and non-native backends (the toolchain abstraction keeps them possible);
-Backpack implementation; toolchain provisioning; hpack; a native project
-file; remote cache and remote execution.
+**Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
+§3); cross-compilation and non-native backends (the toolchain abstraction
+keeps them possible); Backpack implementation; toolchain provisioning;
+hpack; a native project file; remote cache and remote execution.
 
 **Deprioritised entirely (decided 2026-09-18).** Publishing to Hackage.
 When it does arrive, it is also the place where developers are told about
@@ -769,7 +840,8 @@ matters in teams where some members use cabal.
 
 1. Dev profile at `-O0` for local packages (§12).
 2. Snapshot-only resolution first, solver second (§5).
-3. Verify Hooks-via-Setup (§3).
+3. ~~Verify Hooks-via-Setup (§3).~~ Verified 2026-10-08 in the prototype;
+   recorded in §3 on 2026-10-13.
 4. Unit of a compile action: one module, or one module in all ways (§11).
 5. Trace database format (§11).
 6. Priority of full hackage-security verification (§5).
@@ -875,6 +947,16 @@ the build environment is made, and is part of it. The inherited configure
 pipeline (`computePackageInfo`, `configureFinal`, the hooks runners, the
 persisted build config) and `Distribution.Simple.ConfigureScript` were
 deleted.
+
+**Decided (2026-10-13, later the same day).** §3 was revised: Configure is
+native, a configure action in front of a Simple build. The prototype is to
+follow, as a separate step: the three planner changes that sent Configure
+packages to Setup mode (the setup-script style, the per-package unit, the
+implicit Cabal setup dependency) are undone, and the configure-script
+action returns, as an action whose `.buildinfo` output is merged after the
+projection of `Latti.Provider`, which stays pure; only the register action
+of a Configure unit takes the artifact as a second input. Hooks packages
+keep going through a Setup executable until `latti-hooks` exists.
 
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache
