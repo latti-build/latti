@@ -106,6 +106,10 @@ differences are deliberate:
   registers does, and GHC links from the registered record. Custom and
   Hooks packages go through a Setup executable. cabal-install runs Hooks
   packages through the `hooks-exe` protocol, which was not carried over.
+- **`custom-setup` is required** for Custom and Hooks packages (`DESIGN.md`
+  §3). A plan that uses one without the stanza is refused after solving,
+  naming the package and the fix; latti adds no setup dependencies of its
+  own. cabal-install fills them in.
 - **Configuration defaults are fixed.** The compiler is GHC. The only
   repository is hackage.haskell.org, verified with hackage-security against
   the root keys cabal-install ships. The solver settings are cabal-install's
@@ -165,9 +169,22 @@ lines of its own: `Latti.*`, `app/` and `test/`.
   (`SetupScriptStyle`), so `UnpackedPackage` now reads the decision once,
   at configure, and runs the phases either way. With it went the fallback
   that searched the installed package index for a Cabal library to compile
-  a Setup script against. The planner always decides that version: it adds
-  a Cabal setup dependency to every Hooks package, and fixes the spec
-  version for everything else;
+  a Setup script against. The planner always decides that version: the
+  Cabal the solver put in a Custom or Hooks package's setup closure, and
+  the one latti carries for everything else;
+- the implicit setup dependencies (2026-10-13, `DESIGN.md` §3): the legacy
+  boot-package list and `Cabal < 1.25` that cabal-install gives a Custom
+  package without a `custom-setup` stanza, the `Cabal` it prepends to
+  every Hooks package's `setup-depends`, and the global `setup.Cabal`
+  bounds by compiler version (`addDefaultSetupDependencies`,
+  `addCabalDepForHooks`, `mkDefaultSetupDeps`, `setImplicitSetupInfo`,
+  `addSetupCabalMinVersionConstraint`, `addSetupCabalMaxVersionConstraint`,
+  and `standardInstallPolicy`, which nothing called). A Hooks package's
+  generated `Setup.hs` still needs `Cabal`: the builder adds the one that
+  `Cabal-hooks` brings into the setup closure to that compile
+  (`setupDependencies`). Only Custom and Hooks packages have a Setup
+  executable now, each the package's own, so the shared cache of generic
+  Simple and Configure Setup executables went too;
 - GHCJS: the Setup script is compiled with GHC, and the Cabal-version
   table and the shared-library default know only GHC;
 - the `hooks-exe` dependency, and `echo`, `edit-distance`, `parsec`,
@@ -478,6 +495,16 @@ build with a configure action:
   configure. `hooks` builds `process-1.6.30.0` (Configure) in-library: no
   Setup executable is compiled for it, and the setup executable cache is
   never created.
+
+Run on 2026-10-13, after the implicit setup dependencies were removed:
+
+- `cabal build latti`: zero warnings. `cabal test latti`: the `projectfile`
+  suite, 91 cases, and the `lock` suite, 53 cases.
+- `cabal run latti-projects` against an empty store: all six projects
+  pass. `hooks` builds with no `Cabal` added to its `setup-depends`: its
+  Setup is compiled against the `Cabal` that `Cabal-hooks` brings in.
+  `custom-no-setup` is refused after solving, with the error naming the
+  package and the stanza to add, and no lock is written.
 
 Not checked: Windows; a package with `pkgconfig-depends`.
 

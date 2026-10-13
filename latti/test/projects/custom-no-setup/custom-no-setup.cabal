@@ -1,0 +1,10 @@
+cabal-version: >=1.10
+name: custom-no-setup
+version: 0.1
+build-type: Custom
+
+library
+  exposed-modules: NoSetup
+  hs-source-dirs: src
+  build-depends: base
+  default-language: Haskell2010

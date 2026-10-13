@@ -56,6 +56,7 @@ import Latti.ConcretePlan
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo)
 
 import Distribution.Client.FileMonitor
+import qualified Distribution.Client.InstallPlan as InstallPlan
 import qualified Distribution.Client.InLibrary as InLibrary
 import Distribution.Client.SetupCompat (
     filterBuildFlags,
@@ -76,7 +77,6 @@ import Distribution.Client.Utils (
     progressMessage,
     tryCanonicalizePath,
  )
-import Latti.Directories ( defaultSetupExeCacheDir )
 
 import qualified Distribution.Backpack as Backpack
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
@@ -97,7 +97,6 @@ import Distribution.Simple.Program.Db
 import Distribution.Simple.Program.Find ( programSearchPathAsPATHVar )
 import Distribution.Simple.Program.GHC ( GhcMode (..), GhcOptions (..), renderGhcOptions )
 import Distribution.Simple.Program.Run ( getEffectiveEnvironment )
-import qualified Distribution.Simple.Program.Strip as Strip
 import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
@@ -204,8 +203,6 @@ buildAndRegisterUnpackedPackage ::
     BuildTimeSettings ->
     -- | Serialises registration
     MVar () ->
-    -- | Serialises access to the setup executable cache
-    MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
     -- | The providers of the plan's units, for the in-library build.
@@ -229,7 +226,6 @@ buildAndRegisterUnpackedPackage
         }
     BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
-    cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     provs
@@ -463,8 +459,9 @@ buildAndRegisterUnpackedPackage
                 }
 
         compileSetup :: IO FilePath
-        compileSetup = withLogging $ \v h ->
-            compileSetupExecutable v h scriptOptions pkgid buildType
+        compileSetup = withLogging $ \v h -> do
+            deps <- either (dieNoWrap v) return (setupDependencies plan pkg)
+            compileSetupExecutable v h scriptOptions deps pkgid buildType
 
         runSetup ::
             FilePath ->
@@ -487,13 +484,6 @@ buildAndRegisterUnpackedPackage
                 , useWorkingDir = srcdir
                 , useExtraPathEnv = extraPathEnv
                 , useExtraEnvOverrides = extraEnvOverrides
-                , useDependencies =
-                    [ (cid, srcid)
-                    | ConfiguredId srcid (Just (CLibName LMainLibName)) cid <-
-                        elabSetupDependencies pkg
-                    ]
-                , useVersionMacros = elabSetupScriptStyle pkg == SetupCustomExplicitDeps
-                , setupCacheLock = cacheLock
                 }
 
 -- | The programs a unit builds with: the one input of its
@@ -558,9 +548,10 @@ unitProgramDb verbosity BuildEnvironment{envPrograms} plan unit@ConcreteUnit{uni
 -- | What compiling and running a package's Setup executable needs, read
 -- off the plan node in 'buildAndRegisterUnpackedPackage'. Every field
 -- that cabal-install left optional for its other commands is plain here:
--- the compiler, the platform and the working directory are always known,
--- the setup dependencies always come from the solver, and the setup cache
--- is always shared between parallel builds.
+-- the compiler, the platform and the working directory are always known.
+-- Only Custom and Hooks packages have a Setup executable, and each is the
+-- package's own, compiled in its build directory; there is no shared
+-- cache of generic ones.
 data SetupScriptOptions = SetupScriptOptions
     { useCabalLibVersion :: Version
     -- ^ The Cabal the Setup is compiled against, which also fixes its
@@ -579,26 +570,6 @@ data SetupScriptOptions = SetupScriptOptions
     --
     -- * @'Just' v@ means \"set the environment variable's value to @v@\".
     -- * 'Nothing' means \"unset the environment variable\".
-    , useDependencies :: [(ComponentId, PackageId)]
-    -- ^ The dependencies to compile Setup.hs against, and the only ones:
-    -- other packages in the environment are hidden. They are the solver's
-    -- setup dependencies, explicit or implicit ('mkDefaultSetupDeps'). The
-    -- implicit ones are meant to cover everything a legacy Setup.hs needs;
-    -- letting the compiler pick up other packages would mean giving the
-    -- Setup access to all of the store and local package dbs.
-    , useVersionMacros :: Bool
-    -- ^ Compile Setup.hs with CPP version macros for its dependencies.
-    -- On when the package declares explicit setup dependencies.
-    , setupCacheLock :: MVar ()
-    -- ^ Serialises access to the setup cache between parallel builds.
-    --
-    -- Note: setup exe cache
-    ------------------------
-    -- Compiling the setup script each time adds noticeable overhead, so
-    -- the Simple and Configure Setups, which are generic, are kept in a
-    -- shared cache under latti's cache root: one executable for each
-    -- (compiler, platform, Cabal version). The Custom and Hooks Setups are
-    -- the package's own and are compiled anew.
     }
 
 workingDir :: SetupScriptOptions -> FilePath
@@ -711,10 +682,12 @@ compileSetupExecutable ::
     -- | Where the compiler's output goes; 'Nothing' inherits ours.
     Maybe Handle ->
     SetupScriptOptions ->
+    -- | What to compile it against, 'setupDependencies'.
+    [(ComponentId, PackageId)] ->
     PackageIdentifier ->
     BuildType ->
     IO FilePath
-compileSetupExecutable verbosity mLogHandle options pkgId bt = do
+compileSetupExecutable verbosity mLogHandle options deps pkgId bt = do
     debug verbosity $ "Using external setup method with build-type " ++ show bt
     createDirectoryIfMissingVerbose verbosity True $ i (setupDir options)
     debug verbosity $ "Using Cabal library version " ++ prettyShow version
@@ -722,10 +695,7 @@ compileSetupExecutable verbosity mLogHandle options pkgId bt = do
     -- 'compileSetupScript' recompiles when this file is newer than the
     -- executable.
     writeFile (i (setupVersionFile options)) (show version ++ "\n")
-    exePath <-
-        if bt == Simple || bt == Configure
-            then getCachedSetupExecutable verbosity mLogHandle pkgId bt options
-            else compileSetupScript verbosity mLogHandle pkgId bt options False
+    exePath <- compileSetupScript verbosity mLogHandle pkgId bt options deps
     -- Since useWorkingDir can change the relative path, the path argument must
     -- be turned into an absolute path. On some systems, runProcess' will take
     -- path as relative to the new working directory instead of the current
@@ -759,92 +729,69 @@ updateSetupScript verbosity options cabalLibVersion Hooks = do
     useHs <- doesFileExist customSetupHooks
     unless useHs $
         die' verbosity "Using 'build-type: Hooks' but there is no SetupHooks.hs file."
+    unless (cabalLibVersion >= mkVersion [3, 13, 0]) $
+        die' verbosity $
+            "Using 'build-type: Hooks' needs Cabal 3.14 or later in the setup dependencies, not "
+                ++ prettyShow cabalLibVersion
+                ++ "."
     copyFileVerbose verbosity customSetupHooks (i (setupHooks options))
-    rewriteFileLBS verbosity (i (setupHs options)) (buildTypeScript Hooks cabalLibVersion)
+    rewriteFileLBS verbosity (i (setupHs options)) hooksSetupScript
   where
     i = interpretSymbolicPath (Just (useWorkingDir options))
-updateSetupScript verbosity options cabalLibVersion bt' =
-    rewriteFileLBS verbosity (i (setupHs options)) (buildTypeScript bt' cabalLibVersion)
-  where
-    i = interpretSymbolicPath (Just (useWorkingDir options))
+updateSetupScript _ _ _ bt =
+    error ("updateSetupScript: build-type " ++ prettyShow bt ++ " has no Setup executable")
 
--- | The source code for a non-Custom 'Setup' executable.
-buildTypeScript :: BuildType -> Version -> LBS.ByteString
-buildTypeScript bt cabalLibVersion = "{-# LANGUAGE NoImplicitPrelude #-}\n" <> case bt of
-    Simple -> "import Distribution.Simple; main = defaultMain\n"
-    Configure
-        | cabalLibVersion >= mkVersion [3, 13, 0] ->
-            "import Distribution.Simple; main = defaultMainWithSetupHooks autoconfSetupHooks\n"
-        | cabalLibVersion >= mkVersion [1, 3, 10] ->
-            "import Distribution.Simple; main = defaultMainWithHooks autoconfUserHooks\n"
-        | otherwise ->
-            "import Distribution.Simple; main = defaultMainWithHooks defaultUserHooks\n"
-    Make -> error "buildtypeScript Make is no longer supported"
-    Hooks
-        | cabalLibVersion >= mkVersion [3, 13, 0] ->
-            "import Distribution.Simple; import SetupHooks; main = defaultMainWithSetupHooks setupHooks\n"
-        | otherwise ->
-            error "buildTypeScript Hooks with Cabal < 3.13"
-    Custom -> error "buildTypeScript Custom"
+-- | The @Setup.hs@ latti generates for a Hooks package, which has only
+-- @SetupHooks.hs@: Cabal's main, given the package's hooks. It imports
+-- @Distribution.Simple@ from @Cabal@, which 'setupDependencies' exposes.
+hooksSetupScript :: LBS.ByteString
+hooksSetupScript =
+    "{-# LANGUAGE NoImplicitPrelude #-}\n"
+        <> "import Distribution.Simple; import SetupHooks; main = defaultMainWithSetupHooks setupHooks\n"
 
--- | Look up the executable in the cache; update the cache if the executable
--- is not found.
-getCachedSetupExecutable ::
-    Verbosity ->
-    Maybe Handle ->
-    PackageIdentifier ->
-    BuildType ->
-    SetupScriptOptions ->
-    IO FilePath
-getCachedSetupExecutable verbosity mLogHandle pkgId bt options = do
-    setupCacheDir <- defaultSetupExeCacheDir
-    let cachedSetupProgFile =
-            setupCacheDir
-                </> ( "setup-"
-                        ++ show bt
-                        ++ "-Cabal-"
-                        ++ prettyShow (useCabalLibVersion options)
-                        ++ "-"
-                        ++ prettyShow platform
-                        ++ "-"
-                        ++ prettyShow (compilerId (useCompiler options))
-                    )
-                <.> exeExtension buildPlatform
-    cachedSetupExists <- doesFileExist cachedSetupProgFile
-    if cachedSetupExists
-        then
-            debug verbosity $
-                "Found cached setup executable: " ++ cachedSetupProgFile
-        else criticalSection' $ do
-            -- The cache may have been populated while we were waiting.
-            cachedSetupExists' <- doesFileExist cachedSetupProgFile
-            if cachedSetupExists'
-                then
-                    debug verbosity $
-                        "Found cached setup executable: " ++ cachedSetupProgFile
-                else do
-                    debug verbosity "Setup executable not found in the cache."
-                    src <- compileSetupScript verbosity mLogHandle pkgId bt options True
-                    createDirectoryIfMissingVerbose verbosity True setupCacheDir
-                    installExecutableFile verbosity src cachedSetupProgFile
-                    -- Add the relevant PATH overrides for the package to the
-                    -- program database.
-                    setupProgDb <-
-                        prependProgramSearchPath
-                            verbosity
-                            (useExtraPathEnv options)
-                            (useExtraEnvOverrides options)
-                            (useProgramDb options)
-                            >>= configureAllKnownPrograms verbosity
-                    Strip.stripExe
-                        verbosity
-                        platform
-                        setupProgDb
-                        cachedSetupProgFile
-    return cachedSetupProgFile
+-- | The packages a Setup executable is compiled against, and the only ones
+-- it sees: other packages in the environment are hidden, so the Setup
+-- has no access to the rest of the store or the local package dbs. They
+-- are the package's own @setup-depends@, as the solver resolved them,
+-- and, for a Hooks package, the @Cabal@ library that its @Cabal-hooks@
+-- brings into the setup closure: the generated @Setup.hs@
+-- ('hooksSetupScript') imports it, and @setup-depends@ need not name it.
+-- That is a dependency of code latti writes, not a guess about the
+-- author's, so it is added here rather than to the solver's input
+-- (DESIGN.md §17).
+setupDependencies :: ConcreteInstallPlan -> ElaboratedConfiguredPackage -> Either String [(ComponentId, PackageId)]
+setupDependencies plan pkg
+    | PD.buildType (elabPkgDescription pkg) /= Hooks = Right direct
+    | any ((== cabalName) . pkgName . snd) direct = Right direct
+    | c : _ <- closureCabal = Right (direct ++ [c])
+    | otherwise =
+        Left $
+            prettyShow (packageId pkg)
+                ++ " has build-type: Hooks, but nothing in its setup-depends brings in Cabal,"
+                ++ " which the Setup.hs latti generates for it imports. Add Cabal-hooks to its setup-depends."
   where
-    platform = usePlatform options
-    criticalSection' = withMVar (setupCacheLock options) . const
+    cabalName = mkPackageName "Cabal"
+    direct =
+        [ (cid, srcid)
+        | ConfiguredId srcid (Just (CLibName LMainLibName)) cid <- elabSetupDependencies pkg
+        ]
+    closureCabal =
+        [ (cid, packageId node)
+        | node <- InstallPlan.dependencyClosure plan [newSimpleUnitId cid | (cid, _) <- direct]
+        , packageName node == cabalName
+        , Just cid <- [mainLibrary node]
+        ]
+    mainLibrary :: ConcretePlanPackage -> Maybe ComponentId
+    mainLibrary (InstallPlan.PreExisting ipi)
+        | Installed.sourceLibName ipi == LMainLibName = Just (Installed.installedComponentId ipi)
+        | otherwise = Nothing
+    mainLibrary (InstallPlan.Configured unit) = unitMainLibrary unit
+    mainLibrary (InstallPlan.Installed unit) = unitMainLibrary unit
+    unitMainLibrary ConcreteUnit{unitPlan = elab} =
+        case elabPkgOrComp elab of
+            ElabPackage _ -> Just (elabComponentId elab)
+            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentLib} -> Just (elabComponentId elab)
+            ElabComponent _ -> Nothing
 
 setupDir :: SetupScriptOptions -> SymbolicPath Pkg (Dir setup)
 setupDir opts = useDistPref opts Cabal.Path.</> makeRelativePathEx "setup"
@@ -856,20 +803,20 @@ setupHooks opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("SetupHooks" 
 setupProgFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.> exeExtension buildPlatform)
 
 -- | Compile the Setup.hs of the setup directory into the Setup executable,
--- when it or the Cabal version is newer than the executable, or when told
--- to. Currently this is GHC only. It should really be generalised.
+-- when it or the Cabal version is newer than the executable. Currently
+-- this is GHC only. It should really be generalised.
 compileSetupScript ::
     Verbosity ->
     Maybe Handle ->
     PackageIdentifier ->
     BuildType ->
     SetupScriptOptions ->
-    Bool ->
+    [(ComponentId, PackageId)] ->
     IO FilePath
-compileSetupScript verbosity mLogHandle pkgId bt options forceCompile = do
+compileSetupScript verbosity mLogHandle pkgId bt options deps = do
     setupHsNewer <- i (setupHs options) `moreRecentFile` i outPath
     cabalVersionNewer <- i (setupVersionFile options) `moreRecentFile` i outPath
-    when (setupHsNewer || cabalVersionNewer || forceCompile) $ do
+    when (setupHsNewer || cabalVersionNewer) $ do
         debug verbosity "Setup executable needs to be updated, compiling..."
         pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options))
         let addRenaming (ipid, _) =
@@ -900,12 +847,8 @@ compileSetupScript verbosity mLogHandle pkgId bt options forceCompile = do
                     , -- The setup dependencies are exclusive: only the given ones
                       -- can be used.
                       ghcOptPackages = toNubListR $ map addRenaming deps
-                    , -- With 'useVersionMacros', use a version CPP macros .h file.
-                      ghcOptCppIncludes =
-                        toNubListR
-                            [ cppMacrosFile
-                            | useVersionMacros options
-                            ]
+                    , -- A version CPP macros .h file for the setup dependencies.
+                      ghcOptCppIncludes = toNubListR [cppMacrosFile]
                     , ghcOptExtra = ["-threaded"]
                     , ghcOptExtensions =
                         toNubListR $
@@ -917,9 +860,8 @@ compileSetupScript verbosity mLogHandle pkgId bt options forceCompile = do
                       ghcOptExtensionMap = Map.fromList . compilerExtensions $ compiler
                     }
             ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
-        when (useVersionMacros options) $
-            rewriteFileEx verbosity (i cppMacrosFile) $
-                generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
+        rewriteFileEx verbosity (i cppMacrosFile) $
+            generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
         case mLogHandle of
             Nothing -> runDbProgramCwd verbosity mbWorkDir ghcProgram progdb ghcCmdLine
             -- If build logging is enabled, redirect compiler output to
@@ -938,7 +880,6 @@ compileSetupScript verbosity mLogHandle pkgId bt options forceCompile = do
     outPath = setupProgFile options
     compiler = useCompiler options
     progdb = useProgramDb options
-    deps = useDependencies options
     mbWorkDir = Just (useWorkingDir options)
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
@@ -958,7 +899,6 @@ buildInplaceUnpackedPackage ::
     BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
-    MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
     Providers ->
@@ -971,7 +911,6 @@ buildInplaceUnpackedPackage
     env
     buildSettings
     registerLock
-    cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory})
     provs
@@ -989,7 +928,6 @@ buildInplaceUnpackedPackage
             env
             buildSettings
             registerLock
-            cacheLock
             plan
             rpkg
             provs
@@ -1110,7 +1048,6 @@ buildAndInstallUnpackedPackage ::
     BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
-    MVar () ->
     ConcreteInstallPlan ->
     ConcreteReadyPackage ->
     Providers ->
@@ -1130,7 +1067,6 @@ buildAndInstallUnpackedPackage
         }
     buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
     registerLock
-    cacheLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     provs
@@ -1156,7 +1092,6 @@ buildAndInstallUnpackedPackage
             env
             buildSettings
             registerLock
-            cacheLock
             plan
             rpkg
             provs

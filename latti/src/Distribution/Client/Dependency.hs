@@ -35,7 +35,6 @@ module Distribution.Client.Dependency (
 
     -- ** Standard policy
     basicInstallPolicy,
-    standardInstallPolicy,
     PackageSpecifier (..),
 
     -- ** Extra policy options
@@ -63,11 +62,7 @@ module Distribution.Client.Dependency (
     setSolverVerbosity,
     removeLowerBounds,
     removeUpperBounds,
-    addDefaultSetupDependencies,
-    addSetupCabalMinVersionConstraint,
-    addSetupCabalMaxVersionConstraint,
     addSetupCabalProfiledDynamic,
-    setImplicitSetupInfo,
     PreSolver(..)
 ) where
 
@@ -638,132 +633,6 @@ removeBound RelaxUpper RelaxDepModNone = removeUpperBound
 removeBound RelaxLower RelaxDepModCaret = transformCaretLower
 removeBound RelaxUpper RelaxDepModCaret = transformCaretUpper
 
--- | Supply defaults for packages without explicit Setup dependencies.
--- It also serves to add the implicit dependency on @hooks-exe@ needed to
--- compile the @Setup.hs@ executable produced from 'SetupHooks' when
--- @build-type: Hooks@. The first argument function determines which implicit
--- dependencies are needed (including the one on @hooks-exe@).
---
--- Note: It's important to apply 'addDefaultSetupDepends' after
--- 'addSourcePackages'. Otherwise, the packages inserted by
--- 'addSourcePackages' won't have upper bounds in dependencies relaxed.
-addDefaultSetupDependencies ::
-    -- | Function to update the SetupBuildInfo of the package using those dependencies
-    (Maybe [Dependency] -> PD.BuildType -> Maybe PD.SetupBuildInfo -> Maybe PD.SetupBuildInfo) ->
-    -- | Function to determine extra setup dependencies
-    (SourcePackage PackageLocation -> Maybe [Dependency]) ->
-    DepResolverParams ->
-    DepResolverParams
-addDefaultSetupDependencies applyDefaultSetupDeps defaultSetupDeps params =
-    params
-        { depResolverSourcePkgIndex =
-            fmap go (depResolverSourcePkgIndex params)
-        }
-  where
-    go :: SourcePackage PackageLocation -> SourcePackage PackageLocation
-    go srcpkg =
-        srcpkg
-            { srcpkgDescription =
-                gpkgdesc
-                    { PD.packageDescription =
-                        pkgdesc
-                            { PD.setupBuildInfo =
-                                addCabalDepForHooks (PD.buildType pkgdesc) $
-                                    applyDefaultSetupDeps
-                                        (defaultSetupDeps srcpkg)
-                                        (PD.buildType pkgdesc)
-                                        (PD.setupBuildInfo pkgdesc)
-                            }
-                    }
-            }
-      where
-        gpkgdesc = srcpkgDescription srcpkg
-        pkgdesc = PD.packageDescription gpkgdesc
-
--- | Add an implicit dependency on @Cabal@ for a @build-type: Hooks@ package
--- that doesn't explicitly depend on @Cabal@. Rationale: we need the @Cabal@
--- library in order to compile @main = defaultMainWithSetupHooks setupHooks@.
---
--- This ensures the solver picks a consistent version of @Cabal@ when other
--- packages in the @setup-depends@ stanza depend on @Cabal@.
--- See https://github.com/haskell/cabal/issues/11331.
---
--- NB: don't do this for @build-type: Custom@, as it is possible for such
--- packages to not depend on @Cabal@ at all (although basically unheard of
--- in practice).
-addCabalDepForHooks :: PD.BuildType -> Maybe PD.SetupBuildInfo -> Maybe PD.SetupBuildInfo
-addCabalDepForHooks PD.Hooks = fmap addDep
-  where
-    addDep sbi@(PD.SetupBuildInfo{PD.setupDepends = deps})
-        | any ((== cabalPkgName) . depPkgName) deps =
-            sbi
-        | otherwise =
-            sbi{PD.setupDepends = Dependency cabalPkgName anyVersion mainLibSet : deps}
-    cabalPkgName = mkPackageName "Cabal"
-addCabalDepForHooks _ = id
-
--- | Provides the fallback default "setup-depends", when:
---
---  1. There is no 'SetupBuildInfo' to start with,
---  2. The passed-in optional default dependencies are not @Nothing@.
-setImplicitSetupInfo ::
-    -- | optional default dependencies
-    Maybe [Dependency] ->
-    PD.BuildType ->
-    Maybe PD.SetupBuildInfo ->
-    Maybe PD.SetupBuildInfo
-setImplicitSetupInfo mdeps buildty msetupinfo =
-    case msetupinfo of
-        Just sbi -> Just sbi
-        Nothing -> case mdeps of
-            Nothing -> Nothing
-            Just deps
-                | hasSetupStanza ->
-                    Just
-                        PD.SetupBuildInfo
-                            { PD.defaultSetupDepends = True
-                            , PD.setupDepends = deps
-                            }
-                | otherwise -> Nothing
-  where
-    hasSetupStanza = buildty == PD.Custom || buildty == PD.Hooks
-
--- | If a package has a custom setup then we need to add a setup-depends
--- on Cabal.
-addSetupCabalMinVersionConstraint ::
-    Version ->
-    DepResolverParams ->
-    DepResolverParams
-addSetupCabalMinVersionConstraint minVersion =
-    addConstraints
-        [ LabeledPackageConstraint
-            ( PackageConstraint
-                (ScopeAnySetupQualifier cabalPkgname)
-                (PackagePropertyVersion $ orLaterVersion minVersion)
-            )
-            ConstraintSetupCabalMinVersion
-        ]
-  where
-    cabalPkgname = mkPackageName "Cabal"
-
--- | Variant of 'addSetupCabalMinVersionConstraint' which sets an
--- upper bound on @setup.Cabal@ labeled with 'ConstraintSetupCabalMaxVersion'.
-addSetupCabalMaxVersionConstraint ::
-    Version ->
-    DepResolverParams ->
-    DepResolverParams
-addSetupCabalMaxVersionConstraint maxVersion =
-    addConstraints
-        [ LabeledPackageConstraint
-            ( PackageConstraint
-                (ScopeAnySetupQualifier cabalPkgname)
-                (PackagePropertyVersion $ earlierVersion maxVersion)
-            )
-            ConstraintSetupCabalMaxVersion
-        ]
-  where
-    cabalPkgname = mkPackageName "Cabal"
-
 -- | Add an a lower bound @setup.Cabal >= 3.13@ labeled with 'ConstraintSourceProfiledDynamic'
 addSetupCabalProfiledDynamic ::
     DepResolverParams ->
@@ -812,49 +681,6 @@ basicInstallPolicy
             $ basicDepResolverParams
                 installedPkgIndex
                 sourcePkgIndex
-
--- | The policy used by all the standard commands, install, fetch, freeze etc
--- (but not the v2-build and related commands).
---
--- It extends the 'basicInstallPolicy' with a policy on setup deps.
-standardInstallPolicy ::
-    InstalledPackageIndex ->
-    SourcePackageDb ->
-    [PackageSpecifier (SourcePackage PackageLocation)] ->
-    DepResolverParams
-standardInstallPolicy installedPkgIndex sourcePkgDb pkgSpecifiers =
-    addDefaultSetupDependencies setImplicitSetupInfo mkDefaultSetupDeps $
-        basicInstallPolicy
-            installedPkgIndex
-            sourcePkgDb
-            pkgSpecifiers
-  where
-    -- Force Cabal >= 1.24 dep when the package is affected by #3199.
-    mkDefaultSetupDeps :: SourcePackage PackageLocation -> Maybe [Dependency]
-    mkDefaultSetupDeps srcpkg
-        | affected =
-            Just [Dependency (mkPackageName "Cabal") (orLaterVersion $ mkVersion [1, 24]) mainLibSet]
-        | otherwise = Nothing
-      where
-        gpkgdesc = srcpkgDescription srcpkg
-        pkgdesc = PD.packageDescription gpkgdesc
-        bt = PD.buildType pkgdesc
-        affected = (bt == PD.Custom || bt == PD.Hooks) && hasBuildableFalse gpkgdesc
-
-    -- Does this package contain any components with non-empty 'build-depends'
-    -- and a 'buildable' field that could potentially be set to 'False'? False
-    -- positives are possible.
-    hasBuildableFalse :: PD.GenericPackageDescription -> Bool
-    hasBuildableFalse gpkg =
-        not (all alwaysTrue (zipWith PD.cOr buildableConditions noDepConditions))
-      where
-        buildableConditions = PD.extractConditions PD.buildable gpkg
-        noDepConditions =
-            PD.extractConditions
-                (null . PD.targetBuildDepends)
-                gpkg
-        alwaysTrue (PD.Lit True) = True
-        alwaysTrue _ = False
 
 -- ------------------------------------------------------------
 

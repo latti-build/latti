@@ -107,8 +107,8 @@ import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
 import System.Directory (makeAbsolute)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     NonSetupLibDepSolverPlanPackage (..),
-    mkDefaultSetupDeps,
     packageSetupScriptSpecVersion,
+    checkCustomSetup,
     packageSetupScriptStyle,
  )
 import Distribution.Client.ProjectPlanning.Types as Ty
@@ -127,7 +127,7 @@ import Distribution.Client.Types.Repo
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb )
 import Distribution.Client.UserConstraint (userToPackageConstraint)
-import Distribution.Client.Utils (concatMapM, duplicatesBy, incVersion)
+import Distribution.Client.Utils (concatMapM, duplicatesBy)
 import Distribution.Simple.Setup
 
 import qualified Distribution.Client.IndexUtils as IndexUtils
@@ -659,7 +659,7 @@ rebuildInstallPlan
         -- With a lock, the source packages are read at the lock's index state,
         -- and the plan is built from the same source index the solver would
         -- have been given ('solverParams'), so that it holds the same package
-        -- descriptions (implicit setup dependencies, relaxed bounds).
+        -- descriptions (relaxed bounds).
         --
         phaseRunSolver ::
             ProjectConfig ->
@@ -706,8 +706,6 @@ rebuildInstallPlan
                         let params =
                                 solverParams
                                     verbosity
-                                    compiler
-                                    platform
                                     solverSettings
                                     (installedPackages <> installedPkgIndex)
                                     sourcePkgDb
@@ -764,6 +762,12 @@ rebuildInstallPlan
                                     case planOrError of
                                         Left msg -> dieWithException verbosity $ PhaseRunSolverErr msg
                                         Right (plan, _released) -> return plan
+                        -- Solved or read from the lock, the plan may not
+                        -- use a Custom or Hooks package that does not say
+                        -- what its Setup is compiled against.
+                        case checkCustomSetup plan of
+                            [] -> return ()
+                            problems -> liftIO . dieWithException verbosity . PhaseRunSolverErr $ unlines problems
                         return (plan, pkgConfigDB, tis, ar)
               where
                 corePackageDbs :: PackageDBStackCWD
@@ -1169,8 +1173,6 @@ getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
 -- would ('phaseRunSolver').
 solverParams ::
     Verbosity ->
-    Compiler ->
-    Platform ->
     SolverSettings ->
     InstalledPackageIndex ->
     SourcePackageDb ->
@@ -1179,8 +1181,6 @@ solverParams ::
     DepResolverParams
 solverParams
     verbosity
-    comp
-    platform
     SolverSettings{..}
     installedPkgIndex
     sourcePkgDb
@@ -1226,14 +1226,6 @@ solverParams
 
                 . removeLowerBounds solverSettingAllowOlder
                 . removeUpperBounds solverSettingAllowNewer
-                . addDefaultSetupDependencies
-                    setImplicitSetupInfo
-                    ( mkDefaultSetupDeps comp platform
-                        . PD.packageDescription
-                        . srcpkgDescription
-                    )
-                . addSetupCabalMinVersionConstraint setupMinCabalVersionConstraint
-                . addSetupCabalMaxVersionConstraint setupMaxCabalVersionConstraint
                 . addPreferences
                     -- preferences from the config file or command line
                     [ PackageVersionPreference name ver
@@ -1303,83 +1295,10 @@ solverParams
 
         stdResolverParams :: DepResolverParams
         stdResolverParams =
-            -- Note: we don't use the standardInstallPolicy here, since that uses
-            -- its own addDefaultSetupDependencies that is not appropriate for us.
             basicInstallPolicy
                 installedPkgIndex
                 sourcePkgDb
                 localPackages
-
-        -- While we can talk to older Cabal versions (we need to be able to
-        -- do so for custom Setup scripts that require older Cabal lib
-        -- versions), we have problems talking to some older versions that
-        -- don't support certain features.
-        --
-        -- For example, Cabal-1.16 and older do not know about build targets.
-        -- Even worse, 1.18 and older only supported the --constraint flag
-        -- with source package ids, not --dependency with installed package
-        -- ids. That is bad because we cannot reliably select the right
-        -- dependencies in the presence of multiple instances (i.e. the
-        -- store). See issue #3932. So we require Cabal 1.20 as a minimum.
-        --
-        -- Moreover, lib:Cabal generally only supports the interface of
-        -- current and past compilers; in fact recent lib:Cabal versions
-        -- will warn when they encounter a too new or unknown GHC compiler
-        -- version (c.f. #415). To avoid running into unsupported
-        -- configurations we encode the compatibility matrix as lower
-        -- bounds on lib:Cabal here (effectively corresponding to the
-        -- respective major Cabal version bundled with the respective GHC
-        -- release).
-        --
-        -- GHC 9.2   needs  Cabal >= 3.6
-        -- GHC 9.0   needs  Cabal >= 3.4
-        -- GHC 8.10  needs  Cabal >= 3.2
-        -- GHC 8.8   needs  Cabal >= 3.0
-        -- GHC 8.6   needs  Cabal >= 2.4
-        -- GHC 8.4   needs  Cabal >= 2.2
-        -- GHC 8.2   needs  Cabal >= 2.0
-        -- GHC 8.0   needs  Cabal >= 1.24
-        --
-        -- (NB: we don't need to consider older GHCs as Cabal >= 1.20 is
-        -- the absolute lower bound)
-        --
-        -- TODO: long-term, this compatibility matrix should be
-        --       stored as a field inside 'Distribution.Compiler.Compiler'
-        setupMinCabalVersionConstraint
-            | isGHC, compVer >= mkVersion [9, 10] = mkVersion [3, 12]
-            | isGHC, compVer >= mkVersion [9, 6] = mkVersion [3, 10]
-            | isGHC, compVer >= mkVersion [9, 4] = mkVersion [3, 8]
-            | isGHC, compVer >= mkVersion [9, 2] = mkVersion [3, 6]
-            | isGHC, compVer >= mkVersion [9, 0] = mkVersion [3, 4]
-            | isGHC, compVer >= mkVersion [8, 10] = mkVersion [3, 2]
-            | isGHC, compVer >= mkVersion [8, 8] = mkVersion [3, 0]
-            | isGHC, compVer >= mkVersion [8, 6] = mkVersion [2, 4]
-            | isGHC, compVer >= mkVersion [8, 4] = mkVersion [2, 2]
-            | isGHC, compVer >= mkVersion [8, 2] = mkVersion [2, 0]
-            | otherwise = mkVersion [1, 24]
-          where
-            isGHC = compFlav == GHC
-            compFlav = compilerFlavor comp
-            compVer = compilerVersion comp
-
-        -- As we can't predict the future, we also place a global upper
-        -- bound on the lib:Cabal version we know how to interact with:
-        --
-        -- The upper bound is computed by incrementing the current major
-        -- version twice in order to allow for the current version, as
-        -- well as the next adjacent major version (one of which will not
-        -- be released, as only "even major" versions of Cabal are
-        -- released to Hackage or bundled with proper GHC releases).
-        --
-        -- For instance, if the current version of cabal-install is an odd
-        -- development version, e.g.  Cabal-2.1.0.0, then we impose an
-        -- upper bound `setup.Cabal < 2.3`; if `cabal-install` is on a
-        -- stable/release even version, e.g. Cabal-2.2.1.0, the upper
-        -- bound is `setup.Cabal < 2.4`. This gives us enough flexibility
-        -- when dealing with development snapshots of Cabal and cabal-install.
-        --
-        setupMaxCabalVersionConstraint =
-            alterVersion (take 2) $ incVersion 1 $ incVersion 1 cabalVersion
 
 ------------------------------------------------------------------------------
 

@@ -335,7 +335,6 @@ rebuildTargets
         | fromFlagOrDefault False (projectConfigOfflineMode config) && not (null packagesToDownload) = return offlineError
         | otherwise = do
             registerLock <- newMVar () -- serialise registration
-            cacheLock <- newMVar () -- serialise access to setup exe cache
             -- TODO: [code cleanup] eliminate setup exe cache
             info verbosity $
                 "Executing install plan "
@@ -382,7 +381,6 @@ rebuildTargets
                                     buildSettings
                                     downloadMap
                                     registerLock
-                                    cacheLock
                                     installPlan
                                     provs
                                     pkg
@@ -462,7 +460,6 @@ rebuildTarget ::
     BuildTimeSettings ->
     AsyncFetchMap ->
     MVar () ->
-    MVar () ->
     ConcreteInstallPlan ->
     Providers ->
     ConcreteReadyPackage ->
@@ -474,7 +471,6 @@ rebuildTarget
     buildSettings
     downloadMap
     registerLock
-    cacheLock
     plan
     provs
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
@@ -559,7 +555,6 @@ rebuildTarget
                 env
                 buildSettings
                 registerLock
-                cacheLock
                 plan
                 rpkg
                 provs
@@ -574,7 +569,6 @@ rebuildTarget
                 env
                 buildSettings
                 registerLock
-                cacheLock
                 plan
                 rpkg
                 provs

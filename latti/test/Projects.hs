@@ -104,6 +104,16 @@ projects =
         , UpToDate ["build", "--locked"]
         , ColdLock
         ]
+    , Project
+        "custom-no-setup"
+        [ Fails
+            ["build"]
+            [ "custom-no-setup-0.1 (build-type: Custom)"
+            , "latti adds no setup dependencies of its own"
+            , "setup-depends: base, Cabal"
+            ]
+            ["Building"]
+        ]
     ]
 
 main :: IO ()

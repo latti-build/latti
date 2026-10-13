@@ -139,8 +139,8 @@ data LockProblem
 -- | Build the plan a lock describes.
 --
 -- The source index is the one the solver would have been given: the index at
--- the lock's index state, with the project's local packages added and the
--- implicit setup dependencies filled in. The roots are the project's
+-- the lock's index state, with the project's local packages added and
+-- bounds relaxed as the project asks. The roots are the project's
 -- packages. Each problem is one line.
 planFromLock ::
     Platform ->
@@ -249,7 +249,7 @@ planFromLock platform cinfo installed sources roots lock = do
         let local = Map.lookup (pkgName pid) locals
         -- Local packages too are taken from the source index, not from the
         -- roots: the index holds the descriptions the solver would see, with
-        -- the implicit setup dependencies filled in.
+        -- bounds relaxed as the project asks.
         srcpkg <- maybe (Left (Misfit (prettyShow pid ++ " is in " ++ lockFileName ++ " but not in the package index at its index state"))) Right $
             CI.lookupPackageId sources pid
         let gpd = srcpkgDescription srcpkg

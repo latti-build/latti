@@ -31,7 +31,8 @@ included, starts empty each time. It is not part of `cabal test`.
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan` |
 | `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
 | `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against Cabal from the store |
-| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, and the Cabal dependency the planner adds to every Hooks package, so the Setup compiles against Cabal from the store |
+| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, which is compiled against the setup dependencies plus the Cabal that `Cabal-hooks` brings into the setup closure, from the store |
+| `custom-no-setup` | `build-type: Custom` without a `custom-setup` stanza, in a `cabal-version: >=1.10` file (from 1.24 on, the parser already refuses one): planning refuses it, naming the package and the fix |
 
 Known and not asserted: a `latti build` right after a `latti test` rebuilds
 the test-suite component once. `test` builds it as a test target, but the

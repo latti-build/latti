@@ -1105,7 +1105,13 @@ walks that closure to find its version) and adds it to the compile's
 package flags. No `Cabal` in the closure means `Cabal-hooks` is missing
 from `setup-depends`, and the error says so. `latti-hooks` will be added
 the same way, as a GHC-side helper from the store (§10), never as an
-entry in the package's `setup-depends`.
+entry in the package's `setup-depends`. Done the same day: the
+machinery is deleted, `checkCustomSetup` rejects a plan that uses a Custom
+or Hooks package without the stanza, whether solved or read from the
+lock, and the builder adds the closure's `Cabal` to a Hooks Setup
+compile. With Configure in-library, only Custom and Hooks packages have a
+Setup executable, so the shared cache of generic Setup executables went
+too.
 
 **Noted (2026-10-13).** The prototype builds a Custom package as one
 per-package unit, as cabal-install does. Per-component Setup mode (§3) is

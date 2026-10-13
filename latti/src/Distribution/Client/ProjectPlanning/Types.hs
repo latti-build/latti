@@ -951,26 +951,15 @@ componentOptionalStanza _ = Nothing
 -- Setup.hs script policy
 --
 
--- | There are four major cases for Setup.hs handling:
---
---  1. @build-type@ Custom with a @custom-setup@ section
---  2. @build-type@ Custom without a @custom-setup@ section
---  3. @build-type@ not Custom with @cabal-version >  $our-cabal-version@
---  4. @build-type@ not Custom with @cabal-version <= $our-cabal-version@
---
--- It's also worth noting that packages specifying @cabal-version: >= 1.23@
--- or later that have @build-type@ Custom will always have a @custom-setup@
--- section. Therefore in case 2, the specified @cabal-version@ will always be
--- less than 1.23.
---
--- In cases 1 and 2 we obviously have to build an external Setup.hs script,
--- while in case 4 we can use the internal library API. In case 3 we also have
--- to build an external Setup.hs script because the package needs a later
--- Cabal lib version than we can support internally.
+-- | How a package is built: in-library, by the Cabal build code latti
+-- carries, for Simple and Configure packages; or through a Setup
+-- executable compiled against the package's own @setup-depends@, for
+-- Custom and Hooks packages (DESIGN.md §3). A Custom or Hooks package
+-- without a @custom-setup@ stanza is rejected after solving
+-- ('Distribution.Client.ProjectPlanning.SetupPolicy.checkCustomSetup'), so
+-- every Setup executable's dependencies are the package's own.
 data SetupScriptStyle
     = SetupCustomExplicitDeps
-    | SetupCustomImplicitDeps
-    | SetupNonCustomExternalLib
     | SetupNonCustomInternalLib
     deriving (Eq, Generic, Show)
 
