@@ -457,6 +457,62 @@ by suspension.
 **Decided.** A target is a *configured* component: the same component under
 two flag assignments is two nodes.
 
+**Proposed (2026-10-13). Analysis yields a provider; there is no configure
+step.** Buck2's analysis of a target is a pure function of the target's
+attributes and the *providers* of its dependencies, and its result is itself
+a set of providers plus actions. Lattice adopts the same shape for a
+configured unit.
+
+- A unit's *provider* is what its dependents may know about it: unit id and
+  package id, exposed modules with re-exports resolved, import and library
+  directories (static and dynamic), the library name, include directories,
+  `extra-libraries`, linker and C options, frameworks, the data directory,
+  and its dependencies' providers. It is the content of a ghc-pkg
+  registration record minus the ABI hash, which no dependent reads (GHC
+  takes ABI hashes from interface files).
+- A provider is computed before any action runs. For a unit Lattice builds,
+  every field is a function of the target graph and the store layout: the
+  directories come from the unit's store key (§9), the modules from the
+  linked module shape, the dependencies from the graph's edges. For a
+  pre-installed unit (a boot library) the provider is parsed from the
+  package db snapshot the planner reads before solving (§5). That snapshot
+  is part of the toolchain installation fingerprint (§10) and is immutable
+  for the life of a plan; a dependent cannot tell a built provider from a
+  pre-installed one.
+- The register action takes the unit's own provider as input and writes the
+  package db entry from it. The action does not produce the record; the
+  record produces the action.
+- The in-library build has no configure step. What cabal-install's
+  `configure` does for a `Simple` package is either a re-derivation of what
+  the planner decided (dependency selection, component and Backpack
+  configuration, install directories, build-option downgrades, language and
+  extension checks) or a fact about the machine (build tools on the search
+  path, `pkg-config` queries), which belongs in the build environment,
+  computed once. After §3 sends `Configure` to Setup mode, nothing dynamic
+  remains.
+- Where a provider has to carry an artifact instead of a value, it is the
+  build-script shape, and it is confined: a Setup-mode unit's `configure`
+  script may add `extra-libraries` and `ld-options`, so its provider holds
+  the registration file `Setup register` emits (its directories are still
+  Lattice's, since Lattice passes them in, §3).
+
+Consumers the provider has to satisfy, taken from the inherited build code:
+`hsc2hs` and `c2hs` want the include directories of the dependency closure;
+linking wants the library directories of the closure for rpaths and the
+`rts` entry; a package with several libraries wants the earlier libraries'
+records while building the later ones. None of these needs anything that is
+not in the provider.
+
+What this removes from the prototype (§17): the per-project installed
+package index that `ProjectBuilding` keeps in a shared variable (one
+`ghc-pkg dump` at startup, an insert after every registration, a read
+before every configure); the flattening of a plan node into `ConfigFlags`
+and Cabal's `configureFinal` parsing it back; and the `setup-config` file
+each unit writes and re-reads, since a `LocalBuildInfo` that is a function
+of the plan need not be persisted. Until the build phases are replaced too,
+the projection still has to produce a full `LocalBuildInfo`, because
+`Build`, `Register`, `Install` and `Test` consume it.
+
 **Proposed.** Keep an *unconfigured* target graph as a first stage, answering
 "what packages are in this workspace" without solving, for `latti add` and
 `latti new`.
