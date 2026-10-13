@@ -171,6 +171,25 @@ all 282 declare a `cabal-version` below 1.24, before the stanza existed;
 272 were last uploaded in 2017 or earlier; one has been uploaded since
 2021 (`hruby-0.5.1.0`, 2023, `cabal-version: 1.10`). Nothing live is lost.
 
+**Decided (2026-10-13). No minimum `cabal-version`.** Lattice builds a
+package whatever `cabal-version` it declares, back to the oldest the
+parser reads; only one newer than Lattice knows is an error (above).
+Refusing everything below 2.0 was considered and rejected. Evidence (local
+index of 2026-10-12, latest version of each package): 14,804 of 19,527
+packages (76%) declare a `cabal-version` below 2.0, 4,233 of them uploaded
+since 2021, and so do 61 of the 84 packages in `latti`'s own lock
+(`QuickCheck`, `async`, `network`, `optparse-applicative`,
+`hackage-security`, `zlib`, …): `cabal-version: >=1.10` dates the file's
+template, not the code. Refusing only Custom packages below 2.0, which
+would guarantee a Setup Cabal of 2.0 or later and so per-component Setup
+mode, would cut 449 of 634 Custom packages, among them `xml-conduit`,
+`ghc-paths`, `entropy`, `swagger2` and `openapi3`. Either cut would save
+little: every old-syntax file is parsed anyway, so what would go is the
+planner's whole-package fallback below `cabal-version: 1.8` and Setup
+mode's per-package fallback. A minimum for workspace packages only, in the
+manner of cargo's editions, was raised in the same discussion and not
+adopted.
+
 **Configure (revised 2026-10-13).** A Configure package is a Simple package
 plus one action. Its inputs are the `configure` script, the toolchain and
 the include and library directories of the dependency closure, taken from
