@@ -19,7 +19,6 @@ import Distribution.Simple.Program.Db (requireProgram)
 import Distribution.Simple.Utils
 
 import Distribution.Types.ComponentLocalBuildInfo
-import Distribution.Types.PackageName.Magic (fakePackageId)
 import Distribution.Types.ParStrat
 import Distribution.Utils.NubList (fromNubListR)
 import Distribution.Utils.Path
@@ -168,8 +167,7 @@ build numJobs verbHandles pkg_descr pbci = do
   let (hsMainFile, nonHsMainFile) =
         case mbMainFile of
           Just mainFile
-            | PD.package pkg_descr == fakePackageId
-                || isHaskell (getSymbolicPath mainFile) ->
+            | isHaskell (getSymbolicPath mainFile) ->
                 (Just mainFile, Nothing)
             | otherwise ->
                 (Nothing, Just mainFile)

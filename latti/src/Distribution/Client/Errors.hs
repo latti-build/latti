@@ -124,7 +124,6 @@ data CabalInstallException
     | StatusParseFail URI String
     | UnknownHttpTransportSpecified String [String]
     | CmdHaddockReportTargetProblems [String]
-    | FailedExtractingScriptBlock String
     | FreezeAction [String]
     | TryFindPackageDescErr String
     | DieIfNotHaddockFailureException String
@@ -138,7 +137,6 @@ data CabalInstallException
     | TargetSelectorNoTargetsInCwdTrue
     | TargetSelectorNoTargetsInCwdFalse
     | TargetSelectorNoTargetsInProjectErr
-    | TargetSelectorNoScriptErr String
     | MatchingInternalErrorErr String String String [(String, [String])]
     | ReportPlanningFailure String
     | Can'tDownloadPackagesOffline [String]
@@ -165,7 +163,6 @@ data CabalInstallException
     | MissingPackageList Repo.RemoteRepo
     | CmdPathAcceptsNoTargets
     | CmdPathCommandDoesn'tSupportDryRun
-    | GenBoundsDoesNotSupportScript FilePath
     | LegacyAndParsecParseResultsDiffer FilePath String String
     | CabalFileParseFailure CabalFileParseError
     | ProjectConfigParseFailure ProjectConfigParseError
@@ -262,7 +259,6 @@ exceptionCodeCabalInstall e = case e of
     StatusParseFail{} -> 7117
     UnknownHttpTransportSpecified{} -> 7119
     CmdHaddockReportTargetProblems{} -> 7120
-    FailedExtractingScriptBlock{} -> 7121
     FreezeAction{} -> 7122
     TryFindPackageDescErr{} -> 7124
     DieIfNotHaddockFailureException{} -> 7125
@@ -276,7 +272,6 @@ exceptionCodeCabalInstall e = case e of
     TargetSelectorNoTargetsInCwdTrue{} -> 7134
     TargetSelectorNoTargetsInCwdFalse{} -> 7135
     TargetSelectorNoTargetsInProjectErr{} -> 7136
-    TargetSelectorNoScriptErr{} -> 7137
     MatchingInternalErrorErr{} -> 7130
     ReportPlanningFailure{} -> 7138
     Can'tDownloadPackagesOffline{} -> 7139
@@ -303,7 +298,6 @@ exceptionCodeCabalInstall e = case e of
     MissingPackageList{} -> 7160
     CmdPathAcceptsNoTargets{} -> 7161
     CmdPathCommandDoesn'tSupportDryRun -> 7163
-    GenBoundsDoesNotSupportScript{} -> 7164
     LegacyAndParsecParseResultsDiffer{} -> 7165
     CabalFileParseFailure{} -> 7166
     ProjectConfigParseFailure{} -> 7167
@@ -543,7 +537,6 @@ exceptionMessageCabalInstall e = case e of
                 ", "
                 str
     CmdHaddockReportTargetProblems str -> unlines str
-    FailedExtractingScriptBlock eStr -> "Failed extracting script block: " ++ eStr
     FreezeAction extraArgs ->
         "'freeze' doesn't take any extra arguments: "
             ++ unwords extraArgs
@@ -657,12 +650,6 @@ exceptionMessageCabalInstall e = case e of
             ++ "file in the root directory of your project. This file lists the "
             ++ "packages in your project and all other build configuration. "
             ++ "See the Cabal user guide for full details."
-    TargetSelectorNoScriptErr target ->
-        "The script '"
-            ++ target
-            ++ "' does not exist, "
-            ++ "and only script targets may contain whitespace characters or end "
-            ++ "with ':'"
     MatchingInternalErrorErr t s sKind renderingsAndMatches ->
         "Internal error in target matching: could not make an "
             ++ "unambiguous fully qualified target selector for '"
@@ -761,8 +748,6 @@ exceptionMessageCabalInstall e = case e of
         "The 'path' command accepts no target arguments."
     CmdPathCommandDoesn'tSupportDryRun ->
         "The 'path' command doesn't support the flag '--dry-run'."
-    GenBoundsDoesNotSupportScript{} ->
-        "The 'gen-bounds' command does not support script targets."
     LegacyAndParsecParseResultsDiffer _fp legacyParsec parsec ->
         unlines
             [ "The legacy and parsec parsers produced different results for the project file. This is unexpected, please report this as a bug."

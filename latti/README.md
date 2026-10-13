@@ -246,6 +246,12 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
   required-program and `pkg-config` flag helpers, the foreign-library
   check. `Distribution.Simple.ConfigureScript` went with it: a Configure
   package's script runs inside its Setup executable;
+- script support (`cabal run script.hs`, `DESIGN.md` §15): the
+  `fake-package` placeholder (`Distribution.Types.PackageName.Magic`), the
+  `-x hs` script input of `GhcOptions`, the preprocessing exemption and the
+  main-file special case in the GHC builder, and the script error
+  constructors in `Distribution.Client.Errors`. A main file is Haskell by
+  its extension and nothing else.
 - `cabalGitInfo`, `cabalCompilerInfo` and the `Paths_Cabal` dependency.
   `cabalVersion` is the constant 3.18.1.0, the release this code comes from;
   the planner uses it for every in-library Setup and as the lower bound of

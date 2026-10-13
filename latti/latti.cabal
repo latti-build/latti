@@ -252,7 +252,6 @@ library
         Distribution.Types.GivenComponent
         Distribution.Types.LocalBuildConfig
         Distribution.Types.LocalBuildInfo
-        Distribution.Types.PackageName.Magic
         Distribution.Types.ParStrat
         Distribution.Types.TargetInfo
         Distribution.Utils.Graph

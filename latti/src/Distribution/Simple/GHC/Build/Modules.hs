@@ -12,7 +12,6 @@ module Distribution.Simple.GHC.Build.Modules
 
 import Control.Monad.IO.Class
 import Control.Monad (unless, when)
-import Data.List (partition)
 import Data.Maybe (isNothing, maybeToList)
 
 import Data.List (sortOn, (\\))
@@ -38,7 +37,6 @@ import Distribution.Types.BenchmarkInterface
 import Distribution.Types.BuildInfo
 import Distribution.Types.Executable
 import Distribution.Types.ForeignLib
-import Distribution.Types.PackageName.Magic
 import Distribution.Types.ParStrat
 import Distribution.Types.TestSuite
 import Distribution.Types.TestSuiteInterface
@@ -169,8 +167,7 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
         mbWorkDir
     platform = hostPlatform lbi
 
-    (hsMains, scriptMains) =
-      partition (isHaskell . getSymbolicPath) (maybeToList mbMainFile)
+    hsMains = filter (isHaskell . getSymbolicPath) (maybeToList mbMainFile)
 
     -- We define the base opts which are shared across different build ways in
     -- 'buildHaskellModules'
@@ -186,7 +183,6 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
           , ghcOptNumJobs = numJobs
           , ghcOptInputModules = toNubListR inputModules
           , ghcOptInputFiles = toNubListR hsMains
-          , ghcOptInputScripts = toNubListR scriptMains
           , ghcOptExtra = buildWayExtraHcOptions way GHC bi
           , ghcOptHiSuffix = needsWaySuffixFlag (buildWayInterfaceExtension way) "hi"
           , ghcOptObjSuffix = needsWaySuffixFlag (buildWayObjectExtension "o" way) "o"
@@ -381,8 +377,7 @@ buildWayExtraHcOptions = \case
 
 -- | Returns a pair of the main file and Haskell modules of the component being
 -- built. The main file is not necessarily a Haskell file. It could also be
--- e.g. a C source, or, a Haskell repl script (that does not necessarily have
--- an extension).
+-- e.g. a C source.
 --
 -- The main file is Nothing if the component is not executable.
 componentInputs
@@ -419,8 +414,7 @@ componentInputs buildTargetDir verbHandles pkg_descr pbci =
       let mainModName = exeMainModuleName bnfo
           otherModNames = otherModules bnfo
 
-      -- Scripts have fakePackageId and are always Haskell but can have any extension.
-      if isHaskell (getSymbolicPath main) || PD.package pkg_descr == fakePackageId
+      if isHaskell (getSymbolicPath main)
         then
           if PD.specVersion pkg_descr < CabalSpecV2_0 && (mainModName `elem` otherModNames)
             then do

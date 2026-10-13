@@ -851,8 +851,8 @@ from cabal's default. Leaning yes.
   `latti run ghci`, `latti run runghc Foo.hs` all work with no special
   cases. A workspace executable wins over a PATH command of the same name.
   `--with pkg` adds an ad hoc dependency.
-- Script header blocks (`cabal run script.hs` style) are **parked**; `latti
-  run runghc Foo.hs` inside a project covers most cases. Revisit later.
+- Script header blocks (`cabal run script.hs` style) are a non-goal (§15,
+  2026-10-13); `latti run runghc Foo.hs` inside a project covers the case.
 - `latti build` and `latti test` as in §6.
 - **Lattice edits the files it reads in place, never reformatting them
   (2026-10-09).** `.cabal` and `cabal.project` files are edited through a
@@ -920,6 +920,11 @@ plus a Windows CI job from the first commit:
   (§3, "The Setup contract"). Allowed on paper, absent from Hackage, and
   not supported by cabal-install in practice either.
 - `build-type: Make` (one package on Hackage).
+- Scripts, meaning `cabal run script.hs` with a `{- cabal: -}` header block
+  (decided 2026-10-13). `latti run runghc Foo.hs` inside a project, with
+  `--with pkg` for an ad hoc dependency, covers the use. The prototype's
+  support for it, cabal's `fake-package` placeholder and the `-x hs` input
+  path in the GHC driver, is removed.
 
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction

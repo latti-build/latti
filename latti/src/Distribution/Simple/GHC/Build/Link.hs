@@ -454,7 +454,7 @@ linkExecutable linkerOpts (way, buildOpts) targetDir targetName runGhcProg lbi =
           `mappend` mempty
             { -- If there are no input Haskell files we pass -no-hs-main, and
               -- assume there is a main function in another non-haskell object
-              ghcOptLinkNoHsMain = toFlag (ghcOptInputFiles baseOpts == mempty && ghcOptInputScripts baseOpts == mempty)
+              ghcOptLinkNoHsMain = toFlag (ghcOptInputFiles baseOpts == mempty)
             }
 
   -- Work around old GHCs not relinking in this

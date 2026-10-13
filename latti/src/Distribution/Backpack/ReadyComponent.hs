@@ -36,7 +36,6 @@ import Distribution.Types.ModuleRenaming
 import Distribution.Types.MungedPackageId
 import Distribution.Types.MungedPackageName
 import Distribution.Types.PackageId
-import Distribution.Types.PackageName.Magic
 import Distribution.Types.UnitId
 
 import Distribution.ModuleName
@@ -301,7 +300,7 @@ toReadyComponents pid_map subst0 comps =
                 where
                   err_pid =
                     MungedPackageId
-                      (MungedPackageName nonExistentPackageThisIsCabalBug LMainLibName)
+                      (MungedPackageName (mkPackageName "nonexistent-package-this-is-a-cabal-bug") LMainLibName)
                       (mkVersion [0])
               instc =
                 InstantiatedComponent

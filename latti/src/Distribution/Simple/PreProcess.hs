@@ -69,7 +69,6 @@ import Distribution.Simple.Program.ResponseFile
 import Distribution.Simple.Test.LibV09
 import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Types.PackageName.Magic
 import Distribution.Utils.Path
 import Distribution.Verbosity
 import Distribution.Version
@@ -145,68 +144,65 @@ preprocessComponent
   -> Verbosity
   -> [PPSuffixHandler]
   -> IO ()
-preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers =
-  -- Skip preprocessing for scripts since they should be regular Haskell files,
-  -- but may have no or unknown extensions.
-  when (package pd /= fakePackageId) $ do
-    -- NB: never report instantiation here; we'll report it properly when
-    -- building.
-    setupMessage'
-      verbosity
-      "Preprocessing"
-      (packageId pd)
-      (componentLocalName clbi)
-      (Nothing :: Maybe [(ModuleName, Module)])
-    case comp of
-      (CLib lib@Library{libBuildInfo = bi}) -> do
-        let dirs =
-              hsSourceDirs bi
-                ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
-        let hndlrs = localHandlers bi
-        mods <- orderingFromHandlers verbosity dirs hndlrs (allLibModules lib clbi)
-        for_ (map moduleNameSymbolicPath mods) $
-          pre dirs (componentBuildDir lbi clbi) hndlrs
-      (CFLib flib@ForeignLib{foreignLibBuildInfo = bi}) -> do
-        let flibDir = flibBuildDir lbi flib
-            dirs =
-              hsSourceDirs bi
-                ++ [ autogenComponentModulesDir lbi clbi
-                   , autogenPackageModulesDir lbi
-                   ]
-        let hndlrs = localHandlers bi
-        mods <- orderingFromHandlers verbosity dirs hndlrs (foreignLibModules flib)
-        for_ (map moduleNameSymbolicPath mods) $
-          pre dirs flibDir hndlrs
-      (CExe exe@Executable{buildInfo = bi}) -> do
-        let exeDir = exeBuildDir lbi exe
-            dirs =
-              hsSourceDirs bi
-                ++ [ autogenComponentModulesDir lbi clbi
-                   , autogenPackageModulesDir lbi
-                   ]
-        let hndlrs = localHandlers bi
-        mods <- orderingFromHandlers verbosity dirs hndlrs (otherModules bi)
-        for_ (map moduleNameSymbolicPath mods) $
-          pre dirs exeDir hndlrs
-        pre (hsSourceDirs bi) exeDir (localHandlers bi) $
-          dropExtensionsSymbolicPath (modulePath exe)
-      CTest test@TestSuite{} -> do
-        let testDir = testBuildDir lbi test
-        case testInterface test of
-          TestSuiteExeV10 _ f ->
-            preProcessTest test f testDir
-          TestSuiteLibV09 _ _ -> do
-            writeSimpleTestStub test (i testDir)
-            preProcessTest test (makeRelativePathEx $ stubFilePath test) testDir
-          TestSuiteUnsupported tt ->
-            dieWithException verbosity $ NoSupportForPreProcessingTest tt
-      CBench bm@Benchmark{} -> do
-        let benchDir = benchmarkBuildDir lbi bm
-        case benchmarkInterface bm of
-          BenchmarkExeV10 _ f ->
-            preProcessBench bm f benchDir
-          BenchmarkUnsupported tt ->
-            dieWithException verbosity $ NoSupportForPreProcessingBenchmark tt
+preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
+  -- NB: never report instantiation here; we'll report it properly when
+  -- building.
+  setupMessage'
+    verbosity
+    "Preprocessing"
+    (packageId pd)
+    (componentLocalName clbi)
+    (Nothing :: Maybe [(ModuleName, Module)])
+  case comp of
+    (CLib lib@Library{libBuildInfo = bi}) -> do
+      let dirs =
+            hsSourceDirs bi
+              ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
+      let hndlrs = localHandlers bi
+      mods <- orderingFromHandlers verbosity dirs hndlrs (allLibModules lib clbi)
+      for_ (map moduleNameSymbolicPath mods) $
+        pre dirs (componentBuildDir lbi clbi) hndlrs
+    (CFLib flib@ForeignLib{foreignLibBuildInfo = bi}) -> do
+      let flibDir = flibBuildDir lbi flib
+          dirs =
+            hsSourceDirs bi
+              ++ [ autogenComponentModulesDir lbi clbi
+                 , autogenPackageModulesDir lbi
+                 ]
+      let hndlrs = localHandlers bi
+      mods <- orderingFromHandlers verbosity dirs hndlrs (foreignLibModules flib)
+      for_ (map moduleNameSymbolicPath mods) $
+        pre dirs flibDir hndlrs
+    (CExe exe@Executable{buildInfo = bi}) -> do
+      let exeDir = exeBuildDir lbi exe
+          dirs =
+            hsSourceDirs bi
+              ++ [ autogenComponentModulesDir lbi clbi
+                 , autogenPackageModulesDir lbi
+                 ]
+      let hndlrs = localHandlers bi
+      mods <- orderingFromHandlers verbosity dirs hndlrs (otherModules bi)
+      for_ (map moduleNameSymbolicPath mods) $
+        pre dirs exeDir hndlrs
+      pre (hsSourceDirs bi) exeDir (localHandlers bi) $
+        dropExtensionsSymbolicPath (modulePath exe)
+    CTest test@TestSuite{} -> do
+      let testDir = testBuildDir lbi test
+      case testInterface test of
+        TestSuiteExeV10 _ f ->
+          preProcessTest test f testDir
+        TestSuiteLibV09 _ _ -> do
+          writeSimpleTestStub test (i testDir)
+          preProcessTest test (makeRelativePathEx $ stubFilePath test) testDir
+        TestSuiteUnsupported tt ->
+          dieWithException verbosity $ NoSupportForPreProcessingTest tt
+    CBench bm@Benchmark{} -> do
+      let benchDir = benchmarkBuildDir lbi bm
+      case benchmarkInterface bm of
+        BenchmarkExeV10 _ f ->
+          preProcessBench bm f benchDir
+        BenchmarkUnsupported tt ->
+          dieWithException verbosity $ NoSupportForPreProcessingBenchmark tt
   where
     orderingFromHandlers v d hndlrs mods =
       foldM (\acc (_, pp) -> ppOrdering pp v d acc) mods hndlrs
