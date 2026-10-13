@@ -520,6 +520,41 @@ on GHC 9.12.4.
 alongside a universal lock, proposed earlier: no package on Hackage needs
 one.
 
+**Decided (2026-10-13): HTTP is in-process.** Lattice fetches the index,
+tarballs and URL sources with one HTTP client in its own process,
+`http-client` with `http-client-tls`, and runs no external program to do
+it. There is no `http-transport` setting.
+
+- cabal-install chooses among `curl`, `wget` and `powershell` on `PATH`,
+  falling back to plain HTTP. It shells out because the `HTTP` package had
+  no TLS and cabal-install's bootstrap wanted few dependencies. stack uses
+  `http-client` in-process; cargo links libcurl as a library, never the
+  `curl` program; uv and Buck2 use reqwest and hyper; Go uses `net/http`.
+- Certificates come from the operating system's trust store on every
+  platform, so a TLS-intercepting corporate proxy whose CA is installed
+  works as it does for curl. Lattice honours `HTTPS_PROXY`, `HTTP_PROXY`,
+  `NO_PROXY` and `SSL_CERT_FILE`, adding what the library does not do.
+- One connection manager per run, shared by every fetch, with a limit on
+  concurrent downloads. A cold build fetches hundreds of tarballs; one
+  process per request means a new TLS handshake each time and no
+  connection reuse.
+- Reasons, beyond that: behaviour must not depend on which program comes
+  first on `PATH` (the inherited `wget` transport cannot do range
+  requests, and the last fallback cannot do HTTPS); Windows is tier 1
+  (§14) and one client behaves the same everywhere; errors and progress
+  (§13) need the status, the host, the certificate failure and the byte
+  count, not an exit code and a headers file; and an in-process transport
+  can be replaced by a fake one in tests.
+- TLS is not the integrity boundary. The index is verified by
+  hackage-security, and every pinned artifact by its hash in the lock
+  (above); TLS protects the first fetch of an unpinned URL. So the choice
+  of TLS implementation matters less than "use what the OS patches"
+  suggests, which was the main argument for shelling out.
+- Cost, accepted: proxy authentication beyond Basic (NTLM, Kerberos,
+  SPNEGO), which curl supports, is not supported (§15). Such users run a
+  local forwarding proxy (`px`, `cntlm`). If that proves a real barrier,
+  the answer is cargo's, linking libcurl, not cabal's.
+
 **Proposed.**
 
 - Staging: snapshot-only resolution first, so builds run before the solver
@@ -941,6 +976,10 @@ plus a Windows CI job from the first commit:
   `--with pkg` for an ad hoc dependency, covers the use. The prototype's
   support for it, cabal's `fake-package` placeholder and the `-x hs` input
   path in the GHC driver, is removed.
+- External HTTP programs (`curl`, `wget`, `powershell`) and the
+  `http-transport` setting, and with them proxy authentication beyond
+  Basic: NTLM, Kerberos, SPNEGO (decided 2026-10-13, §5). A local
+  forwarding proxy covers it.
 
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction
@@ -1124,6 +1163,11 @@ XDG equivalent). Reason: the two
 tools write the index cache (`01-index.cache`) in different formats, so
 whenever both ran each rewrote the other's, warning on every switch. The
 cost is one download of the index for latti alone.
+
+**Noted (2026-10-13).** The prototype still fetches through cabal-install's
+transports (`Distribution.Client.HttpUtils`): `curl`, `wget` or
+`powershell` found on `PATH`, then plain HTTP. That departs from §5's
+in-process HTTP decision; replacing it is a plank like any other.
 
 ## References
 
