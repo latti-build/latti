@@ -70,6 +70,30 @@ dead in practice, and (initially) foreign libraries.
 | `Hooks` | natively, the package's hooks run through `latti-hooks` (proposed below); **Setup mode** until `latti-hooks` exists |
 | `Custom` | **Setup mode**: compile the package's `Setup.hs` against the Cabal library in the store, then drive it through the documented `Setup` command-line interface (configure, build, copy, register) |
 
+**In one paragraph each (2026-10-13).** *Configure*: Lattice compiles
+nothing for it. It runs `sh configure` with the closure's include and
+library directories and the toolchain, reads the `.buildinfo` the script
+writes, and builds in-library. Many Configure packages ship a `Setup.hs`
+(`defaultMainWithHooks autoconfUserHooks`) for old tools; Lattice ignores
+it, as cabal-install's in-library path does. Configure needs no
+`setup-depends`, and the `.buildinfo` format has not changed; what varied
+across Cabal versions is the argument list passed to `configure`, and
+autoconf scripts warn about unrecognised `--with-*` options rather than
+fail. The one guard is the general one: a `cabal-version` newer than
+Lattice's parser is an error for any package. *Custom*: the author's
+`Setup.hs`, compiled against the declared `setup-depends`, run as a
+separate process through the Setup command line; the whole package is one
+unit and one opaque action. *Hooks*: the package has `SetupHooks.hs` and
+no `Setup.hs`. Until `latti-hooks` exists, Lattice generates a one-line
+`Setup.hs` calling `defaultMainWithSetupHooks setupHooks`, compiles it
+with `SetupHooks.hs` against the declared `setup-depends` plus the
+closure's `Cabal` (§17), and runs it exactly like a Custom Setup, so the
+whole build is an external process. With `latti-hooks`, only the hooks
+are external: Lattice builds the package in-library, per component and
+per module, and the generated main becomes `hooksMain setupHooks`, a
+hooks executable Lattice calls at the nine hook points. In that state
+"runs as an external process" is true of the hooks, not of the build.
+
 - Setup mode is intended for packages built into the store. A local
   workspace package may use it, with a warning naming the package and the
   build type, because it loses per-module builds, the worker and the watch
