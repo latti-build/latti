@@ -844,6 +844,16 @@ from cabal's default. Leaning yes.
 
 **Decided.**
 
+- **The command-line interface follows the *Command Line Interface
+  Guidelines* (<https://clig.dev>) (2026-10-13).** Every command, flag,
+  message and exit code is checked against them; a departure is recorded
+  here with its reason. In practice: human-readable output by default and
+  a machine-readable form on request, primary output on stdout and
+  messages on stderr, colour and progress only on a terminal and never
+  under `NO_COLOR`, exit code zero only on success, standard flag names
+  (`--help`, `--version`, `--quiet`, `--verbose`, `--dry-run`), no
+  prompts when stdin is not a terminal, and error messages that say what
+  went wrong and what to do about it.
 - **`latti run` is modelled on `uv run`, not `cabal run`.** It builds
   whatever the command needs, then executes an arbitrary command with
   workspace executables and build tools on the PATH and a GHC package
@@ -1116,6 +1126,7 @@ cost is one download of the index for latti alone.
 - Well-Typed, *An introduction to Cabal Hooks for package authors* (2025);
   Haskell Foundation tech proposal 060, *Replacing the Cabal Custom build
   type*.
+- *Command Line Interface Guidelines*, <https://clig.dev> (§13).
 - uv (cache and `uv run` semantics), cargo (lock file, dev-dependencies,
   resolver v2 lesson), Go (build cache and trimming), pnpm (content-
   addressed store with hard links).
