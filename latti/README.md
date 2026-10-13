@@ -173,7 +173,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders moved to `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), solves around it when it does not fit, or solves when there is none; elaboration takes the source hashes from the lock and looks up only the rest; `planPackages` became `solverParams`, the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | export `validateSolverResult` and the fields of `DepResolverParams`, for the plan built from a lock; `resolveDependencies` fails with a `ResolverFailure`, which carries the conflict set; `hashValueFromBytes` |
 | `RebuildMonad` | every `rerunIfChanged` cache also monitors the running executable, by path and content, so a new `latti` plans again |
-| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; none of them imports `DistDirLayout`: a unit's build, cache and source directories are fields of the concrete unit, the scratch directory is the environment's, and `plan.json`'s path is passed in; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose |
 | `InLibrary` | the phases latti runs, always on a plan node; Hooks never in-library; no `hooks-exe` |
 | `ProjectBuilding.SetupFlags` | the `setupHs*` flag builders of `ProjectPlanning`, with its sanity checks and `determineCoverageFor`, rendering a concrete unit as Setup flags |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
@@ -192,7 +192,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
 | `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks |
 | `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files; solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
-| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, package db stack, build directory and build-tool paths attached after pruning (see [The plan node](#the-plan-node)) |
+| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, package db stack, build, cache and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
@@ -320,18 +320,28 @@ paths of its build-tool dependencies, the compiler's configured programs
 and their paths; it keeps the program *arguments*, and a normalised copy of
 them (`cfgProgramArgsNormalised`, computed once with the program versions)
 for the unit hash and the file monitors, which is how the hash stays a
-function of the node alone. Where things are is a `BuildEnvironment`
-(`Latti.ConcretePlan`): the configured programs, the two layouts, the
-install-dir templates and the package dbs. `rebuildInstallPlan` returns it
-next to the plan, built every run from the compiler and programs (each
-cached on its own) and never cached with the plan. After pruning,
-`concretise` attaches it to every unit as a `ConcreteUnit`: install
-directories, package db stack, dist-dir parameters, program paths,
-build-tool paths and the inplace dependencies' build cache files. The dry
-run, the build and `plan.json` read the concrete plan; the plan cache, the
-lock and the oracle below see only the pure one. This is cargo's `Unit`
-against its `CompilationFiles`, and the target graph of `DESIGN.md` §8
-before any path exists.
+function of the node alone. Where things are comes from two places, kept
+apart because they answer to different owners. The `BuildEnvironment`
+(`Latti.ConcretePlan`) is what the machine provides: the configured
+programs, the store, the install-dir templates, the package dbs and a
+scratch directory. `rebuildInstallPlan` returns it next to the plan, built
+every run from the compiler and programs (each cached on its own) and never
+cached with the plan. The `DistDirLayout` is project configuration: the
+project root and `--builddir`, which say where the project's own build
+products go. The planner uses it for its caches; the builder never sees it.
+After pruning, `concretise` takes both and attaches them to every unit as a
+`ConcreteUnit`: install directories, package db stack, build directory,
+cache directory, source directory (for a local package or a tarball built
+inplace; a store tarball is unpacked into the scratch directory at build
+time), program paths, build-tool paths and the inplace dependencies' build
+cache files. The dry run, the build and `plan.json` read the concrete plan
+and the environment, and nothing else; the plan cache, the lock and the
+oracle below see only the pure plan. The scratch directory is still
+`dist-latti/tmp`, where cabal-install keeps it; it is an environment value
+so that it can move under the cache root when the per-project build
+directory goes (`DESIGN.md` §17). This is cargo's `Unit` against its
+`CompilationFiles`, and the target graph of `DESIGN.md` §8 before any path
+exists.
 
 The refactoring was checked by an oracle: `plan.json`, the elaborated-plan
 dump and the pruned plan of a dry run were recorded before any change for
@@ -402,6 +412,17 @@ the plan was split from the build environment:
   directory and store. The first dry run after the split reconfigures each
   local package once, because the node value the package file monitor
   compares changed; the unit ids did not.
+- `cabal run latti-projects` against an empty store: all four projects
+  pass.
+
+Run on 2026-10-13, after `DistDirLayout` left the build environment and
+the builder:
+
+- `cabal build latti`: zero warnings. `cabal test latti`: the `projectfile`
+  suite, 91 cases, and the `lock` suite, 53 cases.
+- `plan.json` of `latti build --dry-run` on each project under
+  `test/projects`, byte identical before and after, in the same directory
+  and store.
 - `cabal run latti-projects` against an empty store: all four projects
   pass.
 

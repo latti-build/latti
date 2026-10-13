@@ -783,11 +783,15 @@ of behind a package boundary.
 and its nodes hold what to build for one compiler and platform and nothing
 about the machine: no program paths, no store or build directory, no
 package db; the unit hash is a function of the node alone. The build
-environment (configured programs, store and build-directory layouts,
-install-dir templates, package dbs) is a separate value, built every run
-and never cached, locked or serialised. A concrete plan, the pure plan
+environment (configured programs, store, install-dir templates, package
+dbs, scratch directory) is a separate value, built every run and never
+cached, locked or serialised; it holds only what the machine provides. The
+project's build directory is neither plan nor environment: it is project
+configuration (the root and `--builddir`), and it is consumed in one place,
+when the concrete plan is made (2026-10-13). A concrete plan, the pure plan
 with each unit's directories and paths attached, is made once after
-pruning and is what the dry run, the build and `plan.json` consume. This
+pruning and is what the dry run, the build and `plan.json` consume; the
+builder reads the concrete plan and the environment and nothing else. This
 is cargo's `Unit`/`CompilationFiles` split and the static target graph of
 §8; it is what the per-module build graph will take as input.
 `latti/README.md`, "The plan node", has the details.

@@ -248,7 +248,10 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
     -- plan.json describes the plan with source packages in this build
     -- environment; it is maintained on every run, not cached with the plan,
     -- because the environment is not.
-    writePlanExternalRepresentation env (concretise env sourcePlan)
+    writePlanExternalRepresentation
+        (distProjectCacheFile ctxDistDirLayout "plan.json")
+        elaboratedShared
+        (concretise ctxDistDirLayout env sourcePlan)
     unless (command == Lock) $
         buildTargets verbosity ctx command optDryRun optTargets elaboratedPlan env
 
@@ -280,11 +283,12 @@ buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaborat
             notice verbosity "No test suites to run."
         else do
             -- The plan so far is pure: what to build. From here on it is
-            -- concrete: where things are in this build environment.
-            let prunedPlan = concretise env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
+            -- concrete: where things are, in this project and on this
+            -- machine.
+            let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
 
             -- Phase 3: find out what is out of date.
-            pkgsBuildStatus <- rebuildTargetsDryRun env prunedPlan
+            pkgsBuildStatus <- rebuildTargetsDryRun prunedPlan
             let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
             debugNoWrap verbosity (InstallPlan.showInstallPlan planToExecute)
 

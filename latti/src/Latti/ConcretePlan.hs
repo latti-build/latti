@@ -8,18 +8,22 @@
 -- The elaborated plan ('ElaboratedInstallPlan') says what to build: each
 -- unit's package, configuration, dependencies and identity, for one
 -- compiler and platform. It is cached, locked and compared, and nothing in
--- it says where anything is. Where things are is the 'BuildEnvironment':
--- the configured programs, the store, the project's build directory and
--- the package dbs. 'concretise' joins the two once, after the plan is
--- pruned to the targets: every unit gets its install directories, its
--- package db stack, the parameters of its build directory and the paths of
--- the build tools it depends on, as a 'ConcreteUnit'. The dry run, the
--- build and @plan.json@ read the concrete plan; the planner never sees it,
--- and the environment is never serialised.
+-- it says where anything is. Where things are comes from two places. The
+-- 'BuildEnvironment' is what this machine provides: the configured
+-- programs, the store, the package dbs and a scratch directory. The
+-- 'DistDirLayout' is where the project configuration puts the project's
+-- own build products: its root and @--builddir@. 'concretise' joins the
+-- three once, after the plan is pruned to the targets: every unit gets its
+-- install directories, its package db stack, its build, cache and source
+-- directories and the paths of the build tools it depends on, as a
+-- 'ConcreteUnit'. The dry run, the build and @plan.json@ read the concrete
+-- plan and the environment, and nothing else: the layout is consumed here,
+-- the planner never sees the concrete plan, and the environment is never
+-- serialised.
 --
 -- This is cargo's split between a @Unit@ and its @CompilationFiles@, and
 -- the target-graph half of DESIGN.md §8: the plan is static and pure, and a
--- path is a function of a unit and the environment.
+-- path is a function of a unit, the layout and the environment.
 module Latti.ConcretePlan (
     -- * The build environment
     BuildEnvironment (..),
@@ -32,7 +36,6 @@ module Latti.ConcretePlan (
     ConcreteUnit (..),
     concretise,
     elaboratedPlanPackage,
-    unitBuildDirectory,
     dataDirsEnvironment,
 ) where
 
@@ -71,10 +74,12 @@ import System.FilePath ((</>))
 -- The build environment
 
 -- | Where a plan is executed: everything the build needs that is a fact
--- about this machine and this checkout rather than about the plan. Built
+-- about this machine rather than about the plan or the project. Built
 -- once per run, after planning, and never cached: a plan cache that held
 -- it would be invalidated by a moved store or a reinstalled compiler, and
--- a lock could leak paths.
+-- a lock could leak paths. The project's own build directory is not here:
+-- it is project configuration, and 'concretise' lays each unit's
+-- directories out from it.
 data BuildEnvironment = BuildEnvironment
     { envShared :: ElaboratedSharedConfig
     -- ^ The compiler and platform the plan is for. The environment is
@@ -84,8 +89,6 @@ data BuildEnvironment = BuildEnvironment
     -- (ghc, ghc-pkg) with its tools (hsc2hs, haddock, hpc, runghc) and
     -- the toolchain programs (ar, ld, strip). Only the
     -- 'configuredPrograms' are used.
-    , envDistDirLayout :: DistDirLayout
-    -- ^ The project's build directory and what is under it.
     , envStoreDirLayout :: StoreDirLayout
     -- ^ The store.
     , envInstallDirTemplates :: InstallDirs.InstallDirTemplates
@@ -95,28 +98,30 @@ data BuildEnvironment = BuildEnvironment
     , envStorePackageDBs :: PackageDBStackCWD
     -- ^ The package dbs every unit builds against: the global db, the
     -- project's extra dbs, and the store db.
-    , envInplacePackageDB :: PackageDBCWD
-    -- ^ The project's own package db, where inplace units register.
+    , envTempDirectory :: FilePath
+    -- ^ Scratch space for the build: where a store unit's tarball is
+    -- unpacked, and where a Setup's register output is read back from.
+    -- Nothing in it outlives the build.
     }
 
 buildEnvironment ::
     ElaboratedSharedConfig ->
     ProgramDb ->
-    DistDirLayout ->
     StoreDirLayout ->
     InstallDirs.InstallDirTemplates ->
     -- | The extra package dbs the project configuration asks for.
     [Maybe PackageDBCWD] ->
+    -- | The scratch directory.
+    FilePath ->
     BuildEnvironment
-buildEnvironment shared progdb distDirLayout storeDirLayout templates projectPackageDBs =
+buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir =
     BuildEnvironment
         { envShared = shared
         , envPrograms = progdb
-        , envDistDirLayout = distDirLayout
         , envStoreDirLayout = storeDirLayout
         , envInstallDirTemplates = templates
         , envStorePackageDBs = storePackageDBStack storeDirLayout compiler projectPackageDBs
-        , envInplacePackageDB = distPackageDB distDirLayout (compilerId compiler)
+        , envTempDirectory = tmpdir
         }
   where
     compiler = pkgConfigCompiler shared
@@ -130,10 +135,10 @@ type ConcretePlanPackage = GenericPlanPackage InstalledPackageInfo ConcreteUnit
 
 type ConcreteReadyPackage = GenericReadyPackage ConcreteUnit
 
--- | A unit of the plan with its place in the build environment: what the
--- builder needs that the plan deliberately does not store. Each field is a
--- function of the unit, the plan and the environment, computed once by
--- 'concretise'.
+-- | A unit of the plan with its place on this machine: what the builder
+-- needs that the plan deliberately does not store. Each field is a
+-- function of the unit, the plan, the layout and the environment, computed
+-- once by 'concretise'.
 data ConcreteUnit = ConcreteUnit
     { unitPlan :: ElaboratedConfiguredPackage
     -- ^ The unit as planned.
@@ -143,8 +148,19 @@ data ConcreteUnit = ConcreteUnit
     , unitPackageDBStack :: PackageDBStackCWD
     -- ^ The dbs it is configured, built and registered with: the store dbs,
     -- plus the project's own db for an inplace unit.
-    , unitDistDirParams :: DistDirParams
-    -- ^ What names its directories under the project's build directory.
+    , unitBuildDirectory :: FilePath
+    -- ^ Its build directory under the project's: where Setup puts what it
+    -- builds. A store unit has one too, for @plan.json@, but is built in
+    -- a @dist@ directory inside its unpacked sources instead.
+    , unitCacheDirectory :: FilePath
+    -- ^ Where the file monitors of an inplace unit keep their state, under
+    -- its build directory.
+    , unitSourceDirectory :: Maybe FilePath
+    -- ^ Where its sources are, or will be unpacked to: the directory of a
+    -- local package, or a directory under the project's build directory
+    -- for a tarball built inplace. A tarball built into the store is
+    -- unpacked into a fresh directory under 'envTempDirectory' at build
+    -- time, and has none.
     , unitProgramPaths :: Map String FilePath
     -- ^ The program paths its configure is given: the compiler's configured
     -- programs, and the project configuration's for this package where
@@ -176,10 +192,10 @@ instance IsNode ConcreteUnit where
     nodeKey = nodeKey . unitPlan
     nodeNeighbors = nodeNeighbors . unitPlan
 
--- | Attach the environment to every unit of a plan. The graph is the same;
--- only the nodes change.
-concretise :: BuildEnvironment -> ElaboratedInstallPlan -> ConcreteInstallPlan
-concretise env plan =
+-- | Attach the layout and the environment to every unit of a plan. The
+-- graph is the same; only the nodes change.
+concretise :: DistDirLayout -> BuildEnvironment -> ElaboratedInstallPlan -> ConcreteInstallPlan
+concretise layout env plan =
     InstallPlan.new (InstallPlan.planIndepGoals plan) $
         Graph.fromDistinctList
             [ concretePlanPackage node
@@ -188,16 +204,23 @@ concretise env plan =
   where
     concretePlanPackage :: ElaboratedPlanPackage -> ConcretePlanPackage
     concretePlanPackage (PreExisting ipkg) = PreExisting ipkg
-    concretePlanPackage (Configured elab) = Configured (concreteUnit env plan elab)
-    concretePlanPackage (Installed elab) = Installed (concreteUnit env plan elab)
+    concretePlanPackage (Configured elab) = Configured (concreteUnit layout env plan elab)
+    concretePlanPackage (Installed elab) = Installed (concreteUnit layout env plan elab)
 
-concreteUnit :: BuildEnvironment -> ElaboratedInstallPlan -> ElaboratedConfiguredPackage -> ConcreteUnit
-concreteUnit env@BuildEnvironment{envShared, envPrograms, envDistDirLayout} plan elab =
+concreteUnit ::
+    DistDirLayout ->
+    BuildEnvironment ->
+    ElaboratedInstallPlan ->
+    ElaboratedConfiguredPackage ->
+    ConcreteUnit
+concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
     ConcreteUnit
         { unitPlan = elab
         , unitInstallDirs = installDirs env elab
-        , unitPackageDBStack = packageDBStack env elab
-        , unitDistDirParams = distDirParams envShared elab
+        , unitPackageDBStack = packageDBStack layout env elab
+        , unitBuildDirectory = buildDirectory layout envShared elab
+        , unitCacheDirectory = distPackageCacheDirectory layout (distDirParams envShared elab)
+        , unitSourceDirectory = sourceDirectory layout elab
         , -- The compiler's programs were configured with the project's
           -- settings for them already, so where the two name the same
           -- program, the compiler's path wins.
@@ -211,10 +234,10 @@ concreteUnit env@BuildEnvironment{envShared, envPrograms, envDistDirLayout} plan
             [ path
             | cid <- elabExeDependencies elab
             , Just dep <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
-            , path <- planPackageExePaths env dep
+            , path <- planPackageExePaths layout env dep
             ]
         , unitInplaceDependencyBuildCacheFiles =
-            [ distPackageCacheFile envDistDirLayout (distDirParams envShared dep) "build"
+            [ distPackageCacheFile layout (distDirParams envShared dep) "build"
             | node <- InstallPlan.directDeps plan (nodeKey elab)
             , dep <- InstallPlan.foldPlanPackage (const []) pure node
             , isInplaceBuildStyle (elabBuildStyle dep)
@@ -227,16 +250,26 @@ elaboratedPlanPackage (PreExisting ipkg) = PreExisting ipkg
 elaboratedPlanPackage (Configured unit) = Configured (unitPlan unit)
 elaboratedPlanPackage (Installed unit) = Installed (unitPlan unit)
 
--- | The build directory of an inplace unit.
-unitBuildDirectory :: BuildEnvironment -> ConcreteUnit -> FilePath
-unitBuildDirectory BuildEnvironment{envDistDirLayout} = distBuildDirectory envDistDirLayout . unitDistDirParams
+-- | A unit's build directory under the project's.
+buildDirectory :: DistDirLayout -> ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> FilePath
+buildDirectory layout shared = distBuildDirectory layout . distDirParams shared
+
+-- | Where a unit's sources are, or will be unpacked to; see
+-- 'unitSourceDirectory'.
+sourceDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> Maybe FilePath
+sourceDirectory layout elab =
+    case elabPkgSourceLocation elab of
+        LocalUnpackedPackage path -> Just path
+        RepoTarballPackage _repo pkgid
+            | isInplaceBuildStyle (elabBuildStyle elab) -> Just (distUnpackedSrcDirectory layout pkgid)
+            | otherwise -> Nothing
 
 -- | The directories where the executables of a plan package end up: the
 -- store's bin directory, or for an inplace unit one directory per
 -- executable under its build directory. Pre-existing packages contribute
 -- nothing; their executables are assumed to be on the PATH already.
-planPackageExePaths :: BuildEnvironment -> ElaboratedPlanPackage -> [FilePath]
-planPackageExePaths env =
+planPackageExePaths :: DistDirLayout -> BuildEnvironment -> ElaboratedPlanPackage -> [FilePath]
+planPackageExePaths layout env =
     InstallPlan.foldPlanPackage (const []) $ \elab ->
         let executables :: [FilePath]
             executables =
@@ -250,17 +283,17 @@ planPackageExePaths env =
                         case fmap componentNameString (compComponentName comp) of
                             Just (Just n) -> [prettyShow n]
                             _ -> [""]
-         in binDirectoryFor env elab <$> executables
+         in binDirectoryFor layout env elab <$> executables
 
 -- | The directory that holds one executable of a unit. For an inplace
 -- unit the install dirs are meaningless; the executable is where Cabal's
 -- build puts it, under the unit's build directory.
-binDirectoryFor :: BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath -> FilePath
-binDirectoryFor env@BuildEnvironment{envShared, envDistDirLayout} elab exe =
+binDirectoryFor :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath -> FilePath
+binDirectoryFor layout env@BuildEnvironment{envShared} elab exe =
     case elabBuildStyle elab of
         BuildAndInstall -> InstallDirs.bindir (installDirs env elab)
         BuildInplaceOnly{} ->
-            distBuildDirectory envDistDirLayout (distDirParams envShared elab) </> "build" </> exe
+            buildDirectory layout envShared elab </> "build" </> exe
 
 -- | Where a unit's files go once built: a store directory named by the unit
 -- id, or the project's install-dir templates for an inplace unit.
@@ -337,11 +370,13 @@ storePackageInstallDirs
 
 -- | The package db stack a unit is configured, built and registered with.
 -- A store unit sees the store dbs; an inplace unit sees those plus the
--- project's own db.
-packageDBStack :: BuildEnvironment -> ElaboratedConfiguredPackage -> PackageDBStackCWD
-packageDBStack BuildEnvironment{envStorePackageDBs, envInplacePackageDB} elab
-    | isInplaceBuildStyle (elabBuildStyle elab) = envStorePackageDBs ++ [envInplacePackageDB]
+-- project's own db, under its build directory.
+packageDBStack :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> PackageDBStackCWD
+packageDBStack layout BuildEnvironment{envShared, envStorePackageDBs} elab
+    | isInplaceBuildStyle (elabBuildStyle elab) = envStorePackageDBs ++ [inplacePackageDB]
     | otherwise = envStorePackageDBs
+  where
+    inplacePackageDB = distPackageDB layout (compilerId (pkgConfigCompiler envShared))
 
 distDirParams :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> DistDirParams
 distDirParams shared elab =
@@ -361,28 +396,24 @@ distDirParams shared elab =
 -- findable: one @<pkg>_datadir@ variable per inplace unit, pointing into
 -- its source directory. Store units need none; their data directory was
 -- baked in when they were built.
-dataDirsEnvironment :: BuildEnvironment -> ConcreteInstallPlan -> [(String, Maybe FilePath)]
-dataDirsEnvironment BuildEnvironment{envDistDirLayout} =
-    mapMaybe (InstallPlan.foldPlanPackage (const Nothing) (dataDirEnvVar . unitPlan))
+dataDirsEnvironment :: ConcreteInstallPlan -> [(String, Maybe FilePath)]
+dataDirsEnvironment =
+    mapMaybe (InstallPlan.foldPlanPackage (const Nothing) dataDirEnvVar)
         . InstallPlan.toList
   where
-    dataDirEnvVar :: ElaboratedConfiguredPackage -> Maybe (String, Maybe FilePath)
-    dataDirEnvVar elab =
-        case elabBuildStyle elab of
-            BuildAndInstall -> Nothing
-            BuildInplaceOnly{} ->
+    dataDirEnvVar :: ConcreteUnit -> Maybe (String, Maybe FilePath)
+    dataDirEnvVar ConcreteUnit{unitPlan = elab, unitSourceDirectory} =
+        case (elabBuildStyle elab, unitSourceDirectory) of
+            (BuildInplaceOnly{}, Just pkgDir) ->
                 Just
                     ( pkgPathEnvVar (elabPkgDescription elab) "datadir"
-                    , Just dataDirPath
+                    , Just (dataDirPath pkgDir)
                     )
+            _ -> Nothing
       where
-        srcPath (LocalUnpackedPackage path) = path
-        srcPath (RepoTarballPackage _repo _packageId) = unpackedPath
-        unpackedPath = distUnpackedSrcDirectory envDistDirLayout (elabPkgSourceId elab)
         rawDataDir = getSymbolicPath $ PD.dataDir (elabPkgDescription elab)
-        pkgDir = srcPath (elabPkgSourceLocation elab)
         -- rawDataDir may be absolute, in which case (</>) drops its first
         -- argument.
-        dataDirPath
+        dataDirPath pkgDir
             | null rawDataDir = pkgDir
             | otherwise = pkgDir </> rawDataDir

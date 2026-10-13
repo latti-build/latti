@@ -50,7 +50,6 @@ import Distribution.Client.RebuildMonad
 import Distribution.Client.Store
 import Latti.ConcretePlan
 
-import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
 import qualified Distribution.Client.InLibrary as InLibrary
 import Distribution.Client.SetupCompat (
@@ -222,7 +221,7 @@ buildAndRegisterUnpackedPackage
                 , pkgConfigPlatform = platform
                 }
         , envPrograms = progdb
-        , envDistDirLayout = DistDirLayout{distTempDirectory}
+        , envTempDirectory
         }
     BuildTimeSettings{buildSettingKeepTempFiles}
     registerLock
@@ -280,7 +279,7 @@ buildAndRegisterUnpackedPackage
                 ipkg0 <-
                     withTempInstalledPackageInfoFile
                         verbosity
-                        distTempDirectory
+                        envTempDirectory
                         (setupRegister configured)
                 return ipkg0{Installed.installedUnitId = uid}
         delegate $
@@ -347,7 +346,7 @@ buildAndRegisterUnpackedPackage
         -- phase, ahead of extra-prog-path: that one overrides the normal
         -- PATH but not them. Their data directories go in the environment.
         extraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
-        extraEnvOverrides = dataDirsEnvironment env plan
+        extraEnvOverrides = dataDirsEnvironment plan
 
         mbWorkDir = Just srcdir
         commonFlags targets =
@@ -982,24 +981,21 @@ buildInplaceUnpackedPackage ::
     IO BuildResult
 buildInplaceUnpackedPackage
     verbosity
-    env@BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{distPackageCacheDirectory}}
+    env
     buildSettings
     registerLock
     cacheLock
     plan
-    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
+    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory})
     ipiTVar
     buildStatus
     srcdir
     builddir = do
         -- TODO: [code cleanup] there is duplication between the
-        --      distdirlayout and the builddir here builddir is not
+        --      unit's build directory and the builddir here: builddir is not
         --      enough, we also need the per-package cachedir
         createDirectoryIfMissingVerbose verbosity True $ interpretSymbolicPath (Just srcdir) builddir
-        createDirectoryIfMissingVerbose
-            verbosity
-            True
-            (distPackageCacheDirectory dparams)
+        createDirectoryIfMissingVerbose verbosity True unitCacheDirectory
 
         buildAndRegisterUnpackedPackage
             verbosity
@@ -1058,9 +1054,7 @@ buildInplaceUnpackedPackage
         buildResult :: BuildResultMisc
         buildResult = (docsResult, testsResult)
 
-        dparams = unitDistDirParams unit
-
-        packageFileMonitor = newPackageFileMonitor distDirLayout dparams
+        packageFileMonitor = newPackageFileMonitor unitCacheDirectory
 
         withFileMonitor :: IO [MonitorFilePath] -> IO ()
         withFileMonitor runAction = do

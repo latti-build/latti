@@ -13,7 +13,6 @@ module Distribution.Client.ProjectPlanOutput (
     updatePostBuildProjectStatus
 ) where
 
-import Distribution.Client.DistDirLayout
 import Distribution.Client.HashValue (hashValue, showHashValue)
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectPlanning.Types
@@ -75,23 +74,24 @@ import Distribution.Client.Utils (readMaybe)
 --
 
 -- | Write out a representation of the install plan, with the paths of
--- its units in this build environment.
+-- its units, to the given file.
 --
 -- This is for the benefit of debugging and external tools like editors.
 writePlanExternalRepresentation ::
-    BuildEnvironment ->
+    FilePath ->
+    ElaboratedSharedConfig ->
     ConcreteInstallPlan ->
     IO ()
-writePlanExternalRepresentation env plan =
-    writeFileAtomic (distProjectCacheFile (envDistDirLayout env) "plan.json")
+writePlanExternalRepresentation planFile shared plan =
+    writeFileAtomic planFile
         $ BB.toLazyByteString
             . J.encodeToBuilder
-        $ encodePlanAsJson env plan
+        $ encodePlanAsJson shared plan
 
 -- | Renders a subset of the elaborated install plan in a semi-stable JSON
 -- format.
-encodePlanAsJson :: BuildEnvironment -> ConcreteInstallPlan -> J.Value
-encodePlanAsJson BuildEnvironment{envShared = elaboratedSharedConfig, envDistDirLayout = distDirLayout} plan =
+encodePlanAsJson :: ElaboratedSharedConfig -> ConcreteInstallPlan -> J.Value
+encodePlanAsJson elaboratedSharedConfig plan =
     -- TODO: [nice to have] include all of the sharedPackageConfig and all of
     --      the parts of the elaboratedInstallPlan
     J.object
@@ -251,7 +251,7 @@ encodePlanAsJson BuildEnvironment{envShared = elaboratedSharedConfig, envDistDir
                 . elabPkgDescription
 
         dist_dir :: FilePath
-        dist_dir = distBuildDirectory distDirLayout (unitDistDirParams unit)
+        dist_dir = unitBuildDirectory unit
 
         bin_file :: ComponentDeps.Component -> [J.Pair]
         bin_file c = case c of
@@ -650,19 +650,20 @@ postBuildProjectStatus
 
 updatePostBuildProjectStatus ::
     Verbosity ->
-    DistDirLayout ->
+    -- | The project's up-to-date cache file
+    FilePath ->
     ElaboratedInstallPlan ->
     BuildStatusMap ->
     BuildOutcomes ->
     IO PostBuildProjectStatus
 updatePostBuildProjectStatus
     verbosity
-    distDirLayout
+    upToDateFile
     elaboratedInstallPlan
     pkgsBuildStatus
     buildOutcomes = do
         -- Read the previous up-to-date set, update it and write it back
-        previousUpToDate <- readPackagesUpToDateCacheFile distDirLayout
+        previousUpToDate <- readPackagesUpToDateCacheFile upToDateFile
         let currentBuildStatus@PostBuildProjectStatus{..} =
                 postBuildProjectStatus
                     elaboratedInstallPlan
@@ -670,7 +671,7 @@ updatePostBuildProjectStatus
                     pkgsBuildStatus
                     buildOutcomes
         let currentUpToDate = packagesProbablyUpToDate
-        writePackagesUpToDateCacheFile distDirLayout currentUpToDate
+        writePackagesUpToDateCacheFile upToDateFile currentUpToDate
 
         -- Report various possibly interesting things
         -- We additionally intersect with the packagesBuildInplace so that
@@ -726,12 +727,12 @@ updatePostBuildProjectStatus
 -- | Helper for reading the cache file.
 --
 -- This determines the type and format of the binary cache file.
-readPackagesUpToDateCacheFile :: DistDirLayout -> IO PackagesUpToDate
-readPackagesUpToDateCacheFile DistDirLayout{distProjectCacheFile} =
+readPackagesUpToDateCacheFile :: FilePath -> IO PackagesUpToDate
+readPackagesUpToDateCacheFile upToDateFile =
     handleDoesNotExist Set.empty
         $ handleDecodeFailure
         $ withBinaryFile
-            (distProjectCacheFile "up-to-date")
+            upToDateFile
             ReadMode
             (decodeOrFailIO <=< BS.hGetContents)
   where
@@ -750,7 +751,7 @@ decodeOrFailIO bs =
 -- | Helper for writing the package up-to-date cache file.
 --
 -- This determines the type and format of the binary cache file.
-writePackagesUpToDateCacheFile :: DistDirLayout -> PackagesUpToDate -> IO ()
-writePackagesUpToDateCacheFile DistDirLayout{distProjectCacheFile} upToDate =
-    writeFileAtomic (distProjectCacheFile "up-to-date") $
+writePackagesUpToDateCacheFile :: FilePath -> PackagesUpToDate -> IO ()
+writePackagesUpToDateCacheFile upToDateFile upToDate =
+    writeFileAtomic upToDateFile $
         Binary.encode upToDate

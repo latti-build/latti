@@ -602,8 +602,10 @@ rebuildInstallPlan
                     monitorFiles (programsMonitorFiles progdb)
                     return progdb
 
-        -- The build environment: the configured programs, the layouts, the
-        -- install-dir templates and the package dbs, for the plan's compiler.
+        -- The build environment: the configured programs, the store, the
+        -- install-dir templates, the package dbs and the scratch directory,
+        -- for the plan's compiler. The scratch directory is under the
+        -- project's build directory for now, where cabal-install keeps it.
         phaseBuildEnvironment ::
             ProjectConfig ->
             ElaboratedSharedConfig ->
@@ -617,10 +619,10 @@ rebuildInstallPlan
                 buildEnvironment
                     shared
                     progdb
-                    distDirLayout
                     cabalStoreDirLayout
                     installDirs
                     (projectConfigPackageDBs projectConfigShared)
+                    (distTempDirectory distDirLayout)
 
         -- TODO: [required eventually] find/configure other programs that the
         -- user specifies.

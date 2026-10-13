@@ -6,7 +6,6 @@ module Distribution.Client.ProjectBuilding.PackageFileMonitor where
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectPlanning
 import Distribution.Client.ProjectPlanning.Types
-import Distribution.Client.DistDirLayout
 import Distribution.Client.FileMonitor
 import Distribution.Client.Types.BuildResults
     ( DocsResult, TestsResult )
@@ -21,6 +20,7 @@ import Data.Function (on)
 import Data.Functor (void)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import System.FilePath ((</>))
 
 -----------------------------
 -- Package change detection
@@ -48,30 +48,29 @@ data PackageFileMonitor = PackageFileMonitor
 -- at different times (or rather, when different things change).
 type BuildResultMisc = (DocsResult, TestsResult)
 
+-- | The file monitors of a unit, kept in its cache directory
+-- ('Latti.ConcretePlan.unitCacheDirectory').
 newPackageFileMonitor ::
-    DistDirLayout ->
-    DistDirParams ->
+    FilePath ->
     PackageFileMonitor
-newPackageFileMonitor
-    DistDirLayout{distPackageCacheFile}
-    dparams =
-        PackageFileMonitor
-            { pkgFileMonitorConfig =
-                FileMonitor
-                    { fileMonitorCacheFile = distPackageCacheFile dparams "config"
-                    , fileMonitorKeyValid = (==) `on` normaliseConfiguredPackage
-                    , fileMonitorCheckIfOnlyValueChanged = False
-                    }
-            , pkgFileMonitorBuild =
-                FileMonitor
-                    { fileMonitorCacheFile = distPackageCacheFile dparams "build"
-                    , fileMonitorKeyValid = \componentsToBuild componentsAlreadyBuilt ->
-                        componentsToBuild `Set.isSubsetOf` componentsAlreadyBuilt
-                    , fileMonitorCheckIfOnlyValueChanged = True
-                    }
-            , pkgFileMonitorReg =
-                newFileMonitor (distPackageCacheFile dparams "registration")
-            }
+newPackageFileMonitor cacheDir =
+    PackageFileMonitor
+        { pkgFileMonitorConfig =
+            FileMonitor
+                { fileMonitorCacheFile = cacheDir </> "config"
+                , fileMonitorKeyValid = (==) `on` normaliseConfiguredPackage
+                , fileMonitorCheckIfOnlyValueChanged = False
+                }
+        , pkgFileMonitorBuild =
+            FileMonitor
+                { fileMonitorCacheFile = cacheDir </> "build"
+                , fileMonitorKeyValid = \componentsToBuild componentsAlreadyBuilt ->
+                    componentsToBuild `Set.isSubsetOf` componentsAlreadyBuilt
+                , fileMonitorCheckIfOnlyValueChanged = True
+                }
+        , pkgFileMonitorReg =
+            newFileMonitor (cacheDir </> "registration")
+        }
 
 -- | Helper function for 'checkPackageFileMonitorChanged',
 -- 'updatePackageConfigFileMonitor' and 'updatePackageBuildFileMonitor'.

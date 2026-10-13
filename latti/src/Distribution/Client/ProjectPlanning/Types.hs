@@ -202,9 +202,10 @@ showElaboratedInstallPlan = InstallPlan.showInstallPlan_gen showNode
 
 -- | What the plan is for, shared by every node: the compiler and the
 -- platform. Both are inputs of every unit hash. Nothing here says where
--- anything is on this machine: the program paths, the store, the project's
--- build directory and the package dbs are the 'Latti.ConcretePlan.BuildEnvironment',
--- which is never part of the plan.
+-- anything is on this machine: the program paths, the store and the
+-- package dbs are the 'Latti.ConcretePlan.BuildEnvironment', which is never
+-- part of the plan, and the project's build directory is laid out onto the
+-- plan by 'Latti.ConcretePlan.concretise'.
 data ElaboratedSharedConfig = ElaboratedSharedConfig
     { pkgConfigPlatform :: Platform
     , pkgConfigCompiler :: Compiler -- TODO: [code cleanup] replace with CompilerInfo

@@ -47,7 +47,6 @@ import Distribution.Verbosity (Verbosity)
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig
 import Distribution.Client.ProjectPlanning.Types
-import Distribution.Client.DistDirLayout
 import Latti.ConcretePlan
 import Distribution.Client.FetchUtils
 import Distribution.Client.GlobalFlags (RepoContext)
@@ -168,10 +167,9 @@ import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog
 -- the 'ElaboratedInstallPlan' with packages switched to the
 -- 'InstallPlan.Installed' state when we find that they're already up to date.
 rebuildTargetsDryRun ::
-    BuildEnvironment ->
     ConcreteInstallPlan ->
     IO BuildStatusMap
-rebuildTargetsDryRun BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{..}} =
+rebuildTargetsDryRun =
     -- Do the various checks to work out the 'BuildStatus' of each package
     foldMInstallPlanDepOrder dryRunPkg
   where
@@ -201,18 +199,18 @@ rebuildTargetsDryRun BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLa
         FilePath ->
         IO BuildStatus
     dryRunTarballPkg unit depsBuildStatus tarball =
-        case elabBuildStyle (unitPlan unit) of
-            BuildAndInstall -> return (BuildStatusUnpack tarball)
-            BuildInplaceOnly{} -> do
+        case unitSourceDirectory unit of
+            -- A store unit: unpacked into a fresh directory at build time.
+            Nothing -> return (BuildStatusUnpack tarball)
+            -- An inplace unit: unpacked under the project's build directory
+            -- once, and treated as a local package from then on.
+            Just srcdir -> do
                 -- TODO: [nice to have] use a proper file monitor rather
                 -- than this dir exists test
                 exists <- doesDirectoryExist srcdir
                 if exists
                     then dryRunLocalPkg unit depsBuildStatus srcdir
                     else return (BuildStatusUnpack tarball)
-      where
-        srcdir :: FilePath
-        srcdir = distUnpackedSrcDirectory (packageId unit)
 
     dryRunLocalPkg ::
         ConcreteUnit ->
@@ -237,7 +235,7 @@ rebuildTargetsDryRun BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLa
                 return (BuildStatusUpToDate buildResult)
       where
         packageFileMonitor :: PackageFileMonitor
-        packageFileMonitor = newPackageFileMonitor distDirLayout (unitDistDirParams unit)
+        packageFileMonitor = newPackageFileMonitor (unitCacheDirectory unit)
 
 -- | A specialised traversal over the packages in an install plan.
 --
@@ -328,7 +326,7 @@ rebuildTargets
     env@BuildEnvironment
         { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler}
         , envPrograms = progdb
-        , envDistDirLayout = DistDirLayout{..}
+        , envTempDirectory
         }
     installPlan
     pkgsBuildStatus
@@ -347,8 +345,9 @@ rebuildTargets
                         then "in parallel using " ++ show buildSettingNumJobs ++ " threads."
                         else "serially."
 
-            createDirectoryIfMissingVerbose verbosity True distBuildRootDirectory
-            createDirectoryIfMissingVerbose verbosity True distTempDirectory
+            -- Each unit creates its own build directory; the scratch
+            -- directory is shared.
+            createDirectoryIfMissingVerbose verbosity True envTempDirectory
             traverse_ (createPackageDBIfMissing verbosity compiler progdb) packageDBsToUse
 
             -- Populate the running InstalledPackageIndex by doing a single
@@ -506,7 +505,7 @@ rebuildTarget ::
     IO BuildResult
 rebuildTarget
     verbosity
-    env@BuildEnvironment{envDistDirLayout = distDirLayout@DistDirLayout{distBuildDirectory}}
+    env@BuildEnvironment{envTempDirectory}
     buildSettings
     downloadMap
     registerLock
@@ -561,12 +560,9 @@ rebuildTarget
                         }
             withTarballLocalDirectory
                 verbosity
-                distDirLayout
+                envTempDirectory
+                unit
                 tarball
-                (packageId pkg)
-                (unitDistDirParams unit)
-                (elabBuildStyle pkg)
-                (elabPkgDescriptionOverride pkg)
                 $ case elabBuildStyle pkg of
                     BuildAndInstall -> buildAndInstall
                     BuildInplaceOnly{} -> buildInplace buildStatus
@@ -586,10 +582,9 @@ rebuildTarget
                 srcdir
                 builddir
           where
-            distdir = distBuildDirectory (unitDistDirParams unit)
             builddir =
                 makeSymbolicPath $
-                    makeRelative (normalise $ getSymbolicPath srcdir) distdir
+                    makeRelative (normalise $ getSymbolicPath srcdir) (unitBuildDirectory unit)
         -- TODO: [nice to have] ^^ do this relative stuff better
 
         buildAndInstall :: SymbolicPath CWD (Dir Pkg) -> SymbolicPath Pkg (Dir Dist) -> IO BuildResult
@@ -661,16 +656,17 @@ asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
             , BuildStatusDownload <- [pkgBuildStatus]
             ]
 
--- | Ensure that the package is unpacked in an appropriate directory, either
--- a temporary one or a persistent one under the shared dist directory.
+-- | Ensure that the package is unpacked in an appropriate directory: a
+-- fresh one under the scratch directory for a store unit, or the unit's
+-- persistent source directory under the project's build directory for an
+-- inplace one.
 withTarballLocalDirectory ::
     Verbosity ->
-    DistDirLayout ->
+    -- | The scratch directory
     FilePath ->
-    PackageId ->
-    DistDirParams ->
-    BuildStyle ->
-    Maybe CabalFileText ->
+    ConcreteUnit ->
+    -- | The tarball
+    FilePath ->
     ( SymbolicPath CWD (Dir Pkg) -> -- Source directory
       SymbolicPath Pkg (Dir Dist) -> -- Build directory
       IO a
@@ -678,14 +674,11 @@ withTarballLocalDirectory ::
     IO a
 withTarballLocalDirectory
     verbosity
-    distDirLayout@DistDirLayout{..}
+    tmpdir
+    unit@ConcreteUnit{unitPlan = pkg}
     tarball
-    pkgid
-    dparams
-    buildstyle
-    pkgTextOverride
     buildPkg =
-        case buildstyle of
+        case unitSourceDirectory unit of
             -- In this case we make a temp dir (e.g. tmp/src2345/), unpack
             -- the tarball to it (e.g. tmp/src2345/foo-1.0/), and for
             -- compatibility we put the dist dir within it
@@ -694,9 +687,8 @@ withTarballLocalDirectory
             -- Unfortunately, a few custom Setup.hs scripts do not respect
             -- the --builddir flag and always look for it at ./dist/ so
             -- this way we avoid breaking those packages
-            BuildAndInstall ->
-                let tmpdir = distTempDirectory
-                    builddir = relativeSymbolicPath $ makeRelativePathEx "dist"
+            Nothing ->
+                let builddir = relativeSymbolicPath $ makeRelativePathEx "dist"
                  in withTempDirectory tmpdir "src" $ \unpackdir -> do
                         let srcdir = makeSymbolicPath $ unpackdir </> prettyShow pkgid
                         unpackPackageTarball
@@ -710,13 +702,12 @@ withTarballLocalDirectory
             -- In this case we make sure the tarball has been unpacked to the
             -- appropriate location under the shared dist dir, and then build it
             -- inplace there
-            BuildInplaceOnly{} -> do
-                let srcrootdir = distUnpackedSrcRootDirectory
-                    srcdir = distUnpackedSrcDirectory pkgid
+            Just srcdir -> do
+                let srcrootdir = takeDirectory srcdir
                     builddir =
                         makeSymbolicPath
                             $ makeRelative (normalise srcdir)
-                            $ distBuildDirectory dparams
+                            $ unitBuildDirectory unit
                 -- TODO: [nice to have] ^^ do this relative stuff better
                 exists <- doesDirectoryExist srcdir
                 -- TODO: [nice to have] use a proper file monitor rather
@@ -731,11 +722,13 @@ withTarballLocalDirectory
                         pkgTextOverride
                     moveTarballShippedDistDirectory
                         verbosity
-                        distDirLayout
                         srcrootdir
                         pkgid
-                        dparams
+                        (unitBuildDirectory unit)
                 buildPkg (makeSymbolicPath srcdir) builddir
+      where
+        pkgid = packageId pkg
+        pkgTextOverride = elabPkgDescriptionOverride pkg
 
 unpackPackageTarball ::
     Verbosity ->
@@ -787,17 +780,17 @@ unpackPackageTarball verbosity tarball parentdir pkgid pkgTextOverride =
 -- system, though we'll still need to keep this hack for older packages.
 moveTarballShippedDistDirectory ::
     Verbosity ->
-    DistDirLayout ->
+    -- | Where the tarball was unpacked
     FilePath ->
     PackageId ->
-    DistDirParams ->
+    -- | The unit's build directory, where the shipped @dist@ goes
+    FilePath ->
     IO ()
 moveTarballShippedDistDirectory
     verbosity
-    DistDirLayout{distBuildDirectory}
     parentdir
     pkgid
-    dparams = do
+    targetDistDir = do
         distDirExists <- doesDirectoryExist tarballDistDir
         when distDirExists $ do
             debug verbosity $
@@ -810,4 +803,3 @@ moveTarballShippedDistDirectory
             renameDirectory tarballDistDir targetDistDir
       where
         tarballDistDir = parentdir </> prettyShow pkgid </> "dist"
-        targetDistDir = distBuildDirectory dparams
