@@ -980,10 +980,22 @@ keep going through a Setup executable until `latti-hooks` exists. With
 too: the implicit setup style, the synthesised default dependencies with
 their legacy package list, the solver pass that adds them and the global
 Cabal minimum and maximum constraints for Setup scripts, replaced by a
-check that rejects a Custom or Hooks package without the stanza. The
-`Cabal` that the generated `Setup.hs` of a Hooks package imports is in
-`Cabal-hooks`'s closure; exposing it to that one compile is the Setup
-driver's business, not a synthesised `setup-depends`.
+check that rejects a Custom or Hooks package without the stanza. One
+addition is different in kind and stays, in a different form. A Hooks
+package has no `Setup.hs`; the driver generates one, which imports
+`Distribution.Simple` from `Cabal`. The package's `setup-depends` names
+`Cabal-hooks`, which brings `Cabal` into the closure only transitively,
+and the Setup compile exposes the direct setup dependencies alone, so the
+import fails. cabal-install's answer is to prepend `Cabal` to every Hooks
+package's `setup-depends` in the solver's input. That is not a guess about
+the author's Setup script, which §3 forbids, but a dependency of code
+Lattice generated; so it is kept, but moved out of the solver: the driver
+takes the `Cabal` unit already present in the setup closure (the planner
+walks that closure to find its version) and adds it to the compile's
+package flags. No `Cabal` in the closure means `Cabal-hooks` is missing
+from `setup-depends`, and the error says so. `latti-hooks` will be added
+the same way, as a GHC-side helper from the store (§10), never as an
+entry in the package's `setup-depends`.
 
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache
