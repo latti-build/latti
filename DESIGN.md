@@ -79,6 +79,25 @@ dead in practice, and (initially) foreign libraries.
 - Lattice passes the component id and dependency unit ids into `Setup
   configure`, so unit identity and store keys remain Lattice's.
 
+**Decided (2026-10-13). `custom-setup` is required.** A Custom or Hooks
+package without a `custom-setup` stanza carrying `setup-depends` is
+rejected, with an error naming the package and the fix. Lattice
+synthesises no setup dependencies: no implicit `Cabal`, no legacy list of
+boot packages for pre-1.24 Setup scripts, no Cabal version constraints
+beyond the package's own bounds. The setup closure is therefore explicit
+in the `.cabal` file and in the lock, and the planner knows two ways to
+build a package, in-library or through the Setup its stanza describes. A
+package whose `cabal-version` is newer than Lattice knows is an error for
+the same reason, not an external Setup against a newer Cabal as
+cabal-install attempts: Lattice's parser is fixed, so it could not have
+read the file reliably. Cabal's manual requires the stanza for Custom and
+Hooks, and `cabal check` has warned about its absence since
+`cabal-version: 1.24` (2016). Evidence (local index of 2026-06-25, latest
+version of each package): of 634 Custom packages, 282 lack the stanza;
+all 282 declare a `cabal-version` below 1.24, before the stanza existed;
+272 were last uploaded in 2017 or earlier; one has been uploaded since
+2021 (`hruby-0.5.1.0`, 2023, `cabal-version: 1.10`). Nothing live is lost.
+
 **Configure (revised 2026-10-13).** A Configure package is a Simple package
 plus one action. Its inputs are the `configure` script, the toolchain and
 the include and library directories of the dependency closure, taken from
@@ -956,7 +975,15 @@ implicit Cabal setup dependency) are undone, and the configure-script
 action returns, as an action whose `.buildinfo` output is merged after the
 projection of `Latti.Provider`, which stays pure; only the register action
 of a Configure unit takes the artifact as a second input. Hooks packages
-keep going through a Setup executable until `latti-hooks` exists.
+keep going through a Setup executable until `latti-hooks` exists. With
+`custom-setup` required (§3), the implicit setup-dependency machinery goes
+too: the implicit setup style, the synthesised default dependencies with
+their legacy package list, the solver pass that adds them and the global
+Cabal minimum and maximum constraints for Setup scripts, replaced by a
+check that rejects a Custom or Hooks package without the stanza. The
+`Cabal` that the generated `Setup.hs` of a Hooks package imports is in
+`Cabal-hooks`'s closure; exposing it to that one compile is the Setup
+driver's business, not a synthesised `setup-depends`.
 
 **Decided (2026-10-10).** The prototype keeps the Hackage index and
 downloaded tarballs in its own package cache, `packages/` under its cache
