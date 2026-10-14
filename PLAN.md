@@ -65,9 +65,13 @@ Numbered for reference; the order here is not the build order (see §3).
    include and library directories, merge `.buildinfo` (`DESIGN.md` §3).
    `latti-hooks` and its protocol, for Hooks, when a Hooks package appears
    in a real plan.
-9. **Environment and `latti run`.** Per-project package database pointing
-   into the store, hard-linked binaries, GHC environment file, PATH
-   assembly.
+9. **Environment and `latti run`.** Environments as store outputs named
+   by their contents (`DESIGN.md` §9, 2026-10-14): a package database
+   pointing into the store, a GHC environment file exposing the workspace
+   libraries, `dependencies:` and `--with` packages, hard-linked binaries.
+   One per invocation shape (an executable's closure, the whole
+   workspace, plus `--with`). Command resolution, PATH and variable
+   assembly, spawn with a lease, exit status (`DESIGN.md` §13).
 10. **CLI.** `build`, `test`, `run`, `tree`, `why`, `plan`; output
     rendering; `--message-format json`.
 11. **Repository layout and CI.** Several packages in this repository (the
@@ -127,7 +131,10 @@ runs on Linux and Windows.
 GHC boot libraries. Configured units from the description with conditionals
 resolved (piece 7); library compiled and its package database entry written
 into the environment (pieces 2, 9); executable linked; test suite built and
-run (`DESIGN.md` §6). `latti build`, `latti test`, `latti run EXE`.
+run (`DESIGN.md` §6). `latti build`, `latti test`, `latti run EXE`,
+building only the executable's closure into its own environment in the
+store, and `latti run ghci` against the workspace library and the boot
+libraries (`DESIGN.md` §9, §13).
 
 **Done when** `latti-parsing` builds and its golden suite passes under
 `latti`, with no `cabal` involved.
@@ -140,7 +147,10 @@ and `latti run` as `uv run`, without a solver.
 **Scope.** `packages:` with paths and `hackage:NAME`; the Hackage index as a
 source; a snapshot as the resolution (the degenerate case of `DESIGN.md`
 §5); tarball fetch and hash; store packages built with the same engine;
-`latti run ghci` seeing the environment. Setup mode is not yet needed if
+`latti run ghci` seeing the environment, with `dependencies:` and `--with`
+packages exposed and their executables on the PATH; the lease that keeps
+an environment from collection while a command runs; the Windows library
+path. Setup mode is not yet needed if
 the chosen test project avoids Custom dependencies.
 
 **Done when** `cabal-parsing-description` builds under `latti` against a

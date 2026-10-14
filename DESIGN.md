@@ -759,11 +759,23 @@ workspace plans in one pass before anything compiles.
   costs nothing; jj workspaces of one repository share every compiled
   module; CI clones hit whatever is cached. **There is no per-project build
   directory** and no equivalent of `dist-newstyle`.
-- The per-project state is a small *environment*: a GHC package database
-  whose entries point into the store, plus final binaries. `latti run` puts
-  it on the PATH. Libraries need neither copies nor links; executables and
-  build tools are hard-linked (works on NTFS on the same volume; no
-  symlinks anywhere).
+- What a command runs against is a small *environment*: a GHC package
+  database whose entries point into the store, plus final binaries. `latti
+  run` puts it on the PATH. Libraries need neither copies nor links;
+  executables and build tools are hard-linked (works on NTFS on the same
+  volume; no symlinks anywhere).
+- **An environment is a store output (2026-10-14)**, named by the digest of
+  its contents: the units it registers, the units it exposes, the binaries
+  it links. It holds the package database, the GHC environment file and a
+  `bin/` directory. Since it is a cheap view, each invocation gets exactly
+  the environment it needs (§13): the closure of one executable, the whole
+  workspace, the workspace plus `--with` packages. Each is cached like any
+  other output and collected by age. Nothing in an environment can be stale,
+  because a view holds only what was built for it. A project has no
+  environment directory of its own; this refines the bullet above, which
+  did not say where the environment lives, in the direction of "no
+  per-project build directory". uv's `--with` overlays, cached by their
+  requirements, are the precedent.
 - **Garbage collection is automatic by age** (Go's model), with an explicit
   `latti cache clean`. Lock files of recently used projects act as implicit
   roots.
@@ -921,6 +933,21 @@ from cabal's default. Leaning yes.
   `latti run ghci`, `latti run runghc Foo.hs` all work with no special
   cases. A workspace executable wins over a PATH command of the same name.
   `--with pkg` adds an ad hoc dependency.
+- **`latti run` builds what the command needs, and no more (2026-10-14).**
+  For a workspace executable: that executable's closure, including its
+  `build-tool-depends`, whose executables also go on the PATH (cargo's
+  latency). For any other command: the whole environment, meaning every
+  workspace library and executable and the `dependencies:` entries (§4),
+  but no test suites or benchmarks (uv's sync). Each is its own
+  environment in the store (§9).
+- **The environment exposes the workspace libraries, the `dependencies:`
+  entries (§4) and the `--with` packages (2026-10-14)**, the project's own
+  libraries and what the project declares directly. Everything else in
+  their closures is registered but hidden, including the workspace
+  packages' own `build-depends`. Wanting `text` in ghci means listing it in
+  `dependencies:` or passing `--with text`. Exposing the direct
+  dependencies of every component would bring back ambiguous-module errors
+  between components. This is the virtual-package reading of §4.
 - Script header blocks (`cabal run script.hs` style) are a non-goal (§15,
   2026-10-13); `latti run runghc Foo.hs` inside a project covers the case.
 - `latti build` and `latti test` as in §6.
@@ -989,6 +1016,53 @@ units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 shell completions. Editor integration via a
 hie-bios cradle or generated `hie.yaml`. Cargo-like output: one line per
 package, errors rendered once.
+
+**Proposed (2026-10-14): the rest of `latti run`.**
+
+- *Arguments as uv, not cargo.* `latti run [OPTIONS] COMMAND [ARGS...]`:
+  the first positional argument ends latti's options; `--` is accepted, not
+  required. The command is arbitrary, so `latti run ghci -XOverloadedStrings`
+  must work as typed.
+- *Resolution, in order.* A command with a path separator runs as that
+  path. Otherwise a target pattern naming an executable (§8): `foo` for
+  any workspace executable so named, or `pkg:exe:foo`, or `pkg:test:foo`
+  (a test suite run directly, to pass it filter arguments). Then
+  executables of `dependencies:` and `--with` packages, then the PATH,
+  with `.exe` appended on Windows (§14). Two workspace executables of one
+  name are an error listing the qualified patterns. `latti run Foo.hs` is
+  not special: it fails with the hint `latti run runghc Foo.hs`.
+- *Variables.* `PATH` with the environment's `bin/` first;
+  `GHC_ENVIRONMENT` pointing at the environment file (not
+  `GHC_PACKAGE_PATH`, which breaks a cabal run inside the command);
+  `<pkg>_datadir` for each workspace package, pointing at its source
+  directory so that data files are read live, as `cabal run` does; on
+  Windows, the closure's `extra-lib-dirs` on `PATH`, as cargo does.
+  latti's own compiler invocations pass `-package-env -`, so a nested
+  `latti run` ignores the outer environment.
+- *Process.* Spawn and wait on every platform, as uv does, rather than
+  replace the process, as cargo does on Unix. Windows has no `exec`, and
+  latti must stay alive to hold a lease on the environment against
+  collection by age (§9). Ctrl-C is left to the child (`delegate_ctlc` in
+  `System.Process`, no `unix` dependency). Once the child runs, latti
+  exits with its status, or 128+N if signal N killed it; failures before
+  the spawn use latti's own codes.
+- *Output.* stdout belongs to the command. Build progress goes to stderr,
+  and nothing is printed when nothing is built (uv, not cargo's `Running`
+  line).
+- *No command.* Run the only executable of the package in the current
+  directory, else of the workspace; otherwise list the executables on
+  stderr and exit non-zero. No `default-run`: Lattice adds no manifest
+  fields (§15).
+- *Lock.* `run` locks when needed, as `build` does, and takes `--locked`,
+  `--offline` and the profile flags. `--with` packages are resolved with
+  the lock held fixed, so the project's own `text` is the one used, and are
+  never written to the lock. Outside a project `latti run` is an error
+  pointing at `latti tool run`, scoped when that is.
+- *`run ghci` is not `repl`.* `latti run ghci` is ghci over built
+  packages, uv's "python with the project installed". Loading workspace
+  source with each component's flags is `latti repl`'s job.
+- §12's open question (dev profile at `-O0`) is most visible through
+  `latti run`.
 
 ## 14. Windows rules
 
