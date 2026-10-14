@@ -199,17 +199,22 @@ first step, at every verbosity, is the regression check.
    explicit; the `rawSystem*` family and `compatWithCreateProcess` collapse
    into `runProcess` and `captureProcess`; `withLogging` becomes
    `withBuildLog`; build-time spawns are detached from stdin.
-7. **Rename the `*Verbose` helpers**, which now take a logger.
+7. **The `*Verbose` helpers** (done 2026-10-14). `createDirectoryIfMissingVerbose`,
+   `createDirectoryVerbose` and `copyFileVerbose` are gone in favour of
+   `System.Directory`'s; the install helpers keep their logger. The
+   parameters that the refactor left dead, about fifty, are removed with
+   their callers, except in clauses and callbacks whose type is fixed.
 8. **Compare with the captured output** (done 2026-10-14: forty runs, the
    same exit codes, and at the default level the same messages, on stderr)
    and fix every difference that is not an intended one (stream, wrapping,
    dropped dumps).
-9. **Typed events.** `Message` gains constructors for what `Latti.*`
-   reports; `--message-format json` becomes a second sink.
+9. **Typed events** (done 2026-10-14). `Message` has `Plan` and `Lock`
+   events for what `Latti.*` reports, rendered by the terminal as before
+   and by `--message-format json` as objects on stdout.
 
 Steps 3 to 6 landed as one commit: the build code reconstructs its
 `Verbosity` from the setup flags and the handles, so neither half compiles
-without the other. Steps 7 and 9 remain.
+without the other.
 
 ### M3. Solver and lock
 

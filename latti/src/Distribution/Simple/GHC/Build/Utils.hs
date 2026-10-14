@@ -24,7 +24,6 @@ import Distribution.Types.LocalBuildInfo
   ( LocalBuildInfo (hostPlatform)
   )
 import Distribution.Utils.Path
-import Latti.Logger (Logger)
 import System.FilePath
   ( takeExtension
   )
@@ -32,16 +31,15 @@ import System.FilePath
 -- | Find the path to the entry point of an executable (typically specified in
 -- @main-is@, and found in @hs-source-dirs@ -- yes, even when @main-is@ is not a Haskell file).
 findExecutableMain
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+  :: Maybe (SymbolicPath CWD (Dir Pkg))
   -> SymbolicPath Pkg (Dir build)
   -- ^ Build directory
   -> (BuildInfo, RelativePath Source File)
   -- ^ The build info and module path of an executable-like component (Exe, Test, Bench)
   -> IO (SymbolicPath Pkg File)
   -- ^ The path to the main source file.
-findExecutableMain logger mbWorkDir buildDir (bnfo, modPath) =
-  findFileCwd logger mbWorkDir (coerceSymbolicPath buildDir : hsSourceDirs bnfo) modPath
+findExecutableMain mbWorkDir buildDir (bnfo, modPath) =
+  findFileCwd mbWorkDir (coerceSymbolicPath buildDir : hsSourceDirs bnfo) modPath
 
 -- | Does this compiler support the @-dynamic-too@ option
 supportsDynamicToo :: Compiler -> Bool

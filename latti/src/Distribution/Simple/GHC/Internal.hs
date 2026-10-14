@@ -720,8 +720,8 @@ substTopDir topDir ipo =
 -- CABAL_SANDBOX_PACKAGE_PATH to the same value that it set
 -- GHC{,JS}_PACKAGE_PATH to. If that is the case it is OK to allow
 -- GHC{,JS}_PACKAGE_PATH.
-checkPackageDbEnvVar :: Logger -> String -> String -> IO ()
-checkPackageDbEnvVar _logger compilerName packagePathEnvVar = do
+checkPackageDbEnvVar :: String -> String -> IO ()
+checkPackageDbEnvVar compilerName packagePathEnvVar = do
   mPP <- lookupEnv packagePathEnvVar
   when (isJust mPP) $ do
     mcsPP <- lookupEnv "CABAL_SANDBOX_PACKAGE_PATH"

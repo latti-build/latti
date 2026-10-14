@@ -69,29 +69,29 @@ configureAction logger stdio rerun lbi = do
             (withPrograms lbi)
             (hostPlatform lbi)
     hbi <-
-        findHookedPackageDesc logger mbWorkDir (buildDir lbi) >>= \case
+        findHookedPackageDesc mbWorkDir (buildDir lbi) >>= \case
             Nothing -> return emptyHookedBuildInfo
             Just infoFile -> do
                 logDebug logger $ "Reading parameters from " ++ getSymbolicPath infoFile
                 readHookedBuildInfo logger mbWorkDir infoFile
-    sanityCheckHookedBuildInfo logger (localPkgDescr lbi) hbi
+    sanityCheckHookedBuildInfo (localPkgDescr lbi) hbi
     return lbi{localPkgDescr = PD.updatePackageDescription hbi (localPkgDescr lbi)}
   where
     mbWorkDir = mbWorkDirLBI lbi
 
 -- | A @.buildinfo@ file may only mention a library the package has and
 -- executables it declares. Cabal's 'Distribution.Simple.sanityCheckHookedBuildInfo'.
-sanityCheckHookedBuildInfo :: Logger -> PD.PackageDescription -> HookedBuildInfo -> IO ()
-sanityCheckHookedBuildInfo _logger PD.PackageDescription{PD.library = Nothing} (Just _, _) =
+sanityCheckHookedBuildInfo :: PD.PackageDescription -> HookedBuildInfo -> IO ()
+sanityCheckHookedBuildInfo PD.PackageDescription{PD.library = Nothing} (Just _, _) =
     dieWithException NoLibraryForPackage
-sanityCheckHookedBuildInfo _logger pkgDescr (_, hookExes)
+sanityCheckHookedBuildInfo pkgDescr (_, hookExes)
     | exe1 : _ <- nonExistent =
         dieWithException $ SanityCheckHookedBuildInfo exe1
   where
     pkgExeNames = ordNub (map PD.exeName (PD.executables pkgDescr))
     hookExeNames = ordNub (map fst hookExes)
     nonExistent = hookExeNames \\ pkgExeNames
-sanityCheckHookedBuildInfo _ _ _ = return ()
+sanityCheckHookedBuildInfo _ _ = return ()
 
 build ::
     Logger -> Stdio ->

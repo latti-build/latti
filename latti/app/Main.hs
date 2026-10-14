@@ -8,14 +8,14 @@
 module Main (main) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Latti.Logger (Logger, Severity (..), logError, terminalLogger)
+import Latti.Logger (Logger, Severity (..), jsonLogger, logError, terminalLogger)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, catches, throwIO)
 import Control.Monad (unless, when)
 import Data.List (intercalate)
 import System.Console.GetOpt
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.IO (hPutStr, hPutStrLn, stderr)
+import System.IO (hPutStr, hPutStrLn, stderr, stdout)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import Text.Read (readMaybe)
 
@@ -51,6 +51,7 @@ data Flags = Flags
     , flagLocked :: Bool
     , flagKeepGoing :: Bool
     , flagOffline :: Bool
+    , flagMessageFormat :: MessageFormat
     , flagHelp :: Bool
     , flagVersion :: Bool
     }
@@ -66,6 +67,7 @@ defaultFlags =
         , flagLocked = False
         , flagKeepGoing = False
         , flagOffline = False
+        , flagMessageFormat = Human
         , flagHelp = False
         , flagVersion = False
         }
@@ -115,6 +117,11 @@ options =
         (NoArg (\f -> Right f{flagOffline = True}))
         "Never download; fail if a package is not in the cache."
     , Option
+        ""
+        ["message-format"]
+        (ReqArg setMessageFormat "FORMAT")
+        "How messages are written: human (the default) or json, one object per line on stdout."
+    , Option
         "h"
         ["help"]
         (NoArg (\f -> Right f{flagHelp = True}))
@@ -126,10 +133,17 @@ options =
         "Show the version."
     ]
   where
+    setMessageFormat "human" f = Right f{flagMessageFormat = Human}
+    setMessageFormat "json" f = Right f{flagMessageFormat = Json}
+    setMessageFormat s _ = Left ("bad message format '" ++ s ++ "': expected human or json")
     setJobs Nothing f = Right f{flagJobs = Just Nothing}
     setJobs (Just s) f = case readMaybe s of
         Just n | n >= 1 -> Right f{flagJobs = Just (Just n)}
         _ -> Left ("bad number of jobs '" ++ s ++ "': expected a positive number")
+
+-- | How messages are written (DESIGN.md §13): for a person, on stderr, or
+-- as JSON for a program, on stdout, where machine-readable output belongs.
+data MessageFormat = Human | Json
 
 data Cmd = CmdBuild | CmdTest | CmdLock | CmdUpdate
 
@@ -191,7 +205,9 @@ runCmd cmd args = do
     when (flagHelp flags) $ putStr usage >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow cabalInstallVersion) >> exitSuccess
 
-    logger <- terminalLogger stderr (threshold flags)
+    logger <- case flagMessageFormat flags of
+        Human -> terminalLogger stderr (threshold flags)
+        Json -> jsonLogger stdout (threshold flags)
     withTopHandler logger $ runWith logger flags cmd positional
 
 -- | Every exception that ends a run is shown once, through the logger, at

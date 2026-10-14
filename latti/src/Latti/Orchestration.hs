@@ -39,6 +39,7 @@ module Latti.Orchestration (
     runCommand,
 ) where
 
+import System.Directory (createDirectoryIfMissing)
 import Control.Exception (SomeException, displayException, fromException)
 import Control.Monad (unless, when)
 import Data.Foldable (Foldable (..), traverse_)
@@ -60,7 +61,7 @@ import Distribution.Simple.Compiler (
  )
 import Distribution.Simple.Flag (flagToMaybe, pattern Flag, pattern NoFlag)
 import Distribution.Simple.Utils (
-    createDirectoryIfMissingVerbose, die'
+    die'
    )
 import Distribution.Solver.Types.OptionalStanza (showStanzas)
 import Distribution.Types.Flag (
@@ -69,7 +70,7 @@ import Distribution.Types.Flag (
     showFlagAssignment,
  )
 import Distribution.Types.PackageVersionConstraint (PackageVersionConstraint (..))
-import Latti.Logger (Logger, logDebug, logInfo)
+import Latti.Logger (LockOutcome (..), LockReport (..), Logger, Message (..), PlanReport (..), PlanUnit (..), logDebug, logInfo, (<&))
 
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
@@ -168,8 +169,8 @@ mkBaseContext ::
 mkBaseContext logger ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
     when (null ctxLocalPackages) $
         die' ("There are no packages in the project at " ++ distProjectRootDirectory ctxDistDirLayout ++ ".")
-    createDirectoryIfMissingVerbose logger True (distDirectory ctxDistDirLayout)
-    createDirectoryIfMissingVerbose logger True (distProjectCacheDirectory ctxDistDirLayout)
+    createDirectoryIfMissing True (distDirectory ctxDistDirLayout)
+    createDirectoryIfMissing True (distProjectCacheDirectory ctxDistDirLayout)
     let ProjectConfigShared{projectConfigStoreDir} = projectConfigShared ctxProjectConfig
         ProjectConfigBuildOnly{projectConfigLogsDir} = projectConfigBuildOnly ctxProjectConfig
     mstoreDir <- traverse makeAbsolute (flagToMaybe projectConfigStoreDir)
@@ -335,24 +336,25 @@ updateLock logger root dryRun locked oldLock newLock = do
                         unlines $
                             (lockFileName ++ " would change, and --locked does not allow it:")
                                 : map ("  " ++) (lockChanges old newLock)
-            | dryRun -> logInfo logger (report "would be created" "would change")
+            | dryRun -> logger <& LockEvent (report LockWouldBeCreated LockWouldChange)
             | otherwise -> do
                 writeLockFile root newLock
-                logInfo logger (report "created" "updated")
+                logger <& LockEvent (report LockCreated LockUpdated)
   where
-    report created changed = case oldLock of
-        Nothing ->
-            lockFileName ++ " " ++ created ++ ", with " ++ show (Map.size (L.lockPackages newLock)) ++ " packages."
-        Just old ->
-            intercalate "\n" $
-                (lockFileName ++ " " ++ changed ++ ":")
-                    : map ("  " ++) (lockChanges old newLock)
+    report created changed =
+        LockReport
+            { lockReportFile = lockFileName
+            , lockReportOutcome = maybe created (const changed) oldLock
+            , lockReportPackages = Map.size (L.lockPackages newLock)
+            , lockReportChanges = maybe [] (`lockChanges` newLock) oldLock
+            }
 
 ------------------------------------------------------------------------------
 -- Printing the plan
 
--- | A reduced cabal-install @printPlan@: the build profile, then one line per
--- unit to build, in order, with the reason it needs building.
+-- | A reduced cabal-install @printPlan@, as a 'Plan' event: the build
+-- profile and the units to build, in order, each with the reason it needs
+-- building. The terminal renders it as cabal did; the JSON sink as data.
 --
 -- Dropped relative to cabal-install: the configure flags (profiling) on each
 -- line, Backpack instantiations, and the "(interactive)" marker for repl.
@@ -365,60 +367,49 @@ printPlan ::
     ConcreteInstallPlan ->
     BuildStatusMap ->
     IO ()
-printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus
-    | null pkgs = logInfo logger "Up to date"
-    | otherwise =
-        logInfo logger
-            $ unlines
-            $ buildProfile
-                : ("In order, the following " ++ wouldWill ++ " be built" ++ hint ++ ":")
-                : map showPkgAndReason pkgs
+printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus =
+    logger
+        <& PlanEvent
+            PlanReport
+                { planDryRun = dryRun
+                , planCompiler = showCompilerId (pkgConfigCompiler elaboratedShared)
+                , planOptimisation = optimisation
+                , planVerbose = verbose
+                , planUnits = map unit (InstallPlan.executionOrder plan)
+                }
   where
-    pkgs = InstallPlan.executionOrder plan
+    optimisation =
+        case packageConfigOptimization (projectConfigAllPackages ctxProjectConfig)
+            <> packageConfigOptimization (projectConfigLocalPackages ctxProjectConfig) of
+            Flag NoOptimisation -> "0"
+            Flag NormalOptimisation -> "1"
+            Flag MaximumOptimisation -> "2"
+            NoFlag -> "1"
 
-    hint = if verbose then "" else " (use -v for more details)"
-    wouldWill = if dryRun then "would" else "will"
-
-    buildProfile =
-        "Build profile: -w "
-            ++ showCompilerId (pkgConfigCompiler elaboratedShared)
-            ++ " -O"
-            ++ case packageConfigOptimization (projectConfigAllPackages ctxProjectConfig)
-                <> packageConfigOptimization (projectConfigLocalPackages ctxProjectConfig) of
-                Flag NoOptimisation -> "0"
-                Flag NormalOptimisation -> "1"
-                Flag MaximumOptimisation -> "2"
-                NoFlag -> "1"
-
-    showPkgAndReason :: ConcreteReadyPackage -> String
-    showPkgAndReason (ReadyPackage ConcreteUnit{unitPlan = elab}) =
-        unwords $
-            filter
-                (not . null)
-                [ " -"
-                , prettyShow (packageId elab)
-                , case elabPkgOrComp elab of
-                    ElabPackage _ ->
-                        showTargets elab ++ (if verbose then showStanzas (elabStanzasEnabled elab) else "")
-                    ElabComponent comp ->
-                        "(" ++ maybe "setup" prettyShow (compComponentName comp) ++ ")"
-                , showFlagAssignment (nonDefaultFlags elab)
-                , "(" ++ maybe "unknown status" showBuildStatus (Map.lookup (installedUnitId elab) pkgsBuildStatus) ++ ")"
-                ]
+    unit :: ConcreteReadyPackage -> PlanUnit
+    unit (ReadyPackage ConcreteUnit{unitPlan = elab}) =
+        PlanUnit
+            { unitPackage = prettyShow (packageId elab)
+            , unitComponent = case elabPkgOrComp elab of
+                ElabPackage _ -> Nothing
+                ElabComponent comp -> Just (maybe "setup" prettyShow (compComponentName comp))
+            , unitTargets = targets elab
+            , unitStanzas = case elabPkgOrComp elab of
+                ElabPackage _ | verbose -> showStanzas (elabStanzasEnabled elab)
+                _ -> ""
+            , unitFlags = showFlagAssignment (nonDefaultFlags elab)
+            , unitReason = maybe "unknown status" showBuildStatus (Map.lookup (installedUnitId elab) pkgsBuildStatus)
+            }
 
     nonDefaultFlags :: ElaboratedConfiguredPackage -> FlagAssignment
     nonDefaultFlags elab = elabFlagAssignment elab `diffFlagAssignment` elabFlagDefaults elab
 
     -- Only per-package units (build-type Custom and friends) carry targets
     -- worth showing; a per-component unit is its target.
-    showTargets :: ElaboratedConfiguredPackage -> String
-    showTargets elab
-        | null targets = ""
-        | otherwise = "(" ++ intercalate ", " targets ++ ")"
-      where
-        targets =
-            map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
-                ++ map (("run " ++) . showComponentTarget (packageId elab)) (elabTestTargets elab)
+    targets :: ElaboratedConfiguredPackage -> [String]
+    targets elab =
+        map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
+            ++ map (("run " ++) . showComponentTarget (packageId elab)) (elabTestTargets elab)
 
     showBuildStatus :: BuildStatus -> String
     showBuildStatus status = case status of

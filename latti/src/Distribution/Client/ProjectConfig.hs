@@ -546,10 +546,9 @@ findProjectRoot = do
 --
 -- Problems in the project file are fatal and reported all together.
 readProjectConfig ::
-    Logger ->
     DistDirLayout ->
     Rebuild ProjectConfig
-readProjectConfig _logger distDirLayout = do
+readProjectConfig distDirLayout = do
     let projectFile = distProjectFile distDirLayout ""
     exists <- liftIO $ doesFileExist projectFile
     if exists

@@ -519,20 +519,20 @@ reconfigurePrograms logger paths argss progdb = do
 -- In this case, we want to add the build tool to the PATH of GHC, even though
 -- GHC is already configured which in theory means we shouldn't touch it any
 -- more.
-updatePathProgDb :: Logger -> ProgramDb -> IO ProgramDb
-updatePathProgDb logger progdb =
-  updatePathProgs logger progs progdb
+updatePathProgDb :: ProgramDb -> IO ProgramDb
+updatePathProgDb progdb =
+  updatePathProgs progs progdb
   where
     progs = Map.elems $ configuredProgs progdb
 
 -- | See 'updatePathProgDb'
-updatePathProgs :: Logger -> [ConfiguredProgram] -> ProgramDb -> IO ProgramDb
-updatePathProgs logger progs progdb =
-  foldM (flip (updatePathProg logger)) progdb progs
+updatePathProgs :: [ConfiguredProgram] -> ProgramDb -> IO ProgramDb
+updatePathProgs progs progdb =
+  foldM (flip (updatePathProg)) progdb progs
 
 -- | See 'updatePathProgDb'.
-updatePathProg :: Logger -> ConfiguredProgram -> ProgramDb -> IO ProgramDb
-updatePathProg _logger prog progdb = do
+updatePathProg :: ConfiguredProgram -> ProgramDb -> IO ProgramDb
+updatePathProg prog progdb = do
   newPath <- programSearchPathAsPATHVar (progSearchPath progdb)
   let envOverrides = progOverrideEnv progdb
       progOverrides = programOverrideEnv prog

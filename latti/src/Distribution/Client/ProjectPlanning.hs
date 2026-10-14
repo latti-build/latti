@@ -79,6 +79,7 @@ module Distribution.Client.ProjectPlanning (
     userInstallDirTemplates,
 ) where
 
+import System.Directory (createDirectoryIfMissing)
 import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty (Pretty (..), prettyShow)
 import Text.PrettyPrint (
@@ -268,7 +269,7 @@ rebuildProjectConfig
                     (distProjectFileMain distProjectFile)
                 $ do
                     liftIO $ logDebug logger "Project settings changed, reconfiguring..."
-                    projectConfig <- readProjectConfig logger distDirLayout
+                    projectConfig <- readProjectConfig distDirLayout
                     localPackages <- phaseReadLocalPackages projectConfig
                     return (projectConfig, localPackages)
 
@@ -286,8 +287,8 @@ rebuildProjectConfig
             -- Create folder only if findProjectPackages did not throw a
             -- BadPackageLocations exception.
             liftIO $ do
-                createDirectoryIfMissingVerbose logger True distDirectory
-                createDirectoryIfMissingVerbose logger True distProjectCacheDirectory
+                createDirectoryIfMissing True distDirectory
+                createDirectoryIfMissing True distProjectCacheDirectory
 
             sourcePackages <- fetchAndReadSourcePackages logger pkgLocations
 
@@ -706,7 +707,6 @@ rebuildInstallPlan
                         pkgConfigDB <- getPkgConfigDb logger progdb
                         let params =
                                 solverParams
-                                    logger
                                     (fromFlag (projectConfigVerbosity projectConfigBuildOnly))
                                     solverSettings
                                     (installedPackages <> installedPkgIndex)
@@ -1174,8 +1174,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
 -- that a plan built from a lock sees the same source packages the solver
 -- would ('phaseRunSolver').
 solverParams ::
-    Logger ->
-    -- | How chatty the solver's trace is: latti's @-vv@ (DESIGN.md §13).
     VerbosityLevel ->
     SolverSettings ->
     InstalledPackageIndex ->
@@ -1184,7 +1182,6 @@ solverParams ::
     Map PackageName (Map OptionalStanza Bool) ->
     DepResolverParams
 solverParams
-    _logger
     toolLevel
     SolverSettings{..}
     installedPkgIndex

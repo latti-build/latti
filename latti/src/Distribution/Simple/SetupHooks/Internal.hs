@@ -566,8 +566,8 @@ buildInfoComponentDiff name bi = ComponentDiff $
       CTestName{} -> CTest emptyTestSuite
       CBenchName{} -> CBench emptyBenchmark
 
-applyLibraryDiff :: Logger -> Library -> LibraryDiff -> IO Library
-applyLibraryDiff _logger lib diff =
+applyLibraryDiff :: Library -> LibraryDiff -> IO Library
+applyLibraryDiff lib diff =
   case illegalLibraryDiffReasons lib diff of
     [] -> return $ lib <> diff
     (r : rs) ->
@@ -596,8 +596,8 @@ illegalLibraryDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (libBuildInfo lib) bi
 
-applyForeignLibDiff :: Logger -> ForeignLib -> ForeignLibDiff -> IO ForeignLib
-applyForeignLibDiff _logger flib diff =
+applyForeignLibDiff :: ForeignLib -> ForeignLibDiff -> IO ForeignLib
+applyForeignLibDiff flib diff =
   case illegalForeignLibDiffReasons flib diff of
     [] -> return $ flib <> diff
     (r : rs) ->
@@ -638,8 +638,8 @@ illegalForeignLibDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (foreignLibBuildInfo flib) bi
 
-applyExecutableDiff :: Logger -> Executable -> ExecutableDiff -> IO Executable
-applyExecutableDiff _logger exe diff =
+applyExecutableDiff :: Executable -> ExecutableDiff -> IO Executable
+applyExecutableDiff exe diff =
   case illegalExecutableDiffReasons exe diff of
     [] -> return $ exe <> diff
     (r : rs) ->
@@ -668,8 +668,8 @@ illegalExecutableDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (buildInfo exe) bi
 
-applyTestSuiteDiff :: Logger -> TestSuite -> TestSuiteDiff -> IO TestSuite
-applyTestSuiteDiff _logger test diff =
+applyTestSuiteDiff :: TestSuite -> TestSuiteDiff -> IO TestSuite
+applyTestSuiteDiff test diff =
   case illegalTestSuiteDiffReasons test diff of
     [] -> return $ test <> diff
     (r : rs) ->
@@ -698,8 +698,8 @@ illegalTestSuiteDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (testBuildInfo test) bi
 
-applyBenchmarkDiff :: Logger -> Benchmark -> BenchmarkDiff -> IO Benchmark
-applyBenchmarkDiff _logger bench diff =
+applyBenchmarkDiff :: Benchmark -> BenchmarkDiff -> IO Benchmark
+applyBenchmarkDiff bench diff =
   case illegalBenchmarkDiffReasons bench diff of
     [] -> return $ bench <> diff
     (r : rs) ->
@@ -802,43 +802,41 @@ traverseComponents f pd =
 {-# INLINEABLE traverseComponents #-}
 
 applyComponentDiffs
-  :: Logger
-  -> (Component -> IO (Maybe ComponentDiff))
+  :: (Component -> IO (Maybe ComponentDiff))
   -> PackageDescription
   -> IO PackageDescription
-applyComponentDiffs logger f = traverseComponents apply_diff
+applyComponentDiffs f = traverseComponents apply_diff
   where
     apply_diff :: Component -> IO Component
     apply_diff c = do
       mbDiff <- f c
       case mbDiff of
-        Just diff -> applyComponentDiff logger c diff
+        Just diff -> applyComponentDiff c diff
         Nothing -> return c
 
 forComponents_ :: Applicative m => PackageDescription -> (Component -> m ()) -> m ()
 forComponents_ pd f = getAp . getConst $ traverseComponents (Const . Ap . f) pd
 
 applyComponentDiff
-  :: Logger
-  -> Component
+  :: Component
   -> ComponentDiff
   -> IO Component
-applyComponentDiff logger comp (ComponentDiff diff)
+applyComponentDiff comp (ComponentDiff diff)
   | CLib lib <- comp
   , CLib lib_diff <- diff =
-      CLib <$> applyLibraryDiff logger lib lib_diff
+      CLib <$> applyLibraryDiff lib lib_diff
   | CFLib flib <- comp
   , CFLib flib_diff <- diff =
-      CFLib <$> applyForeignLibDiff logger flib flib_diff
+      CFLib <$> applyForeignLibDiff flib flib_diff
   | CExe exe <- comp
   , CExe exe_diff <- diff =
-      CExe <$> applyExecutableDiff logger exe exe_diff
+      CExe <$> applyExecutableDiff exe exe_diff
   | CTest test <- comp
   , CTest test_diff <- diff =
-      CTest <$> applyTestSuiteDiff logger test test_diff
+      CTest <$> applyTestSuiteDiff test test_diff
   | CBench bench <- comp
   , CBench bench_diff <- diff =
-      CBench <$> applyBenchmarkDiff logger bench bench_diff
+      CBench <$> applyBenchmarkDiff bench bench_diff
   | otherwise =
       componentDiffError $ MismatchedComponentTypes comp diff
   where
@@ -1037,7 +1035,7 @@ executeRulesUserOrSystem scope runDepsCmdData runCmdData logger lbi tgtInfo allR
               mbDynDeps = Map.lookup rId dynDepsEdges
               allDeps = staticDependencies ++ maybe [] fst mbDynDeps
           -- Check that the dependencies the rule expects are indeed present.
-          resolvedDeps <- traverse (resolveDependency logger rId allRules) allDeps
+          resolvedDeps <- traverse (resolveDependency rId allRules) allDeps
           missingRuleDeps <- filterM (missingDep mbWorkDir) resolvedDeps
           case NE.nonEmpty missingRuleDeps of
             Just missingDeps ->
@@ -1201,8 +1199,8 @@ ruleUpToDate mbWorkDir oldRules staleRulesRef rId rule dynDeps = do
           oldRule /= rule
         Nothing -> True
 
-resolveDependency :: Logger -> RuleId -> Map RuleId (RuleData scope) -> Rule.Dependency -> IO Location
-resolveDependency _logger rId allRules = \case
+resolveDependency :: RuleId -> Map RuleId (RuleData scope) -> Rule.Dependency -> IO Location
+resolveDependency rId allRules = \case
   FileDependency l -> return l
   RuleDependency (RuleOutput{outputOfRule = depId, outputIndex = i}) ->
     case Map.lookup depId allRules of

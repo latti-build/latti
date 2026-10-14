@@ -41,6 +41,7 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
     annotateFailureNoLog,
 ) where
 
+import System.Directory (copyFile)
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Process (Stdio (..), detached, terminal, withBuildLog)
 import Distribution.Pretty (prettyShow)
@@ -519,7 +520,7 @@ unitProgramDb logger BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPl
     progdb1 <- prependProgramSearchPath logger extraPaths (dataDirsEnvironment plan) progdb0
     progdb2 <- configureAllKnownPrograms (quieter logger) progdb1
     progdb3 <- Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
-    updatePathProgDb logger progdb3
+    updatePathProgDb progdb3
   where
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
 
@@ -653,7 +654,7 @@ compileSetupExecutable ::
     IO FilePath
 compileSetupExecutable logger stdio options deps pkgId bt = do
     logDebug logger $ "Using external setup method with build-type " ++ show bt
-    createDirectoryIfMissingVerbose logger True $ i (setupDir options)
+    createDirectoryIfMissing True $ i (setupDir options)
     logDebug logger $ "Using Cabal library version " ++ prettyShow version
     updateSetupScript logger stdio options version bt
     -- 'compileSetupScript' recompiles when this file is newer than the
@@ -682,13 +683,13 @@ updateSetupScript logger stdio options _ Custom = do
     srcNewer <- src `moreRecentFile` i (setupHs options)
     when srcNewer $
         if useHs
-            then copyFileVerbose logger src (i (setupHs options))
+            then copyFile src (i (setupHs options))
             else runSimplePreProcessor ppUnlit src (i (setupHs options)) logger stdio
   where
     customSetupHs = workingDir options </> "Setup.hs"
     customSetupLhs = workingDir options </> "Setup.lhs"
     i = interpretSymbolicPath (Just (useWorkingDir options))
-updateSetupScript logger _stdio options cabalLibVersion Hooks = do
+updateSetupScript _ _ options cabalLibVersion Hooks = do
     let customSetupHooks = workingDir options </> "SetupHooks.hs"
     useHs <- doesFileExist customSetupHooks
     unless useHs $
@@ -698,8 +699,8 @@ updateSetupScript logger _stdio options cabalLibVersion Hooks = do
             "Using 'build-type: Hooks' needs Cabal 3.14 or later in the setup dependencies, not "
                 ++ prettyShow cabalLibVersion
                 ++ "."
-    copyFileVerbose logger customSetupHooks (i (setupHooks options))
-    rewriteFileLBS logger (i (setupHs options)) hooksSetupScript
+    copyFile customSetupHooks (i (setupHooks options))
+    rewriteFileLBS (i (setupHs options)) hooksSetupScript
   where
     i = interpretSymbolicPath (Just (useWorkingDir options))
 updateSetupScript _ _ _ _ bt =
@@ -821,7 +822,7 @@ compileSetupScript logger stdio pkgId bt options deps = do
                       ghcOptExtensionMap = Map.fromList . compilerExtensions $ compiler
                     }
             ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
-        rewriteFileEx logger (i cppMacrosFile) $
+        rewriteFileEx (i cppMacrosFile) $
             generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
         runDbProgramCwd logger stdio mbWorkDir ghcProgram progdb ghcCmdLine
     return $ i outPath
@@ -869,8 +870,8 @@ buildInplaceUnpackedPackage
         -- TODO: [code cleanup] there is duplication between the
         --      unit's build directory and the builddir here: builddir is not
         --      enough, we also need the per-package cachedir
-        createDirectoryIfMissingVerbose logger True $ interpretSymbolicPath (Just srcdir) builddir
-        createDirectoryIfMissingVerbose logger True unitCacheDirectory
+        createDirectoryIfMissing True $ interpretSymbolicPath (Just srcdir) builddir
+        createDirectoryIfMissing True unitCacheDirectory
 
         buildAndRegisterUnpackedPackage
             logger
@@ -1021,7 +1022,7 @@ buildAndInstallUnpackedPackage
     provs
     srcdir
     builddir = do
-        createDirectoryIfMissingVerbose logger True (interpretSymbolicPath (Just srcdir) builddir)
+        createDirectoryIfMissing True (interpretSymbolicPath (Just srcdir) builddir)
 
         -- TODO: [code cleanup] deal consistently with talking to older
         --      Setup.hs versions, much like we do for ghc, with a proper
@@ -1173,7 +1174,7 @@ copyPkgFiles logger pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} runC
     -- if there weren't anything to build, it might be that directory is not created
     -- the @setup Cabal.copyCommand@ above might do nothing.
     -- https://github.com/haskell/cabal/issues/4130
-    createDirectoryIfMissingVerbose logger True entryDir
+    createDirectoryIfMissing True entryDir
 
     let hashFileName = entryDir </> "cabal-hash.txt"
         outPkgHashInputs = renderPackageHashInputs (elabPackageHashInputs pkgshared pkg)

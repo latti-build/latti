@@ -361,7 +361,7 @@ tryReadAddSourcePackageDesc ::
 tryReadAddSourcePackageDesc logger depPath err = do
     let pkgDir = makeSymbolicPath depPath
     pkgDescPath <-
-        try_find_package_desc logger pkgDir $
+        try_find_package_desc pkgDir $
             err
                 ++ "\n"
                 ++ "Failed to read cabal file of add-source dependency: "
@@ -377,16 +377,15 @@ tryReadGenericPackageDesc ::
     String ->
     IO GenericPackageDescription
 tryReadGenericPackageDesc logger pkgDir err = do
-    pkgDescPath <- try_find_package_desc logger pkgDir err
+    pkgDescPath <- try_find_package_desc pkgDir err
     readGenericPackageDescription logger (Just pkgDir) (relativeSymbolicPath pkgDescPath)
 
 -- | Internal helper function for 'tryReadAddSourcePackageDesc' and 'tryReadGenericPackageDesc'.
 try_find_package_desc ::
-    Logger ->
     SymbolicPath CWD (Dir Pkg) ->
     String ->
     IO (RelativePath Pkg File)
-try_find_package_desc _logger pkgDir err = do
+try_find_package_desc pkgDir err = do
     errOrCabalFile <- findPackageDesc (Just pkgDir)
     case errOrCabalFile of
         Right file -> return file

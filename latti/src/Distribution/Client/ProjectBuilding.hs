@@ -41,6 +41,7 @@ module Distribution.Client.ProjectBuilding (
     BuildFailureReason (..),
 ) where
 
+import System.Directory (createDirectoryIfMissing)
 import Latti.Process (detached)
 import System.IO (stderr)
 import Distribution.Pretty (Pretty (..), prettyShow)
@@ -346,7 +347,7 @@ rebuildTargets
 
             -- Each unit creates its own build directory; the scratch
             -- directory is shared.
-            createDirectoryIfMissingVerbose logger True envTempDirectory
+            createDirectoryIfMissing True envTempDirectory
             traverse_ (createPackageDBIfMissing logger compiler progdb) packageDBsToUse
 
             -- The analysis of the plan: what each unit's dependents may
@@ -451,7 +452,7 @@ createPackageDBIfMissing
     (SpecificPackageDB dbPath) = do
         exists <- Cabal.doesPackageDBExist dbPath
         unless exists $ do
-            createDirectoryIfMissingVerbose logger True (takeDirectory dbPath)
+            createDirectoryIfMissing True (takeDirectory dbPath)
             Cabal.createPackageDB logger (detached stderr) compiler progdb dbPath
 createPackageDBIfMissing _ _ _ _ = return ()
 
@@ -674,7 +675,7 @@ withTarballLocalDirectory
                 -- TODO: [nice to have] use a proper file monitor rather
                 -- than this dir exists test
                 unless exists $ do
-                    createDirectoryIfMissingVerbose logger True srcrootdir
+                    createDirectoryIfMissing True srcrootdir
                     unpackPackageTarball
                         logger
                         tarball

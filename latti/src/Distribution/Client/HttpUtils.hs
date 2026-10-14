@@ -293,7 +293,7 @@ curlTransport prog =
 
                 withFile tmpFile ReadMode $ \hnd -> do
                     headers <- hGetContents hnd
-                    (code, _err, etag') <- parseResponse logger uri resp headers
+                    (code, _err, etag') <- parseResponse uri resp headers
                     evaluate $ force (code, etag')
 
     posthttp = noPostYet
@@ -355,7 +355,7 @@ curlTransport prog =
                     auth
                     uri
                     (programInvocation prog args)
-        (code, err, _etag) <- parseResponse logger uri resp ""
+        (code, err, _etag) <- parseResponse uri resp ""
         return (code, err)
 
     puthttpfile logger uri path auth headers = do
@@ -385,13 +385,13 @@ curlTransport prog =
                     auth
                     uri
                     (programInvocation prog args)
-        (code, err, _etag) <- parseResponse logger uri resp ""
+        (code, err, _etag) <- parseResponse uri resp ""
         return (code, err)
 
     -- on success these curl invocations produces an output like "200"
     -- and on failure it has the server error response first
-    parseResponse :: Logger -> URI -> String -> String -> IO (Int, String, Maybe ETag)
-    parseResponse logger uri resp headers =
+    parseResponse :: URI -> String -> String -> IO (Int, String, Maybe ETag)
+    parseResponse uri resp headers =
         let codeerr =
                 case reverse (lines resp) of
                     (codeLine : rerrLines) ->
@@ -414,7 +414,7 @@ curlTransport prog =
                         ]
          in case codeerr of
                 Just (i, err) -> return (i, err, mb_etag)
-                _ -> statusParseFail logger uri resp
+                _ -> statusParseFail uri resp
 
 wgetTransport :: ConfiguredProgram -> HttpTransport
 wgetTransport prog =
@@ -436,7 +436,7 @@ wgetTransport prog =
                     ++ " support HTTPS.\n"
 
         when hasRangeHeader $ logWarn logger warningMsg
-        (code, etag') <- parseOutput logger uri resp
+        (code, etag') <- parseOutput uri resp
         return (code, etag')
       where
         args =
@@ -485,7 +485,7 @@ wgetTransport prog =
                                 ]
                                     ++ toList (authTokenHeader auth)
                         out <- runWGet logger (addUriAuth auth uri) args
-                        (code, _etag) <- parseOutput logger uri out
+                        (code, _etag) <- parseOutput uri out
                         withFile responseFile ReadMode $ \hnd -> do
                             resp <- hGetContents hnd
                             evaluate $ force (code, resp)
@@ -508,7 +508,7 @@ wgetTransport prog =
                             ++ toList (authTokenHeader auth)
 
                 out <- runWGet logger (addUriAuth auth uri) args
-                (code, _etag) <- parseOutput logger uri out
+                (code, _etag) <- parseOutput uri out
                 withFile responseFile ReadMode $ \hnd -> do
                     resp <- hGetContents hnd
                     evaluate $ force (code, resp)
@@ -547,7 +547,7 @@ wgetTransport prog =
     -- http server response with all headers, we want to find a line like
     -- "HTTP/1.1 200 OK", but only the last one, since we can have multiple
     -- requests due to redirects.
-    parseOutput logger uri resp =
+    parseOutput uri resp =
         let parsedCode =
                 listToMaybe
                     [ code
@@ -564,7 +564,7 @@ wgetTransport prog =
                     ]
          in case parsedCode of
                 Just i -> return (i, mb_etag)
-                _ -> statusParseFail logger uri resp
+                _ -> statusParseFail uri resp
 
 powershellTransport :: ConfiguredProgram -> HttpTransport
 powershellTransport prog =
@@ -602,11 +602,11 @@ powershellTransport prog =
             case lines $ trim x of
                 (code : etagv : _) -> (,Just etagv) <$> parseCode code x
                 (code : _) -> (,Nothing) <$> parseCode code x
-                _ -> statusParseFail logger uri x
+                _ -> statusParseFail uri x
         parseCode :: String -> String -> IO HttpCode
         parseCode code x = case readMaybe code of
             Just i -> return i
-            Nothing -> statusParseFail logger uri x
+            Nothing -> statusParseFail uri x
         etagHeader = [Header HdrIfNoneMatch t | t <- toList etag]
 
     posthttp = noPostYet
@@ -631,7 +631,7 @@ powershellTransport prog =
                             (setupHeaders (contentHeader : extraHeaders) ++ setupAuth auth)
                             (uploadFileAction "POST" uri fullPath)
                             uploadFileCleanup
-                parseUploadResponse logger uri resp
+                parseUploadResponse uri resp
 
     puthttpfile logger uri path auth headers = do
         fullPath <- canonicalizePath path
@@ -642,7 +642,7 @@ powershellTransport prog =
                     (setupHeaders (extraHeaders ++ headers) ++ setupAuth auth)
                     (uploadFileAction "PUT" uri fullPath)
                     uploadFileCleanup
-        parseUploadResponse logger uri resp
+        parseUploadResponse uri resp
 
     runPowershellScript logger script = do
         let args =
@@ -737,10 +737,10 @@ powershellTransport prog =
         , "$responseStream.Close()"
         ]
 
-    parseUploadResponse logger uri resp = case lines (trim resp) of
+    parseUploadResponse uri resp = case lines (trim resp) of
         (codeStr : message)
             | Just code <- readMaybe codeStr -> return (code, unlines message)
-        _ -> statusParseFail logger uri resp
+        _ -> statusParseFail uri resp
 
     webclientScript uri setup action cleanup =
         unlines
@@ -884,8 +884,8 @@ userAgent =
         , ")"
         ]
 
-statusParseFail :: Logger -> URI -> String -> IO a
-statusParseFail _logger uri r =
+statusParseFail :: URI -> String -> IO a
+statusParseFail uri r =
     dieWithException $ StatusParseFail uri r
 
 ------------------------------------------------------------------------------

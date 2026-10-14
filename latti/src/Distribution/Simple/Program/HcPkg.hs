@@ -164,19 +164,18 @@ register hpi logger stdio mbWorkDir packagedbs pkgInfo registerOptions
   | registerMultiInstance registerOptions =
       do
         let pkgdb = registrationPackageDB packagedbs
-        writeRegistrationFileDirectly logger mbWorkDir pkgdb pkgInfo
+        writeRegistrationFileDirectly mbWorkDir pkgdb pkgInfo
         recache hpi logger stdio mbWorkDir pkgdb
   | otherwise =
       runProgramInvocation logger stdio
         (registerInvocation hpi Normal mbWorkDir packagedbs pkgInfo registerOptions)
 
 writeRegistrationFileDirectly
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir from))
+  :: Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBS from
   -> InstalledPackageInfo
   -> IO ()
-writeRegistrationFileDirectly _logger mbWorkDir package pkgInfo =
+writeRegistrationFileDirectly mbWorkDir package pkgInfo =
   case package of
     (SpecificPackageDB dir) -> do
       let pkgfile = interpretSymbolicPath mbWorkDir dir </> prettyShow (installedUnitId pkgInfo) <.> "conf"
@@ -496,7 +495,7 @@ dumpInvocation
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBX (SymbolicPath from (Dir PkgDB))
   -> ProgramInvocation
-dumpInvocation ghcProg _logger mbWorkDir packagedb =
+dumpInvocation ghcProg _verbosity mbWorkDir packagedb =
   (programInvocationCwd mbWorkDir ghcProg args)
     { progInvokeOutputEncoding = IOEncodingUTF8
     }
@@ -514,7 +513,7 @@ listInvocation
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> ProgramInvocation
-listInvocation ghcProg _logger mbWorkDir packagedb =
+listInvocation ghcProg _verbosity mbWorkDir packagedb =
   (programInvocationCwd mbWorkDir ghcProg args)
     { progInvokeOutputEncoding = IOEncodingUTF8
     }

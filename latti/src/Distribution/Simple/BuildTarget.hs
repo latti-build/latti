@@ -92,7 +92,7 @@ import System.FilePath as FilePath
 -- into actual 'TargetInfo's to be built/registered/whatever.
 readTargetInfos :: Logger -> PackageDescription -> LocalBuildInfo -> [String] -> IO [TargetInfo]
 readTargetInfos logger pkg_descr lbi args = do
-  build_targets <- readBuildTargets logger pkg_descr args
+  build_targets <- readBuildTargets pkg_descr args
   checkBuildTargets logger pkg_descr lbi build_targets
 
 -- ------------------------------------------------------------
@@ -156,15 +156,15 @@ buildTargetComponentName (BuildTargetFile cn _) = cn
 -- 'BuildTarget's according to a 'PackageDescription'. If there are problems
 -- with any of the targets e.g. they don't exist or are misformatted, throw an
 -- 'IOException'.
-readBuildTargets :: Logger -> PackageDescription -> [String] -> IO [BuildTarget]
-readBuildTargets logger pkg targetStrs = do
+readBuildTargets :: PackageDescription -> [String] -> IO [BuildTarget]
+readBuildTargets pkg targetStrs = do
   let (uproblems, utargets) = readUserBuildTargets targetStrs
-  reportUserBuildTargetProblems logger uproblems
+  reportUserBuildTargetProblems uproblems
 
   utargets' <- traverse checkTargetExistsAsFile utargets
 
   let (bproblems, btargets) = resolveBuildTargets pkg utargets'
-  reportBuildTargetProblems logger bproblems
+  reportBuildTargetProblems bproblems
 
   return btargets
 
@@ -258,8 +258,8 @@ data UserBuildTargetProblem
   = UserBuildTargetUnrecognised String
   deriving (Show)
 
-reportUserBuildTargetProblems :: Logger -> [UserBuildTargetProblem] -> IO ()
-reportUserBuildTargetProblems _logger problems = do
+reportUserBuildTargetProblems :: [UserBuildTargetProblem] -> IO ()
+reportUserBuildTargetProblems problems = do
   case [target | UserBuildTargetUnrecognised target <- problems] of
     [] -> return ()
     target ->
@@ -408,8 +408,8 @@ renderBuildTarget ql target pkgid =
     dispCName = componentStringName pkgid
     dispKind = showComponentKindShort . componentKind
 
-reportBuildTargetProblems :: Logger -> [BuildTargetProblem] -> IO ()
-reportBuildTargetProblems _logger problems = do
+reportBuildTargetProblems :: [BuildTargetProblem] -> IO ()
+reportBuildTargetProblems problems = do
   case [(t, e, g) | BuildTargetExpected t e g <- problems] of
     [] -> return ()
     targets ->

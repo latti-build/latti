@@ -115,7 +115,7 @@ listPackageSources' logger rip mbWorkDir pkg_descr pps =
         . withAllExe
         $ \Executable{modulePath = mainPath, buildInfo = exeBi} -> do
           biSrcs <- allSourcesBuildInfo logger rip mbWorkDir exeBi pps []
-          mainSrc <- findMainExeFile logger mbWorkDir exeBi pps mainPath
+          mainSrc <- findMainExeFile mbWorkDir exeBi pps mainPath
           return (mainSrc : biSrcs)
     , -- Foreign library sources
       fmap concat
@@ -124,7 +124,7 @@ listPackageSources' logger rip mbWorkDir pkg_descr pps =
           biSrcs <- allSourcesBuildInfo logger rip mbWorkDir flibBi pps []
           defFiles <-
             traverse
-              (findModDefFile logger mbWorkDir flibBi pps)
+              (findModDefFile mbWorkDir flibBi pps)
               (foreignLibModDefFile flib)
           return (defFiles ++ biSrcs)
     , -- Test suites sources.
@@ -135,7 +135,7 @@ listPackageSources' logger rip mbWorkDir pkg_descr pps =
           case testInterface t of
             TestSuiteExeV10 _ mainPath -> do
               biSrcs <- allSourcesBuildInfo logger rip mbWorkDir bi pps []
-              srcMainFile <- findMainExeFile logger mbWorkDir bi pps mainPath
+              srcMainFile <- findMainExeFile mbWorkDir bi pps mainPath
               return (srcMainFile : biSrcs)
             TestSuiteLibV09 _ m ->
               allSourcesBuildInfo logger rip mbWorkDir bi pps [m]
@@ -149,7 +149,7 @@ listPackageSources' logger rip mbWorkDir pkg_descr pps =
           case benchmarkInterface bm of
             BenchmarkExeV10 _ mainPath -> do
               biSrcs <- allSourcesBuildInfo logger rip mbWorkDir bi pps []
-              srcMainFile <- findMainExeFile logger mbWorkDir bi pps mainPath
+              srcMainFile <- findMainExeFile mbWorkDir bi pps mainPath
               return (srcMainFile : biSrcs)
             BenchmarkUnsupported tp ->
               rip logger $ UnsupportedBenchMark (show tp)
@@ -188,13 +188,13 @@ listPackageSources' logger rip mbWorkDir pkg_descr pps =
           let lbi = libBuildInfo l
               incls = fmap getSymbolicPath $ filter (`notElem` autogenIncludes lbi) (installIncludes lbi)
               relincdirs = fmap getSymbolicPath $ sameDirectory : mapMaybe symbolicPathRelative_maybe (includeDirs lbi)
-          traverse (fmap (makeSymbolicPath . snd) . findIncludeFile logger cwd relincdirs) incls
+          traverse (fmap (makeSymbolicPath . snd) . findIncludeFile cwd relincdirs) incls
     , -- Setup script, if it exists.
       fmap (maybe [] (\f -> [makeSymbolicPath f])) $ findSetupFile cwd
     , -- SetupHooks script, if it exists.
       fmap (maybe [] (\f -> [makeSymbolicPath f])) $ findSetupHooksFile cwd
     , -- The .cabal file itself.
-      fmap (\d -> [d]) (coerceSymbolicPath . relativeSymbolicPath <$> tryFindPackageDesc logger mbWorkDir)
+      fmap (\d -> [d]) (coerceSymbolicPath . relativeSymbolicPath <$> tryFindPackageDesc mbWorkDir)
     ]
   where
     cwd = maybe "." getSymbolicPath mbWorkDir
@@ -238,15 +238,14 @@ findSetupHooksFile targetDir = do
 
 -- | Find the main executable file.
 findMainExeFile
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+  :: Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ working directory
   -> BuildInfo
   -> [PPSuffixHandler]
   -> RelativePath Source File
   -- ^ main-is
   -> IO (SymbolicPath Pkg File)
-findMainExeFile logger cwd exeBi pps mainPath = do
+findMainExeFile cwd exeBi pps mainPath = do
   ppFile <-
     findFileCwdWithExtension
       cwd
@@ -254,27 +253,26 @@ findMainExeFile logger cwd exeBi pps mainPath = do
       (hsSourceDirs exeBi)
       (dropExtensionsSymbolicPath mainPath)
   case ppFile of
-    Nothing -> findFileCwd logger cwd (hsSourceDirs exeBi) mainPath
+    Nothing -> findFileCwd cwd (hsSourceDirs exeBi) mainPath
     Just pp -> return pp
 
 -- | Find a module definition file
 --
 -- TODO: I don't know if this is right
 findModDefFile
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+  :: Maybe (SymbolicPath CWD (Dir Pkg))
   -> BuildInfo
   -> [PPSuffixHandler]
   -> RelativePath Source File
   -> IO (SymbolicPath Pkg File)
-findModDefFile logger cwd flibBi _pps modDefPath =
-  findFileCwd logger cwd (sameDirectory : hsSourceDirs flibBi) modDefPath
+findModDefFile cwd flibBi _pps modDefPath =
+  findFileCwd cwd (sameDirectory : hsSourceDirs flibBi) modDefPath
 
 -- | Given a list of include paths, try to find the include file named
 -- @f@. Return the name of the file and the full path, or exit with error if
 -- there's no such file.
-findIncludeFile :: Logger -> FilePath -> [FilePath] -> String -> IO (String, FilePath)
-findIncludeFile _logger cwd fs f = go fs
+findIncludeFile :: FilePath -> [FilePath] -> String -> IO (String, FilePath)
+findIncludeFile cwd fs f = go fs
   where
     go [] = dieWithException $ NoIncludeFileFound f fs
     go (d : ds) = do

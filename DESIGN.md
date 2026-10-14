@@ -966,9 +966,13 @@ from cabal's default. Leaning yes.
   stdout and stderr go to one sink, so the log keeps the order the process
   wrote in; only `latti run` inherits the terminal. A build log is the
   logger fanned out to a file plus that file as the process sink. Holding
-  a package's output in memory to show it only on failure, and
-  `--message-format json` (below), are further sinks and change nothing
-  upstream. Reason: cabal's `Verbosity` makes the producer decide
+  a package's output in memory to show it only on failure is a further
+  sink and changes nothing upstream. So is `--message-format json`
+  (2026-10-14): one JSON object per line on stdout, where machine-readable
+  output belongs; a plain message is `{"type": "message", "severity",
+  "text"}`, and Lattice's own events, the plan and what happened to the
+  lock, are objects with their fields, which the terminal renders as the
+  lines cabal printed. Reason: cabal's `Verbosity` makes the producer decide
   threshold, format and destination at once, writes notices to stdout,
   stores the verbosity inside its exceptions, and shares its handles
   between messages and child output. The prototype inherited all of that
@@ -982,7 +986,7 @@ units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 `latti.lock`, build nothing), `upgrade`, `tree`, `why`, `plan`,
 `sdist`, `tool run` (the `uvx` analogue),
 `--watch` on `build` and `test`, `--offline`, `--locked`,
-`--message-format json`, shell completions. Editor integration via a
+shell completions. Editor integration via a
 hie-bios cradle or generated `hie.yaml`. Cargo-like output: one line per
 package, errors rendered once.
 

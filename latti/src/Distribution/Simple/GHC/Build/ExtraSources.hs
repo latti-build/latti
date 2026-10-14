@@ -6,6 +6,7 @@
 
 module Distribution.Simple.GHC.Build.ExtraSources where
 
+import System.Directory (createDirectoryIfMissing)
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Process (Stdio (..))
 import Control.Monad
@@ -14,7 +15,6 @@ import Distribution.Simple.Flag
 import qualified Distribution.Simple.GHC.Internal as Internal
 import Distribution.Simple.Program
 import Distribution.Simple.Program.GHC
-import Distribution.Simple.Utils
 import Distribution.Utils.NubList
 
 import Distribution.Types.BuildInfo
@@ -240,7 +240,7 @@ buildExtraSources
                 needsRecomp <- checkNeedsRecompilation mbWorkDir sourceFile opts
                 when needsRecomp $ runGhcProg opts
 
-          createDirectoryIfMissingVerbose logger True (i odir)
+          createDirectoryIfMissing True (i odir)
           case targetComponent targetInfo of
             -- For libraries, we compile extra objects in the four ways: vanilla, shared, profiled and profiled shared.
             -- We suffix shared objects with `.dyn_o`, profiled ones with `.p_o` and profiled shared ones with `.p_dyn_o`.

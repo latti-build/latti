@@ -384,14 +384,13 @@ buildWayExtraHcOptions = \case
 componentInputs
   :: SymbolicPath Pkg (Dir Artifacts)
   -- ^ Target build dir
-  -> Logger -> Stdio
-  -- ^ Logging handles
+  -> Logger
   -> PD.PackageDescription
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
   -> IO (Maybe (SymbolicPath Pkg File), [ModuleName])
   -- ^ The main input file, and the Haskell modules
-componentInputs buildTargetDir logger _stdio pkg_descr pbci =
+componentInputs buildTargetDir logger pkg_descr pbci =
   case component of
     CLib lib ->
       pure (Nothing, allLibModules lib clbi)
@@ -410,7 +409,7 @@ componentInputs buildTargetDir logger _stdio pkg_descr pbci =
     clbi = buildCLBI pbci
     mbWorkDir = mbWorkDirLBI $ localBuildInfo pbci
     exeLikeInputs bnfo modulePath = liftIO $ do
-      main <- findExecutableMain logger mbWorkDir buildTargetDir (bnfo, modulePath)
+      main <- findExecutableMain mbWorkDir buildTargetDir (bnfo, modulePath)
       let mainModName = exeMainModuleName bnfo
           otherModNames = otherModules bnfo
 

@@ -159,7 +159,7 @@ createArLibArchive logger stdio lbi targetPath files = do
       ( hostArch == Arm -- See #1537
           || hostOS == AIX
       )
-      $ wipeMetadata logger (i tmpPath) -- AIX uses its own "ar" format variant
+      $ wipeMetadata (i tmpPath) -- AIX uses its own "ar" format variant
     equal <- filesEqual (i tmpPath) (i targetPath)
     unless equal $ renameFile (i tmpPath) (i targetPath)
   where
@@ -196,8 +196,8 @@ filesEqual f1 f2 = do
 -- (@-D@) flag that always writes zero for the mtime, UID and GID, and 0644
 -- for the file mode. However detecting whether @-D@ is supported seems
 -- rather harder than just re-implementing this feature.
-wipeMetadata :: Logger -> FilePath -> IO ()
-wipeMetadata _logger path = do
+wipeMetadata :: FilePath -> IO ()
+wipeMetadata path = do
   -- Check for existence first (ReadWriteMode would create one otherwise)
   exists <- doesFileExist path
   unless exists $ wipeError "Temporary file disappeared"

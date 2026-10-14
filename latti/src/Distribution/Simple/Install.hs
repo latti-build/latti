@@ -58,8 +58,7 @@ import Distribution.Simple.SetupHooks.Internal
   )
 import qualified Distribution.Simple.SetupHooks.Internal as SetupHooks
 import Distribution.Simple.Utils
-  ( createDirectoryIfMissingVerbose
-  , dieWithException
+  ( dieWithException
   , installDirectoryContents
   , installOrdinaryFile
   , isAbsoluteOnAnyPlatform
@@ -73,7 +72,8 @@ import qualified Distribution.Simple.GHC as GHC
 import Distribution.Simple.Setup.Common
 
 import System.Directory
-  ( doesDirectoryExist
+  ( createDirectoryIfMissing
+  , doesDirectoryExist
   , doesFileExist
   )
 import System.FilePath
@@ -172,7 +172,7 @@ copyPackage logger pkg_descr lbi distPref copydest = do
   -- TODO: this is a bit questionable, Haddock files really should
   -- be per library (when there are convenience libraries.)
   when docExists $ do
-    createDirectoryIfMissingVerbose logger True htmlPref
+    createDirectoryIfMissing True htmlPref
     installDirectoryContents
       logger
       (i $ haddockPref ForDevelopment distPref pkg_descr)
@@ -190,7 +190,7 @@ copyPackage logger pkg_descr lbi distPref copydest = do
     -- package consists only of executables there will not be one:
     exists <- doesFileExist $ i haddockInterfaceFileSrc
     when exists $ do
-      createDirectoryIfMissingVerbose logger True interfacePref
+      createDirectoryIfMissing True interfacePref
       installOrdinaryFile
         logger
         (i haddockInterfaceFileSrc)
@@ -198,7 +198,7 @@ copyPackage logger pkg_descr lbi distPref copydest = do
 
   let lfiles = licenseFiles pkg_descr
   unless (null lfiles) $ do
-    createDirectoryIfMissingVerbose logger True docPref
+    createDirectoryIfMissing True docPref
     for_ lfiles $ \lfile -> do
       installOrdinaryFile
         logger
@@ -321,7 +321,7 @@ installFileGlob logger spec_version mbWorkDir (srcDir, destDir) glob = do
   for_ files $ \file' -> do
     let src = getSymbolicPath (fromMaybe sameDirectory srcDir </> file')
         dst = interpretSymbolicPath mbWorkDir (destDir </> file')
-    createDirectoryIfMissingVerbose logger True (takeDirectory dst)
+    createDirectoryIfMissing True (takeDirectory dst)
     installOrdinaryFile logger src dst
 
 -- | Install the files listed in install-includes for a library
@@ -338,7 +338,7 @@ installIncludeFiles logger libBi lbi buildPref destIncludeDir = do
   incs <- traverse (findInc incdirs . getSymbolicPath) (installIncludes libBi)
   sequence_
     [ do
-      createDirectoryIfMissingVerbose logger True destDir
+      createDirectoryIfMissing True destDir
       installOrdinaryFile logger srcFile destFile
     | (relFile, srcFile) <- incs
     , let destFile = destIncludeDir </> relFile

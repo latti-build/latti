@@ -120,21 +120,20 @@ register logger stdio pkg_descr lbi0 flags = do
         CLib lib -> do
           let clbi = targetCLBI tgt
               lbi = lbi0{installedPkgs = index}
-          ipi <- generateOne logger stdio pkg_descr lib lbi clbi flags
+          ipi <- generateOne logger pkg_descr lib lbi clbi flags
           return (Index.insert ipi index, Just ipi)
         _ -> return (index, Nothing)
 
   registerAll logger stdio pkg_descr lbi0 flags (catMaybes ipi_mbs)
 
 generateOne
-  :: Logger -> Stdio
-  -> PackageDescription
+  :: Logger -> PackageDescription
   -> Library
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -> RegisterFlags
   -> IO InstalledPackageInfo
-generateOne logger _stdio pkg lib lbi clbi regFlags =
+generateOne logger pkg lib lbi clbi regFlags =
   do
     absPackageDBs <- absolutePackageDBPaths mbWorkDir packageDbs
     installedPkgInfo <-
@@ -246,7 +245,6 @@ registerAll logger stdio pkg lbi regFlags ipis =
 
     writeRegisterScript =
       withHcPkg
-        logger
         "Registration scripts are not implemented for this compiler"
         (compiler lbi)
         (withPrograms lbi)
@@ -395,20 +393,18 @@ invokeHcPkg
   -> IO ()
 invokeHcPkg logger stdio comp progdb mbWorkDir dbStack extraArgs =
   withHcPkg
-    logger
     "invokeHcPkg"
     comp
     progdb
     (\hpi -> HcPkg.invoke hpi logger stdio mbWorkDir dbStack extraArgs)
 
 withHcPkg
-  :: Logger
-  -> String
+  :: String
   -> Compiler
   -> ProgramDb
   -> (HcPkg.ConfiguredProgram -> IO a)
   -> IO a
-withHcPkg _logger name comp progdb f =
+withHcPkg name comp progdb f =
   case compilerFlavor comp of
     GHC -> f (GHC.hcPkgInfo progdb)
     _ -> dieWithException $ WithHcPkg name
@@ -730,7 +726,6 @@ unregister logger stdio pkg lbi regFlags = do
               else runProgramInvocation logger stdio invocation
   setupMessage logger "Unregistering" pkgid
   withHcPkg
-    logger
     "unregistering is only implemented for GHC"
     (compiler lbi)
     (withPrograms lbi)

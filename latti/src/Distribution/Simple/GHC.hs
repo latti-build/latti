@@ -495,8 +495,8 @@ getInstalledPackages
   -> ProgramDb
   -> IO InstalledPackageIndex
 getInstalledPackages logger mbWorkDir packagedbs progdb = do
-  checkPackageDbEnvVar logger
-  checkPackageDbStack logger packagedbs
+  checkPackageDbEnvVar
+  checkPackageDbStack packagedbs
   pkgss <- getInstalledPackages' logger mbWorkDir packagedbs progdb
   index <- toPackageIndex logger pkgss progdb
   return $! hackRtsPackage index
@@ -557,8 +557,8 @@ getGlobalPackageDB logger ghcProg =
 
 -- | Return the 'FilePath' to the per-user GHC package database.
 getUserPackageDB
-  :: Logger -> ConfiguredProgram -> Platform -> IO FilePath
-getUserPackageDB _logger ghcProg platform = do
+  :: ConfiguredProgram -> Platform -> IO FilePath
+getUserPackageDB ghcProg platform = do
   -- It's rather annoying that we have to reconstruct this, because ghc
   -- hides this information from us otherwise. But for certain use cases
   -- like change monitoring it really can't remain hidden.
@@ -572,17 +572,17 @@ getUserPackageDB _logger ghcProg platform = do
     packageConfFileName = "package.conf.d"
     ghcVersion = fromMaybe (error "GHC.getUserPackageDB: no ghc version") $ programVersion ghcProg
 
-checkPackageDbEnvVar :: Logger -> IO ()
-checkPackageDbEnvVar logger =
-  Internal.checkPackageDbEnvVar logger "GHC" "GHC_PACKAGE_PATH"
+checkPackageDbEnvVar :: IO ()
+checkPackageDbEnvVar =
+  Internal.checkPackageDbEnvVar "GHC" "GHC_PACKAGE_PATH"
 
-checkPackageDbStack :: Eq fp => Logger -> PackageDBStackX fp -> IO ()
-checkPackageDbStack _ (GlobalPackageDB : rest)
+checkPackageDbStack :: Eq fp => PackageDBStackX fp -> IO ()
+checkPackageDbStack (GlobalPackageDB : rest)
   | GlobalPackageDB `notElem` rest = return ()
-checkPackageDbStack _logger rest
+checkPackageDbStack rest
   | GlobalPackageDB `elem` rest =
       dieWithException CheckPackageDbStack
-checkPackageDbStack _ _ = return ()
+checkPackageDbStack _ = return ()
 
 -- | Get the packages from specific PackageDBs, not cumulative.
 getInstalledPackages'
@@ -614,7 +614,7 @@ getInstalledPackagesMonitorFiles logger mbWorkDir platform progdb =
     getPackageDBPath GlobalPackageDB =
       selectMonitorFile =<< getGlobalPackageDB logger ghcProg
     getPackageDBPath UserPackageDB =
-      selectMonitorFile =<< getUserPackageDB logger ghcProg platform
+      selectMonitorFile =<< getUserPackageDB ghcProg platform
     getPackageDBPath (SpecificPackageDB path) = selectMonitorFile (interpretSymbolicPath mbWorkDir path)
 
     -- GHC has old style file dbs, and new style directory dbs.
@@ -799,7 +799,7 @@ installExe
   (progprefix, progsuffix)
   _pkg
   exe = do
-    createDirectoryIfMissingVerbose logger True binDir
+    createDirectoryIfMissing True binDir
     let exeName' = unUnqualComponentName $ exeName exe
         exeFileName = exeTargetName (hostPlatform lbi) (exeName exe)
         fixedExeBaseName = progprefix ++ exeName' ++ progsuffix
@@ -838,7 +838,7 @@ installFLib logger lbi targetDir builtDir _pkg flib =
     install isShared srcDir dstDir name = do
       let src = srcDir </> name
           dst = dstDir </> name
-      createDirectoryIfMissingVerbose logger True targetDir
+      createDirectoryIfMissing True targetDir
       -- TODO: Should we strip? (stripLibs lbi)
       if isShared
         then installExecutableFile logger src dst
@@ -985,7 +985,7 @@ installLib logger stdio lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDi
       let src = i $ srcDir </> makeRelativePathEx name
           dst = dstDir </> name
 
-      createDirectoryIfMissingVerbose logger True dstDir
+      createDirectoryIfMissing True dstDir
 
       if isShared
         then installExecutableFile logger src dst
@@ -1004,7 +1004,7 @@ installLib logger stdio lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDi
     installShared = install True True
 
     copyModuleFiles ext = do
-      files <- findModuleFilesCwd logger mbWorkDir [builtDir] [ext] (allLibModules lib clbi)
+      files <- findModuleFilesCwd mbWorkDir [builtDir] [ext] (allLibModules lib clbi)
       let files' = map (i *** getSymbolicPath) files
       installOrdinaryFiles logger targetDir files'
 

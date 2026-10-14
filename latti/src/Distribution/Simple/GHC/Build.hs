@@ -2,6 +2,7 @@
 
 module Distribution.Simple.GHC.Build where
 
+import System.Directory (createDirectoryIfMissing)
 import Latti.Process (Stdio (..))
 import Data.Maybe (fromMaybe)
 
@@ -17,7 +18,6 @@ import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, withDyn
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Program.Builtin (ghcProgram)
 import Distribution.Simple.Program.Db (requireProgram)
-import Distribution.Simple.Utils
 
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.ParStrat
@@ -96,8 +96,8 @@ build numJobs logger stdio pkg_descr pbci = do
         | otherwise = error "GHC.build: targetDir is empty"
 
   liftIO $ do
-    createDirectoryIfMissingVerbose logger True $ i targetDir0
-    createDirectoryIfMissingVerbose logger True $ i buildTargetDir0
+    createDirectoryIfMissing True $ i targetDir0
+    createDirectoryIfMissing True $ i buildTargetDir0
 
   -- See Note [Build Target Dir vs Target Dir] as well
   let targetDir = targetDir0 -- NB: no 'makeRelative'
@@ -163,7 +163,7 @@ build numJobs logger stdio pkg_descr pbci = do
   -- We need a separate build and link phase, and C sources must be compiled
   -- after Haskell modules, because C sources may depend on stub headers
   -- generated from compiling Haskell modules (#842, #3294).
-  (mbMainFile, inputModules) <- componentInputs buildTargetDir logger stdio pkg_descr pbci
+  (mbMainFile, inputModules) <- componentInputs buildTargetDir logger pkg_descr pbci
   let (hsMainFile, nonHsMainFile) =
         case mbMainFile of
           Just mainFile

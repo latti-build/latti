@@ -1073,7 +1073,7 @@ resolveWithoutDependencies
             _allowBootLibInstalls
             _onlyConstrained
             _order
-            _logger
+            _verbosity
         ) =
         collectEithers $ map selectPackage (Set.toList targets)
       where

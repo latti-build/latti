@@ -45,6 +45,7 @@ module Distribution.Client.IndexUtils (
     PreferredVersionsParseError (..),
 ) where
 
+import System.Directory (createDirectoryIfMissing)
 import Distribution.Parsec (eitherParsec, simpleParsec)
 import Distribution.Pretty (prettyShow)
 
@@ -94,7 +95,7 @@ import Distribution.Simple.Program (
     ProgramDb,
  )
 import Distribution.Simple.Utils (
-    createDirectoryIfMissingVerbose, dieWithException, fromUTF8LBS
+    dieWithException, fromUTF8LBS
    )
 import Distribution.Types.Dependency
 import Distribution.Types.PackageName (PackageName)
@@ -688,7 +689,7 @@ updatePackageIndexCacheFile logger index = do
             )
 
     callbackNoIndex entries = do
-        writeNoIndexCache logger index $ NoIndexCache entries
+        writeNoIndexCache index $ NoIndexCache entries
         logDebug logger "Index cache updated"
 
 -- | Read the index (for the purpose of building a cache)
@@ -890,12 +891,12 @@ readPackageIndexCacheFile ::
 readPackageIndexCacheFile logger mkPkg index idxState
     | localNoIndex index = do
         cache0 <- readNoIndexCache logger index
-        (pkgs, prefs) <- packageNoIndexFromCache logger mkPkg cache0
+        (pkgs, prefs) <- packageNoIndexFromCache mkPkg cache0
         pure (pkgs, prefs, emptyStateInfo)
     | otherwise = do
         (cache, isi) <- getIndexCache logger index idxState
         indexHnd <- openFile (indexFile index) ReadMode
-        (pkgs, deps) <- packageIndexFromCache logger mkPkg indexHnd cache
+        (pkgs, deps) <- packageIndexFromCache mkPkg indexHnd cache
         pure (pkgs, deps, isi)
 
 -- | Read 'Cache' and 'IndexStateInfo' from the repository index file.
@@ -907,24 +908,22 @@ getIndexCache logger index idxState =
 
 packageIndexFromCache ::
     Package pkg =>
-    Logger ->
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
     IO (PackageIndex pkg, [Dependency])
-packageIndexFromCache logger mkPkg hnd cache = do
-    (pkgs, prefs) <- packageListFromCache logger mkPkg hnd cache
+packageIndexFromCache mkPkg hnd cache = do
+    (pkgs, prefs) <- packageListFromCache mkPkg hnd cache
     pkgIndex <- evaluate $ PackageIndex.fromList pkgs
     return (pkgIndex, prefs)
 
 packageNoIndexFromCache ::
     forall pkg.
     Package pkg =>
-    Logger ->
     (PackageEntry -> pkg) ->
     NoIndexCache ->
     IO (PackageIndex pkg, [Dependency])
-packageNoIndexFromCache _logger mkPkg cache = do
+packageNoIndexFromCache mkPkg cache = do
     let (pkgs, prefs) = packageListFromNoIndexCache
     pkgIndex <- evaluate $ PackageIndex.fromList pkgs
     pure (pkgIndex, prefs)
@@ -949,12 +948,11 @@ packageNoIndexFromCache _logger mkPkg cache = do
 -- here, i.e. the semantics that later entries in a tar file mask
 -- earlier ones is resolved in this function.
 packageListFromCache ::
-    Logger ->
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
     IO ([pkg], [Dependency])
-packageListFromCache _logger mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
+packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
   where
     accum !srcpkgs !prefs [] = return (Map.elems srcpkgs, Map.elems prefs)
     accum srcpkgs prefs (CachePackageId pkgid blockno _ : entries) = do
@@ -1081,10 +1079,10 @@ readNoIndexCache' logger index = do
 writeIndexCache :: Index -> Cache -> IO ()
 writeIndexCache index cache = structuredEncodeFile (cacheFile index) cache
 
-writeNoIndexCache :: Logger -> Index -> NoIndexCache -> IO ()
-writeNoIndexCache logger index cache = do
+writeNoIndexCache :: Index -> NoIndexCache -> IO ()
+writeNoIndexCache index cache = do
     let path = cacheFile index
-    createDirectoryIfMissingVerbose logger True (takeDirectory path)
+    createDirectoryIfMissing True (takeDirectory path)
     structuredEncodeFile path cache
 
 -- | Write the 'IndexState' to the filesystem

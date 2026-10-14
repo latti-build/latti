@@ -63,8 +63,6 @@ module Distribution.Simple.Utils
   , IODataMode (..)
 
     -- * copying files
-  , createDirectoryIfMissingVerbose
-  , copyFileVerbose
   , copyFiles
   , copyFileTo
   , copyFileToCwd
@@ -183,7 +181,7 @@ module Distribution.Simple.Utils
   ) where
 
 import Latti.Process (Stdio (..), runProcess, runProcessWith)
-import Control.Exception (catch, evaluate, Exception(fromException), IOException, throwIO, try)
+import Control.Exception (catch, evaluate, Exception(fromException), IOException, throwIO)
 import Control.Monad (filterM, unless, when)
 import Data.Foldable (find, traverse_)
 import Data.List (unfoldr)
@@ -216,7 +214,7 @@ import qualified GHC.IO.Exception as GHC
 import GHC.IORef (atomicModifyIORef'_)
 import System.Directory
   ( Permissions (executable)
-  , createDirectory
+  , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
   , getModificationTime
@@ -231,7 +229,6 @@ import System.FilePath as FilePath
   ( getSearchPath
   , isExtensionOf
   , joinPath
-  , normalise
   , searchPathSeparator
   , splitDirectories
   , splitExtension
@@ -597,15 +594,14 @@ xargs maxSize rawSystemFun fixedArgs bigArgs =
 -- @since 3.4.0.0
 findFileCwd
   :: forall searchDir allowAbsolute
-   . Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+   . Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ working directory
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ search directories
   -> RelativePath searchDir File
   -- ^ File Name
   -> IO (SymbolicPathX allowAbsolute Pkg File)
-findFileCwd _logger mbWorkDir searchPath fileName =
+findFileCwd mbWorkDir searchPath fileName =
   findFirstFile
     (interpretSymbolicPath mbWorkDir)
     [ path </> fileName
@@ -616,13 +612,12 @@ findFileCwd _logger mbWorkDir searchPath fileName =
 -- | Find a file by looking in a search path. The file path must match exactly.
 findFileEx
   :: forall searchDir allowAbsolute
-   . Logger
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
+   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ search directories
   -> RelativePath searchDir File
   -- ^ File Name
   -> IO (SymbolicPathX allowAbsolute Pkg File)
-findFileEx v = findFileCwd v Nothing
+findFileEx = findFileCwd Nothing
 
 -- | Find a file by looking in a search path with one of a list of possible
 -- file extensions. The file base name should be given and it will be tried
@@ -727,24 +722,22 @@ findAllFiles file = filterM (doesFileExist . file)
 -- As 'findModuleFile' but for a list of module names.
 findModuleFilesEx
   :: forall searchDir allowAbsolute
-   . Logger
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
+   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
   -- ^ search suffixes
   -> [ModuleName]
   -- ^ modules
   -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesEx logger searchPath extensions moduleNames =
-  traverse (findModuleFileEx logger searchPath extensions) moduleNames
+findModuleFilesEx searchPath extensions moduleNames =
+  traverse (findModuleFileEx searchPath extensions) moduleNames
 
 -- | Finds the files corresponding to a list of Haskell module names.
 --
 -- As 'findModuleFileCwd' but for a list of module names.
 findModuleFilesCwd
   :: forall searchDir allowAbsolute
-   . Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+   . Maybe (SymbolicPath CWD (Dir Pkg))
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
@@ -752,8 +745,8 @@ findModuleFilesCwd
   -> [ModuleName]
   -- ^ modules
   -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesCwd logger cwd searchPath extensions moduleNames =
-  traverse (findModuleFileCwd logger cwd searchPath extensions) moduleNames
+findModuleFilesCwd cwd searchPath extensions moduleNames =
+  traverse (findModuleFileCwd cwd searchPath extensions) moduleNames
 
 -- | Find the file corresponding to a Haskell module name.
 --
@@ -761,16 +754,15 @@ findModuleFilesCwd logger cwd searchPath extensions moduleNames =
 -- name. The function fails if the file corresponding to the module is missing.
 findModuleFileEx
   :: forall searchDir allowAbsolute
-   . Logger
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
+   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
   -- ^ search suffixes
   -> ModuleName
   -- ^ module
   -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileEx logger =
-  findModuleFileCwd logger Nothing
+findModuleFileEx =
+  findModuleFileCwd Nothing
 
 -- | Find the file corresponding to a Haskell module name.
 --
@@ -778,8 +770,7 @@ findModuleFileEx logger =
 -- name. The function fails if the file corresponding to the module is missing.
 findModuleFileCwd
   :: forall searchDir allowAbsolute
-   . Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+   . Maybe (SymbolicPath CWD (Dir Pkg))
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
@@ -787,7 +778,7 @@ findModuleFileCwd
   -> ModuleName
   -- ^ module
   -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileCwd _logger cwd searchPath extensions mod_name = do
+findModuleFileCwd cwd searchPath extensions mod_name = do
   mbRes <-
     findFileCwdWithExtension'
       cwd
@@ -882,63 +873,10 @@ existsAndIsMoreRecentThan a b = do
 ----------------------------------------
 -- Copying and installing files and dirs
 
--- | Same as 'createDirectoryIfMissing' but logs what it creates at debug level.
-createDirectoryIfMissingVerbose
-  :: Logger
-  -> Bool
-  -- ^ Create its parents too?
-  -> FilePath
-  -> IO ()
-createDirectoryIfMissingVerbose logger create_parents path0
-  | create_parents = createDirs (parents path0)
-  | otherwise = createDirs (take 1 (parents path0))
-  where
-    parents = reverse . scanl1 (</>) . splitDirectories . normalise
-
-    createDirs [] = return ()
-    createDirs [dir] = createDir dir throwIO
-    createDirs (dir : dirs) =
-      createDir dir $ \_ -> do
-        createDirs dirs
-        createDir dir throwIO
-
-    createDir :: FilePath -> (IOException -> IO ()) -> IO ()
-    createDir dir notExistHandler = do
-      r <- try $ createDirectoryVerbose logger dir
-      case (r :: Either IOException ()) of
-        Right () -> return ()
-        Left e
-          | isDoesNotExistError e -> notExistHandler e
-          -- createDirectory (and indeed POSIX mkdir) does not distinguish
-          -- between a dir already existing and a file already existing. So we
-          -- check for it here. Unfortunately there is a slight race condition
-          -- here, but we think it is benign. It could report an exception in
-          -- the case that the dir did exist but another process deletes the
-          -- directory and creates a file in its place before we can check
-          -- that the directory did indeed exist.
-          | isAlreadyExistsError e ->
-              ( do
-                  isDir <- doesDirectoryExist dir
-                  unless isDir $ throwIO e
-              )
-                `catch` ((\_ -> return ()) :: IOException -> IO ())
-          | otherwise -> throwIO e
-
-createDirectoryVerbose :: Logger -> FilePath -> IO ()
-createDirectoryVerbose logger dir = do
-  logDebug logger $ "creating " ++ dir
-  createDirectory dir
-  setDirOrdinary dir
-
 -- | Copies a file without copying file permissions. The target file is created
 -- with default permissions. Any existing target file is replaced.
 --
 -- Logs what it copies at debug level.
-copyFileVerbose :: Logger -> FilePath -> FilePath -> IO ()
-copyFileVerbose logger src dest = do
-  logDebug logger ("copy " ++ src ++ " to " ++ dest)
-  copyFile src dest
-
 -- | Install an ordinary file. This is like a file copy but the permissions
 -- are set appropriately for an installed file. On Unix it is \"-rw-r--r--\"
 -- while on Windows it uses the default permissions for the target directory.
@@ -987,7 +925,7 @@ copyFileToCwd
   -> IO ()
 copyFileToCwd logger mbWorkDir dir file = do
   let targetFile = i $ dir </> unsafeCoerceSymbolicPath file
-  createDirectoryIfMissingVerbose logger True (takeDirectory targetFile)
+  createDirectoryIfMissing True (takeDirectory targetFile)
   installOrdinaryFile logger (i file) targetFile
   where
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
@@ -996,21 +934,20 @@ copyFileToCwd logger mbWorkDir dir file = do
 -- | Common implementation of 'copyFiles', 'installOrdinaryFiles',
 -- 'installExecutableFiles' and 'installMaybeExecutableFiles'.
 copyFilesWith
-  :: (Logger -> FilePath -> FilePath -> IO ())
-  -> Logger
+  :: (FilePath -> FilePath -> IO ())
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-copyFilesWith doCopy logger targetDir srcFiles = do
+copyFilesWith doCopy targetDir srcFiles = do
   -- Create parent directories for everything
   let dirs = map (targetDir </>) . ordNub . map (takeDirectory . snd) $ srcFiles
-  traverse_ (createDirectoryIfMissingVerbose logger True) dirs
+  traverse_ (createDirectoryIfMissing True) dirs
 
   -- Copy all the files
   sequence_
     [ let src = srcBase </> srcFile
           dest = targetDir </> srcFile
-       in doCopy logger src dest
+       in doCopy src dest
     | (srcBase, srcFile) <- srcFiles
     ]
 
@@ -1034,8 +971,8 @@ copyFilesWith doCopy logger targetDir srcFiles = do
 -- missing source files) leaves the target in an unknown state so it is best to
 -- use it with a freshly created directory so that it can be simply deleted if
 -- anything goes wrong.
-copyFiles :: Logger -> FilePath -> [(FilePath, FilePath)] -> IO ()
-copyFiles v fp fs = (copyFilesWith copyFileVerbose v fp fs)
+copyFiles :: FilePath -> [(FilePath, FilePath)] -> IO ()
+copyFiles = copyFilesWith copyFile
 
 -- | A robust helper to remove an existing file, which does not throw
 -- an exception if such file never existed, thus akin to removePathForcibly.
@@ -1059,7 +996,7 @@ removeFileForcibly fp = catch (removeFile fp) $ \case
 
 -- | This is like 'copyFiles' but uses 'installOrdinaryFile'.
 installOrdinaryFiles :: Logger -> FilePath -> [(FilePath, FilePath)] -> IO ()
-installOrdinaryFiles v fp fs = (copyFilesWith installOrdinaryFile v fp fs)
+installOrdinaryFiles logger = copyFilesWith (installOrdinaryFile logger)
 
 -- | This is like 'copyFiles' but uses 'installExecutableFile'.
 installExecutableFiles
@@ -1067,7 +1004,7 @@ installExecutableFiles
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-installExecutableFiles v fp fs = (copyFilesWith installExecutableFile v fp fs)
+installExecutableFiles logger = copyFilesWith (installExecutableFile logger)
 
 -- | This is like 'copyFiles' but uses 'installMaybeExecutableFile'.
 installMaybeExecutableFiles
@@ -1075,7 +1012,7 @@ installMaybeExecutableFiles
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-installMaybeExecutableFiles v fp fs = (copyFilesWith installMaybeExecutableFile v fp fs)
+installMaybeExecutableFiles logger = copyFilesWith (installMaybeExecutableFile logger)
 
 -- | This installs all the files in a directory to a target location,
 -- preserving the directory layout. All the files are assumed to be ordinary
@@ -1092,8 +1029,7 @@ copyDirectoryRecursive logger srcDir destDir = do
   logDebug logger ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
   srcFiles <- getDirectoryContentsRecursive srcDir
   copyFilesWith
-    (const copyFile)
-    logger
+    copyFile
     destDir
     [ (srcDir, f)
     | f <- srcFiles
@@ -1112,7 +1048,7 @@ doesExecutableExist f = do
       return (executable perms)
     else return False
 
-setFileOrdinary, setFileExecutable, setDirOrdinary :: FilePath -> IO ()
+setFileOrdinary, setFileExecutable :: FilePath -> IO ()
 #ifndef mingw32_HOST_OS
 -- When running with a restrictive UMASK such as 0077 we still want to
 -- install files and directories that are accessible to other users.
@@ -1128,8 +1064,6 @@ setFileOrdinary   _ = return ()
 setFileExecutable _ = return ()
 #endif
 -- This happens to be true on Unix and currently on Windows too:
-setDirOrdinary = setFileExecutable
-
 -- | Copy a file and set the permissions of an installed ordinary or
 -- executable file on the copy.
 copyOrdinaryFile, copyExecutableFile :: FilePath -> FilePath -> IO ()
@@ -1341,13 +1275,13 @@ mkPrivateDir s = System.Posix.createDirectory s 0o700
 -- NB: Before Cabal-3.0 the file content was assumed to be
 --     ASCII-representable. Since Cabal-3.0 the file is assumed to be
 --     UTF-8 encoded.
-rewriteFileEx :: Logger -> FilePath -> String -> IO ()
-rewriteFileEx logger path =
-  rewriteFileLBS logger path . toUTF8LBS
+rewriteFileEx :: FilePath -> String -> IO ()
+rewriteFileEx path =
+  rewriteFileLBS path . toUTF8LBS
 
 -- | Same as `rewriteFileEx` but for 'ByteString's.
-rewriteFileLBS :: Logger -> FilePath -> BS.ByteString -> IO ()
-rewriteFileLBS _logger path newContent =
+rewriteFileLBS :: FilePath -> BS.ByteString -> IO ()
+rewriteFileLBS path newContent =
   flip catch mightNotExist $ do
     existingContent <- BS.readFile path
     _ <- evaluate (BS.length existingContent)
@@ -1418,8 +1352,8 @@ exeExtensions = case (buildArch, buildOS) of
 
 -- | Package description file (/pkgname/@.cabal@) in the current
 -- working directory.
-defaultPackageDescCwd :: Logger -> IO (RelativePath Pkg File)
-defaultPackageDescCwd logger = tryFindPackageDesc logger Nothing
+defaultPackageDescCwd :: IO (RelativePath Pkg File)
+defaultPackageDescCwd = tryFindPackageDesc Nothing
 
 -- | Find a package description file in the given directory.  Looks for
 --  @.cabal@ files.
@@ -1448,24 +1382,22 @@ findPackageDesc mbPkgDir =
 
 -- | Like 'findPackageDesc', but calls 'die' in case of error.
 tryFindPackageDesc
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+  :: Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ directory in which to look
   -> IO (RelativePath Pkg File)
-tryFindPackageDesc _logger dir =
+tryFindPackageDesc dir =
   either dieWithException return =<< findPackageDesc dir
 
 -- | Find auxiliary package information in the given directory.
 --  Looks for @.buildinfo@ files.
 findHookedPackageDesc
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
+  :: Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ Working directory
   -> SymbolicPath Pkg (Dir Build)
   -- ^ Directory to search
   -> IO (Maybe (SymbolicPath Pkg File))
   -- ^ /dir/@\/@/pkgname/@.buildinfo@, if present
-findHookedPackageDesc _logger mbWorkDir dir = do
+findHookedPackageDesc mbWorkDir dir = do
   files <- listDirectory $ interpretSymbolicPath mbWorkDir dir
   buildInfoFiles <-
     filterM
