@@ -784,6 +784,62 @@ the projection still produces a full `LocalBuildInfo`, because `Build`,
 `Register`, `Install` and `Test` consume it; `latti/README.md` describes
 `Latti.Provider`.
 
+**Decided (2026-10-14). A unit's actions are first-order data.** The
+analysis of a configured unit yields its actions as a value: a closed sum
+type with a stable key per node (unit, component, kind, way); the
+invocation as data rather than as argv (a GHC action keeps its options
+record, from which its inputs and outputs are derived); inputs and
+outputs as paths; and no closures anywhere, so that a plan can be
+printed, compared, hashed and exported without being run. A Setup-mode
+unit yields one opaque action per phase (§3). A dynamic output (the
+module graph; today, the C sources `hsc2hs` writes) is a node of its own
+whose continuation is a named constructor of the planner, not a function
+value: Reynolds's defunctionalisation applied to the continuation as
+well as to the actions. Ordering that is not a data dependency (Template
+Haskell needs the compiler's own way built first) is an edge, never the
+order of a list.
+
+The planner is a plain function of the concrete plan and the build
+environment; it is not incremental. The plan is cheap to recompute, and
+incrementality belongs to the executor (§11). What the inherited build
+code reads from the file system while deciding what to run is classified
+once into three kinds, none of them an action's business: a *planning
+query*, resolved before the graph is built and recorded as a plan field
+(which file is a component's main module and whether it is Haskell;
+which sources need which preprocessor; where a program is on the unit's
+search path, above); a *dynamic output*, the node kind above; or a plain
+function of the plan that happened to be written as IO (filtering
+`extra-lib-dirs` by existence). The rebuilder, today the package file
+monitors, is the executor's, wrapped around the actions, never inside
+them.
+
+**The proof that the graph is complete is that Ninja can run it (§13).**
+A Ninja file is a first-order action graph and nothing else: rules with
+a command line, build statements with explicit, implicit and order-only
+inputs and outputs, pools, and one mechanism for dynamic edges. If
+`ninja` runs the export with latti absent, then every action is a
+command, every dependency is a file edge, and nothing is read from
+ambient state. Ninja's `dyndep` is this section's discipline: a file
+produced by a dependency may add implicit inputs and outputs to build
+statements that already exist, one per explicit output, and may not add
+a statement. So the per-module plan exports as one compile edge per
+module from the static module list, with the object file explicit and
+the interface and dynamic twins implicit, and one module-graph edge per
+unit whose output is the dyndep file every compile edge names. Header
+dependencies of C sources use Ninja's other mechanism, a dependency file
+the C compiler writes. A stub header from a foreign export is an
+implicit output of the module's compile edge, reported by the module
+graph, which replaces Cabal's rule that every C file is compiled after
+every Haskell module. What does not fit is a `.hsc` file that uses
+`#def`, whose extra C sources are new statements; that is a stated
+limitation of the export, or an export-time scan. The references: cabal
+has no such value (`build-info.json` is a dump after the fact); cargo's
+jobs are closures, with a serialised `--build-plan` on the side; Buck2's
+analysis registers first-order actions with declared inputs and outputs,
+`aquery` prints them, and execution is a separate phase; Go's `-n`
+prints the commands without running them. Lattice wants Buck2's shape
+and Go's `-n`.
+
 **Proposed.** Keep an *unconfigured* target graph as a first stage, answering
 "what packages are in this workspace" without solving, for `latti add` and
 `latti new`.
@@ -825,6 +881,15 @@ workspace plans in one pass before anything compiles.
 - **Garbage collection is automatic by age** (Go's model), with an explicit
   `latti cache clean`. Lock files of recently used projects act as implicit
   roots.
+- **Each unit's registration is its own package db (2026-10-14).** The
+  register action owns a db directory holding one entry, so its outputs
+  have one writer, and a unit's compile actions name the dbs of their
+  dependency closure through the response file. An environment, above,
+  is still the one db a command sees; it is assembled from those
+  entries. Reason: in a shared db every register action rewrites the one
+  `package.cache`, which no action graph can express (Ninja refuses two
+  producers of one output) and which the prototype serialised with a
+  lock. nix's per-package dbs are the precedent.
 - Toolchain fingerprint, flags, profile and target platform are inputs to
   the action digest, not directory layers.
 - A Setup-mode unit is one coarse action whose output is a whole installed
@@ -1010,6 +1075,38 @@ from cabal's default. Leaning yes.
 - Script header blocks (`cabal run script.hs` style) are a non-goal (§15,
   2026-10-13); `latti run runghc Foo.hs` inside a project covers the case.
 - `latti build` and `latti test` as in §6.
+- **`latti plan` prints the action graph, as JSON or as a Ninja build
+  (2026-10-14).** It is the action-level query §8 names, the `aquery` to
+  `tree`'s target level. `--format json` is the plan the §17 prototype
+  writes as `plan.json`, extended with each unit's actions. `--format
+  ninja` writes a directory holding `build.ninja` and the inputs the plan
+  generates (autogen modules, the macros header, each unit's package db
+  entry with `${pkgroot}` paths), and `ninja` builds it with latti
+  absent. The flag spelling is settled against clig.dev when it is
+  implemented. The export is per OS and GHC version, and portable:
+  top-level Ninja variables for the compiler, `ghc-pkg`, `hsc2hs`, the C
+  compiler and the source and output roots, defaulting to PATH lookup,
+  with an optional included `vars.ninja` for overrides; compile outputs
+  land where they are consumed, so there is no copy phase; no latti
+  helper appears in any command, so actions carry no environment of
+  their own. Sources are fetched by the graph: the lock pins each
+  package's tarball hash and its `.cabal` revision hash (§5), and a fetch
+  whose output is pinned by hash is an action in the sense of §9 (nix's
+  fixed-output derivation, Buck2's `http_archive`). Two downloads per
+  package, the tarball, unpacked with its `.cabal` file excluded, and the
+  revision's `.cabal` file into the unpacked directory, so a revised and
+  an unrevised package have the same shape. The hash is checked inside
+  the download edge, to a temporary name renamed on success and deleted
+  on failure, so the tarball exists only if it matched and nothing
+  downstream (a `configure` script executes code) ever sees unverified
+  bytes; a Ninja validation is the wrong tool for that check, since a
+  validation by design does not order its consumers. Downloads run in a
+  small pool. `curl` and `tar` are the tools on all three platforms
+  (Windows ships both since 10 1803); the hash check is the one command
+  that differs per platform, and Ninja runs commands through `sh -c` or
+  `cmd /c`, so portability is the exporter's job, as it is CMake's. Test
+  suites are a phony target in the `console` pool. Ninja is an export and
+  an oracle, never the engine (§15).
 - **Lattice edits the files it reads in place, never reformatting them
   (2026-10-09).** `.cabal` and `cabal.project` files are edited through a
   lossless syntax tree that `latti-parsing`'s own parser produces: every
@@ -1069,7 +1166,8 @@ units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 `new` and `init` (minimal templates), `add` and `remove` (edit
 `build-depends` preserving formatting, through the editing layer above),
 `update`, `lock` (implemented in `latti/`, 2026-10-10: plan and write
-`latti.lock`, build nothing), `upgrade`, `tree`, `why`, `plan`,
+`latti.lock`, build nothing), `upgrade`, `tree`, `why`, `plan` (decided
+2026-10-14, above),
 `sdist`, `tool run` (the `uvx` analogue),
 `--watch` on `build` and `test`, `--offline`, `--locked`,
 shell completions. Editor integration via a
@@ -1165,6 +1263,13 @@ plus a Windows CI job from the first commit:
   `http-transport` setting, and with them proxy authentication beyond
   Basic: NTLM, Kerberos, SPNEGO (decided 2026-10-13, §5). A local
   forwarding proxy covers it.
+
+- Ninja as the build engine (decided 2026-10-14). `latti plan --format
+  ninja` (§13) is an export, an oracle for the executor and the way latti
+  bootstraps (§17), and that is all. Ninja's rebuilder is modification
+  times with `restat`, which gives early cutoff per file, but it has no
+  content-addressed store, no action-keyed cache across checkouts and no
+  remote cache, which are §9 and §11.
 
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction
@@ -1358,6 +1463,30 @@ XDG equivalent). Reason: the two
 tools write the index cache (`01-index.cache`) in different formats, so
 whenever both ran each rewrote the other's, warning on every switch. The
 cost is one download of the index for latti alone.
+
+**Decided (2026-10-14).** The prototype's builder is defunctionalised
+into the action graph of §8, top down, and its export as Ninja (§13) is
+how latti comes to build itself. The steps are in `PLAN.md` ("Before M0:
+the action graph and self-hosting"). Facts the decision rests on: the
+`latti` executable's Hackage closure under the current plan is 21
+packages, all `Simple` but `network`, which is `Configure` and uses
+`hsc2hs`; no Custom or Hooks package; no alex, happy or pkg-config. So
+the bootstrap needs the configure action and hsc2hs preprocessing from
+the first export, and never a Setup executable or the `Cabal` library;
+the M4 check of the configure action on `network` moves forward with it.
+What changes in the prototype beyond the IR: each unit registers into
+its own package db (§9); the build-tool paths and data directories that
+the GHC invocation carried as environment overrides go, since the
+closure runs no build tool from Template Haskell and a committed export
+can name no helper; the inplace and the install style both build into
+their final directories, so there is no copy phase; `ghc --make` per
+component stays until M0, as one node with every interface and object
+as its outputs. `mise run bootstrap` becomes `ninja` on the committed
+export for the host's OS and GHC version, and CI checks the fixpoint:
+the export the bootstrapped latti produces must equal the committed one,
+which proves the export fresh and the exporter deterministic, as the §9
+digests need. That check is a Ninja validation on the link edge of
+`latti`, which is what validations are for.
 
 **Noted (2026-10-13).** The prototype still fetches through cabal-install's
 transports (`Distribution.Client.HttpUtils`): `curl`, `wget` or

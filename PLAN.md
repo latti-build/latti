@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12) |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the builder is still IO closures over the concrete plan, to become the first-order action graph of `DESIGN.md` §8 with a Ninja export and a bootstrap from it (2026-10-14, "Before M0" below) |
 
 ## 2. Pieces to build
 
@@ -73,8 +73,9 @@ Numbered for reference; the order here is not the build order (see §3).
    One per invocation shape (an executable's closure, the whole
    workspace, plus `--with`). Command resolution, PATH and variable
    assembly, spawn with a lease, exit status (`DESIGN.md` §13).
-10. **CLI.** `build`, `test`, `run`, `tree`, `why`, `plan`; output
-    rendering; `--message-format json`.
+10. **CLI.** `build`, `test`, `run`, `tree`, `why`, `plan` with
+    `--format json` and `--format ninja` (`DESIGN.md` §13, 2026-10-14);
+    output rendering; `--message-format json`.
 11. **Repository layout and CI.** Several packages in this repository (the
     engine, the toolchain layer, sources, the CLI; the solver stays in its
     own repository until its interface settles). Windows CI from the first
@@ -238,6 +239,58 @@ the prototype's store and in-place package dbs; M1 and M2 replace that with
 environments as store outputs, and add the lease, `--with` and
 `dependencies:`.
 
+### Before M0: the action graph and self-hosting in `latti/` (2026-10-14)
+
+Decided in `DESIGN.md` §8, §9, §13, §15 and §17: a unit's actions are
+first-order data, `latti plan` exports them as JSON and as Ninja, and
+latti bootstraps from the committed export. The write-up *Incremental
+computation, build systems, and inspectable graphs* (2026-10-14) is the
+background; its incremental query engine is not built here. Each step is
+one or more commits that build and pass `cabal test all` and
+`latti-projects`; nothing changes what `latti build` produces until
+step 5.
+
+1. **Vocabulary.** Every spawn and file write in the in-library build
+   path, with inputs and outputs, written down in `DESIGN.md` §8 before
+   code: autogen files, preprocessors, one `ghc --make` per way or a
+   dynamic-too pair, one `ghc -c` per extra source per way, link per
+   way, inplace registration, copy, ABI hash, register, test, plus the
+   configure action and the Setup phases.
+2. **The unit record.** The IO fields of `PackageBuildingPhase` become
+   data: source, optional configure, build, install and test steps, each
+   in-library with its pure inputs or a Setup invocation.
+   `rebuildTarget` is the interpreter; `--dry-run` prints the record.
+3. **The component actions.** `InLibrary.build` stops calling Cabal's
+   build driver; a function from the projected `LocalBuildInfo` and the
+   target to a list of actions, with inputs and outputs as paths, and
+   one `execute`. `buildHaskellModules`, the extra sources and the link
+   keep their option computation and lose their spawns.
+4. **The impure sites.** The main-file and preprocessor lookups become
+   plan fields; the ABI hash becomes a node; the hsc2hs extras become
+   the one dynamic node with a named continuation; the `extra-lib-dirs`
+   filter goes. The file monitors wrap the build step from outside.
+5. **Per-unit package dbs** (`DESIGN.md` §9), in `Latti.ConcretePlan`
+   and the register phase. The one step that changes what `latti build`
+   does.
+6. **Copy, register, test** as actions; outputs in place, so copy is
+   gone.
+7. **The exporter.** `latti plan --format json` and `--format ninja`:
+   `build.ninja`, the generated inputs, `${pkgroot}` entries, variables,
+   fetch edges from the lock with the hash checked in the download edge,
+   tests as a phony target. Acceptance: for every project in
+   `latti/test/projects`, export, run `ninja`, compare with
+   `latti build`; then latti itself, on Linux and Windows.
+8. **Bootstrap.** `bootstrap/` holds the committed exports per OS and
+   GHC version; `mise run bootstrap` runs `ninja` on the one for the
+   host and copies the binary into `.local/bin`; the Windows
+   prerequisite is an MSYS2 `sh` for `network`'s configure script. CI
+   runs the fixpoint validation.
+
+M0's engine then takes the action graph as its input, and the Ninja
+export of the per-module plan (static compile edges, one dyndep edge per
+unit from the plugin's JSON) is its oracle: the engine's build and the
+Ninja build of one plan must agree.
+
 ### M3. Solver and lock
 
 **Proves** resolution, `latti.lock`, and explanations.
@@ -256,14 +309,14 @@ proof, and a locked project builds identically on a second machine.
 **Proves** the remaining infrastructure.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
-heavy package; the configure action (piece 8) verified on `network`
-(Configure) and per-component Setup mode on a `cabal-doctest` package
-(Custom, `DESIGN.md` §16 item 9);
+heavy package; per-component Setup mode on a `cabal-doctest` package
+(Custom, `DESIGN.md` §16 item 9); the configure action (piece 8) on
+`network` moved to the self-hosting work before M0 (2026-10-14), since the
+bootstrap closure contains it;
 Hooks-via-Setup was checked in the prototype on 2026-10-08;
 Hackage index through `haskell-tuf` against the real repository.
 
-**Done when** `network` builds through the configure action, a Custom
-package through per-component Setup mode, the worker beats one-shot
+**Done when** a Custom package builds through per-component Setup mode, the worker beats one-shot
 on the chosen package, and the index updates through TUF.
 
 ### Across all milestones
