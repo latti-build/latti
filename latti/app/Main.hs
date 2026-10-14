@@ -34,6 +34,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Flag (pattern Flag)
 
 import Latti.Orchestration
+import Latti.Run (runRun)
 import Latti.Update (updateIndex)
 
 ------------------------------------------------------------------------------
@@ -145,12 +146,13 @@ options =
 -- as JSON for a program, on stdout, where machine-readable output belongs.
 data MessageFormat = Human | Json
 
-data Cmd = CmdBuild | CmdTest | CmdLock | CmdUpdate
+data Cmd = CmdBuild | CmdTest | CmdRun | CmdLock | CmdUpdate
 
 commands :: [(String, Cmd, String)]
 commands =
     [ ("build", CmdBuild, "Build targets; with none, every component of every project package")
     , ("test", CmdTest, "Build and run test suites; with no targets, all of the project's")
+    , ("run", CmdRun, "Build what a command needs, then run it in the project's environment")
     , ("lock", CmdLock, "Write latti.lock for the project, solving only if there is none")
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
@@ -159,6 +161,7 @@ usage :: String
 usage =
     unlines
         ( [ "Usage: latti COMMAND [OPTIONS] [TARGET...]"
+          , "       latti run [OPTIONS] [PROGRAM [ARGS...]]"
           , ""
           , "Commands:"
           ]
@@ -169,6 +172,12 @@ usage =
                , "  PKG:lib          the main library of PKG"
                , "  PKG:NAME         the component of PKG called NAME"
                , "  PKG:KIND:NAME    with KIND one of lib, flib, exe, test, bench"
+               , ""
+               , "Programs, for run (options go before the program; everything after it is its own):"
+               , "  NAME             an executable of the project, else a program on the PATH"
+               , "  PKG:KIND:NAME    an executable or test suite of the project"
+               , "  PATH             a program named by a path, as it is"
+               , "  (none)           the only executable of the current package or project"
                , ""
                ]
         )
@@ -199,7 +208,11 @@ failWith msg = do
 
 runCmd :: Cmd -> [String] -> IO ()
 runCmd cmd args = do
-    let (updates, positional, errs) = getOpt Permute options args
+    -- run's options end at the program, whose arguments are its own.
+    let ordering = case cmd of
+            CmdRun -> RequireOrder
+            _ -> Permute
+        (updates, positional, errs) = getOpt ordering options args
     unless (null errs) $ failWith (concatMap (filter (/= '\n')) errs)
     flags <- either failWith pure (foldl (>>=) (Right defaultFlags) updates)
     when (flagHelp flags) $ putStr usage >> exitSuccess
@@ -253,25 +266,27 @@ runWith logger flags cmd positional = do
             case cmd of
                 CmdLock | not (null positional) -> failWith "lock takes no targets"
                 _ -> pure ()
-            targets <- either failWith pure (traverse parseTarget positional)
+            targets <- case cmd of
+                CmdRun -> pure []
+                _ -> either failWith pure (traverse parseTarget positional)
             root <- findProjectRoot
             let distDirLayout = defaultDistDirLayout root Nothing Nothing
             (projectConfig, localPackages) <- rebuildProjectConfig logger distDirLayout cliConfig
             ctx <- mkBaseContext logger distDirLayout projectConfig localPackages
-            let command = case cmd of
-                    CmdTest -> Test
-                    CmdLock -> Lock
-                    _ -> Build
-            runCommand
-                logger
-                ctx
-                command
-                Options
-                    { optDryRun = flagDryRun flags
-                    , optLocked = flagLocked flags
-                    , optVerbose = flagVerbose flags > 0
-                    , optTargets = targets
-                    }
+            let opts =
+                    Options
+                        { optDryRun = flagDryRun flags
+                        , optLocked = flagLocked flags
+                        , optVerbose = flagVerbose flags > 0
+                        , optTargets = targets
+                        }
+            case cmd of
+                CmdRun -> runRun logger ctx opts $ case positional of
+                    [] -> Nothing
+                    program : programArgs -> Just (program, programArgs)
+                CmdTest -> runCommand logger ctx Test opts
+                CmdLock -> runCommand logger ctx Lock opts
+                _ -> runCommand logger ctx Build opts
 
 -- | How chatty the tools latti runs are (DESIGN.md §13): -vv makes them
 -- verbose, -q makes them quiet (@ghc -v0@, which keeps the warnings), and

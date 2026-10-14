@@ -41,6 +41,7 @@ library
         Latti.Process
         Latti.ProjectFile
         Latti.Provider
+        Latti.Run
         Latti.Targets
         Latti.Update
 

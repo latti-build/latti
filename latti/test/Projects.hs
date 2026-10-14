@@ -36,6 +36,10 @@ data Step
     | -- | Run the executable of this name that the build produced under
       -- @dist-latti@; its output must be this.
       RunsAndPrints String String
+    | -- | Run @latti run@ with these arguments; it must exit with this
+      -- status, and its standard output must be exactly this text: latti's
+      -- own messages go to standard error.
+      Runs [String] ExitCode String
     | -- | Delete @dist-latti@, so planning starts cold, and run
       -- @latti lock --locked@: the plan must come from @latti.lock@ without
       -- solving, and the lock must not change.
@@ -61,6 +65,16 @@ projects =
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
         , RunsAndPrints "with-split" "a b\n"
+        , Runs ["with-split"] ExitSuccess "a b\n"
+        , -- No program: the project's only executable.
+          Runs [] ExitSuccess "a b\n"
+        , Runs ["with-split", "3"] (ExitFailure 3) "a b\n"
+        , Runs ["with-split:test:with-split-test"] ExitSuccess ""
+        , Fails ["run", "Foo.hs"] ["'latti run runghc Foo.hs'"] []
+        , -- A change rebuilds before running, and the build's messages stay
+          -- off standard output. Options go before the program.
+          Edit "app/Main.hs" "parts \"a,b\"" "parts \"a,b,c\""
+        , Runs ["--locked", "with-split"] ExitSuccess "a b c\n"
         , Latti ["test", "--locked"]
         , ColdLock
         , Edit "with-split.cabal" "build-depends: base, split\n" "build-depends: base, split, splitmix\n"
@@ -188,6 +202,9 @@ runStep latti cache dir step = case step of
             Just path -> do
                 (code, out, err) <- readProcessWithExitCode path [] ""
                 report ("run " ++ exe) (code == ExitSuccess && out == expected) (out ++ err)
+    Runs args status expected -> do
+        (code, out, err) <- runLattiApart ("run" : args)
+        report ("latti run " ++ unwords args) (code == status && out == expected) (out ++ err)
     ColdLock -> do
         removePathForcibly (dir </> "dist-latti")
         (code, out) <- runLatti ["lock", "--locked"]
@@ -221,15 +238,18 @@ runStep latti cache dir step = case step of
                 [] -> Nothing
 
     runLatti args = do
-        env <- getEnvironment
-        (code, out, err) <-
-            readCreateProcessWithExitCode
-                (proc latti args)
-                    { cwd = Just dir
-                    , env = Just (("LATTI_CACHE_DIR", cache) : filter ((/= "LATTI_CACHE_DIR") . fst) env)
-                    }
-                ""
+        (code, out, err) <- runLattiApart args
         return (code, out ++ err)
+
+    -- Standard output and standard error apart.
+    runLattiApart args = do
+        env <- getEnvironment
+        readCreateProcessWithExitCode
+            (proc latti args)
+                { cwd = Just dir
+                , env = Just (("LATTI_CACHE_DIR", cache) : filter ((/= "LATTI_CACHE_DIR") . fst) env)
+                }
+            ""
 
     report what ok out = do
         unless ok $ do

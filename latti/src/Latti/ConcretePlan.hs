@@ -38,6 +38,7 @@ module Latti.ConcretePlan (
     ConcreteUnit (..),
     concretise,
     elaboratedPlanPackage,
+    componentExecutable,
     dataDirsEnvironment,
 ) where
 
@@ -75,7 +76,8 @@ import Distribution.Version (mkVersion, orLaterVersion)
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (mapMaybe)
-import System.FilePath ((</>))
+import System.Directory (exeExtension)
+import System.FilePath ((<.>), (</>))
 
 --------------------------------------------------------------------------------
 -- The build environment
@@ -342,6 +344,13 @@ planPackageExePaths layout env =
                             Just (Just n) -> [prettyShow n]
                             _ -> [""]
          in binDirectoryFor layout env elab <$> executables
+
+-- | Where an executable or test suite of a unit is once built, named
+-- without its directory: the file 'binDirectoryFor' holds, with this
+-- machine's executable extension.
+componentExecutable :: DistDirLayout -> BuildEnvironment -> ConcreteUnit -> String -> FilePath
+componentExecutable layout env ConcreteUnit{unitPlan} name =
+    binDirectoryFor layout env unitPlan name </> name <.> exeExtension
 
 -- | The directory that holds one executable of a unit. For an inplace
 -- unit the install dirs are meaningless; the executable is where Cabal's

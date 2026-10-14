@@ -3,7 +3,8 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | The @build@ and @test@ commands: plan, select targets, check what is out
--- of date, build, report failures.
+-- of date, build, report failures. @latti run@ ("Latti.Run") uses the same
+-- phases with a selection of its own.
 --
 -- A reduced form of cabal-install's @ProjectOrchestration@, @CmdBuild@ and
 -- @CmdTest@. The phases are the same, with the lock added around planning:
@@ -37,6 +38,11 @@ module Latti.Orchestration (
     Command (..),
     Options (..),
     runCommand,
+
+    -- * Phases, for @latti run@
+    namedPackages,
+    planProject,
+    buildSelected,
 ) where
 
 import System.Directory (createDirectoryIfMissing)
@@ -44,7 +50,9 @@ import Control.Exception (SomeException, displayException, fromException)
 import Control.Monad (unless, when)
 import Data.Foldable (Foldable (..), traverse_)
 import Data.List (intercalate, partition)
+import Data.Map (Map)
 import qualified Data.Map as Map
+import Data.Set (Set)
 import qualified Data.Set as Set
 import System.Directory (makeAbsolute)
 import System.Exit (ExitCode (..))
@@ -52,6 +60,7 @@ import System.Exit (ExitCode (..))
 import Distribution.Package (
     HasUnitId (..),
     Package (..),
+    PackageName,
     UnitId,
  )
 import Distribution.Pretty (prettyShow)
@@ -102,6 +111,7 @@ import Distribution.Client.ProjectConfig.Types (
     ProjectConfigShared (..),
  )
 import Distribution.Client.ProjectPlanning (
+    ComponentTarget,
     TargetAction (..),
     pruneInstallPlanToTargets,
     rebuildInstallPlan,
@@ -209,7 +219,32 @@ data Options = Options
 -- otherwise, including when 'Test' finds no test suite to run. 'Lock' stops
 -- after phase 1.
 runCommand :: Logger -> BaseContext -> Command -> Options -> IO ()
-runCommand logger ctx@BaseContext{..} command Options{optDryRun, optLocked, optVerbose, optTargets} = do
+runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets} = do
+    (elaboratedPlan, env) <- planProject logger ctx opts
+    unless (command == Lock) $ do
+        -- Phase 2: select what the targets ask for.
+        let (select, action) = case command of
+                Test -> (selectTestTargets, TargetActionTest)
+                _ -> (selectBuildTargets, TargetActionBuild)
+        TargetSelection{selectedTargets, selectionNotes} <-
+            either (die' . unlines) pure (select (namedPackages ctx) elaboratedPlan optTargets)
+        traverse_ (logInfo logger) selectionNotes
+        if Map.null selectedTargets
+            then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
+                logInfo logger "No test suites to run."
+            else () <$ buildSelected logger ctx optDryRun optVerbose True action selectedTargets elaboratedPlan env
+
+-- | The packages @packages:@ lists by name. They are project packages
+-- (DESIGN.md §4), as the local ones are.
+namedPackages :: BaseContext -> Set PackageName
+namedPackages BaseContext{ctxProjectConfig} =
+    Set.fromList [pn | PackageVersionConstraint pn _ <- projectPackagesNamed ctxProjectConfig]
+
+-- | Phases 0 and 1: read the lock, plan the whole project independently of
+-- any target, bring the lock up to date and write @plan.json@. Returns the
+-- plan and the environment it is to be built in.
+planProject :: Logger -> BaseContext -> Options -> IO (ElaboratedInstallPlan, BuildEnvironment)
+planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     -- Phase 0: read the lock, if there is one. It replaces solving; with
     -- --locked, nothing else may.
     let root = distProjectRootDirectory ctxDistDirLayout
@@ -246,61 +281,50 @@ runCommand logger ctx@BaseContext{..} command Options{optDryRun, optLocked, optV
         (distProjectCacheFile ctxDistDirLayout "plan.json")
         elaboratedShared
         (concretise ctxDistDirLayout env sourcePlan)
-    unless (command == Lock) $
-        buildTargets logger ctx command optDryRun optVerbose optTargets elaboratedPlan env
+    pure (elaboratedPlan, env)
 
--- | Phases 2 to 5: select the targets in the plan, find what is out of date,
--- print the plan, build.
-buildTargets ::
+-- | Phases 3 to 5 for the units a selection names: prune the plan to them,
+-- find what is out of date, print the plan, build. Returns the pruned plan,
+-- concrete: everything the selection needs, built unless this is a dry
+-- run. With @reportUpToDate@ false, nothing is printed when nothing needs
+-- building.
+buildSelected ::
     Logger ->
     BaseContext ->
-    Command ->
     Bool ->
     Bool ->
-    [Target] ->
+    Bool ->
+    TargetAction ->
+    Map UnitId [ComponentTarget] ->
     ElaboratedInstallPlan ->
     BuildEnvironment ->
-    IO ()
-buildTargets logger ctx@BaseContext{..} command optDryRun optVerbose optTargets elaboratedPlan env = do
+    IO ConcreteInstallPlan
+buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate action selectedTargets elaboratedPlan env = do
+    -- The plan so far is pure: what to build. From here on it is concrete:
+    -- where things are, in this project and on this machine.
+    let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
 
-    -- Phase 2: select what the targets ask for.
-    let (select, action) = case command of
-            Test -> (selectTestTargets, TargetActionTest)
-            _ -> (selectBuildTargets, TargetActionBuild)
-    let namedPackages =
-            Set.fromList [pn | PackageVersionConstraint pn _ <- projectPackagesNamed ctxProjectConfig]
-    TargetSelection{selectedTargets, selectionNotes} <-
-        either (die' . unlines) pure (select namedPackages elaboratedPlan optTargets)
-    traverse_ (logInfo logger) selectionNotes
+    -- Phase 3: find out what is out of date.
+    pkgsBuildStatus <- rebuildTargetsDryRun prunedPlan
+    let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
+    logDebug logger (InstallPlan.showInstallPlan planToExecute)
 
-    if Map.null selectedTargets
-        then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
-            logInfo logger "No test suites to run."
-        else do
-            -- The plan so far is pure: what to build. From here on it is
-            -- concrete: where things are, in this project and on this
-            -- machine.
-            let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
+    -- Phase 4: say what will happen.
+    unless (not reportUpToDate && null (InstallPlan.executionOrder planToExecute)) $
+        printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
 
-            -- Phase 3: find out what is out of date.
-            pkgsBuildStatus <- rebuildTargetsDryRun prunedPlan
-            let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
-            logDebug logger (InstallPlan.showInstallPlan planToExecute)
-
-            -- Phase 4: say what will happen.
-            printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
-
-            -- Phase 5: do it.
-            unless optDryRun $ do
-                buildOutcomes <-
-                    rebuildTargets
-                        logger
-                        ctxProjectConfig
-                        env
-                        planToExecute
-                        pkgsBuildStatus
-                        ctxBuildSettings
-                reportBuildFailures optVerbose planToExecute buildOutcomes
+    -- Phase 5: do it.
+    unless optDryRun $ do
+        buildOutcomes <-
+            rebuildTargets
+                logger
+                ctxProjectConfig
+                env
+                planToExecute
+                pkgsBuildStatus
+                ctxBuildSettings
+        reportBuildFailures optVerbose planToExecute buildOutcomes
+    pure prunedPlan
 
 ------------------------------------------------------------------------------
 -- The lock

@@ -226,6 +226,17 @@ Steps 3 to 6 landed as one commit: the build code reconstructs its
 `Verbosity` from the setup flags and the handles, so neither half compiles
 without the other.
 
+### Before M0: `latti run` in `latti/` (2026-10-14)
+
+Done 2026-10-14. `Latti.Run` has the parts of `DESIGN.md` §13 that do not
+depend on the store: argument handling, what the program is, what to build
+for it, the PATH, `GHC_ENVIRONMENT` and data-dir variables, spawning with
+`delegate_ctlc`, and the exit status. Steps in `latti-projects` check it.
+The environment is a file under `dist-latti/`, named by its digest, over
+the prototype's store and in-place package dbs; M1 and M2 replace that with
+environments as store outputs, and add the lease, `--with` and
+`dependencies:`.
+
 ### M3. Solver and lock
 
 **Proves** resolution, `latti.lock`, and explanations.

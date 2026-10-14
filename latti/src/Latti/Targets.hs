@@ -1,7 +1,8 @@
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | Command-line targets for @latti build@ and @latti test@: their syntax,
--- and their resolution against the project packages of an elaborated plan.
+-- | Command-line targets for @latti build@, @latti test@ and @latti run@:
+-- their syntax, and their resolution against the project packages of an
+-- elaborated plan.
 --
 -- The project packages are the local ones and the ones listed by name in
 -- @packages:@ (@hackage:NAME@). Both are targets (@DESIGN.md@ §4); a
@@ -31,6 +32,14 @@ module Latti.Targets (
     TargetSelection (..),
     selectBuildTargets,
     selectTestTargets,
+
+    -- * @latti run@
+    Runnable (..),
+    renderRunnable,
+    projectExecutables,
+    resolveRunnable,
+    runnableSelection,
+    selectEnvironmentTargets,
 ) where
 
 import Data.Either (partitionEithers)
@@ -382,3 +391,95 @@ pickAll wanted resolved =
     stanza c = case componentName c of
         CBenchName _ -> "benchmarks"
         _ -> "test suites"
+
+------------------------------------------------------------------------------
+-- What @latti run@ runs
+
+-- | An executable or test suite of a project package, with its unit in the
+-- plan: something @latti run@ can run.
+data Runnable = Runnable
+    { runnablePackage :: PackageName
+    , runnableComponent :: ComponentName
+    , runnableUnit :: UnitId
+    }
+
+-- | The canonical spelling of a runnable component, @PKG:KIND:NAME@.
+renderRunnable :: Runnable -> String
+renderRunnable r = renderComponent (runnablePackage r) (runnableComponent r)
+
+-- | The buildable executables of the project packages, the components a bare
+-- name on @latti run@'s command line can mean.
+projectExecutables :: Set PackageName -> ElaboratedInstallPlan -> [Runnable]
+projectExecutables named plan =
+    [ r
+    | cs <- Map.elems (localComponents (indexPlan named plan))
+    , c <- cs
+    , isExe (componentName c)
+    , r <- buildableRunnables c
+    ]
+  where
+    isExe CExeName{} = True
+    isExe _ = False
+
+buildableRunnables :: Component -> [Runnable]
+buildableRunnables c =
+    [ Runnable (componentPackage c) cname uid
+    | AvailableTarget{availableTargetStatus = TargetBuildable (uid, cname) _} <- componentInstances c
+    ]
+
+-- | Read the first word of @latti run@'s command as a target (DESIGN.md
+-- §13). A bare word names a project executable, and is not a target when
+-- no executable has that name: 'Nothing', so the caller looks for a
+-- command. A word with a colon is a target, and must name exactly one
+-- executable or test suite that can be built.
+resolveRunnable :: Set PackageName -> ElaboratedInstallPlan -> String -> Either String (Maybe Runnable)
+resolveRunnable named plan word
+    | ':' `notElem` word =
+        case [r | r <- projectExecutables named plan, fmap prettyShow (componentNameString (runnableComponent r)) == Just word] of
+            [] -> Right Nothing
+            [r] -> Right (Just r)
+            rs ->
+                Left $
+                    "'"
+                        ++ word
+                        ++ "' is ambiguous; it could be any of "
+                        ++ intercalate ", " (map renderRunnable rs)
+                        ++ ". Use PKG:exe:NAME."
+    | otherwise = do
+        target <- parseTarget word
+        resolved <- resolveTarget idx target
+        case [c | (_, c) <- resolved, isRunnable (componentName c)] of
+            [c] -> case buildableRunnables c of
+                r : _ -> Right (Just r)
+                [] -> Left ("target '" ++ word ++ "' cannot be built in this configuration.")
+            [] -> Left ("target '" ++ word ++ "' is not an executable or a test suite, so it cannot be run.")
+            cs ->
+                Left $
+                    "target '"
+                        ++ word
+                        ++ "' is ambiguous; it could be any of "
+                        ++ intercalate ", " [renderComponent (componentPackage c) (componentName c) | c <- cs]
+                        ++ ". Use PKG:KIND:NAME."
+  where
+    idx = indexPlan named plan
+    isRunnable CExeName{} = True
+    isRunnable CTestName{} = True
+    isRunnable _ = False
+
+-- | The selection that builds one runnable component and its closure.
+runnableSelection :: Runnable -> TargetSelection
+runnableSelection r = mkSelection [([(runnableUnit r, runnableComponent r)], [])]
+
+-- | Selection for @latti run@ with a command that is not a project
+-- executable: the libraries and executables of every project package, and
+-- no test suites or benchmarks (DESIGN.md §13). Unlike 'selectBuildTargets'
+-- it may be empty.
+selectEnvironmentTargets :: Set PackageName -> ElaboratedInstallPlan -> Either [String] TargetSelection
+selectEnvironmentTargets named plan = do
+    groups <- resolveAll (indexPlan named plan) []
+    picked <- pickAll (inEnvironment . componentName) (concatMap snd groups)
+    pure (mkSelection [picked])
+  where
+    inEnvironment CLibName{} = True
+    inEnvironment CExeName{} = True
+    inEnvironment _ = False

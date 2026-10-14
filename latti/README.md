@@ -25,6 +25,7 @@ in as such modules (§17). The inherited code is not the design.
 ```console
 latti build [OPTIONS] [TARGET...]   # build; no targets = every component of every project package
 latti test  [OPTIONS] [TARGET...]   # build and run test suites
+latti run   [OPTIONS] [PROGRAM [ARGS...]]  # build what PROGRAM needs, then run it
 latti lock  [OPTIONS]               # write latti.lock; build nothing
 latti update                        # refresh the Hackage index
 ```
@@ -37,6 +38,24 @@ stderr; `-q` keeps only warnings and errors, and quiets the tools too, `-v`
 adds what latti is doing, and `-vv` also makes the tools verbose. With
 `--message-format json` every message is one JSON object on stdout instead
 (see [Logging](#logging)).
+
+**`latti run`** follows `DESIGN.md` §13. Options go before the program, and
+everything after it is the program's. A program with a path separator runs
+as it is; a name of a project executable, or a target naming an executable
+or a test suite (`PKG:exe:NAME`, `PKG:test:NAME`), is that component, built
+with its closure; anything else is looked up on the PATH, after building
+the libraries and executables of every project package. With no program,
+the only executable of the package in the current directory runs, or else
+the only one of the project. The program runs with the built executables
+first on the PATH, `GHC_ENVIRONMENT` naming a package environment that
+exposes the project packages' libraries and nothing else, and a
+`<pkg>_datadir` variable per package built in place. latti's messages go
+to standard error, none when there is nothing to build, and latti exits
+with the program's status (128+N if signal N killed it). Departures from
+`DESIGN.md`, until the store exists: the environment file is written under
+`dist-latti/cache/environments/`, named by its digest, and points at the
+store and in-place package dbs; nothing holds a lease on it; there is no
+`--with`.
 
 **The lock.** Planning without `latti.lock` in the project root runs the
 solver and writes the lock. Planning with one does not solve: the plan is
@@ -118,10 +137,10 @@ differences are deliberate:
   repository is hackage.haskell.org, verified with hackage-security against
   the root keys cabal-install ships. The solver settings are cabal-install's
   defaults.
-- **Commands.** Only `build`, `test` and `update`. There are no directory,
-  file or module targets, no GHC environment files, no build reports, no
-  `cabal.project` writing, and no `repl`, `haddock`, `run`, `install` or
-  `freeze`.
+- **Commands.** Only `build`, `test`, `run`, `lock` and `update`; `run` is
+  `uv run`'s, not cabal-install's (see above). There are no directory, file
+  or module targets, no build reports, no `cabal.project` writing, and no
+  `repl`, `haddock`, `exec`, `install` or `freeze`.
 - **Output.** The plan printout and failure reports are simplified
   (`Latti.Orchestration`). When a build fails, the report points at the log
   instead of printing it inline.
@@ -225,8 +244,9 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, package db stack, build, cache and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Provider` | the analysis of a unit (`DESIGN.md` §8): its *provider*, the registration records of its libraries computed from its node and install directories before it is built, or read off the node for a pre-existing unit; and `localBuildInfo`, the projection of a concrete unit, its dependency closure's providers and its programs into the `LocalBuildInfo` the inherited build phases consume. The component graph inside it is still built by Cabal's Backpack configure, which is the planner's own linking code run once more. The providers of a plan are a lazy map, each computed from its dependencies' |
-| `Latti.Targets` | target syntax and resolution, replacing `TargetSelector` |
+| `Latti.Targets` | target syntax and resolution, replacing `TargetSelector`; also what a program name on `latti run` resolves to |
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
+| `Latti.Run` | `latti run`: what the program is, what to build for it, the GHC package environment, the PATH and data-dir variables, and the spawned program's exit status (`DESIGN.md` §13) |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
 
