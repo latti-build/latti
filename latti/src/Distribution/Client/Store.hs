@@ -20,7 +20,7 @@ module Distribution.Client.Store (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logDebug)
 
 import Distribution.Client.DistDirLayout
 import Distribution.Client.RebuildMonad
@@ -29,10 +29,8 @@ import Distribution.Package (UnitId, mkUnitId)
 import Distribution.Simple.Compiler (Compiler (..))
 
 import Distribution.Simple.Utils (
-    debug,
-    info,
-    withTempDirectory,
- )
+    withTempDirectory
+   )
 
 import Control.Exception
 import Control.Monad (unless)
@@ -163,7 +161,7 @@ data NewStoreEntryOutcome
 -- then you must read the existing registration information (unless your
 -- registration information is constructed fully deterministically).
 newStoreEntry ::
-    Verbosity ->
+    Logger ->
     StoreDirLayout ->
     Compiler ->
     UnitId ->
@@ -173,7 +171,7 @@ newStoreEntry ::
     IO () ->
     IO NewStoreEntryOutcome
 newStoreEntry
-    verbosity
+    logger
     storeDirLayout@StoreDirLayout{..}
     compiler
     unitid
@@ -186,7 +184,7 @@ newStoreEntry
             (incomingEntryDir, otherFiles) <- copyFiles incomingTmpDir
 
             -- Take a lock named after the 'UnitId' in question.
-            withIncomingUnitIdLock verbosity storeDirLayout compiler unitid $ do
+            withIncomingUnitIdLock logger storeDirLayout compiler unitid $ do
                 -- Check for the existence of the final store entry directory.
                 exists <- doesStoreEntryExist storeDirLayout compiler unitid
 
@@ -194,7 +192,7 @@ newStoreEntry
                     then -- If the entry exists then we lost the race and we must abandon,
                     -- unlock and re-use the existing store entry.
                         do
-                            info verbosity $
+                            logDebug logger $
                                 "Concurrent build race: abandoning build in favour of existing "
                                     ++ "store entry "
                                     ++ prettyShow compid
@@ -212,7 +210,7 @@ newStoreEntry
                                 createDirectoryIfMissing True (takeDirectory finalStoreFile)
                                 renameFile file finalStoreFile
 
-                            debug verbosity $
+                            logDebug logger $
                                 "Installed store entry " ++ prettyShow compid </> prettyShow unitid
                             return UseNewStoreEntry
       where
@@ -232,14 +230,14 @@ withTempIncomingDir StoreDirLayout{storeIncomingDirectory} compiler action = do
     incomingDir = storeIncomingDirectory compiler
 
 withIncomingUnitIdLock ::
-    Verbosity ->
+    Logger ->
     StoreDirLayout ->
     Compiler ->
     UnitId ->
     IO a ->
     IO a
 withIncomingUnitIdLock
-    verbosity
+    logger
     StoreDirLayout{storeIncomingLock}
     compiler
     unitid
@@ -253,7 +251,7 @@ withIncomingUnitIdLock
             -- log an explanation and do it again in blocking mode.
             gotlock <- hTryLock h ExclusiveLock
             unless gotlock $ do
-                info verbosity $
+                logDebug logger $
                     "Waiting for file lock on store entry "
                         ++ prettyShow compid
                         </> prettyShow unitid

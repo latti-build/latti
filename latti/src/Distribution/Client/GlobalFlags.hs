@@ -15,7 +15,7 @@ module Distribution.Client.GlobalFlags (
     withRepoContext',
 ) where
 
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logDebug, logWarn)
 
 import Distribution.Client.HttpUtils (
     HttpTransport,
@@ -30,10 +30,7 @@ import Distribution.Simple.Setup (
     fromFlag,
     pattern Flag,
  )
-import Distribution.Simple.Utils (
-    info,
-    warn,
- )
+
 import Distribution.Utils.NubList (
     NubList,
     fromNubList,
@@ -161,10 +158,10 @@ data RepoContext = RepoContext
 -- | Wrapper around 'Repository', hiding the type argument
 data SecureRepo = forall down. SecureRepo (Sec.Repository down)
 
-withRepoContext :: Verbosity -> GlobalFlags -> (RepoContext -> IO a) -> IO a
-withRepoContext verbosity globalFlags =
+withRepoContext :: Logger -> GlobalFlags -> (RepoContext -> IO a) -> IO a
+withRepoContext logger globalFlags =
     withRepoContext'
-        verbosity
+        logger
         (fromNubList (globalRemoteRepos globalFlags))
         (fromNubList (globalLocalNoIndexRepos globalFlags))
         (fromFlag (globalCacheDir globalFlags))
@@ -173,7 +170,7 @@ withRepoContext verbosity globalFlags =
         (fromNubList (globalProgPathExtra globalFlags))
 
 withRepoContext' ::
-    Verbosity ->
+    Logger ->
     [RemoteRepo] ->
     [LocalRepo] ->
     FilePath ->
@@ -183,7 +180,7 @@ withRepoContext' ::
     (RepoContext -> IO a) ->
     IO a
 withRepoContext'
-    verbosity
+    logger
     remoteRepos
     localNoIndexRepos
     sharedCacheDir
@@ -192,15 +189,15 @@ withRepoContext'
     extraPaths = \callback -> do
         for_ localNoIndexRepos $ \local ->
             unless (isAbsolute (localRepoPath local))
-                $ warn verbosity
+                $ logWarn logger
                 $ "file+noindex " ++ unRepoName (localRepoName local) ++ " repository path is not absolute; this is fragile, and not recommended"
 
         transportRef <- newMVar Nothing
         let httpLib =
                 Sec.HTTP.transportAdapter
-                    verbosity
+                    logger
                     (getTransport transportRef)
-        initSecureRepos verbosity httpLib secureRemoteRepos $ \secureRepos' ->
+        initSecureRepos logger httpLib secureRemoteRepos $ \secureRepos' ->
             callback
                 RepoContext
                     { repoContextRepos =
@@ -236,7 +233,7 @@ withRepoContext'
             modifyMVar transportRef $ \mTransport -> do
                 transport <- case mTransport of
                     Just tr -> return tr
-                    Nothing -> configureTransport verbosity extraPaths httpTransport
+                    Nothing -> configureTransport logger extraPaths httpTransport
                 return (Just transport, transport)
 
         withSecureRepo ::
@@ -252,18 +249,18 @@ withRepoContext'
 -- | Initialize the provided secure repositories
 initSecureRepos ::
     forall a.
-    Verbosity ->
+    Logger ->
     Sec.HTTP.HttpLib ->
     [(RemoteRepo, FilePath)] ->
     (Map Repo SecureRepo -> IO a) ->
     IO a
-initSecureRepos verbosity httpLib repos callback = go Map.empty repos
+initSecureRepos logger httpLib repos callback = go Map.empty repos
   where
     go :: Map Repo SecureRepo -> [(RemoteRepo, FilePath)] -> IO a
     go !acc [] = callback acc
     go !acc ((r, cacheDir) : rs) = do
         cachePath <- Sec.makeAbsolute $ Sec.fromFilePath cacheDir
-        initSecureRepo verbosity httpLib r cachePath $ \r' ->
+        initSecureRepo logger httpLib r cachePath $ \r' ->
             go (Map.insert (RepoSecure r cacheDir) r' acc) rs
 
 -- | Initialize the given secure repo
@@ -273,7 +270,7 @@ initSecureRepos verbosity httpLib repos callback = go Map.empty repos
 -- file system. We use the convention that these repositories are identified by
 -- URLs of the form @file:/path/to/local/repo@.
 initSecureRepo ::
-    Verbosity ->
+    Logger ->
     Sec.HTTP.HttpLib ->
     -- | Secure repo
     RemoteRepo ->
@@ -282,20 +279,20 @@ initSecureRepo ::
     -- | Callback
     (SecureRepo -> IO a) ->
     IO a
-initSecureRepo verbosity httpLib RemoteRepo{..} cachePath = \callback -> do
+initSecureRepo logger httpLib RemoteRepo{..} cachePath = \callback -> do
     requiresBootstrap <- withRepo [] Sec.requiresBootstrap
 
     mirrors <-
         if requiresBootstrap
             then do
-                info verbosity $
+                logDebug logger $
                     "Trying to locate mirrors via DNS for "
                         ++ "initial bootstrap of secure "
                         ++ "repository '"
                         ++ show remoteRepoURI
                         ++ "' ..."
 
-                Sec.DNS.queryBootstrapMirrors verbosity remoteRepoURI
+                Sec.DNS.queryBootstrapMirrors logger remoteRepoURI
             else pure []
 
     withRepo mirrors $ \r -> do
@@ -348,4 +345,4 @@ initSecureRepo verbosity httpLib RemoteRepo{..} cachePath = \callback -> do
     -- verification errors. If verification fails, then the final exception that
     -- is thrown will of course be shown.
     logTUF :: Sec.LogMessage -> IO ()
-    logTUF = info verbosity . Sec.pretty
+    logTUF = logDebug logger . Sec.pretty

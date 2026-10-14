@@ -268,7 +268,6 @@ library
         Distribution.Utils.Progress
         Distribution.Utils.UnionFind
         Distribution.Verbosity
-        Distribution.Verbosity.Internal
         Distribution.ZinzaPrelude
     build-depends:
       , base >=4.17 && <5

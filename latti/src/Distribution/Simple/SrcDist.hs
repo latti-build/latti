@@ -34,7 +34,7 @@ import Distribution.Simple.Glob (matchDirFileGlobWithDie)
 import Distribution.Simple.PreProcess
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import System.Directory (doesFileExist)
 
@@ -43,8 +43,8 @@ import System.Directory (doesFileExist)
 -- Since @Cabal-3.4@ returns a single list. There shouldn't be any
 -- executable files, they are hardly portable.
 listPackageSources
-  :: Verbosity
-  -- ^ verbosity
+  :: Logger
+  -- ^ logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ directory with cabal file
   -> PackageDescription
@@ -52,9 +52,9 @@ listPackageSources
   -> [PPSuffixHandler]
   -- ^ extra preprocessors (include suffixes)
   -> IO [SymbolicPath Pkg File]
-listPackageSources verbosity cwd pkg_descr0 pps = do
+listPackageSources logger cwd pkg_descr0 pps = do
   -- Call helpers that actually do all work.
-  listPackageSources' verbosity dieWithException cwd pkg_descr pps
+  listPackageSources' logger (const dieWithException) cwd pkg_descr pps
   where
     pkg_descr = filterAutogenModules pkg_descr0
 
@@ -64,9 +64,9 @@ listPackageSources verbosity cwd pkg_descr0 pps = do
 --
 -- Since @3.4.0.0
 listPackageSourcesWithDie
-  :: Verbosity
-  -- ^ verbosity
-  -> (forall res. Verbosity -> CabalException -> IO [res])
+  :: Logger
+  -- ^ logger
+  -> (forall res. Logger -> CabalException -> IO [res])
   -- ^ 'die'' alternative.
   -- Since 'die'' prefixes the error message with 'errorPrefix',
   -- whatever is passed in here and wants to die should do the same.
@@ -78,16 +78,16 @@ listPackageSourcesWithDie
   -> [PPSuffixHandler]
   -- ^ extra preprocessors (include suffixes)
   -> IO [SymbolicPath Pkg File]
-listPackageSourcesWithDie verbosity rip cwd pkg_descr0 pps = do
+listPackageSourcesWithDie logger rip cwd pkg_descr0 pps = do
   -- Call helpers that actually do all work.
-  listPackageSources' verbosity rip cwd pkg_descr pps
+  listPackageSources' logger rip cwd pkg_descr pps
   where
     pkg_descr = filterAutogenModules pkg_descr0
 
 listPackageSources'
-  :: Verbosity
-  -- ^ verbosity
-  -> (forall res. Verbosity -> CabalException -> IO [res])
+  :: Logger
+  -- ^ logger
+  -> (forall res. Logger -> CabalException -> IO [res])
   -- ^ 'die'' alternative.
   -- Since 'die'' prefixes the error message with 'errorPrefix',
   -- whatever is passed in here and wants to die should do the same.
@@ -99,7 +99,7 @@ listPackageSources'
   -> [PPSuffixHandler]
   -- ^ extra preprocessors (include suffixes)
   -> IO [SymbolicPath Pkg File]
-listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
+listPackageSources' logger rip mbWorkDir pkg_descr pps =
   fmap concat . sequenceA $
     [ -- Library sources.
       fmap concat
@@ -109,22 +109,22 @@ listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
             , signatures = sigs
             , libBuildInfo = libBi
             } ->
-            allSourcesBuildInfo verbosity rip mbWorkDir libBi pps (modules ++ sigs)
+            allSourcesBuildInfo logger rip mbWorkDir libBi pps (modules ++ sigs)
     , -- Executables sources.
       fmap concat
         . withAllExe
         $ \Executable{modulePath = mainPath, buildInfo = exeBi} -> do
-          biSrcs <- allSourcesBuildInfo verbosity rip mbWorkDir exeBi pps []
-          mainSrc <- findMainExeFile verbosity mbWorkDir exeBi pps mainPath
+          biSrcs <- allSourcesBuildInfo logger rip mbWorkDir exeBi pps []
+          mainSrc <- findMainExeFile logger mbWorkDir exeBi pps mainPath
           return (mainSrc : biSrcs)
     , -- Foreign library sources
       fmap concat
         . withAllFLib
         $ \flib@(ForeignLib{foreignLibBuildInfo = flibBi}) -> do
-          biSrcs <- allSourcesBuildInfo verbosity rip mbWorkDir flibBi pps []
+          biSrcs <- allSourcesBuildInfo logger rip mbWorkDir flibBi pps []
           defFiles <-
             traverse
-              (findModDefFile verbosity mbWorkDir flibBi pps)
+              (findModDefFile logger mbWorkDir flibBi pps)
               (foreignLibModDefFile flib)
           return (defFiles ++ biSrcs)
     , -- Test suites sources.
@@ -134,13 +134,13 @@ listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
           let bi = testBuildInfo t
           case testInterface t of
             TestSuiteExeV10 _ mainPath -> do
-              biSrcs <- allSourcesBuildInfo verbosity rip mbWorkDir bi pps []
-              srcMainFile <- findMainExeFile verbosity mbWorkDir bi pps mainPath
+              biSrcs <- allSourcesBuildInfo logger rip mbWorkDir bi pps []
+              srcMainFile <- findMainExeFile logger mbWorkDir bi pps mainPath
               return (srcMainFile : biSrcs)
             TestSuiteLibV09 _ m ->
-              allSourcesBuildInfo verbosity rip mbWorkDir bi pps [m]
+              allSourcesBuildInfo logger rip mbWorkDir bi pps [m]
             TestSuiteUnsupported tp ->
-              rip verbosity $ UnsupportedTestSuite (show tp)
+              rip logger $ UnsupportedTestSuite (show tp)
     , -- Benchmarks sources.
       fmap concat
         . withAllBenchmark
@@ -148,11 +148,11 @@ listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
           let bi = benchmarkBuildInfo bm
           case benchmarkInterface bm of
             BenchmarkExeV10 _ mainPath -> do
-              biSrcs <- allSourcesBuildInfo verbosity rip mbWorkDir bi pps []
-              srcMainFile <- findMainExeFile verbosity mbWorkDir bi pps mainPath
+              biSrcs <- allSourcesBuildInfo logger rip mbWorkDir bi pps []
+              srcMainFile <- findMainExeFile logger mbWorkDir bi pps mainPath
               return (srcMainFile : biSrcs)
             BenchmarkUnsupported tp ->
-              rip verbosity $ UnsupportedBenchMark (show tp)
+              rip logger $ UnsupportedBenchMark (show tp)
     , -- Data files.
       fmap concat
         . for (dataFiles pkg_descr)
@@ -164,21 +164,21 @@ listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
                   | null (getSymbolicPath srcDataDirRaw) = sameDirectory </> filename
                   | otherwise = srcDataDirRaw </> filename
             fmap coerceSymbolicPath
-              <$> matchDirFileGlobWithDie verbosity rip (specVersion pkg_descr) mbWorkDir srcDataFile
+              <$> matchDirFileGlobWithDie logger rip (specVersion pkg_descr) mbWorkDir srcDataFile
     , -- Extra source files.
       fmap concat . for (extraSrcFiles pkg_descr) $ \fpath ->
         fmap relativeSymbolicPath
-          <$> matchDirFileGlobWithDie verbosity rip (specVersion pkg_descr) mbWorkDir fpath
+          <$> matchDirFileGlobWithDie logger rip (specVersion pkg_descr) mbWorkDir fpath
     , -- Extra doc files.
       fmap concat
         . for (extraDocFiles pkg_descr)
         $ \filename ->
           fmap (coerceSymbolicPath . relativeSymbolicPath)
-            <$> matchDirFileGlobWithDie verbosity rip (specVersion pkg_descr) mbWorkDir filename
+            <$> matchDirFileGlobWithDie logger rip (specVersion pkg_descr) mbWorkDir filename
     , -- Extra files.
       fmap concat . for (extraFiles pkg_descr) $ \fpath ->
         fmap relativeSymbolicPath
-          <$> matchDirFileGlobWithDie verbosity rip (specVersion pkg_descr) mbWorkDir fpath
+          <$> matchDirFileGlobWithDie logger rip (specVersion pkg_descr) mbWorkDir fpath
     , -- License file(s).
       return (map (relativeSymbolicPath . coerceSymbolicPath) $ licenseFiles pkg_descr)
     , -- Install-include files, without autogen-include files
@@ -188,13 +188,13 @@ listPackageSources' verbosity rip mbWorkDir pkg_descr pps =
           let lbi = libBuildInfo l
               incls = fmap getSymbolicPath $ filter (`notElem` autogenIncludes lbi) (installIncludes lbi)
               relincdirs = fmap getSymbolicPath $ sameDirectory : mapMaybe symbolicPathRelative_maybe (includeDirs lbi)
-          traverse (fmap (makeSymbolicPath . snd) . findIncludeFile verbosity cwd relincdirs) incls
+          traverse (fmap (makeSymbolicPath . snd) . findIncludeFile logger cwd relincdirs) incls
     , -- Setup script, if it exists.
       fmap (maybe [] (\f -> [makeSymbolicPath f])) $ findSetupFile cwd
     , -- SetupHooks script, if it exists.
       fmap (maybe [] (\f -> [makeSymbolicPath f])) $ findSetupHooksFile cwd
     , -- The .cabal file itself.
-      fmap (\d -> [d]) (coerceSymbolicPath . relativeSymbolicPath <$> tryFindPackageDesc verbosity mbWorkDir)
+      fmap (\d -> [d]) (coerceSymbolicPath . relativeSymbolicPath <$> tryFindPackageDesc logger mbWorkDir)
     ]
   where
     cwd = maybe "." getSymbolicPath mbWorkDir
@@ -238,7 +238,7 @@ findSetupHooksFile targetDir = do
 
 -- | Find the main executable file.
 findMainExeFile
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ working directory
   -> BuildInfo
@@ -246,7 +246,7 @@ findMainExeFile
   -> RelativePath Source File
   -- ^ main-is
   -> IO (SymbolicPath Pkg File)
-findMainExeFile verbosity cwd exeBi pps mainPath = do
+findMainExeFile logger cwd exeBi pps mainPath = do
   ppFile <-
     findFileCwdWithExtension
       cwd
@@ -254,29 +254,29 @@ findMainExeFile verbosity cwd exeBi pps mainPath = do
       (hsSourceDirs exeBi)
       (dropExtensionsSymbolicPath mainPath)
   case ppFile of
-    Nothing -> findFileCwd verbosity cwd (hsSourceDirs exeBi) mainPath
+    Nothing -> findFileCwd logger cwd (hsSourceDirs exeBi) mainPath
     Just pp -> return pp
 
 -- | Find a module definition file
 --
 -- TODO: I don't know if this is right
 findModDefFile
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> BuildInfo
   -> [PPSuffixHandler]
   -> RelativePath Source File
   -> IO (SymbolicPath Pkg File)
-findModDefFile verbosity cwd flibBi _pps modDefPath =
-  findFileCwd verbosity cwd (sameDirectory : hsSourceDirs flibBi) modDefPath
+findModDefFile logger cwd flibBi _pps modDefPath =
+  findFileCwd logger cwd (sameDirectory : hsSourceDirs flibBi) modDefPath
 
 -- | Given a list of include paths, try to find the include file named
 -- @f@. Return the name of the file and the full path, or exit with error if
 -- there's no such file.
-findIncludeFile :: Verbosity -> FilePath -> [FilePath] -> String -> IO (String, FilePath)
-findIncludeFile verbosity cwd fs f = go fs
+findIncludeFile :: Logger -> FilePath -> [FilePath] -> String -> IO (String, FilePath)
+findIncludeFile _logger cwd fs f = go fs
   where
-    go [] = dieWithException verbosity $ NoIncludeFileFound f fs
+    go [] = dieWithException $ NoIncludeFileFound f fs
     go (d : ds) = do
       let path = d </> f
       b <- doesFileExist (cwd </> path)
@@ -311,8 +311,8 @@ filterAutogenModules pkg_descr0 =
 
 -- | Given a buildinfo, return the names of all source files.
 allSourcesBuildInfo
-  :: Verbosity
-  -> (Verbosity -> CabalException -> IO [SymbolicPath Pkg File])
+  :: Logger
+  -> (Logger -> CabalException -> IO [SymbolicPath Pkg File])
   -- ^ 'die'' alternative.
   -- Since 'die'' prefixes the error message with 'errorPrefix',
   -- whatever is passed in here and wants to die should do the same.
@@ -325,7 +325,7 @@ allSourcesBuildInfo
   -> [ModuleName]
   -- ^ Exposed modules
   -> IO [SymbolicPath Pkg File]
-allSourcesBuildInfo verbosity rip mbWorkDir bi pps modules = do
+allSourcesBuildInfo logger rip mbWorkDir bi pps modules = do
   let searchDirs = hsSourceDirs bi
   sources <-
     fmap concat $
@@ -363,7 +363,7 @@ allSourcesBuildInfo verbosity rip mbWorkDir bi pps modules = do
 
     notFound :: ModuleName -> IO [SymbolicPath Pkg File]
     notFound m =
-      rip verbosity $ NoModuleFound m suffixes
+      rip logger $ NoModuleFound m suffixes
 
 mapAllBuildInfo
   :: (BuildInfo -> BuildInfo)

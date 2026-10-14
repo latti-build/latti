@@ -12,6 +12,7 @@
 -- we cannot "see" easily.
 module Distribution.Client.SourceFiles (needElaboratedConfiguredPackage) where
 
+import Latti.Logger (nullLogger)
 import Control.Monad ((>=>))
 import Control.Monad.IO.Class
 
@@ -38,7 +39,6 @@ import Distribution.Utils.Path
 
 import Distribution.ModuleName
 
-import Distribution.Verbosity (defaultVerbosityHandles, mkVerbosity, normal)
 
 import Data.Foldable (for_, traverse_)
 import Data.Functor (void)
@@ -178,7 +178,8 @@ needBuildInfo pkg_descr bi modules = do
         fmap concat . for (extraSrcFiles pkg_descr) $
             \fpath ->
                 matchDirFileGlobWithDie
-                    (mkVerbosity defaultVerbosityHandles normal)
+                    -- Glob warnings are reported when the package is built.
+                    nullLogger
                     (\_ _ -> return [])
                     (specVersion pkg_descr)
                     (Just $ makeSymbolicPath root)

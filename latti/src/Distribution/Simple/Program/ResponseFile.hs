@@ -18,12 +18,12 @@ import System.IO (TextEncoding, hClose, hPutStr, hSetEncoding)
 
 import Data.Char (isSpace)
 import Data.Foldable (traverse_)
-import Distribution.Simple.Utils (TempFileOptions, debug, withTempFileEx)
+import Distribution.Simple.Utils (TempFileOptions, withTempFileEx)
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug)
 
 withResponseFile
-  :: Verbosity
+  :: Logger
   -> TempFileOptions
   -> String
   -- ^ Template for response file name.
@@ -33,7 +33,7 @@ withResponseFile
   -- ^ Arguments to put into response file.
   -> (FilePath -> IO a)
   -> IO a
-withResponseFile verbosity tmpFileOpts fileNameTemplate encoding arguments f =
+withResponseFile logger tmpFileOpts fileNameTemplate encoding arguments f =
   withTempFileEx tmpFileOpts fileNameTemplate $ \responsePath hf -> do
     let responseFileName = getSymbolicPath responsePath
     traverse_ (hSetEncoding hf) encoding
@@ -42,9 +42,9 @@ withResponseFile verbosity tmpFileOpts fileNameTemplate encoding arguments f =
             map escapeResponseFileArg arguments
     hPutStr hf responseContents
     hClose hf
-    debug verbosity $ responseFileName ++ " contents: <<<"
-    debug verbosity responseContents
-    debug verbosity $ ">>> " ++ responseFileName
+    logDebug logger $ responseFileName ++ " contents: <<<"
+    logDebug logger responseContents
+    logDebug logger $ ">>> " ++ responseFileName
     f responseFileName
 
 -- Support a gcc-like response file syntax.  Each separate

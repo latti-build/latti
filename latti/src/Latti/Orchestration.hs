@@ -60,12 +60,8 @@ import Distribution.Simple.Compiler (
  )
 import Distribution.Simple.Flag (flagToMaybe, pattern Flag, pattern NoFlag)
 import Distribution.Simple.Utils (
-    createDirectoryIfMissingVerbose,
-    debugNoWrap,
-    die',
-    notice,
-    noticeNoWrap,
- )
+    createDirectoryIfMissingVerbose, die'
+   )
 import Distribution.Solver.Types.OptionalStanza (showStanzas)
 import Distribution.Types.Flag (
     FlagAssignment,
@@ -73,13 +69,7 @@ import Distribution.Types.Flag (
     showFlagAssignment,
  )
 import Distribution.Types.PackageVersionConstraint (PackageVersionConstraint (..))
-import Distribution.Verbosity (
-    Verbosity,
-    VerbosityLevel (..),
-    modifyVerbosityFlags,
-    verboseNoWrap,
-    verbosityLevel,
- )
+import Latti.Logger (Logger, logDebug, logInfo)
 
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
@@ -170,21 +160,21 @@ data BaseContext = BaseContext
 --   @projectConfigLogsDir@, falling back to the defaults of 'mkCabalDirLayout';
 -- * resolve the 'BuildTimeSettings' with 'resolveBuildTimeSettings'.
 mkBaseContext ::
-    Verbosity ->
+    Logger ->
     DistDirLayout ->
     ProjectConfig ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     IO BaseContext
-mkBaseContext verbosity ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
+mkBaseContext logger ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
     when (null ctxLocalPackages) $
-        die' verbosity ("There are no packages in the project at " ++ distProjectRootDirectory ctxDistDirLayout ++ ".")
-    createDirectoryIfMissingVerbose verbosity True (distDirectory ctxDistDirLayout)
-    createDirectoryIfMissingVerbose verbosity True (distProjectCacheDirectory ctxDistDirLayout)
+        die' ("There are no packages in the project at " ++ distProjectRootDirectory ctxDistDirLayout ++ ".")
+    createDirectoryIfMissingVerbose logger True (distDirectory ctxDistDirLayout)
+    createDirectoryIfMissingVerbose logger True (distProjectCacheDirectory ctxDistDirLayout)
     let ProjectConfigShared{projectConfigStoreDir} = projectConfigShared ctxProjectConfig
         ProjectConfigBuildOnly{projectConfigLogsDir} = projectConfigBuildOnly ctxProjectConfig
     mstoreDir <- traverse makeAbsolute (flagToMaybe projectConfigStoreDir)
     ctxCabalDirLayout <- mkCabalDirLayout mstoreDir (flagToMaybe projectConfigLogsDir)
-    let ctxBuildSettings = resolveBuildTimeSettings verbosity ctxCabalDirLayout ctxProjectConfig
+    let ctxBuildSettings = resolveBuildTimeSettings logger ctxCabalDirLayout ctxProjectConfig
     pure BaseContext{..}
 
 ------------------------------------------------------------------------------
@@ -205,6 +195,9 @@ data Options = Options
     , optLocked :: Bool
     -- ^ Fail, rather than write @latti.lock@, if the lock is missing or
     -- planning would change it.
+    , optVerbose :: Bool
+    -- ^ Say more in the plan and in the failure report: stanzas and flags,
+    -- and every unit that was not built because a dependency failed.
     , optTargets :: [Target]
     -- ^ No targets means every component (for 'Test', every test suite) of
     -- every project package.
@@ -214,15 +207,15 @@ data Options = Options
 -- target, a lock that does not fit, or a failed build; returns normally
 -- otherwise, including when 'Test' finds no test suite to run. 'Lock' stops
 -- after phase 1.
-runCommand :: Verbosity -> BaseContext -> Command -> Options -> IO ()
-runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, optTargets} = do
+runCommand :: Logger -> BaseContext -> Command -> Options -> IO ()
+runCommand logger ctx@BaseContext{..} command Options{optDryRun, optLocked, optVerbose, optTargets} = do
     -- Phase 0: read the lock, if there is one. It replaces solving; with
     -- --locked, nothing else may.
     let root = distProjectRootDirectory ctxDistDirLayout
-    oldLock <- either (dieNoWrap verbosity) pure =<< readLockFile root
+    oldLock <- either die' pure =<< readLockFile root
     lockUse <- case oldLock of
         Nothing
-            | optLocked -> dieNoWrap verbosity (lockFileName ++ " is missing, and --locked does not allow creating it.")
+            | optLocked -> die' (lockFileName ++ " is missing, and --locked does not allow creating it.")
             | otherwise -> pure NoLock
         Just lock
             | optLocked -> pure (LockOnly lock)
@@ -234,7 +227,7 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
     -- store are no longer 'Configured'.
     (elaboratedPlan, sourcePlan, elaboratedShared, env, totalIndexState, _) <-
         rebuildInstallPlan
-            verbosity
+            logger
             ctxDistDirLayout
             ctxCabalDirLayout
             ctxProjectConfig
@@ -242,9 +235,9 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
             lockUse
             Nothing
     newLock <-
-        either (dieNoWrap verbosity) pure $
+        either die' pure $
             lockFromPlan root sourcePlan elaboratedShared totalIndexState
-    updateLock verbosity root optDryRun optLocked oldLock newLock
+    updateLock logger root optDryRun optLocked oldLock newLock
     -- plan.json describes the plan with source packages in this build
     -- environment; it is maintained on every run, not cached with the plan,
     -- because the environment is not.
@@ -253,20 +246,21 @@ runCommand verbosity ctx@BaseContext{..} command Options{optDryRun, optLocked, o
         elaboratedShared
         (concretise ctxDistDirLayout env sourcePlan)
     unless (command == Lock) $
-        buildTargets verbosity ctx command optDryRun optTargets elaboratedPlan env
+        buildTargets logger ctx command optDryRun optVerbose optTargets elaboratedPlan env
 
 -- | Phases 2 to 5: select the targets in the plan, find what is out of date,
 -- print the plan, build.
 buildTargets ::
-    Verbosity ->
+    Logger ->
     BaseContext ->
     Command ->
+    Bool ->
     Bool ->
     [Target] ->
     ElaboratedInstallPlan ->
     BuildEnvironment ->
     IO ()
-buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaboratedPlan env = do
+buildTargets logger ctx@BaseContext{..} command optDryRun optVerbose optTargets elaboratedPlan env = do
 
     -- Phase 2: select what the targets ask for.
     let (select, action) = case command of
@@ -275,12 +269,12 @@ buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaborat
     let namedPackages =
             Set.fromList [pn | PackageVersionConstraint pn _ <- projectPackagesNamed ctxProjectConfig]
     TargetSelection{selectedTargets, selectionNotes} <-
-        either (dieNoWrap verbosity . unlines) pure (select namedPackages elaboratedPlan optTargets)
-    traverse_ (notice verbosity) selectionNotes
+        either (die' . unlines) pure (select namedPackages elaboratedPlan optTargets)
+    traverse_ (logInfo logger) selectionNotes
 
     if Map.null selectedTargets
         then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
-            notice verbosity "No test suites to run."
+            logInfo logger "No test suites to run."
         else do
             -- The plan so far is pure: what to build. From here on it is
             -- concrete: where things are, in this project and on this
@@ -290,25 +284,22 @@ buildTargets verbosity ctx@BaseContext{..} command optDryRun optTargets elaborat
             -- Phase 3: find out what is out of date.
             pkgsBuildStatus <- rebuildTargetsDryRun prunedPlan
             let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
-            debugNoWrap verbosity (InstallPlan.showInstallPlan planToExecute)
+            logDebug logger (InstallPlan.showInstallPlan planToExecute)
 
             -- Phase 4: say what will happen.
-            printPlan verbosity ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
+            printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
 
             -- Phase 5: do it.
             unless optDryRun $ do
                 buildOutcomes <-
                     rebuildTargets
-                        verbosity
+                        logger
                         ctxProjectConfig
                         env
                         planToExecute
                         pkgsBuildStatus
                         ctxBuildSettings
-                reportBuildFailures verbosity planToExecute buildOutcomes
-
-dieNoWrap :: Verbosity -> String -> IO a
-dieNoWrap verbosity = die' (modifyVerbosityFlags verboseNoWrap verbosity)
+                reportBuildFailures optVerbose planToExecute buildOutcomes
 
 ------------------------------------------------------------------------------
 -- The lock
@@ -321,12 +312,12 @@ dieNoWrap verbosity = die' (modifyVerbosityFlags verboseNoWrap verbosity)
 -- One check comes first, whatever the flags: a lock made with a newer index
 -- than this machine has. Planning then falls back to the newest index state
 -- it has, and writing that back would move the lock to an older index.
-updateLock :: Verbosity -> FilePath -> Bool -> Bool -> Maybe L.Lock -> L.Lock -> IO ()
-updateLock verbosity root dryRun locked oldLock newLock = do
+updateLock :: Logger -> FilePath -> Bool -> Bool -> Maybe L.Lock -> L.Lock -> IO ()
+updateLock logger root dryRun locked oldLock newLock = do
     case oldLock of
         Just old
             | L.lockIndexState newLock < L.lockIndexState old ->
-                dieNoWrap verbosity $
+                die' $
                     lockFileName
                         ++ " was made with the package index as of "
                         ++ prettyShow (L.lockIndexState old)
@@ -338,16 +329,16 @@ updateLock verbosity root dryRun locked oldLock newLock = do
         Just old | old == newLock -> pure ()
         _
             | locked ->
-                dieNoWrap verbosity $ case oldLock of
+                die' $ case oldLock of
                     Nothing -> lockFileName ++ " is missing, and --locked does not allow creating it."
                     Just old ->
                         unlines $
                             (lockFileName ++ " would change, and --locked does not allow it:")
                                 : map ("  " ++) (lockChanges old newLock)
-            | dryRun -> noticeNoWrap verbosity (report "would be created" "would change")
+            | dryRun -> logInfo logger (report "would be created" "would change")
             | otherwise -> do
                 writeLockFile root newLock
-                noticeNoWrap verbosity (report "created" "updated")
+                logInfo logger (report "created" "updated")
   where
     report created changed = case oldLock of
         Nothing ->
@@ -366,17 +357,18 @@ updateLock verbosity root dryRun locked oldLock newLock = do
 -- Dropped relative to cabal-install: the configure flags (profiling) on each
 -- line, Backpack instantiations, and the "(interactive)" marker for repl.
 printPlan ::
-    Verbosity ->
+    Logger ->
+    Bool ->
     BaseContext ->
     Bool ->
     ElaboratedSharedConfig ->
     ConcreteInstallPlan ->
     BuildStatusMap ->
     IO ()
-printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus
-    | null pkgs = notice verbosity "Up to date"
+printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus
+    | null pkgs = logInfo logger "Up to date"
     | otherwise =
-        noticeNoWrap verbosity
+        logInfo logger
             $ unlines
             $ buildProfile
                 : ("In order, the following " ++ wouldWill ++ " be built" ++ hint ++ ":")
@@ -384,7 +376,6 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
   where
     pkgs = InstallPlan.executionOrder plan
 
-    verbose = verbosityLevel verbosity >= Verbose
     hint = if verbose then "" else " (use -v for more details)"
     wouldWill = if dryRun then "would" else "will"
 
@@ -405,9 +396,7 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
             filter
                 (not . null)
                 [ " -"
-                , if verbosityLevel verbosity >= Deafening
-                    then prettyShow (installedUnitId elab)
-                    else prettyShow (packageId elab)
+                , prettyShow (packageId elab)
                 , case elabPkgOrComp elab of
                     ElabPackage _ ->
                         showTargets elab ++ (if verbose then showStanzas (elabStanzasEnabled elab) else "")
@@ -465,10 +454,10 @@ printPlan verbosity BaseContext{ctxProjectConfig} dryRun elaboratedShared plan p
 --
 -- Dropped relative to cabal-install: printing the build log inline, the
 -- "simple case" that prints nothing, POSIX signal names, build reports.
-reportBuildFailures :: Verbosity -> ConcreteInstallPlan -> BuildOutcomes -> IO ()
-reportBuildFailures verbosity plan buildOutcomes
+reportBuildFailures :: Bool -> ConcreteInstallPlan -> BuildOutcomes -> IO ()
+reportBuildFailures verbose plan buildOutcomes
     | null failures = pure ()
-    | otherwise = dieNoWrap verbosity message
+    | otherwise = die' message
   where
     failures :: [(ElaboratedConfiguredPackage, BuildFailure)]
     failures =
@@ -486,7 +475,7 @@ reportBuildFailures verbosity plan buildOutcomes
 
     dependents
         | null dependentFailures = []
-        | verbosityLevel verbosity > Normal || null directFailures = map renderFailure dependentFailures
+        | verbose || null directFailures = map renderFailure dependentFailures
         | otherwise =
             [ show (length dependentFailures)
                 ++ " more unit(s) were not built because a dependency failed (use -v to list them)."
@@ -505,7 +494,7 @@ reportBuildFailures verbosity plan buildOutcomes
             TestsFailed e -> failed "Tests failed for " e
             InstallFailed e -> failed "Failed to install " e
       where
-        name = elabConfiguredName verbosity elab
+        name = elabConfiguredName verbose elab
         failed what e =
             what
                 ++ name
@@ -536,7 +525,7 @@ reportBuildFailures verbosity plan buildOutcomes
 
     ultimateDependents :: UnitId -> [String]
     ultimateDependents uid =
-        [ elabPlanPackageName verbosity (elaboratedPlanPackage pkg)
+        [ elabPlanPackageName verbose (elaboratedPlanPackage pkg)
         | pkg <- InstallPlan.reverseDependencyClosure plan [uid]
         , installedUnitId pkg /= uid
         , null (InstallPlan.revDirectDeps plan (installedUnitId pkg))

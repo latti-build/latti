@@ -18,11 +18,11 @@
 -- place based on the prefix argument. It does the generic bits and then calls
 -- compiler-specific functions to do the rest.
 module Distribution.Simple.Install
-  ( install
-  , install_setupHooks
+  ( install_setupHooks
   , installFileGlob
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Foldable (for_, traverse_)
 import Data.Maybe (fromMaybe, mapMaybe)
@@ -60,13 +60,10 @@ import qualified Distribution.Simple.SetupHooks.Internal as SetupHooks
 import Distribution.Simple.Utils
   ( createDirectoryIfMissingVerbose
   , dieWithException
-  , info
   , installDirectoryContents
   , installOrdinaryFile
   , isAbsoluteOnAnyPlatform
   , isInSearchPath
-  , noticeNoWrap
-  , warn
   )
 import Distribution.Utils.Path
 
@@ -87,26 +84,17 @@ import System.FilePath
 import Distribution.Pretty
   ( prettyShow
   )
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logInfo, logWarn)
 
 -- | Perform the \"@.\/setup install@\" and \"@.\/setup copy@\"
 --  actions.  Move files into place based on the prefix argument.
 --
 --  This does NOT register libraries, you should call 'register'
 --  to do that.
-install
-  :: PackageDescription
-  -- ^ information from the .cabal file
-  -> LocalBuildInfo
-  -- ^ information from the configure step
-  -> CopyFlags
-  -- ^ flags sent to copy or install
-  -> IO ()
-install = install_setupHooks SetupHooks.noInstallHooks defaultVerbosityHandles
-
 install_setupHooks
   :: InstallHooks
-  -> VerbosityHandles
+  -> Logger
+  -> Stdio
   -> PackageDescription
   -- ^ information from the .cabal file
   -> LocalBuildInfo
@@ -116,20 +104,20 @@ install_setupHooks
   -> IO ()
 install_setupHooks
   (InstallHooks{installComponentHook})
-  verbHandles
+  logger stdio
   pkg_descr
   lbi
   flags = do
     checkHasLibsOrExes
-    targets <- readTargetInfos verbosity pkg_descr lbi (copyTargets flags)
+    targets <- readTargetInfos logger pkg_descr lbi (copyTargets flags)
 
-    copyPackage verbosity pkg_descr lbi distPref copydest
+    copyPackage logger pkg_descr lbi distPref copydest
 
     -- It's not necessary to do these in build-order, but it's harmless
     withNeededTargetsInBuildOrder' pkg_descr lbi (map nodeKey targets) $ \target -> do
       let comp = targetComponent target
           clbi = targetCLBI target
-      copyComponent verbosity pkg_descr lbi comp clbi copydest
+      copyComponent logger stdio pkg_descr lbi comp clbi copydest
       for_ installComponentHook $ \instAction ->
         let inputs =
               SetupHooks.InstallComponentInputs
@@ -141,22 +129,21 @@ install_setupHooks
     where
       common = copyCommonFlags flags
       distPref = fromFlag $ setupDistPref common
-      verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity common)
       copydest = fromFlag (copyDest flags)
 
       checkHasLibsOrExes =
         unless (hasLibs pkg_descr || hasForeignLibs pkg_descr || hasExes pkg_descr) $
-          warn verbosity "No executables and no library found. Nothing to do."
+          logWarn logger "No executables and no library found. Nothing to do."
 
 -- | Copy package global files.
 copyPackage
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> LocalBuildInfo
   -> SymbolicPath Pkg (Dir Dist)
   -> CopyDest
   -> IO ()
-copyPackage verbosity pkg_descr lbi distPref copydest = do
+copyPackage logger pkg_descr lbi distPref copydest = do
   let
     -- This is a bit of a hack, to handle files which are not
     -- per-component (data files and Haddock files.)
@@ -170,13 +157,12 @@ copyPackage verbosity pkg_descr lbi distPref copydest = do
     i = interpretSymbolicPath mbWorkDir -- See Note [Symbolic paths] in Distribution.Utils.Path
 
   -- Install (package-global) data files
-  installDataFiles verbosity mbWorkDir pkg_descr $ makeSymbolicPath dataPref
+  installDataFiles logger mbWorkDir pkg_descr $ makeSymbolicPath dataPref
 
   -- Install (package-global) Haddock files
   -- TODO: these should be done per-library
   docExists <- doesDirectoryExist $ i $ haddockPref ForDevelopment distPref pkg_descr
-  info
-    verbosity
+  logDebug logger
     ( "directory "
         ++ getSymbolicPath (haddockPref ForDevelopment distPref pkg_descr)
         ++ " does exist: "
@@ -186,9 +172,9 @@ copyPackage verbosity pkg_descr lbi distPref copydest = do
   -- TODO: this is a bit questionable, Haddock files really should
   -- be per library (when there are convenience libraries.)
   when docExists $ do
-    createDirectoryIfMissingVerbose verbosity True htmlPref
+    createDirectoryIfMissingVerbose logger True htmlPref
     installDirectoryContents
-      verbosity
+      logger
       (i $ haddockPref ForDevelopment distPref pkg_descr)
       htmlPref
     -- setPermissionsRecursive [Read] htmlPref
@@ -204,31 +190,32 @@ copyPackage verbosity pkg_descr lbi distPref copydest = do
     -- package consists only of executables there will not be one:
     exists <- doesFileExist $ i haddockInterfaceFileSrc
     when exists $ do
-      createDirectoryIfMissingVerbose verbosity True interfacePref
+      createDirectoryIfMissingVerbose logger True interfacePref
       installOrdinaryFile
-        verbosity
+        logger
         (i haddockInterfaceFileSrc)
         haddockInterfaceFileDest
 
   let lfiles = licenseFiles pkg_descr
   unless (null lfiles) $ do
-    createDirectoryIfMissingVerbose verbosity True docPref
+    createDirectoryIfMissingVerbose logger True docPref
     for_ lfiles $ \lfile -> do
       installOrdinaryFile
-        verbosity
+        logger
         (i lfile)
         (docPref </> takeFileName (getSymbolicPath lfile))
 
 -- | Copy files associated with a component.
 copyComponent
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> PackageDescription
   -> LocalBuildInfo
   -> Component
   -> ComponentLocalBuildInfo
   -> CopyDest
   -> IO ()
-copyComponent verbosity pkg_descr lbi (CLib lib) clbi copydest = do
+copyComponent logger stdio pkg_descr lbi (CLib lib) clbi copydest = do
   let InstallDirs
         { libdir = libPref
         , dynlibdir = dynlibPref
@@ -238,31 +225,31 @@ copyComponent verbosity pkg_descr lbi (CLib lib) clbi copydest = do
       buildPref = interpretSymbolicPathLBI lbi $ componentBuildDir lbi clbi
 
   case libName lib of
-    LMainLibName -> noticeNoWrap verbosity ("Installing library in " ++ libPref)
-    LSubLibName n -> noticeNoWrap verbosity ("Installing internal library " ++ prettyShow n ++ " in " ++ libPref)
+    LMainLibName -> logInfo logger ("Installing library in " ++ libPref)
+    LSubLibName n -> logInfo logger ("Installing internal library " ++ prettyShow n ++ " in " ++ libPref)
 
   -- install include files for all compilers - they may be needed to compile
   -- haskell files (using the CPP extension)
-  installIncludeFiles verbosity (libBuildInfo lib) lbi buildPref incPref
+  installIncludeFiles logger (libBuildInfo lib) lbi buildPref incPref
 
   case compilerFlavor (compiler lbi) of
-    GHC -> GHC.installLib verbosity lbi libPref dynlibPref bytecodeLibPref buildPref pkg_descr lib clbi
+    GHC -> GHC.installLib logger stdio lbi libPref dynlibPref bytecodeLibPref buildPref pkg_descr lib clbi
     _ ->
-      dieWithException verbosity $ CompilerNotInstalled (compilerFlavor (compiler lbi))
-copyComponent verbosity pkg_descr lbi (CFLib flib) clbi copydest = do
+      dieWithException $ CompilerNotInstalled (compilerFlavor (compiler lbi))
+copyComponent logger _stdio pkg_descr lbi (CFLib flib) clbi copydest = do
   let InstallDirs
         { flibdir = flibPref
         , includedir = incPref
         } = absoluteComponentInstallDirs pkg_descr lbi (componentUnitId clbi) copydest
       buildPref = interpretSymbolicPathLBI lbi $ componentBuildDir lbi clbi
 
-  noticeNoWrap verbosity ("Installing foreign library " ++ unUnqualComponentName (foreignLibName flib) ++ " in " ++ flibPref)
-  installIncludeFiles verbosity (foreignLibBuildInfo flib) lbi buildPref incPref
+  logInfo logger ("Installing foreign library " ++ unUnqualComponentName (foreignLibName flib) ++ " in " ++ flibPref)
+  installIncludeFiles logger (foreignLibBuildInfo flib) lbi buildPref incPref
 
   case compilerFlavor (compiler lbi) of
-    GHC -> GHC.installFLib verbosity lbi flibPref buildPref pkg_descr flib
-    _ -> dieWithException verbosity $ CompilerNotInstalled (compilerFlavor (compiler lbi))
-copyComponent verbosity pkg_descr lbi (CExe exe) clbi copydest = do
+    GHC -> GHC.installFLib logger lbi flibPref buildPref pkg_descr flib
+    _ -> dieWithException $ CompilerNotInstalled (compilerFlavor (compiler lbi))
+copyComponent logger stdio pkg_descr lbi (CExe exe) clbi copydest = do
   let installDirs = absoluteComponentInstallDirs pkg_descr lbi (componentUnitId clbi) copydest
       -- the installers know how to find the actual location of the
       -- binaries
@@ -275,8 +262,7 @@ copyComponent verbosity pkg_descr lbi (CExe exe) clbi copydest = do
       progPrefixPref = substPathTemplate pkgid lbi uid (progPrefix lbi)
       progSuffixPref = substPathTemplate pkgid lbi uid (progSuffix lbi)
       progFix = (progPrefixPref, progSuffixPref)
-  noticeNoWrap
-    verbosity
+  logInfo logger
     ( "Installing executable "
         ++ prettyShow (exeName exe)
         ++ " in "
@@ -284,31 +270,30 @@ copyComponent verbosity pkg_descr lbi (CExe exe) clbi copydest = do
     )
   inPath <- isInSearchPath binPref
   unless inPath $
-    warn
-      verbosity
+    logWarn logger
       ( "The directory "
           ++ binPref
           ++ " is not in the system search path."
       )
   case compilerFlavor (compiler lbi) of
-    GHC -> GHC.installExe verbosity lbi binPref buildPref progFix pkg_descr exe
+    GHC -> GHC.installExe logger stdio lbi binPref buildPref progFix pkg_descr exe
     _ ->
-      dieWithException verbosity $ CompilerNotInstalled (compilerFlavor (compiler lbi))
+      dieWithException $ CompilerNotInstalled (compilerFlavor (compiler lbi))
 
 -- Nothing to do for benchmark/testsuite
-copyComponent _ _ _ (CBench _) _ _ = return ()
-copyComponent _ _ _ (CTest _) _ _ = return ()
+copyComponent _ _ _ _ (CBench _) _ _ = return ()
+copyComponent _ _ _ _ (CTest _) _ _ = return ()
 
 -- | Install the files listed in data-files
 installDataFiles
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDescription
   -> SymbolicPath Pkg (Dir DataDir)
   -> IO ()
-installDataFiles verbosity mbWorkDir pkg_descr destDataDir =
+installDataFiles logger mbWorkDir pkg_descr destDataDir =
   traverse_
-    (installFileGlob verbosity (specVersion pkg_descr) mbWorkDir (srcDataDir, destDataDir))
+    (installFileGlob logger (specVersion pkg_descr) mbWorkDir (srcDataDir, destDataDir))
     (dataFiles pkg_descr)
   where
     srcDataDirRaw = getSymbolicPath $ dataDir pkg_descr
@@ -323,7 +308,7 @@ installDataFiles verbosity mbWorkDir pkg_descr destDataDir =
 
 -- | Install the files specified by the given glob pattern.
 installFileGlob
-  :: Verbosity
+  :: Logger
   -> CabalSpecVersion
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> (Maybe (SymbolicPath CWD (Dir DataDir)), SymbolicPath Pkg (Dir DataDir))
@@ -331,17 +316,17 @@ installFileGlob
   -> RelativePath DataDir File
   -- ^ file glob pattern
   -> IO ()
-installFileGlob verbosity spec_version mbWorkDir (srcDir, destDir) glob = do
-  files <- matchDirFileGlob verbosity spec_version srcDir glob
+installFileGlob logger spec_version mbWorkDir (srcDir, destDir) glob = do
+  files <- matchDirFileGlob logger spec_version srcDir glob
   for_ files $ \file' -> do
     let src = getSymbolicPath (fromMaybe sameDirectory srcDir </> file')
         dst = interpretSymbolicPath mbWorkDir (destDir </> file')
-    createDirectoryIfMissingVerbose verbosity True (takeDirectory dst)
-    installOrdinaryFile verbosity src dst
+    createDirectoryIfMissingVerbose logger True (takeDirectory dst)
+    installOrdinaryFile logger src dst
 
 -- | Install the files listed in install-includes for a library
-installIncludeFiles :: Verbosity -> BuildInfo -> LocalBuildInfo -> FilePath -> FilePath -> IO ()
-installIncludeFiles verbosity libBi lbi buildPref destIncludeDir = do
+installIncludeFiles :: Logger -> BuildInfo -> LocalBuildInfo -> FilePath -> FilePath -> IO ()
+installIncludeFiles logger libBi lbi buildPref destIncludeDir = do
   let relincdirs = sameDirectory : mapMaybe symbolicPathRelative_maybe (includeDirs libBi)
       incdirs =
         [ root </> getSymbolicPath dir
@@ -353,8 +338,8 @@ installIncludeFiles verbosity libBi lbi buildPref destIncludeDir = do
   incs <- traverse (findInc incdirs . getSymbolicPath) (installIncludes libBi)
   sequence_
     [ do
-      createDirectoryIfMissingVerbose verbosity True destDir
-      installOrdinaryFile verbosity srcFile destFile
+      createDirectoryIfMissingVerbose logger True destDir
+      installOrdinaryFile logger srcFile destFile
     | (relFile, srcFile) <- incs
     , let destFile = destIncludeDir </> relFile
           destDir = takeDirectory destFile
@@ -363,7 +348,7 @@ installIncludeFiles verbosity libBi lbi buildPref destIncludeDir = do
     baseDir lbi' = packageRoot $ configCommonFlags $ configFlags lbi'
     findInc fs f = go fs
       where
-        go [] = dieWithException verbosity $ CantFindIncludeFile f fs
+        go [] = dieWithException $ CantFindIncludeFile f fs
         go (d : ds) = do
           let path = d </> f
           b <- doesFileExist path

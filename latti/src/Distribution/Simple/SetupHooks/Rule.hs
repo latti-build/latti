@@ -118,9 +118,7 @@ import Distribution.Utils.Structured
   , Structured (..)
   , nominalStructure
   )
-import Distribution.Verbosity
-  ( Verbosity
-  )
+import Latti.Logger (Logger)
 
 import Control.Monad.Fix
   ( MonadFix
@@ -465,7 +463,7 @@ type RulesM a = RulesT IO a
 
 -- | The environment within the monadic API.
 data RulesEnv = RulesEnv
-  { rulesEnvVerbosity :: !Verbosity
+  { rulesEnvLogger :: !Logger
   , rulesEnvNameSpace :: !RulesNameSpace
   }
 
@@ -551,11 +549,11 @@ rulesInNameSpace nameSpace f =
 -- | Internal function: run the monadic 'Rules' computations in order
 -- to obtain all the 'Rule's with their 'RuleId's.
 computeRules
-  :: Verbosity
+  :: Logger
   -> env
   -> Rules env
   -> IO (Map RuleId Rule, [MonitorFilePath])
-computeRules verbosity inputs (Rules rs) = do
+computeRules logger inputs (Rules rs) = do
   -- Bogus namespace to start with. This will be the first thing
   -- to be set when users use the 'rules' smart constructor.
   let noNameSpace =
@@ -566,7 +564,7 @@ computeRules verbosity inputs (Rules rs) = do
           }
       env0 =
         RulesEnv
-          { rulesEnvVerbosity = verbosity
+          { rulesEnvLogger = logger
           , rulesEnvNameSpace = noNameSpace
           }
   Writer.runWriterT $

@@ -3,13 +3,12 @@
 
 module Distribution.Backpack.DescribeUnitId where
 
-import GHC.Stack (withFrozenCallStack)
 import Distribution.ModuleName
 import Distribution.Pretty
 import Distribution.Simple.Utils
 import Distribution.Types.ComponentName
 import Distribution.Types.PackageId
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import Text.PrettyPrint hiding ((<>))
 
@@ -36,7 +35,7 @@ import Text.PrettyPrint hiding ((<>))
 -- the build in question.)
 setupMessage'
   :: Pretty a
-  => Verbosity
+  => Logger
   -> String
   -- ^ Operation being done (capitalized), on:
   -> PackageIdentifier
@@ -48,8 +47,8 @@ setupMessage'
   -- Polymorphic to take
   -- 'OpenModule' or 'Module'
   -> IO ()
-setupMessage' verbosity msg pkgid cname mb_insts = withFrozenCallStack $ do
-  noticeDoc verbosity $
+setupMessage' logger msg pkgid cname mb_insts = do
+  noticeDoc logger $
     case mb_insts of
       Just insts
         | not (null insts) ->

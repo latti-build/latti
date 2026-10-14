@@ -95,7 +95,7 @@ buildStatusToString (BuildStatusUpToDate _) = "BuildStatusUpToDate"
 --
 -- So again, this tells us why a package needs to be rebuilt and what build
 -- phases need to be run. The 'MonitorChangedReason' gives us details like
--- which file changed, which is mainly for high verbosity debug output.
+-- which file changed, which is mainly for high logger debug output.
 data BuildStatusRebuild
     = -- | The package configuration changed, so the configure and build phases
       --   needs to be (re)run.

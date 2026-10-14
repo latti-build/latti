@@ -85,7 +85,7 @@ import Distribution.Simple.Program.Find
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
 import Distribution.Utils.Structured (Structure (..), Structured (..))
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 import Distribution.Version
 
 import Data.Tuple (swap)
@@ -252,19 +252,19 @@ modifyProgramSearchPath f db =
 -- | Modify the current 'ProgramSearchPath' used by the 'ProgramDb'
 -- by prepending the provided extra paths.
 --
---  - Logs the added paths in info verbosity.
+--  - Logs the added paths in logDebug logger.
 --  - Prepends environment variable overrides.
 prependProgramSearchPath
-  :: Verbosity
+  :: Logger
   -> [FilePath]
   -> [(String, Maybe FilePath)]
   -> ProgramDb
   -> IO ProgramDb
-prependProgramSearchPath verbosity extraPaths extraEnv db = do
+prependProgramSearchPath logger extraPaths extraEnv db = do
   unless (null extraPaths) $
-    logExtraProgramSearchPath verbosity extraPaths
+    logExtraProgramSearchPath logger extraPaths
   unless (null extraEnv) $
-    logExtraProgramOverrideEnv verbosity extraEnv
+    logExtraProgramOverrideEnv logger extraEnv
   return $ prependProgramSearchPathNoLogging extraPaths extraEnv db
 
 prependProgramSearchPathNoLogging
@@ -400,12 +400,12 @@ configuredPrograms = Map.elems . configuredProgs
 -- To verify that a program was actually successfully configured use
 -- 'requireProgram'.
 configureProgram
-  :: Verbosity
+  :: Logger
   -> Program
   -> ProgramDb
   -> IO ProgramDb
-configureProgram verbosity prog progdb = do
-  mbConfiguredProg <- configureUnconfiguredProgram verbosity prog progdb
+configureProgram logger prog progdb = do
+  mbConfiguredProg <- configureUnconfiguredProgram logger prog progdb
   case mbConfiguredProg of
     Nothing -> return progdb
     Just configuredProg -> do
@@ -419,29 +419,29 @@ configureProgram verbosity prog progdb = do
 -- the collection of unconfigured programs then we use any user-supplied
 -- location and arguments.
 configureUnconfiguredProgram
-  :: Verbosity
+  :: Logger
   -> Program
   -> ProgramDb
   -> IO (Maybe ConfiguredProgram)
-configureUnconfiguredProgram verbosity prog progdb = do
+configureUnconfiguredProgram logger prog progdb = do
   let name = programName prog
   maybeLocation <- case userSpecifiedPath prog progdb of
     Nothing ->
-      programFindLocation prog verbosity (progSearchPath progdb)
+      programFindLocation prog logger (progSearchPath progdb)
         <&> fmap (swap . fmap FoundOnSystem . swap)
     Just path -> do
       absolute <- doesExecutableExist path
       if absolute
         then return (Just (UserSpecified path, []))
         else
-          findProgramOnSearchPath verbosity (progSearchPath progdb) path
+          findProgramOnSearchPath logger (progSearchPath progdb) path
             >>= maybe
-              (dieWithException verbosity $ ConfigureProgram name path)
+              (dieWithException $ ConfigureProgram name path)
               (return . Just . swap . fmap UserSpecified . swap)
   case maybeLocation of
     Nothing -> return Nothing
     Just (location, triedLocations) -> do
-      version <- programFindVersion prog verbosity (locationPath location)
+      version <- programFindVersion prog logger (locationPath location)
       newPath <- programSearchPathAsPATHVar (progSearchPath progdb)
       let configuredProg =
             ConfiguredProgram
@@ -454,17 +454,17 @@ configureUnconfiguredProgram verbosity prog progdb = do
               , programLocation = location
               , programMonitorFiles = triedLocations
               }
-      configuredProg' <- programPostConf prog verbosity configuredProg
+      configuredProg' <- programPostConf prog logger configuredProg
       return $ Just configuredProg'
 
 -- | Configure a bunch of programs using 'configureProgram'. Just a 'foldM'.
 configurePrograms
-  :: Verbosity
+  :: Logger
   -> [Program]
   -> ProgramDb
   -> IO ProgramDb
-configurePrograms verbosity progs progdb =
-  foldM (flip (configureProgram verbosity)) progdb progs
+configurePrograms logger progs progdb =
+  foldM (flip (configureProgram logger)) progdb progs
 
 -- | Unconfigure a program.  This is basically a hack and you shouldn't
 -- use it, but it can be handy for making sure a 'requireProgram'
@@ -475,12 +475,12 @@ unconfigureProgram progname =
 
 -- | Try to configure all the known programs that have not yet been configured.
 configureAllKnownPrograms
-  :: Verbosity
+  :: Logger
   -> ProgramDb
   -> IO ProgramDb
-configureAllKnownPrograms verbosity progdb =
+configureAllKnownPrograms logger progdb =
   configurePrograms
-    verbosity
+    logger
     [prog | (prog, _, _) <- Map.elems notYetConfigured]
     progdb
   where
@@ -492,13 +492,13 @@ configureAllKnownPrograms verbosity progdb =
 -- the same inputs as 'userSpecifyPath' and 'userSpecifyArgs' and for all progs
 -- with a new path it calls 'configureProgram'.
 reconfigurePrograms
-  :: Verbosity
+  :: Logger
   -> [(String, FilePath)]
   -> [(String, [ProgArg])]
   -> ProgramDb
   -> IO ProgramDb
-reconfigurePrograms verbosity paths argss progdb = do
-  configurePrograms verbosity progs
+reconfigurePrograms logger paths argss progdb = do
+  configurePrograms logger progs
     . userSpecifyPaths paths
     . userSpecifyArgss argss
     $ progdb
@@ -519,20 +519,20 @@ reconfigurePrograms verbosity paths argss progdb = do
 -- In this case, we want to add the build tool to the PATH of GHC, even though
 -- GHC is already configured which in theory means we shouldn't touch it any
 -- more.
-updatePathProgDb :: Verbosity -> ProgramDb -> IO ProgramDb
-updatePathProgDb verbosity progdb =
-  updatePathProgs verbosity progs progdb
+updatePathProgDb :: Logger -> ProgramDb -> IO ProgramDb
+updatePathProgDb logger progdb =
+  updatePathProgs logger progs progdb
   where
     progs = Map.elems $ configuredProgs progdb
 
 -- | See 'updatePathProgDb'
-updatePathProgs :: Verbosity -> [ConfiguredProgram] -> ProgramDb -> IO ProgramDb
-updatePathProgs verbosity progs progdb =
-  foldM (flip (updatePathProg verbosity)) progdb progs
+updatePathProgs :: Logger -> [ConfiguredProgram] -> ProgramDb -> IO ProgramDb
+updatePathProgs logger progs progdb =
+  foldM (flip (updatePathProg logger)) progdb progs
 
 -- | See 'updatePathProgDb'.
-updatePathProg :: Verbosity -> ConfiguredProgram -> ProgramDb -> IO ProgramDb
-updatePathProg _verbosity prog progdb = do
+updatePathProg :: Logger -> ConfiguredProgram -> ProgramDb -> IO ProgramDb
+updatePathProg _logger prog progdb = do
   newPath <- programSearchPathAsPATHVar (progSearchPath progdb)
   let envOverrides = progOverrideEnv progdb
       progOverrides = programOverrideEnv prog
@@ -549,14 +549,14 @@ updatePathProg _verbosity prog progdb = do
 -- It raises an exception if the program could not be configured, otherwise
 -- it returns the configured program.
 requireProgram
-  :: Verbosity
+  :: Logger
   -> Program
   -> ProgramDb
   -> IO (ConfiguredProgram, ProgramDb)
-requireProgram verbosity prog progdb = do
-  mres <- needProgram verbosity prog progdb
+requireProgram logger prog progdb = do
+  mres <- needProgram logger prog progdb
   case mres of
-    Nothing -> dieWithException verbosity $ RequireProgram (programName prog)
+    Nothing -> dieWithException $ RequireProgram (programName prog)
     Just res -> return res
 
 -- | Check that a program is configured and available to be run.
@@ -566,14 +566,14 @@ requireProgram verbosity prog progdb = do
 --
 -- @since 3.0.1.0
 needProgram
-  :: Verbosity
+  :: Logger
   -> Program
   -> ProgramDb
   -> IO (Maybe (ConfiguredProgram, ProgramDb))
-needProgram verbosity prog progdb = do
+needProgram logger prog progdb = do
   -- If it's not already been configured, try to configure it now
   progdb' <- case lookupProgram prog progdb of
-    Nothing -> configureProgram verbosity prog progdb
+    Nothing -> configureProgram logger prog progdb
     Just _ -> return progdb
 
   case lookupProgram prog progdb' of
@@ -590,15 +590,15 @@ needProgram verbosity prog progdb = do
 -- 'ProgramDb'. If the program could not be configured or the version is
 -- unsuitable, it returns an error value.
 lookupProgramVersion
-  :: Verbosity
+  :: Logger
   -> Program
   -> VersionRange
   -> ProgramDb
   -> IO (Either CabalException (ConfiguredProgram, Version, ProgramDb))
-lookupProgramVersion verbosity prog range programDb = do
+lookupProgramVersion logger prog range programDb = do
   -- If it's not already been configured, try to configure it now
   programDb' <- case lookupProgram prog programDb of
-    Nothing -> configureProgram verbosity prog programDb
+    Nothing -> configureProgram logger prog programDb
     Just _ -> return programDb
 
   case lookupProgram prog programDb' of
@@ -616,11 +616,11 @@ lookupProgramVersion verbosity prog range programDb = do
 -- | Like 'lookupProgramVersion', but raises an exception in case of error
 -- instead of returning 'Left errMsg'.
 requireProgramVersion
-  :: Verbosity
+  :: Logger
   -> Program
   -> VersionRange
   -> ProgramDb
   -> IO (ConfiguredProgram, Version, ProgramDb)
-requireProgramVersion verbosity prog range programDb =
-  either (dieWithException verbosity) return
-    =<< lookupProgramVersion verbosity prog range programDb
+requireProgramVersion logger prog range programDb =
+  either dieWithException return
+    =<< lookupProgramVersion logger prog range programDb

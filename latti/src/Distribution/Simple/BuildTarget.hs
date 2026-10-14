@@ -71,7 +71,7 @@ import Distribution.Simple.Errors
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logWarn)
 
 import Control.Arrow ((&&&))
 import Control.Monad (msum)
@@ -90,10 +90,10 @@ import System.FilePath as FilePath
 
 -- | Take a list of 'String' build targets, and parse and validate them
 -- into actual 'TargetInfo's to be built/registered/whatever.
-readTargetInfos :: Verbosity -> PackageDescription -> LocalBuildInfo -> [String] -> IO [TargetInfo]
-readTargetInfos verbosity pkg_descr lbi args = do
-  build_targets <- readBuildTargets verbosity pkg_descr args
-  checkBuildTargets verbosity pkg_descr lbi build_targets
+readTargetInfos :: Logger -> PackageDescription -> LocalBuildInfo -> [String] -> IO [TargetInfo]
+readTargetInfos logger pkg_descr lbi args = do
+  build_targets <- readBuildTargets logger pkg_descr args
+  checkBuildTargets logger pkg_descr lbi build_targets
 
 -- ------------------------------------------------------------
 
@@ -156,15 +156,15 @@ buildTargetComponentName (BuildTargetFile cn _) = cn
 -- 'BuildTarget's according to a 'PackageDescription'. If there are problems
 -- with any of the targets e.g. they don't exist or are misformatted, throw an
 -- 'IOException'.
-readBuildTargets :: Verbosity -> PackageDescription -> [String] -> IO [BuildTarget]
-readBuildTargets verbosity pkg targetStrs = do
+readBuildTargets :: Logger -> PackageDescription -> [String] -> IO [BuildTarget]
+readBuildTargets logger pkg targetStrs = do
   let (uproblems, utargets) = readUserBuildTargets targetStrs
-  reportUserBuildTargetProblems verbosity uproblems
+  reportUserBuildTargetProblems logger uproblems
 
   utargets' <- traverse checkTargetExistsAsFile utargets
 
   let (bproblems, btargets) = resolveBuildTargets pkg utargets'
-  reportBuildTargetProblems verbosity bproblems
+  reportBuildTargetProblems logger bproblems
 
   return btargets
 
@@ -258,12 +258,12 @@ data UserBuildTargetProblem
   = UserBuildTargetUnrecognised String
   deriving (Show)
 
-reportUserBuildTargetProblems :: Verbosity -> [UserBuildTargetProblem] -> IO ()
-reportUserBuildTargetProblems verbosity problems = do
+reportUserBuildTargetProblems :: Logger -> [UserBuildTargetProblem] -> IO ()
+reportUserBuildTargetProblems _logger problems = do
   case [target | UserBuildTargetUnrecognised target <- problems] of
     [] -> return ()
     target ->
-      dieWithException verbosity $
+      dieWithException $
         UnrecognisedBuildTarget target
 
 showUserBuildTarget :: UserBuildTarget -> String
@@ -408,26 +408,26 @@ renderBuildTarget ql target pkgid =
     dispCName = componentStringName pkgid
     dispKind = showComponentKindShort . componentKind
 
-reportBuildTargetProblems :: Verbosity -> [BuildTargetProblem] -> IO ()
-reportBuildTargetProblems verbosity problems = do
+reportBuildTargetProblems :: Logger -> [BuildTargetProblem] -> IO ()
+reportBuildTargetProblems _logger problems = do
   case [(t, e, g) | BuildTargetExpected t e g <- problems] of
     [] -> return ()
     targets ->
-      dieWithException verbosity $
+      dieWithException $
         ReportBuildTargetProblems $
           map (\(target, expected, got) -> (showUserBuildTarget target, expected, got)) targets
 
   case [(t, e) | BuildTargetNoSuch t e <- problems] of
     [] -> return ()
     targets ->
-      dieWithException verbosity $
+      dieWithException $
         UnknownBuildTarget $
           map (first showUserBuildTarget) targets
 
   case [(t, ts) | BuildTargetAmbiguous t ts <- problems] of
     [] -> return ()
     targets ->
-      dieWithException verbosity $
+      dieWithException $
         AmbiguousBuildTarget $
           map
             ( \(target, amb) ->
@@ -1052,7 +1052,7 @@ caseFold = lowercase
 --
 -- Also swizzle into a more convenient form.
 checkBuildTargets
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> LocalBuildInfo
   -> [BuildTarget]
@@ -1060,7 +1060,7 @@ checkBuildTargets
 checkBuildTargets _ pkg_descr lbi [] =
   return (allTargetsInBuildOrder' pkg_descr lbi)
 checkBuildTargets
-  verbosity
+  logger
   pkg_descr
   lbi@(LocalBuildInfo{componentEnabledSpec = enabledComps})
   targets = do
@@ -1076,10 +1076,10 @@ checkBuildTargets
 
     case disabled of
       [] -> return ()
-      ((cname, reason) : _) -> dieWithException verbosity $ CheckBuildTargets $ formatReason (showComponentName cname) reason
+      ((cname, reason) : _) -> dieWithException $ CheckBuildTargets $ formatReason (showComponentName cname) reason
 
     for_ [(c, t) | (c, Just t) <- enabled] $ \(c, t) ->
-      warn verbosity $
+      logWarn logger $
         "Ignoring '"
           ++ either prettyShow id t
           ++ ". The whole "

@@ -7,12 +7,16 @@
 -- takes the same options, and options may appear anywhere after the command.
 module Main (main) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Logger (Logger, Severity (..), logError, terminalLogger)
+import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, catches, throwIO)
 import Control.Monad (unless, when)
 import Data.List (intercalate)
 import System.Console.GetOpt
 import System.Environment (getArgs)
-import System.Exit (exitFailure, exitSuccess)
+import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.IO (hPutStr, hPutStrLn, stderr)
+import System.IO.Error (ioeGetErrorString, isUserError)
 import Text.Read (readMaybe)
 
 import Distribution.Client.DistDirLayout (defaultDistDirLayout)
@@ -28,16 +32,6 @@ import Distribution.Client.ProjectPlanning (rebuildProjectConfig)
 import Distribution.Client.Version (cabalInstallVersion)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Flag (pattern Flag)
-import Distribution.Simple.Utils (topHandler)
-import Distribution.Verbosity (
-    VerbosityFlags,
-    deafening,
-    defaultVerbosityHandles,
-    mkVerbosity,
-    normal,
-    silent,
-    verbose,
- )
 
 import Latti.Orchestration
 import Latti.Update (updateIndex)
@@ -172,8 +166,7 @@ usage =
 -- Main
 
 main :: IO ()
--- Every exception is shown as a plain message; none gets a call stack.
-main = topHandler (const True) $ do
+main = do
     args <- getArgs
     case args of
         [] -> hPutStr stderr usage >> exitFailure
@@ -198,7 +191,37 @@ runCmd cmd args = do
     when (flagHelp flags) $ putStr usage >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow cabalInstallVersion) >> exitSuccess
 
-    let verbosity = mkVerbosity defaultVerbosityHandles (verbosityOf flags)
+    logger <- terminalLogger stderr (threshold flags)
+    withTopHandler logger $ runWith logger flags cmd positional
+
+-- | Every exception that ends a run is shown once, through the logger, at
+-- 'Error', and the exit code is 1 (DESIGN.md §13). An exit code thrown as
+-- an exception, and an interrupt, pass through.
+withTopHandler :: Logger -> IO a -> IO a
+withTopHandler logger act =
+    act
+        `catches` [ Handler (\e -> throwIO (e :: ExitCode))
+                  , Handler (\e -> throwIO (e :: SomeAsyncException))
+                  , Handler $ \e -> do
+                        logError logger (message e)
+                        exitWith (ExitFailure 1)
+                  ]
+  where
+    message :: SomeException -> String
+    message e = case fromException e of
+        Just ioe | isUserError ioe -> ioeGetErrorString ioe
+        _ -> displayException e
+
+-- | What the terminal shows: warnings and errors with -q, what latti is
+-- doing with -v, the status messages in between by default.
+threshold :: Flags -> Severity
+threshold flags
+    | flagQuiet flags = Warning
+    | flagVerbose flags > 0 = Debug
+    | otherwise = Info
+
+runWith :: Logger -> Flags -> Cmd -> [String] -> IO ()
+runWith logger flags cmd positional = do
     defaults <- defaultProjectConfig
     let cliConfig = defaults <> flagsToConfig flags
 
@@ -206,10 +229,10 @@ runCmd cmd args = do
         CmdUpdate -> do
             unless (null positional) $ failWith "update takes no arguments"
             projectConfigWithSolverRepoContext
-                verbosity
+                logger
                 (projectConfigShared cliConfig)
                 (projectConfigBuildOnly cliConfig)
-                (updateIndex verbosity)
+                (updateIndex logger)
         _ -> do
             case cmd of
                 CmdLock | not (null positional) -> failWith "lock takes no targets"
@@ -217,22 +240,31 @@ runCmd cmd args = do
             targets <- either failWith pure (traverse parseTarget positional)
             root <- findProjectRoot
             let distDirLayout = defaultDistDirLayout root Nothing Nothing
-            (projectConfig, localPackages) <- rebuildProjectConfig verbosity distDirLayout cliConfig
-            ctx <- mkBaseContext verbosity distDirLayout projectConfig localPackages
+            (projectConfig, localPackages) <- rebuildProjectConfig logger distDirLayout cliConfig
+            ctx <- mkBaseContext logger distDirLayout projectConfig localPackages
             let command = case cmd of
                     CmdTest -> Test
                     CmdLock -> Lock
                     _ -> Build
-            runCommand verbosity ctx command Options{optDryRun = flagDryRun flags, optLocked = flagLocked flags, optTargets = targets}
+            runCommand
+                logger
+                ctx
+                command
+                Options
+                    { optDryRun = flagDryRun flags
+                    , optLocked = flagLocked flags
+                    , optVerbose = flagVerbose flags > 0
+                    , optTargets = targets
+                    }
 
--- | Until the inherited code takes a logger (PLAN.md, "Before M0: logging"),
--- the flags are mapped onto cabal's levels.
-verbosityOf :: Flags -> VerbosityFlags
-verbosityOf flags
-    | flagQuiet flags = silent
-    | flagVerbose flags == 0 = normal
-    | flagVerbose flags == 1 = verbose
-    | otherwise = deafening
+-- | How chatty the tools latti runs are (DESIGN.md §13): -vv makes them
+-- verbose, -q makes them quiet (@ghc -v0@, which keeps the warnings), and
+-- nothing else changes them.
+toolVerbosity :: Flags -> VerbosityLevel
+toolVerbosity flags
+    | flagQuiet flags = Silent
+    | flagVerbose flags >= 2 = Deafening
+    | otherwise = Normal
 
 -- | The command-line layer of the configuration. It goes on top of the
 -- project file, which goes on top of 'defaultProjectConfig'.
@@ -245,7 +277,7 @@ flagsToConfig flags =
                 }
         , projectConfigBuildOnly =
             mempty
-                { projectConfigVerbosity = Flag (verbosityOf flags)
+                { projectConfigVerbosity = Flag (toolVerbosity flags)
                 , projectConfigNumJobs = maybe mempty Flag (flagJobs flags)
                 , projectConfigKeepGoing = if flagKeepGoing flags then Flag True else mempty
                 , projectConfigOfflineMode = if flagOffline flags then Flag True else mempty

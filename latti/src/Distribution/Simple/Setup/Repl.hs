@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Repl
   , replOptions
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
@@ -44,7 +45,6 @@ import Distribution.Simple.Program
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -61,7 +61,7 @@ data ReplOptions = ReplOptions
   deriving (Show, Generic)
 
 pattern ReplCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

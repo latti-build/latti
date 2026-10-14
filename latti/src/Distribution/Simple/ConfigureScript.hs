@@ -17,6 +17,7 @@ module Distribution.Simple.ConfigureScript
   ( runConfigureScript
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.Foldable (for_)
@@ -36,7 +37,7 @@ import Distribution.Simple.Utils
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logWarn)
 
 -- Base
 import System.Directory (createDirectoryIfMissing, doesFileExist, makeAbsolute)
@@ -51,16 +52,15 @@ import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map as Map
 
 runConfigureScript
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> ConfigFlags
   -> FlagAssignment
   -> ProgramDb
   -> Platform
   -- ^ host platform
   -> IO ()
-runConfigureScript verbHandles cfg flags programDb hp = do
+runConfigureScript logger stdio cfg flags programDb hp = do
   let commonCfg = configCommonFlags cfg
-      verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity commonCfg)
   -- latti always passes the build directory.
   let dist_dir = fromFlagOrDefault defaultDistPref $ setupDistPref commonCfg
       build_dir = dist_dir </> makeRelativePathEx "build"
@@ -68,10 +68,10 @@ runConfigureScript verbHandles cfg flags programDb hp = do
       configureScriptPath = packageRoot commonCfg </> "configure"
   confExists <- doesFileExist configureScriptPath
   unless confExists $
-    dieWithException verbosity (ConfigureScriptNotFound configureScriptPath)
+    dieWithException (ConfigureScriptNotFound configureScriptPath)
   configureFile <- makeAbsolute configureScriptPath
   env <- getEnvironment
-  (ccProg, ccFlags) <- configureCCompiler verbosity programDb
+  (ccProg, ccFlags) <- configureCCompiler logger programDb
   ccProgShort <- getShortPathName ccProg
   -- The C compiler's compilation and linker flags (e.g.
   -- "C compiler flags" and "Gcc Linker flags" from GHC) have already
@@ -82,7 +82,7 @@ runConfigureScript verbHandles cfg flags programDb hp = do
 
   -- Do not presume the CXX compiler is available, but it always will be after 9.4.
   (mcxxProgShort, mcxxFlags) <- do
-    mprog <- needProgram verbosity gppProgram programDb
+    mprog <- needProgram logger gppProgram programDb
     case mprog of
       Just (p, _) -> do
         let pInv = programInvocation p []
@@ -108,7 +108,7 @@ runConfigureScript verbHandles cfg flags programDb hp = do
   -- paths as well.
   for_ badAutoconfCharacters $ \(c, cname) ->
     when (c `elem` FilePath.dropDrive configureFile') $
-      warn verbosity $
+      logWarn logger $
         concat
           [ "The path to the './configure' script, '"
           , configureFile'
@@ -149,7 +149,7 @@ runConfigureScript verbHandles cfg flags programDb hp = do
         let quote s = "'" ++ s ++ "'"
             toName = quote . unFlagName . fst
             renderedList = intercalate ", " $ NonEmpty.toList $ toName <$> collidingFlags
-        warn verbosity $
+        logWarn logger $
           unwords
             [ "Flags"
             , renderedList
@@ -193,19 +193,19 @@ runConfigureScript verbHandles cfg flags programDb hp = do
           ++ ["CXX=" ++ cxxProgShort | Just cxxProgShort <- [mcxxProgShort]]
           ++ maybeHostFlag
       shProg = simpleProgram "sh"
-  progDb <- prependProgramSearchPath verbosity extraPath [] emptyProgramDb
+  progDb <- prependProgramSearchPath logger extraPath [] emptyProgramDb
   shConfiguredProg <-
     lookupProgram shProg
-      `fmap` configureProgram verbosity shProg progDb
+      `fmap` configureProgram logger shProg progDb
   case shConfiguredProg of
     Just sh -> do
       let build_in = interpretSymbolicPath mbWorkDir build_dir
       createDirectoryIfMissing True build_in
-      runProgramInvocation verbosity $
+      runProgramInvocation logger stdio $
         (programInvocation (sh{programOverrideEnv = overEnv}) args')
           { progInvokeCwd = Just build_in
           }
-    Nothing -> dieWithException verbosity NotFoundMsg
+    Nothing -> dieWithException NotFoundMsg
   where
     args = configureArgs backwardsCompatHack cfg
     backwardsCompatHack = False

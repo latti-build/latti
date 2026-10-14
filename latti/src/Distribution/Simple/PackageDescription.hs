@@ -41,14 +41,14 @@ import Distribution.Parsec.Warning
   , showPWarningWithSource
   )
 import Distribution.Simple.Errors
-import Distribution.Simple.Utils (dieWithException, equating, warn)
+import Distribution.Simple.Utils (dieWithException, equating)
 import Distribution.Utils.Path
-import Distribution.Verbosity (Verbosity, VerbosityLevel (..), verbosityLevel)
+import Latti.Logger (Logger, logWarn)
 import System.Directory (doesFileExist)
 import Text.Printf (printf)
 
 readGenericPackageDescription
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> SymbolicPath Pkg File
   -> IO GenericPackageDescription
@@ -56,7 +56,7 @@ readGenericPackageDescription =
   readAndParseFile parseGenericPackageDescription
 
 readHookedBuildInfo
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ working directory
   -> SymbolicPath Pkg File
@@ -73,47 +73,45 @@ readHookedBuildInfo =
 readAndParseFile
   :: (BS.ByteString -> ParseResult CabalFileSource a)
   -- ^ File contents to final value parser
-  -> Verbosity
-  -- ^ Verbosity level
+  -> Logger
+  -- ^ Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ Working directory
   -> SymbolicPath Pkg File
   -- ^ File to read
   -> IO a
-readAndParseFile parser verbosity mbWorkDir fpath = do
+readAndParseFile parser logger mbWorkDir fpath = do
   let ipath = interpretSymbolicPath mbWorkDir fpath
       upath = getSymbolicPath fpath
   exists <- doesFileExist ipath
   unless exists $
-    dieWithException verbosity $
+    dieWithException $
       ErrorParsingFileDoesntExist upath
   bs <- BS.readFile ipath
-  parseString parser verbosity upath bs
+  parseString parser logger upath bs
 
 parseString
   :: (BS.ByteString -> ParseResult CabalFileSource a)
   -- ^ File contents to final value parser
-  -> Verbosity
-  -- ^ Verbosity level
+  -> Logger
+  -- ^ Logger
   -> String
   -- ^ File name
   -> BS.ByteString
   -> IO a
-parseString parser verbosity name bs = do
+parseString parser logger name bs = do
   let (warnings, result) = runParseResult $ withSource (PCabalFile (name, bs)) (parser bs)
-  traverse_ (warn verbosity . showPWarningWithSource . fmap renderCabalFileSource) (flattenDups verbosity warnings)
+  traverse_ (logWarn logger . showPWarningWithSource . fmap renderCabalFileSource) (flattenDups warnings)
   case result of
     Right x -> return x
     Left (_, errors) -> do
-      traverse_ (warn verbosity . showPErrorWithSource . fmap renderCabalFileSource) errors
-      dieWithException verbosity $ FailedParsing name
+      traverse_ (logWarn logger . showPErrorWithSource . fmap renderCabalFileSource) errors
+      dieWithException $ FailedParsing name
 
 -- | Collapse duplicate experimental feature warnings into single warning, with
 -- a count of further sites
-flattenDups :: Verbosity -> [PWarningWithSource src] -> [PWarningWithSource src]
-flattenDups verbosity ws
-  | verbosityLevel verbosity <= Normal = rest ++ experimentals
-  | otherwise = ws -- show all instances
+flattenDups :: [PWarningWithSource src] -> [PWarningWithSource src]
+flattenDups ws = rest ++ experimentals
   where
     (exps, rest) = partition (\(PWarningWithSource _ (PWarning w _ _)) -> w == PWTExperimental) ws
     experimentals =

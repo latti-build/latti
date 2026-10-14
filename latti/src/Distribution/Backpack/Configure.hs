@@ -48,7 +48,7 @@ import Distribution.Types.ComponentInclude
 import Distribution.Types.ComponentRequestedSpec
 import Distribution.Types.MungedPackageName
 import Distribution.Utils.LogProgress
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import Data.Either
   ( lefts
@@ -63,7 +63,7 @@ import Text.PrettyPrint
 ------------------------------------------------------------------------------
 
 configureComponentLocalBuildInfos
-  :: Verbosity
+  :: Logger
   -> Bool -- use_external_internal_deps
   -> ComponentRequestedSpec
   -> Bool -- deterministic
@@ -77,7 +77,7 @@ configureComponentLocalBuildInfos
   -> Compiler
   -> LogProgress ([ComponentLocalBuildInfo], InstalledPackageIndex)
 configureComponentLocalBuildInfos
-  verbosity
+  logger
   use_external_internal_deps
   enabled
   deterministic
@@ -165,7 +165,7 @@ configureComponentLocalBuildInfos
             uid = unDefUnitId def_uid
     graph2 <-
       toLinkedComponents
-        verbosity
+        logger
         (not (null promisedPkgDeps))
         uid_lookup
         (package pkg_descr)
@@ -357,7 +357,7 @@ toComponentLocalBuildInfos
                 ]
             )
     let clbis = mkLinkedComponentsLocalBuildInfo comp graph
-    -- forM clbis $ \(clbi,deps) -> info verbosity $ "UNIT" ++ hashUnitId (componentUnitId clbi) ++ "\n" ++ intercalate "\n" (map hashUnitId deps)
+    -- forM clbis $ \(clbi,deps) -> logDebug logger $ "UNIT" ++ hashUnitId (componentUnitId clbi) ++ "\n" ++ intercalate "\n" (map hashUnitId deps)
     return (clbis, packageDependsIndex)
 
 -- | Pretty-print a missing dependency, resolving opaque hashed 'UnitId's

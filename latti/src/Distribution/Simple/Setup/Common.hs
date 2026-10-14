@@ -54,6 +54,7 @@ module Distribution.Simple.Setup.Common
   , optionNumJobs
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..), flagToVerbosity, showForCabal)
 import Data.Binary (Binary)
 import Data.Char (isSpace)
 import Data.List (sort)
@@ -68,15 +69,15 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Program
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 --------------------------------------------------------------------------------
 
 -- | A datatype that stores common flags for different invocations
 -- of a @Setup@ executable, e.g. configure, build, install.
 data CommonSetupFlags = CommonSetupFlags
-  { setupVerbosity :: !(Flag VerbosityFlags)
-  -- ^ Verbosity
+  { setupVerbosity :: !(Flag VerbosityLevel)
+  -- ^ Logger
   , setupWorkingDir :: !(Flag (SymbolicPath CWD (Dir Pkg)))
   -- ^ Working directory (optional)
   , setupDistPref :: !(Flag (SymbolicPath Pkg (Dir Dist)))
@@ -108,7 +109,7 @@ deriving via (Generically CommonSetupFlags) instance Monoid CommonSetupFlags
 defaultCommonSetupFlags :: CommonSetupFlags
 defaultCommonSetupFlags =
   CommonSetupFlags
-    { setupVerbosity = Flag normal
+    { setupVerbosity = Flag Normal
     , setupWorkingDir = NoFlag
     , setupDistPref = NoFlag
     , setupCabalFilePath = NoFlag
@@ -396,8 +397,8 @@ reqSymbolicPathArgFlag title sf lf d get set =
     (set . fmap makeSymbolicPath)
 
 optionVerbosity
-  :: (flags -> Flag VerbosityFlags)
-  -> (Flag VerbosityFlags -> flags -> flags)
+  :: (flags -> Flag VerbosityLevel)
+  -> (Flag VerbosityLevel -> flags -> flags)
   -> OptionField flags
 optionVerbosity get set =
   option
@@ -409,7 +410,7 @@ optionVerbosity get set =
     ( optArg
         "n"
         (fmap Flag flagToVerbosity)
-        (show verbose, Flag verbose) -- default Value if no n is given
+        (showForCabal Verbose, Flag Verbose) -- default Value if no n is given
         (fmap (Just . showForCabal) . flagToList)
     )
 
@@ -448,21 +449,21 @@ optionNumJobs get set =
 -- ------------------------------------------------------------
 
 configureCCompiler
-  :: Verbosity
+  :: Logger
   -> ProgramDb
   -> IO (FilePath, [String])
-configureCCompiler verbosity progdb = configureProg verbosity progdb gccProgram
+configureCCompiler logger progdb = configureProg logger progdb gccProgram
 
-configureLinker :: Verbosity -> ProgramDb -> IO (FilePath, [String])
-configureLinker verbosity progdb = configureProg verbosity progdb ldProgram
+configureLinker :: Logger -> ProgramDb -> IO (FilePath, [String])
+configureLinker logger progdb = configureProg logger progdb ldProgram
 
 configureProg
-  :: Verbosity
+  :: Logger
   -> ProgramDb
   -> Program
   -> IO (FilePath, [String])
-configureProg verbosity programDb prog = do
-  (p, _) <- requireProgram verbosity prog programDb
+configureProg logger programDb prog = do
+  (p, _) <- requireProgram logger prog programDb
   let pInv = programInvocation p []
   return (progInvokePath pInv, progInvokeArgs pInv)
 

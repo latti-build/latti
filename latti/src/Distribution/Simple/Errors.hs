@@ -14,6 +14,7 @@ module Distribution.Simple.Errors
   , exceptionMessage
   ) where
 
+import Control.Exception (Exception (..))
 import Data.List (intercalate)
 import Distribution.Compiler
 import Distribution.InstalledPackageInfo
@@ -309,6 +310,10 @@ versionRequirement :: VersionRange -> String
 versionRequirement range
   | isAnyVersion range = ""
   | otherwise = " version " ++ prettyShow range
+
+-- | Thrown where it happens and rendered once, at the top (DESIGN.md §13).
+instance Exception CabalException where
+  displayException = exceptionMessage
 
 exceptionMessage :: CabalException -> String
 exceptionMessage e = case e of
@@ -667,7 +672,7 @@ exceptionMessage e = case e of
           ++ "If the library file does exist, it may contain errors that "
           ++ "are caught by the C compiler at the preprocessing stage. "
           ++ "In this case you can re-run 'Setup configure' with the "
-          ++ "verbosity flag -v3 to see the error messages."
+          ++ "logger flag -v3 to see the error messages."
       messagePlural =
         "This problem can usually be solved by installing the system "
           ++ "packages that provide these libraries (you may need the "
@@ -678,15 +683,15 @@ exceptionMessage e = case e of
           ++ "If the library files do exist, it may contain errors that "
           ++ "are caught by the C compiler at the preprocessing stage. "
           ++ "In this case you can re-run 'Setup configure' with the "
-          ++ "verbosity flag -v3 to see the error messages."
+          ++ "logger flag -v3 to see the error messages."
       headerCppMessage =
         "If the header file does exist, it may contain errors that "
           ++ "are caught by the C compiler at the preprocessing stage. "
           ++ "In this case you can re-run 'Setup configure' with the "
-          ++ "verbosity flag -v3 to see the error messages."
+          ++ "logger flag -v3 to see the error messages."
       headerCcMessage =
         "The header file contains a compile error. "
-          ++ "You can re-run 'Setup configure' with the verbosity flag "
+          ++ "You can re-run 'Setup configure' with the logger flag "
           ++ "-v3 to see the error messages from the C compiler."
   CheckPackageProblems errors -> intercalate "\n\n" errors
   LibDirDepsPrefixNotRelative l p ->

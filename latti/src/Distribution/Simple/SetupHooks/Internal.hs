@@ -134,7 +134,7 @@ import Distribution.Utils.Structured
 import qualified Distribution.Types.BuildInfo.Lens as BI (buildInfo)
 import Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.TargetInfo
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logWarn)
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
@@ -566,12 +566,12 @@ buildInfoComponentDiff name bi = ComponentDiff $
       CTestName{} -> CTest emptyTestSuite
       CBenchName{} -> CBench emptyBenchmark
 
-applyLibraryDiff :: Verbosity -> Library -> LibraryDiff -> IO Library
-applyLibraryDiff verbosity lib diff =
+applyLibraryDiff :: Logger -> Library -> LibraryDiff -> IO Library
+applyLibraryDiff _logger lib diff =
   case illegalLibraryDiffReasons lib diff of
     [] -> return $ lib <> diff
     (r : rs) ->
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff $
             IllegalComponentDiff (CLib lib) (r NE.:| rs)
@@ -596,12 +596,12 @@ illegalLibraryDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (libBuildInfo lib) bi
 
-applyForeignLibDiff :: Verbosity -> ForeignLib -> ForeignLibDiff -> IO ForeignLib
-applyForeignLibDiff verbosity flib diff =
+applyForeignLibDiff :: Logger -> ForeignLib -> ForeignLibDiff -> IO ForeignLib
+applyForeignLibDiff _logger flib diff =
   case illegalForeignLibDiffReasons flib diff of
     [] -> return $ flib <> diff
     (r : rs) ->
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff $
             IllegalComponentDiff (CFLib flib) (r NE.:| rs)
@@ -638,12 +638,12 @@ illegalForeignLibDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (foreignLibBuildInfo flib) bi
 
-applyExecutableDiff :: Verbosity -> Executable -> ExecutableDiff -> IO Executable
-applyExecutableDiff verbosity exe diff =
+applyExecutableDiff :: Logger -> Executable -> ExecutableDiff -> IO Executable
+applyExecutableDiff _logger exe diff =
   case illegalExecutableDiffReasons exe diff of
     [] -> return $ exe <> diff
     (r : rs) ->
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff $
             IllegalComponentDiff (CExe exe) (r NE.:| rs)
@@ -668,12 +668,12 @@ illegalExecutableDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (buildInfo exe) bi
 
-applyTestSuiteDiff :: Verbosity -> TestSuite -> TestSuiteDiff -> IO TestSuite
-applyTestSuiteDiff verbosity test diff =
+applyTestSuiteDiff :: Logger -> TestSuite -> TestSuiteDiff -> IO TestSuite
+applyTestSuiteDiff _logger test diff =
   case illegalTestSuiteDiffReasons test diff of
     [] -> return $ test <> diff
     (r : rs) ->
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff $
             IllegalComponentDiff (CTest test) (r NE.:| rs)
@@ -698,12 +698,12 @@ illegalTestSuiteDiffReasons
          ]
       ++ illegalBuildInfoDiffReasons (testBuildInfo test) bi
 
-applyBenchmarkDiff :: Verbosity -> Benchmark -> BenchmarkDiff -> IO Benchmark
-applyBenchmarkDiff verbosity bench diff =
+applyBenchmarkDiff :: Logger -> Benchmark -> BenchmarkDiff -> IO Benchmark
+applyBenchmarkDiff _logger bench diff =
   case illegalBenchmarkDiffReasons bench diff of
     [] -> return $ bench <> diff
     (r : rs) ->
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff $
             IllegalComponentDiff (CBench bench) (r NE.:| rs)
@@ -802,50 +802,50 @@ traverseComponents f pd =
 {-# INLINEABLE traverseComponents #-}
 
 applyComponentDiffs
-  :: Verbosity
+  :: Logger
   -> (Component -> IO (Maybe ComponentDiff))
   -> PackageDescription
   -> IO PackageDescription
-applyComponentDiffs verbosity f = traverseComponents apply_diff
+applyComponentDiffs logger f = traverseComponents apply_diff
   where
     apply_diff :: Component -> IO Component
     apply_diff c = do
       mbDiff <- f c
       case mbDiff of
-        Just diff -> applyComponentDiff verbosity c diff
+        Just diff -> applyComponentDiff logger c diff
         Nothing -> return c
 
 forComponents_ :: Applicative m => PackageDescription -> (Component -> m ()) -> m ()
 forComponents_ pd f = getAp . getConst $ traverseComponents (Const . Ap . f) pd
 
 applyComponentDiff
-  :: Verbosity
+  :: Logger
   -> Component
   -> ComponentDiff
   -> IO Component
-applyComponentDiff verbosity comp (ComponentDiff diff)
+applyComponentDiff logger comp (ComponentDiff diff)
   | CLib lib <- comp
   , CLib lib_diff <- diff =
-      CLib <$> applyLibraryDiff verbosity lib lib_diff
+      CLib <$> applyLibraryDiff logger lib lib_diff
   | CFLib flib <- comp
   , CFLib flib_diff <- diff =
-      CFLib <$> applyForeignLibDiff verbosity flib flib_diff
+      CFLib <$> applyForeignLibDiff logger flib flib_diff
   | CExe exe <- comp
   , CExe exe_diff <- diff =
-      CExe <$> applyExecutableDiff verbosity exe exe_diff
+      CExe <$> applyExecutableDiff logger exe exe_diff
   | CTest test <- comp
   , CTest test_diff <- diff =
-      CTest <$> applyTestSuiteDiff verbosity test test_diff
+      CTest <$> applyTestSuiteDiff logger test test_diff
   | CBench bench <- comp
   , CBench bench_diff <- diff =
-      CBench <$> applyBenchmarkDiff verbosity bench bench_diff
+      CBench <$> applyBenchmarkDiff logger bench bench_diff
   | otherwise =
       componentDiffError $ MismatchedComponentTypes comp diff
   where
     -- The per-component configure hook specified a diff of the wrong type,
     -- e.g. tried to apply an executable diff to a library.
     componentDiffError err =
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           CannotApplyComponentDiff err
 
@@ -860,7 +860,7 @@ applyComponentDiff verbosity comp (ComponentDiff diff)
 -- hooks executable, which allows us to only rerun the out-of-date rules
 -- (instead of running all of these rules at once).
 executeRules
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> TargetInfo
   -> Map RuleId Rule
@@ -882,12 +882,12 @@ executeRulesUserOrSystem
   => SScope userOrSystem
   -> (RuleId -> RuleDynDepsCmd userOrSystem -> IO (Maybe ([Rule.Dependency], LBS.ByteString)))
   -> (RuleId -> RuleExecCmd userOrSystem -> IO ())
-  -> Verbosity
+  -> Logger
   -> LocalBuildInfo
   -> TargetInfo
   -> Map RuleId (RuleData userOrSystem)
   -> IO ()
-executeRulesUserOrSystem scope runDepsCmdData runCmdData verbosity lbi tgtInfo allRules = do
+executeRulesUserOrSystem scope runDepsCmdData runCmdData logger lbi tgtInfo allRules = do
   -- Load the rule cache from the previous build.
   -- Used to detect when rule definitions have changed.
   oldRules <- handleDoesNotExist Map.empty $ do
@@ -1024,7 +1024,7 @@ executeRulesUserOrSystem scope runDepsCmdData runCmdData verbosity lbi tgtInfo a
     [] -> do
       -- Emit a warning if there are non-demanded rules.
       unless (null nonDemandedRuleVerts) $
-        warn verbosity $
+        logWarn logger $
           pprNotDemandedRuleReasons comp compAutogenDir (mconcat nonDmdReasons)
 
       -- Run all the demanded rules, in dependency order, propagating staleness.
@@ -1037,7 +1037,7 @@ executeRulesUserOrSystem scope runDepsCmdData runCmdData verbosity lbi tgtInfo a
               mbDynDeps = Map.lookup rId dynDepsEdges
               allDeps = staticDependencies ++ maybe [] fst mbDynDeps
           -- Check that the dependencies the rule expects are indeed present.
-          resolvedDeps <- traverse (resolveDependency verbosity rId allRules) allDeps
+          resolvedDeps <- traverse (resolveDependency logger rId allRules) allDeps
           missingRuleDeps <- filterM (missingDep mbWorkDir) resolvedDeps
           case NE.nonEmpty missingRuleDeps of
             Just missingDeps ->
@@ -1048,7 +1048,7 @@ executeRulesUserOrSystem scope runDepsCmdData runCmdData verbosity lbi tgtInfo a
               let dynDeps = maybe [] fst mbDynDeps
               ruleUpToDate mbWorkDir oldRules staleRulesRef rId r dynDeps >>= \case
                 True ->
-                  info verbosity $
+                  logDebug logger $
                     "Rule " ++ show rId ++ " is up to date; skipping."
                 False -> do
                   modifyIORef' staleRulesRef (Set.insert rId)
@@ -1072,7 +1072,7 @@ executeRulesUserOrSystem scope runDepsCmdData runCmdData verbosity lbi tgtInfo a
     rulesCacheFile = interpretSymbolicPath mbWorkDir (preBuildRulesCacheFile lbi clbi)
     compBuildInfo = componentBuildInfo comp
     errorOut e =
-      dieWithException verbosity $
+      dieWithException $
         SetupHooksException $
           RulesException e
 
@@ -1201,8 +1201,8 @@ ruleUpToDate mbWorkDir oldRules staleRulesRef rId rule dynDeps = do
           oldRule /= rule
         Nothing -> True
 
-resolveDependency :: Verbosity -> RuleId -> Map RuleId (RuleData scope) -> Rule.Dependency -> IO Location
-resolveDependency verbosity rId allRules = \case
+resolveDependency :: Logger -> RuleId -> Map RuleId (RuleData scope) -> Rule.Dependency -> IO Location
+resolveDependency _logger rId allRules = \case
   FileDependency l -> return l
   RuleDependency (RuleOutput{outputOfRule = depId, outputIndex = i}) ->
     case Map.lookup depId allRules of
@@ -1221,7 +1221,7 @@ resolveDependency verbosity rId allRules = \case
                 | j >= 0 ->
                     return o
               _ ->
-                dieWithException verbosity $
+                dieWithException $
                   SetupHooksException $
                     RulesException $
                       InvalidRuleOutputIndex rId depId os i

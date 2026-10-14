@@ -1,6 +1,9 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE Rank2Types #-}
 
+-- | The 'Progress' monad with logging and error messages, for the
+-- Backpack configure path. Messages are emitted unconditionally; whether
+-- they are shown is the logger's business (DESIGN.md §13).
 module Distribution.Utils.LogProgress
   ( LogProgress
   , runLogProgress
@@ -13,21 +16,19 @@ module Distribution.Utils.LogProgress
   , addProgressCtx
   ) where
 
-import Control.Monad (ap, when)
+import Latti.Logger (Logger, logDebug, logWarn)
+import Control.Monad (ap)
 
 import Distribution.Simple.Utils
 import Distribution.Utils.Progress
-import Distribution.Verbosity
-import System.IO (hFlush, hPutStr, hPutStrLn)
 import Text.PrettyPrint
 
 type CtxMsg = Doc
 data LogMsg = WarnMsg Doc | InfoMsg Doc
 type ErrMsg = Doc
 
-data LogEnv = LogEnv
-  { le_verbosity :: Verbosity
-  , le_context :: [CtxMsg]
+newtype LogEnv = LogEnv
+  { le_context :: [CtxMsg]
   }
 
 -- | The 'Progress' monad with specialized logging and
@@ -45,74 +46,52 @@ instance Monad LogProgress where
   return = pure
   LogProgress m >>= f = LogProgress $ \r -> m r >>= \x -> unLogProgress (f x) r
 
--- | Run 'LogProgress', outputting traces according to 'Verbosity',
--- 'die' if there is an error.
-runLogProgress :: Verbosity -> LogProgress a -> IO a
-runLogProgress verbosity (LogProgress m) =
+-- | Run 'LogProgress', sending its messages to the logger, and 'die'' if
+-- there is an error.
+runLogProgress :: Logger -> LogProgress a -> IO a
+runLogProgress logger (LogProgress m) =
   foldProgress step_fn fail_fn return (m env)
   where
-    env =
-      LogEnv
-        { le_verbosity = verbosity
-        , le_context = []
-        }
+    env = LogEnv{le_context = []}
     step_fn :: LogMsg -> IO a -> IO a
-    step_fn msg go = putLogMsg verbosity msg >> go
+    step_fn msg go = putLogMsg logger msg >> go
     fail_fn :: ErrMsg -> IO a
-    fail_fn doc = do
-      dieNoWrap verbosity (render doc)
+    fail_fn doc = die' (render doc)
 
 -- | Run 'LogProgress' without doing anything: the result or the error
--- message, together with the messages it would have logged at this
--- verbosity, for the caller to print with 'putLogMsg' when it sees fit.
--- This is what makes a computation in 'LogProgress' usable as a pure
--- function, such as one that is forced from inside a lazy map.
-runLogProgressPure :: Verbosity -> LogProgress a -> ([LogMsg], Either Doc a)
-runLogProgressPure verbosity (LogProgress m) =
+-- message, together with the messages it would have logged, for the caller
+-- to print with 'putLogMsg' when it sees fit. This is what makes a
+-- computation in 'LogProgress' usable as a pure function, such as one that
+-- is forced from inside a lazy map.
+runLogProgressPure :: LogProgress a -> ([LogMsg], Either Doc a)
+runLogProgressPure (LogProgress m) =
   foldProgress step_fn fail_fn done_fn (m env)
   where
-    env =
-      LogEnv
-        { le_verbosity = verbosity
-        , le_context = []
-        }
+    env = LogEnv{le_context = []}
     step_fn msg (msgs, r) = (msg : msgs, r)
     fail_fn doc = ([], Left doc)
     done_fn x = ([], Right x)
 
--- | Print one message the way 'runLogProgress' does.
-putLogMsg :: Verbosity -> LogMsg -> IO ()
-putLogMsg verbosity (WarnMsg doc) = do
-  -- Log the warning to the stderr handle, but flush the stdout handle first,
-  -- to prevent interleaving (see Distribution.Simple.Utils.warnMessage).
-  let h = verbosityErrorHandle verbosity
-      flags = verbosityFlags verbosity
-  hFlush (verbosityChosenOutputHandle verbosity)
-  hPutStr h $ withOutputMarker flags (render doc ++ "\n")
-putLogMsg verbosity (InfoMsg doc) =
-  -- Don't mark 'infoProgress' messages (mostly Backpack internals)
-  hPutStrLn (verbosityChosenOutputHandle verbosity) (render doc)
+-- | Send one message to the logger the way 'runLogProgress' does.
+putLogMsg :: Logger -> LogMsg -> IO ()
+putLogMsg logger (WarnMsg doc) = logWarn logger (render doc)
+-- Mostly Backpack internals.
+putLogMsg logger (InfoMsg doc) = logDebug logger (render doc)
 
 -- | Output a warning trace message in 'LogProgress'.
 warnProgress :: Doc -> LogProgress ()
 warnProgress s = LogProgress $ \env ->
-  when (verbosityLevel (le_verbosity env) >= Normal) $
-    stepProgress $
-      WarnMsg $
-        hang (text "Warning:") 4 (formatMsg (le_context env) s)
+  stepProgress $ WarnMsg $ formatMsg (le_context env) s
 
 -- | Output an informational trace message in 'LogProgress'.
 infoProgress :: Doc -> LogProgress ()
-infoProgress s = LogProgress $ \env ->
-  when (verbosityLevel (le_verbosity env) >= Verbose) $
-    stepProgress $
-      InfoMsg s
+infoProgress s = LogProgress $ \_ ->
+  stepProgress $ InfoMsg s
 
 -- | Fail the computation with an error message.
 dieProgress :: Doc -> LogProgress a
 dieProgress s = LogProgress $ \env ->
-  failProgress $
-    hang (text "Error:") 4 (formatMsg (le_context env) s)
+  failProgress $ formatMsg (le_context env) s
 
 -- | Format a message with context. (Something simple for now.)
 formatMsg :: [CtxMsg] -> Doc -> Doc

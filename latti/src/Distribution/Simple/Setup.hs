@@ -128,6 +128,7 @@ module Distribution.Simple.Setup
   , buildingWhatDistPref
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
@@ -155,7 +156,6 @@ import Distribution.Simple.Setup.Repl
 import Distribution.Simple.Setup.Test
 import Distribution.Utils.Path
 
-import Distribution.Verbosity (VerbosityFlags)
 
 -- | What kind of build phase are we doing/hooking into?
 --
@@ -176,7 +176,7 @@ buildingWhatCommonFlags = \case
   BuildRepl flags -> replCommonFlags flags
   BuildHaddock flags -> haddockCommonFlags flags
 
-buildingWhatVerbosity :: BuildingWhat -> VerbosityFlags
+buildingWhatVerbosity :: BuildingWhat -> VerbosityLevel
 buildingWhatVerbosity = fromFlag . setupVerbosity . buildingWhatCommonFlags
 
 buildingWhatWorkingDir :: BuildingWhat -> Maybe (SymbolicPath CWD (Dir Pkg))

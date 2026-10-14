@@ -49,7 +49,7 @@ import Distribution.Utils.Path hiding (
     (<.>),
     (</>),
  )
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug)
 
 import Distribution.Pretty (Pretty (..), prettyShow)
 
@@ -649,7 +649,7 @@ postBuildProjectStatus
                 $ InstallPlan.toMap plan
 
 updatePostBuildProjectStatus ::
-    Verbosity ->
+    Logger ->
     -- | The project's up-to-date cache file
     FilePath ->
     ElaboratedInstallPlan ->
@@ -657,7 +657,7 @@ updatePostBuildProjectStatus ::
     BuildOutcomes ->
     IO PostBuildProjectStatus
 updatePostBuildProjectStatus
-    verbosity
+    logger
     upToDateFile
     elaboratedInstallPlan
     pkgsBuildStatus
@@ -676,28 +676,28 @@ updatePostBuildProjectStatus
         -- Report various possibly interesting things
         -- We additionally intersect with the packagesBuildInplace so that
         -- we don't show huge numbers of boring packages from the store.
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages definitely up to date: "
                 ++ displayPackageIdSet
                     ( packagesDefinitelyUpToDate
                         `Set.intersection` packagesBuildInplace
                     )
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages previously probably up to date: "
                 ++ displayPackageIdSet
                     ( previousUpToDate
                         `Set.intersection` packagesBuildInplace
                     )
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages now probably up to date: "
                 ++ displayPackageIdSet
                     ( packagesProbablyUpToDate
                         `Set.intersection` packagesBuildInplace
                     )
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages newly up to date: "
                 ++ displayPackageIdSet
                     ( packagesDefinitelyUpToDate
@@ -705,18 +705,18 @@ updatePostBuildProjectStatus
                         `Set.intersection` packagesBuildInplace
                     )
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages out to date: "
                 ++ displayPackageIdSet
                     ( packagesOutOfDate
                         `Set.intersection` packagesBuildInplace
                     )
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages invalid due to dep change: "
                 ++ displayPackageIdSet packagesInvalidByChangedLibDeps
 
-        debugNoWrap verbosity $
+        logDebug logger $
             "packages invalid due to build failure: "
                 ++ displayPackageIdSet packagesInvalidByFailedBuild
 

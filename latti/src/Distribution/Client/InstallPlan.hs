@@ -83,7 +83,6 @@ module Distribution.Client.InstallPlan (
     reverseDependencyClosure,
 ) where
 
-import GHC.Stack (HasCallStack)
 import Distribution.Pretty (Pretty (..), defaultStyle, prettyShow)
 
 import Distribution.Client.Types.ConfiguredId
@@ -309,7 +308,7 @@ mkInstallPlan loc graph indepGoals =
             , planIndepGoals = indepGoals
             }
 
-internalError :: HasCallStack => String -> String -> a
+internalError :: String -> String -> a
 internalError loc msg =
     error $
         "internal error in InstallPlan."

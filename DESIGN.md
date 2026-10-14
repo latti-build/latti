@@ -952,9 +952,10 @@ from cabal's default. Leaning yes.
   command line: it filters by severity and formats. The severities are
   `co-log-core`'s four, Debug, Info, Warning and Error. `-q`/`--quiet`
   shows Warning and Error, the default shows Info and up, `-v`/`--verbose`
-  shows Debug and up, and `-vv` also makes the tools Lattice runs verbose
-  (`ghc -v`, `ghc-pkg -v2`, `Setup -v3`); that tool chattiness is a plain
-  configuration value and is never read off the logger. Messages go to
+  shows Debug and up. `-vv` also makes the tools Lattice runs verbose
+  (`ghc -v`, `Setup -v3`) and `-q` makes them quiet (`ghc -v0`, which keeps
+  their warnings); that tool chattiness is a plain configuration value and
+  is never read off the logger. Messages go to
   stderr, one per line, unwrapped, with no timestamps, call stacks or
   output markers; colour and progress are the terminal sink's business, as
   above. An error is a plain exception that carries neither logger nor

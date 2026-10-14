@@ -15,7 +15,7 @@ module Distribution.Simple.Program.Ld
   ( combineObjectFiles
   ) where
 
-
+import Latti.Process (Stdio (..))
 import Distribution.Simple.Compiler (arResponseFilesSupported)
 import Distribution.Simple.Flag
   ( fromFlagOrDefault
@@ -40,9 +40,7 @@ import Distribution.Simple.Utils
   ( defaultTempFileOptions
   )
 import Distribution.Utils.Path
-import Distribution.Verbosity
-  ( Verbosity
-  )
+import Latti.Logger (Logger)
 
 import System.Directory
   ( renameFile
@@ -50,13 +48,14 @@ import System.Directory
 
 -- | Call @ld -r@ to link a bunch of object files together.
 combineObjectFiles
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> LocalBuildInfo
   -> ConfiguredProgram
   -> SymbolicPath Pkg File
   -> [SymbolicPath Pkg File]
   -> IO ()
-combineObjectFiles verbosity lbi ldProg target files = do
+combineObjectFiles logger stdio lbi ldProg target files = do
   -- Unlike "ar", the "ld" tool is not designed to be used with xargs. That is,
   -- if we have more object files than fit on a single command line then we
   -- have a slight problem. What we have to do is link files in batches into
@@ -93,15 +92,15 @@ combineObjectFiles verbosity lbi ldProg target files = do
 
     run :: [ProgramInvocation] -> IO ()
     run [] = return ()
-    run [inv] = runProgramInvocation verbosity inv
+    run [inv] = runProgramInvocation logger stdio inv
     run (inv : invs) = do
-      runProgramInvocation verbosity inv
+      runProgramInvocation logger stdio inv
       renameFile (i target) (i tmpfile)
       run invs
 
   if oldVersionManualOverride || responseArgumentsNotSupported
     then run $ multiStageProgramInvocation simple (initial, middle, final) (map getSymbolicPath files)
-    else withResponseFile verbosity defaultTempFileOptions "ld.rsp" Nothing (map getSymbolicPath files) $
-      \path -> runProgramInvocation verbosity $ invokeWithResponseFile path
+    else withResponseFile logger defaultTempFileOptions "ld.rsp" Nothing (map getSymbolicPath files) $
+      \path -> runProgramInvocation logger stdio $ invokeWithResponseFile path
   where
     tmpfile = target <.> "tmp" -- perhaps should use a proper temp file

@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Install
   , installCommand
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
@@ -43,7 +44,6 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -51,7 +51,7 @@ import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
--- | Flags to @install@: (package db, verbosity)
+-- | Flags to @install@: (package db, logger)
 data InstallFlags = InstallFlags
   { installCommonFlags :: !CommonSetupFlags
   , installPackageDB :: Flag PackageDB
@@ -62,7 +62,7 @@ data InstallFlags = InstallFlags
   deriving (Show, Generic)
 
 pattern InstallCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

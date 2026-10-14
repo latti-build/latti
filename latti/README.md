@@ -30,9 +30,11 @@ latti update                        # refresh the Hackage index
 ```
 
 Targets are `PKG`, `PKG:lib`, `PKG:NAME` or `PKG:KIND:NAME`, with KIND one of
-`lib`, `flib`, `exe`, `test`, `bench`. The options are `-v[N]`, `-j[N]`,
-`-w PATH`, `--dry-run`, `--locked`, `--keep-going` and `--offline`.
-`latti --help` lists them.
+`lib`, `flib`, `exe`, `test`, `bench`. The options are `-q`, `-v`, `-vv`,
+`-j[N]`, `-w PATH`, `--dry-run`, `--locked`, `--keep-going` and `--offline`.
+`latti --help` lists them. Messages go to stderr; `-q` keeps only warnings
+and errors, and quiets the tools too, `-v` adds what latti is doing, and
+`-vv` also makes the tools verbose (see [Logging](#logging)).
 
 **The lock.** Planning without `latti.lock` in the project root runs the
 solver and writes the lock. Planning with one does not solve: the plan is
@@ -148,7 +150,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 - `Compat.Prelude`, `Compat.Orphans`, `Compat.Semaphore` and `Compat.Tar`.
   Modules use the implicit `Prelude` with explicit imports (see [No
   `Distribution.Compat`](#no-distributioncompat)), plus `Distribution.Parsec`,
-  `Distribution.Pretty` and `Distribution.Verbosity` where they use them;
+  `Distribution.Pretty` and `Latti.Logger` where they use them;
 - `JobControl`, and with it `-jsem` and the `semaphore-compat` dependency.
   `InstallPlan.execute` runs each package in an `async` thread under a
   `QSem` of `-j` slots; the two locks around registration and the setup
@@ -300,6 +302,42 @@ The plan is unaffected: `plan.json` of a dry run is byte identical to the
 one the previous latti produced on all four projects under `test/projects`.
 The behaviour differences are the two above: configure does not run Cabal's
 package checks, and GHC is the only compiler.
+
+## Logging
+
+cabal's `Verbosity` is gone, and with it the inherited habit of deciding at
+every call site whether, where and how a message is shown (`DESIGN.md` §13).
+Two modules of Lattice's own replace it:
+
+- **`Latti.Logger`.** Contravariant logging on `co-log-core`: a `Logger` is a
+  `LogAction IO Message`, passed as an argument, and code that has something
+  to say emits a message at one of co-log-core's four severities (Debug,
+  Info, Warning, Error). The sink is built once, in `Main`, from the command
+  line: it drops what is below the threshold (`-q`: Warning; default: Info;
+  `-v`: Debug), writes each message as one locked, flushed line to stderr,
+  and prefixes warnings and errors. There is no notice level: cabal's
+  `notice` is Info here, its `info` and `debug` are Debug. A sink that needs
+  to be quieter for a sub-step is `quieter logger`, a contravariant map that
+  demotes each message one step, which is what `lessVerbose` was. Fatal
+  errors are plain exceptions, thrown where they happen (`die'`,
+  `dieWithException`) and rendered once, by the handler in `Main`, at Error;
+  they carry no verbosity, timestamp or call stack, and nothing is wrapped
+  to 79 columns any more.
+- **`Latti.Process`.** Where a child process's streams go is a `Stdio`,
+  passed beside the logger and consumed by one spawn site,
+  `runProcessWith`, which logs the command at Debug and never closes a
+  handle it was given. A process started during a build is `detached`: no
+  stdin, stdout and stderr to one handle, so a log keeps the order the
+  process wrote in. A build log is `withBuildLog`: the logger fanned out to
+  the file, plus the file as the process sink. Test suites get `terminal`.
+
+What survives of `Distribution.Verbosity` is `VerbosityLevel`, the level
+that tells the tools how chatty to be (`ghc -v`, `Setup -v3`): latti's
+`-vv`, a plain configuration value in the setup flags
+(`buildSettingToolVerbosity`, `toolVerbosity lbi`), never read off the
+logger. The `+flag` syntax, output markers, timestamps, call-stack traces,
+`VerboseException`, the `rawSystem*` family's handle juggling and
+`verbosityHack` are all gone.
 
 ## No `Distribution.Compat`
 

@@ -44,6 +44,7 @@ module Distribution.Simple.PreProcess
   )
 where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (foldM, when)
 import Data.Foldable (for_)
 import Data.List (isPrefixOf, isSuffixOf)
@@ -69,7 +70,7 @@ import Distribution.Simple.Test.LibV09
 import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 import Distribution.Version
 
 import System.Directory (doesDirectoryExist, doesFileExist)
@@ -86,7 +87,7 @@ import System.Info (arch, os)
 -- appropriate for preprocessors which do not have any sort of dependencies
 -- between modules.
 unsorted
-  :: Verbosity
+  :: Logger
   -> [path]
   -> [ModuleName]
   -> IO [ModuleName]
@@ -102,16 +103,18 @@ type PreProcessorExtras =
   -> IO [RelativePath Source File]
 
 mkSimplePreProcessor
-  :: (FilePath -> FilePath -> Verbosity -> IO ())
+  :: (FilePath -> FilePath -> Logger -> Stdio -> IO ())
   -> (FilePath, FilePath)
   -> (FilePath, FilePath)
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> IO ()
 mkSimplePreProcessor
   simplePP
   (inBaseDir, inRelativeFile)
   (outBaseDir, outRelativeFile)
-  verbosity = simplePP inFile outFile verbosity
+  logger
+  stdio = simplePP inFile outFile logger stdio
     where
       inFile = normalise (inBaseDir </> inRelativeFile)
       outFile = normalise (outBaseDir </> outRelativeFile)
@@ -120,10 +123,11 @@ runSimplePreProcessor
   :: PreProcessor
   -> FilePath
   -> FilePath
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> IO ()
-runSimplePreProcessor pp inFile outFile verbosity =
-  runPreProcessor pp (".", inFile) (".", outFile) verbosity
+runSimplePreProcessor pp inFile outFile logger stdio =
+  runPreProcessor pp (".", inFile) (".", outFile) logger stdio
 
 -- | A preprocessor for turning non-Haskell files with the given 'Suffix'
 -- (i.e. file extension) into plain Haskell source files.
@@ -140,14 +144,15 @@ preprocessComponent
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -> Bool
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> [PPSuffixHandler]
   -> IO ()
-preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
+preprocessComponent pd comp lbi clbi isSrcDist logger stdio handlers = do
   -- NB: never report instantiation here; we'll report it properly when
   -- building.
   setupMessage'
-    verbosity
+    logger
     "Preprocessing"
     (packageId pd)
     (componentLocalName clbi)
@@ -158,7 +163,7 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
             hsSourceDirs bi
               ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
       let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers verbosity dirs hndlrs (allLibModules lib clbi)
+      mods <- orderingFromHandlers logger dirs hndlrs (allLibModules lib clbi)
       for_ (map moduleNameSymbolicPath mods) $
         pre dirs (componentBuildDir lbi clbi) hndlrs
     (CFLib flib@ForeignLib{foreignLibBuildInfo = bi}) -> do
@@ -169,7 +174,7 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
                  , autogenPackageModulesDir lbi
                  ]
       let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers verbosity dirs hndlrs (foreignLibModules flib)
+      mods <- orderingFromHandlers logger dirs hndlrs (foreignLibModules flib)
       for_ (map moduleNameSymbolicPath mods) $
         pre dirs flibDir hndlrs
     (CExe exe@Executable{buildInfo = bi}) -> do
@@ -180,7 +185,7 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
                  , autogenPackageModulesDir lbi
                  ]
       let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers verbosity dirs hndlrs (otherModules bi)
+      mods <- orderingFromHandlers logger dirs hndlrs (otherModules bi)
       for_ (map moduleNameSymbolicPath mods) $
         pre dirs exeDir hndlrs
       pre (hsSourceDirs bi) exeDir (localHandlers bi) $
@@ -194,14 +199,14 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
           writeSimpleTestStub test (i testDir)
           preProcessTest test (makeRelativePathEx $ stubFilePath test) testDir
         TestSuiteUnsupported tt ->
-          dieWithException verbosity $ NoSupportForPreProcessingTest tt
+          dieWithException $ NoSupportForPreProcessingTest tt
     CBench bm@Benchmark{} -> do
       let benchDir = benchmarkBuildDir lbi bm
       case benchmarkInterface bm of
         BenchmarkExeV10 _ f ->
           preProcessBench bm f benchDir
         BenchmarkUnsupported tt ->
-          dieWithException verbosity $ NoSupportForPreProcessingBenchmark tt
+          dieWithException $ NoSupportForPreProcessingBenchmark tt
   where
     orderingFromHandlers v d hndlrs mods =
       foldM (\acc (_, pp) -> ppOrdering pp v d acc) mods hndlrs
@@ -211,7 +216,7 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
     mbWorkDir = mbWorkDirLBI lbi
     i = interpretSymbolicPathLBI lbi -- See Note [Symbolic paths] in Distribution.Utils.Path
     pre dirs dir lhndlrs fp =
-      preprocessFile mbWorkDir dirs dir isSrcDist fp verbosity builtinSuffixes lhndlrs True
+      preprocessFile mbWorkDir dirs dir isSrcDist fp logger stdio builtinSuffixes lhndlrs True
     preProcessTest test =
       preProcessComponent
         (testBuildInfo test)
@@ -241,7 +246,8 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
           outputDir
           isSrcDist
           (moduleNameSymbolicPath modu)
-          verbosity
+          logger
+          stdio
           builtinSuffixes
           biHandlers
           False
@@ -255,7 +261,8 @@ preprocessComponent pd comp lbi clbi isSrcDist verbosity handlers = do
         outputDir
         isSrcDist
         (dropExtensionsSymbolicPath exePath)
-        verbosity
+        logger
+        stdio
         builtinSuffixes
         biHandlers
         False
@@ -277,8 +284,10 @@ preprocessFile
   -- ^ preprocess for sdist
   -> RelativePath Source File
   -- ^ module file name
-  -> Verbosity
-  -- ^ verbosity
+  -> Logger
+  -- ^ logger
+  -> Stdio
+  -- ^ where the preprocessors' output goes
   -> [Suffix]
   -- ^ builtin suffixes
   -> [(Suffix, PreProcessor)]
@@ -286,7 +295,7 @@ preprocessFile
   -> Bool
   -- ^ fail on missing file
   -> IO ()
-preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile verbosity builtinSuffixes handlers failOnMissing = do
+preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile logger stdio builtinSuffixes handlers failOnMissing = do
   -- look for files in the various source dirs with this module name
   -- and a file extension of a known preprocessor
   psrcFiles <- findFileCwdWithExtension' mbWorkDir (map fst handlers) searchLoc baseFile
@@ -305,7 +314,7 @@ preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile verbosity builtinS
       bsrcFiles <- findFileCwdWithExtension mbWorkDir builtinSuffixes (buildAsSrcLoc : searchLoc) baseFile
       case (bsrcFiles, failOnMissing) of
         (Nothing, True) ->
-          dieWithException verbosity $
+          dieWithException $
             CantFindSourceForPreProcessFile $
               "can't find source for "
                 ++ getSymbolicPath baseFile
@@ -339,7 +348,7 @@ preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile verbosity builtinS
             i psrcFile `moreRecentFile` i ppsrcFile
         when recomp $ do
           let destDir = i buildLoc </> takeDirectory srcStem
-          createDirectoryIfMissingVerbose verbosity True destDir
+          createDirectoryIfMissingVerbose logger True destDir
           runPreProcessorWithHsBootHack
             pp
             (psrcLoc, getSymbolicPath psrcRelFile)
@@ -366,7 +375,8 @@ preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile verbosity builtinS
           pp
           (getSymbolicPath inBaseDir, inRelativeFile)
           (getSymbolicPath outBaseDir, outRelativeFile)
-          verbosity
+          logger
+          stdio
 
         -- Here we interact directly with the file system, so we must
         -- interpret symbolic paths with respect to the working directory.
@@ -376,7 +386,7 @@ preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile verbosity builtinS
           inBoot = replaceExtension inFile "hs-boot"
           outBoot = replaceExtension outFile "hs-boot"
         exists <- doesFileExist inBoot
-        when exists $ copyFileVerbose verbosity inBoot outBoot
+        when exists $ copyFileVerbose logger inBoot outBoot
 
 -- ------------------------------------------------------------
 
@@ -391,9 +401,9 @@ ppUnlit =
   PreProcessor
     { platformIndependent = True
     , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity ->
+    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile _logger _stdio ->
         withUTF8FileContents inFile $ \contents ->
-          either (writeUTF8File outFile) (dieWithException verbosity) (unlit inFile contents)
+          either (writeUTF8File outFile) dieWithException (unlit inFile contents)
     }
 
 ppCpp :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
@@ -421,14 +431,14 @@ ppGhcCpp program xHs extraArgs _bi lbi clbi =
   PreProcessor
     { platformIndependent = False
     , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity -> do
+    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
         (prog, version, _) <-
           requireProgramVersion
-            verbosity
+            logger
             program
             anyVersion
             (withPrograms lbi)
-        runProgramCwd verbosity (mbWorkDirLBI lbi) prog $
+        runProgramCwd logger stdio (mbWorkDirLBI lbi) prog $
           ["-E", "-cpp"]
             -- This is a bit of an ugly hack. We're going to
             -- unlit the file ourselves later on if appropriate,
@@ -450,14 +460,14 @@ ppCpphs extraArgs _bi lbi clbi =
   PreProcessor
     { platformIndependent = False
     , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity -> do
+    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
         (cpphsProg, cpphsVersion, _) <-
           requireProgramVersion
-            verbosity
+            logger
             cpphsProgram
             anyVersion
             (withPrograms lbi)
-        runProgramCwd verbosity (mbWorkDirLBI lbi) cpphsProg $
+        runProgramCwd logger stdio (mbWorkDirLBI lbi) cpphsProg $
           ("-O" ++ outFile)
             : inFile
             : "--noline"
@@ -475,15 +485,15 @@ ppHsc2hs bi lbi clbi =
   PreProcessor
     { platformIndependent = False
     , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity -> do
-        (gccProg, _) <- requireProgram verbosity gccProgram (withPrograms lbi)
+    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
+        (gccProg, _) <- requireProgram logger gccProgram (withPrograms lbi)
         (hsc2hsProg, hsc2hsVersion, _) <-
           requireProgramVersion
-            verbosity
+            logger
             hsc2hsProgram
             anyVersion
             (withPrograms lbi)
-        let runHsc2hs = runProgramCwd verbosity mbWorkDir hsc2hsProg
+        let runHsc2hs = runProgramCwd logger stdio mbWorkDir hsc2hsProg
         -- See Trac #13896 and https://github.com/haskell/cabal/issues/3122.
         let isCross = hostPlatform lbi /= buildPlatform
             prependCrossFlags = if isCross then ("-x" :) else id
@@ -492,7 +502,7 @@ ppHsc2hs bi lbi clbi =
         if hsc2hsSupportsResponseFiles
           then
             withResponseFile
-              verbosity
+              logger
               defaultTempFileOptions
               "hsc2hs-response.txt"
               Nothing
@@ -664,15 +674,16 @@ ppC2hs bi lbi clbi =
     , runPreProcessor =
         \(inBaseDir, inRelativeFile)
          (outBaseDir, outRelativeFile)
-         verbosity -> do
+         logger
+         stdio -> do
             (c2hsProg, _, _) <-
               requireProgramVersion
-                verbosity
+                logger
                 c2hsProgram
                 (orLaterVersion (mkVersion [0, 15]))
                 (withPrograms lbi)
-            (gccProg, _) <- requireProgram verbosity gccProgram (withPrograms lbi)
-            runProgramCwd verbosity mbWorkDir c2hsProg $
+            (gccProg, _) <- requireProgram logger gccProgram (withPrograms lbi)
+            runProgramCwd logger stdio mbWorkDir c2hsProg $
               -- Options from the current package:
               ["--cpp=" ++ programPath gccProg, "--cppopts=-E"]
                 ++ ["--cppopts=" ++ opt | opt <- getCppOptions bi lbi]
@@ -843,9 +854,8 @@ standardPP lbi prog args =
   PreProcessor
     { platformIndependent = False
     , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity ->
-        runDbProgramCwd
-          verbosity
+    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio ->
+        runDbProgramCwd logger stdio
           (mbWorkDirLBI lbi)
           prog
           (withPrograms lbi)
@@ -874,23 +884,23 @@ knownExtrasHandlers = [ppC2hsExtras, ppHsc2hsExtras]
 -- | Find any extra C sources generated by preprocessing that need to
 -- be added to the component (addresses issue #238).
 preprocessExtras
-  :: Verbosity
+  :: Logger
   -> Component
   -> LocalBuildInfo
   -> IO [SymbolicPath Pkg File]
-preprocessExtras verbosity comp lbi = case comp of
+preprocessExtras _logger comp lbi = case comp of
   CLib _ -> pp $ buildDir lbi
   (CExe exe@Executable{}) -> pp $ exeBuildDir lbi exe
   (CFLib flib@ForeignLib{}) -> pp $ flibBuildDir lbi flib
   CTest test ->
     case testInterface test of
       TestSuiteUnsupported tt ->
-        dieWithException verbosity $ NoSupportPreProcessingTestExtras tt
+        dieWithException $ NoSupportPreProcessingTestExtras tt
       _ -> pp $ testBuildDir lbi test
   CBench bm ->
     case benchmarkInterface bm of
       BenchmarkUnsupported tt ->
-        dieWithException verbosity $ NoSupportPreProcessingBenchmarkExtras tt
+        dieWithException $ NoSupportPreProcessingBenchmarkExtras tt
       _ -> pp $ benchmarkBuildDir lbi bm
   where
     pp :: SymbolicPath Pkg (Dir Build) -> IO [SymbolicPath Pkg File]
@@ -902,7 +912,7 @@ preprocessExtras verbosity comp lbi = case comp of
       b <- doesDirectoryExist (interpretSymbolicPathLBI lbi dir)
       if b
         then do
-          xs <- for knownExtrasHandlers $ withLexicalCallStack $ \f -> f mbWorkDir dir
+          xs <- for knownExtrasHandlers $ \f -> f mbWorkDir dir
           let not_subs =
                 map (dir </>) $
                   filter (not_sub . getSymbolicPath) $

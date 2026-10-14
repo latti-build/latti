@@ -34,6 +34,7 @@ module Distribution.Simple.Setup.Test
   , testOptions'
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)
 import Data.Char (isAlpha)
@@ -50,7 +51,6 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 import qualified Text.PrettyPrint as Disp
 
@@ -106,7 +106,7 @@ data TestFlags = TestFlags
   deriving (Show, Generic)
 
 pattern TestCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

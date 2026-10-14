@@ -6,8 +6,7 @@ module Distribution.Client.Security.DNS (
 
 import Control.Exception (Exception (..), SomeException, evaluate, try)
 
-import Distribution.Simple.Utils
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logDebug, logWarn)
 import Network.URI (URI (..), URIAuth (..), parseURI)
 
 #if defined(MIN_VERSION_resolv) || defined(MIN_VERSION_windns)
@@ -48,11 +47,11 @@ import Text.Read (readMaybe)
 -- @hackage.haskell.org@ DNS entry, so an the additional
 -- @_mirrors.hackage.haskell.org@ DNS entry in the same SOA doesn't
 -- constitute a significant new attack vector anyway.
-queryBootstrapMirrors :: Verbosity -> URI -> IO [URI]
+queryBootstrapMirrors :: Logger -> URI -> IO [URI]
 
 #if defined(MIN_VERSION_resolv) || defined(MIN_VERSION_windns)
 -- use @resolv@ package for performing DNS queries
-queryBootstrapMirrors verbosity repoUri
+queryBootstrapMirrors logger repoUri
   | Just auth <- uriAuthority repoUri = do
          let mirrorsDnsName = Name (BS.Char8.pack ("_mirrors." ++ uriRegName auth))
 
@@ -62,16 +61,16 @@ queryBootstrapMirrors verbosity repoUri
 
          mirrors <- case mirrors' of
              Left e -> do
-                 warn verbosity ("Caught exception during _mirrors lookup:"++
+                 logWarn logger ("Caught exception during _mirrors lookup:"++
                                  displayException (e :: SomeException))
                  return []
              Right v -> return v
 
          if null mirrors
-         then warn verbosity ("No mirrors found for " ++ show repoUri)
-         else do info verbosity ("located " ++ show (length mirrors) ++
+         then logWarn logger ("No mirrors found for " ++ show repoUri)
+         else do logDebug logger ("located " ++ show (length mirrors) ++
                                  " mirrors for " ++ show repoUri ++ " :")
-                 for_ mirrors $ \url -> info verbosity ("- " ++ show url)
+                 for_ mirrors $ \url -> logDebug logger ("- " ++ show url)
 
          return mirrors
 
@@ -89,36 +88,36 @@ extractMirrors txtChunks = mapMaybe (parseURI . snd) . sort $ vals
 ----------------------------------------------------------------------------
 #else /* !defined(MIN_VERSION_resolv) */
 -- use external method via @nslookup@
-queryBootstrapMirrors verbosity repoUri
+queryBootstrapMirrors logger repoUri
   | Just auth <- uriAuthority repoUri = do
-        progdb <- configureAllKnownPrograms verbosity $
+        progdb <- configureAllKnownPrograms logger $
                   addKnownProgram nslookupProg emptyProgramDb
 
         case lookupProgram nslookupProg progdb of
           Nothing -> do
-              warn verbosity "'nslookup' tool missing - can't locate mirrors"
+              logWarn logger "'nslookup' tool missing - can't locate mirrors"
               return []
 
           Just nslookup -> do
               let mirrorsDnsName = "_mirrors." ++ uriRegName auth
 
               mirrors' <- try $ do
-                  out <- getProgramInvocationOutput verbosity $
+                  out <- getProgramInvocationOutput logger $
                          programInvocation nslookup ["-query=TXT", mirrorsDnsName]
                   evaluate (force $ extractMirrors mirrorsDnsName out)
 
               mirrors <- case mirrors' of
                 Left e -> do
-                    warn verbosity ("Caught exception during _mirrors lookup:"++
+                    logWarn logger ("Caught exception during _mirrors lookup:"++
                                     displayException (e :: SomeException))
                     return []
                 Right v -> return v
 
               if null mirrors
-              then warn verbosity ("No mirrors found for " ++ show repoUri)
-              else do info verbosity ("located " ++ show (length mirrors) ++
+              then logWarn logger ("No mirrors found for " ++ show repoUri)
+              else do logDebug logger ("located " ++ show (length mirrors) ++
                                       " mirrors for " ++ show repoUri ++ " :")
-                      for_ mirrors $ \url -> info verbosity ("- " ++ show url)
+                      for_ mirrors $ \url -> logDebug logger ("- " ++ show url)
 
               return mirrors
 

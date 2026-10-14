@@ -8,7 +8,7 @@ module Distribution.Client.SrcDist (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger)
 
 import Control.Monad.State.Lazy (StateT, evalStateT, gets, modify)
 import Control.Monad.Trans (liftIO)
@@ -44,14 +44,14 @@ import System.FilePath
 --
 -- Used in sandbox and projectbuilding.
 -- TODO: when sandboxes are removed, move to ProjectBuilding.
-allPackageSourceFiles :: Verbosity -> FilePath -> IO [FilePath]
-allPackageSourceFiles verbosity packageDir = do
+allPackageSourceFiles :: Logger -> FilePath -> IO [FilePath]
+allPackageSourceFiles logger packageDir = do
     let err = "Error reading source files of package."
-    gpd <- tryReadAddSourcePackageDesc verbosity packageDir err
+    gpd <- tryReadAddSourcePackageDesc logger packageDir err
     let pd = flattenPackageDescription gpd
     srcs <-
         listPackageSourcesWithDie
-            verbosity
+            logger
             (\_ _ -> return [])
             (Just $ makeSymbolicPath packageDir)
             pd
@@ -60,18 +60,18 @@ allPackageSourceFiles verbosity packageDir = do
 
 -- | Create a tarball for a package in a directory
 packageDirToSdist ::
-    Verbosity ->
+    Logger ->
     -- | read in GPD
     GenericPackageDescription ->
     -- | directory containing that GPD
     FilePath ->
     -- | resulting sdist tarball
     IO BSL.ByteString
-packageDirToSdist verbosity gpd dir = do
-    -- let thisDie :: Verbosity -> String -> IO a
-    --    thisDie v s = die' v $ "sdist of " <> prettyShow (packageId gpd) ++ ": " ++ s
+packageDirToSdist logger gpd dir = do
+    -- let thisDie :: Logger -> String -> IO a
+    --    thisDie v s = die' $ "sdist of " <> prettyShow (packageId gpd) ++ ": " ++ s
     absDir <- canonicalizePath dir
-    files' <- listPackageSourcesWithDie verbosity dieWithException (Just $ makeSymbolicPath absDir) (flattenPackageDescription gpd) knownSuffixHandlers
+    files' <- listPackageSourcesWithDie logger (const dieWithException) (Just $ makeSymbolicPath absDir) (flattenPackageDescription gpd) knownSuffixHandlers
     let files :: [FilePath]
         files = ordNub $ sort $ map (normalise . getSymbolicPath) files'
 
@@ -80,7 +80,7 @@ packageDirToSdist verbosity gpd dir = do
             let prefix = prettyShow (packageId gpd)
             modify (Set.insert prefix)
             case Tar.toTarPath True prefix of
-                Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                Left err -> liftIO $ dieWithException $ ErrorPackingSdist err
                 Right path -> tell [Tar.directoryEntry path]
 
             for_ files $ \file -> do
@@ -90,12 +90,12 @@ packageDirToSdist verbosity gpd dir = do
                 when needsEntry $ do
                     modify (Set.insert fileDir)
                     case Tar.toTarPath True fileDir of
-                        Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                        Left err -> liftIO $ dieWithException $ ErrorPackingSdist err
                         Right path -> tell [Tar.directoryEntry path]
 
                 contents <- liftIO . fmap BSL.fromStrict . BS.readFile $ dir </> file
                 case Tar.toTarPath False (prefix </> file) of
-                    Left err -> liftIO $ dieWithException verbosity $ ErrorPackingSdist err
+                    Left err -> liftIO $ dieWithException $ ErrorPackingSdist err
                     Right path -> tell [(Tar.fileEntry path contents){Tar.entryPermissions = Tar.ordinaryFilePermissions}]
 
     entries <- execWriterT (evalStateT entriesM mempty)

@@ -32,8 +32,7 @@ module Distribution.Client.FetchUtils (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity
-    ( Verbosity, modifyVerbosityFlags, verboseUnmarkOutput )
+import Latti.Logger (Logger, logDebug, logWarn)
 
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..),
@@ -54,11 +53,7 @@ import Distribution.Package (
     packageName,
     packageVersion,
  )
-import Distribution.Simple.Utils (
-    debug,
-    info,
-    warn,
- )
+
 import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import qualified Control.Exception.Safe as Safe
@@ -108,7 +103,7 @@ checkRepoTarballFetched repo pkgid = do
         else return Nothing
 
 verifyFetchedTarballs ::
-    Verbosity ->
+    Logger ->
     RepoContext ->
     Repo ->
     [PackageId] ->
@@ -117,7 +112,7 @@ verifyFetchedTarballs ::
             (Repo, PackageId) -- Verified
             (Repo, PackageId) -- unverified)
         ]
-verifyFetchedTarballs verbosity repoCtxt repo pkgids =
+verifyFetchedTarballs logger repoCtxt repo pkgids =
     -- Establish the context once per repo (see #10110), this codepath is important
     -- to be fast as it can happen when no other building happens.
     let establishContext k =
@@ -130,17 +125,17 @@ verifyFetchedTarballs verbosity repoCtxt repo pkgids =
             establishContext $ \mCallbacks ->
                 forM pkgids $ \pkgid -> do
                     let file = packageFile repo pkgid
-                    res <- verifyFetchedTarball verbosity file mCallbacks pkgid
+                    res <- verifyFetchedTarball logger file mCallbacks pkgid
                     return $ if res then Left (repo, pkgid) else Right (repo, pkgid)
 
-verifyFetchedTarball :: Verbosity -> FilePath -> Maybe Sec.IndexCallbacks -> PackageId -> IO Bool
-verifyFetchedTarball verbosity file mCallbacks pkgid =
+verifyFetchedTarball :: Logger -> FilePath -> Maybe Sec.IndexCallbacks -> PackageId -> IO Bool
+verifyFetchedTarball logger file mCallbacks pkgid =
     let
         handleError :: IO Bool -> IO Bool
         handleError act = do
             res <- Safe.try act
             case res of
-                Left e -> warn verbosity ("Error verifying fetched tarball " ++ file ++ ", will redownload: " ++ show (e :: SomeException)) >> pure False
+                Left e -> logWarn logger ("Error verifying fetched tarball " ++ file ++ ", will redownload: " ++ show (e :: SomeException)) >> pure False
                 Right b -> pure b
      in
         handleError $ do
@@ -150,7 +145,7 @@ verifyFetchedTarball verbosity file mCallbacks pkgid =
                 else case mCallbacks of
                     -- a secure repo has hashes we can compare against to confirm this is the correct file.
                     Just callbacks ->
-                        let warnAndFail s = warn verbosity ("Fetched tarball " ++ file ++ " does not match server, will redownload: " ++ s) >> return False
+                        let warnAndFail s = logWarn logger ("Fetched tarball " ++ file ++ " does not match server, will redownload: " ++ s) >> return False
                          in -- the do block in parens is due to dealing with the checked exceptions mechanism.
                             ( do
                                 fileInfo <- Sec.indexLookupFileInfo callbacks pkgid
@@ -169,32 +164,32 @@ verifyFetchedTarball verbosity file mCallbacks pkgid =
 
 -- | Fetch a package if we don't have it already.
 fetchPackage ::
-    Verbosity ->
+    Logger ->
     RepoContext ->
     PackageLocation ->
     IO FetchedSource
-fetchPackage verbosity repoCtxt loc = case loc of
+fetchPackage logger repoCtxt loc = case loc of
     LocalUnpackedPackage dir ->
         return (SourceDirectory dir)
     RepoTarballPackage repo pkgid ->
-        SourceTarball <$> fetchRepoTarball verbosity repoCtxt repo pkgid
+        SourceTarball <$> fetchRepoTarball logger repoCtxt repo pkgid
 
 -- | Fetch a repo package if we don't have it already.
-fetchRepoTarball :: Verbosity -> RepoContext -> Repo -> PackageId -> IO FilePath
-fetchRepoTarball verbosity' repoCtxt repo pkgid = do
+fetchRepoTarball :: Logger -> RepoContext -> Repo -> PackageId -> IO FilePath
+fetchRepoTarball logger' repoCtxt repo pkgid = do
     fetched <- doesFileExist (packageFile repo pkgid)
     if fetched
         then do
-            info verbosity $ prettyShow pkgid ++ " has already been downloaded."
+            logDebug logger $ prettyShow pkgid ++ " has already been downloaded."
             return (packageFile repo pkgid)
         else do
-            progressMessage verbosity ProgressDownloading (prettyShow pkgid)
+            progressMessage logger ProgressDownloading (prettyShow pkgid)
             res <- downloadRepoPackage
-            progressMessage verbosity ProgressDownloaded (prettyShow pkgid)
+            progressMessage logger ProgressDownloaded (prettyShow pkgid)
             return res
   where
     -- whether we download or not is non-deterministic
-    verbosity = modifyVerbosityFlags verboseUnmarkOutput verbosity'
+    logger = logger'
 
     downloadRepoPackage :: IO FilePath
     downloadRepoPackage = case repo of
@@ -204,7 +199,7 @@ fetchRepoTarball verbosity' repoCtxt repo pkgid = do
                 path = packageFile repo pkgid
             createDirectoryIfMissing True dir
             Sec.uncheckClientErrors $ do
-                info verbosity ("Writing " ++ path)
+                logDebug logger ("Writing " ++ path)
                 Sec.downloadPackage' rep pkgid path
             return path
 
@@ -231,12 +226,12 @@ type AsyncFetchMap =
 -- Synchronous exceptions raised by the download actions are delivered
 -- via 'waitAsyncFetchPackage'.
 asyncFetchPackages ::
-    Verbosity ->
+    Logger ->
     RepoContext ->
     [PackageLocation] ->
     (AsyncFetchMap -> IO a) ->
     IO a
-asyncFetchPackages verbosity repoCtxt pkglocs body = do
+asyncFetchPackages logger repoCtxt pkglocs body = do
     -- TODO: [nice to have] use parallel downloads?
 
     asyncDownloadVars <-
@@ -256,7 +251,7 @@ asyncFetchPackages verbosity repoCtxt pkglocs body = do
                 -- specifically 'AsyncCancelled' thrown at us from 'concurrently'.
                 result <-
                     Safe.try $
-                        fetchPackage (modifyVerbosityFlags verboseUnmarkOutput verbosity) repoCtxt pkgloc
+                        fetchPackage (logger) repoCtxt pkgloc
                 putMVar var result
 
     (_, res) <-
@@ -276,14 +271,14 @@ asyncFetchPackages verbosity repoCtxt pkglocs body = do
 -- download phase so we end up using 'waitAsyncFetchPackage' twice on
 -- the same package. C.f. #4461.
 waitAsyncFetchPackage ::
-    Verbosity ->
+    Logger ->
     AsyncFetchMap ->
     PackageLocation ->
     IO FetchedSource
-waitAsyncFetchPackage verbosity downloadMap srcloc =
+waitAsyncFetchPackage logger downloadMap srcloc =
     case Map.lookup srcloc downloadMap of
         Just hnd -> do
-            debug verbosity $ "Waiting for download of " ++ show srcloc
+            logDebug logger $ "Waiting for download of " ++ show srcloc
             either throwIO return =<< readMVar hnd
         Nothing -> fail "waitAsyncFetchPackage: package not being downloaded"
 

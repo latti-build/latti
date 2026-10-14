@@ -65,6 +65,7 @@ module Distribution.Client.Dependency (
     PreSolver(..)
 ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty ( prettyShow, Pretty(..) )
 import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
 import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
@@ -131,9 +132,6 @@ import Distribution.Types.Dependency
 import Distribution.Types.DependencySatisfaction (
     DependencySatisfaction (..),
  )
-import Distribution.Verbosity (
-    VerbosityLevel (..),
- )
 import Distribution.Version
 
 import Distribution.Simple.Utils (ordNub)
@@ -188,7 +186,6 @@ import Data.Char (isAlpha, toLower)
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
-
 
 -- ------------------------------------------------------------
 
@@ -1076,7 +1073,7 @@ resolveWithoutDependencies
             _allowBootLibInstalls
             _onlyConstrained
             _order
-            _verbosity
+            _logger
         ) =
         collectEithers $ map selectPackage (Set.toList targets)
       where

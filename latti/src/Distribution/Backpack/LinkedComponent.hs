@@ -39,7 +39,7 @@ import Distribution.Simple.LocalBuildInfo
 import Distribution.Types.AnnotatedId
 import Distribution.Types.ComponentInclude
 import Distribution.Utils.LogProgress
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import qualified Data.Map as Map
 import qualified Data.Set as Set
@@ -116,7 +116,7 @@ instance Package LinkedComponent where
   packageId = lc_pkgid
 
 toLinkedComponent
-  :: Verbosity
+  :: Logger
   -> Bool
   -- ^ Whether there are any "promised" package dependencies which we won't find already installed.
   -> FullDb
@@ -125,7 +125,7 @@ toLinkedComponent
   -> ConfiguredComponent
   -> LogProgress LinkedComponent
 toLinkedComponent
-  verbosity
+  logger
   anyPromised
   db
   this_pid
@@ -202,7 +202,7 @@ toLinkedComponent
       , linked_includes0 :: [ComponentInclude OpenUnitId ModuleRenaming]
       , linked_sig_includes0 :: [ComponentInclude OpenUnitId ModuleRenaming]
       ) <-
-      orErr $ runUnifyM verbosity this_cid db $ do
+      orErr $ runUnifyM logger this_cid db $ do
         -- The unification monad is implemented using mutable
         -- references.  Thus, we must convert our *pure* data
         -- structures into mutable ones to perform unification.
@@ -417,7 +417,7 @@ toLinkedComponent
 -- Handle mix-in linking for components.  In the absence of Backpack,
 -- every ComponentId gets converted into a UnitId by way of SimpleUnitId.
 toLinkedComponents
-  :: Verbosity
+  :: Logger
   -> Bool
   -- ^ Whether there are any "promised" package dependencies which we won't
   -- find already installed.
@@ -426,7 +426,7 @@ toLinkedComponents
   -> LinkedComponentMap
   -> [ConfiguredComponent]
   -> LogProgress [LinkedComponent]
-toLinkedComponents verbosity anyPromised db this_pid lc_map0 comps =
+toLinkedComponents logger anyPromised db this_pid lc_map0 comps =
   fmap snd (mapAccumM go lc_map0 comps)
   where
     go
@@ -436,7 +436,7 @@ toLinkedComponents verbosity anyPromised db this_pid lc_map0 comps =
     go lc_map cc = do
       lc <-
         addProgressCtx (text "In the stanza" <+> text (componentNameStanza (cc_name cc))) $
-          toLinkedComponent verbosity anyPromised db this_pid lc_map cc
+          toLinkedComponent logger anyPromised db this_pid lc_map cc
       return (extendLinkedComponentMap lc lc_map, lc)
 
 type LinkedComponentMap = Map ComponentId (OpenUnitId, ModuleShape)

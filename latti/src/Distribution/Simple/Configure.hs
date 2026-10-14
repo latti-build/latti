@@ -27,7 +27,7 @@
 --
 -- Then based on all this it saves the info in the 'LocalBuildInfo' and writes
 -- it out to the @dist\/setup-config@ file. It also displays various details to
--- the user, the amount of information displayed depending on the verbosity
+-- the user, the amount of information displayed depending on the logger
 -- level.
 module Distribution.Simple.Configure
   ( computeComponentId
@@ -73,7 +73,7 @@ import Distribution.Simple.Setup.Config as Setup
 import Distribution.Simple.Utils
 import Distribution.System
 import qualified Distribution.Types.LocalBuildConfig as LBC
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logWarn)
 import Distribution.Version
 
 import qualified Distribution.Simple.GHC as GHC
@@ -93,7 +93,6 @@ import System.Directory
 -- * Configuration
 
 -- -----------------------------------------------------------------------------
-
 
 -- | Adjust 'LBC.BuildOptions' to be compatible with the given 'Compiler' and
 -- 'ProgramDb'.
@@ -191,9 +190,6 @@ buildOptionsAdjustmentWarnings comp opts0 opts1 =
        , not (LBC.exeCoverage opts1)
        ]
 
-
-
-
 addExtraIncludeLibDirsFromConfigFlags
   :: PackageDescription -> ConfigFlags -> PackageDescription
 addExtraIncludeLibDirsFromConfigFlags pkg_descr cfg =
@@ -243,7 +239,6 @@ addExtraIncludeLibDirsFromConfigFlags pkg_descr cfg =
         , benchmarks = modifyBenchmark `map` benchmarks pkg_descr
         }
 
-
 -- Note. We try as much as possible to _prepend_ rather than postpend the extra-prog-path
 -- so that we can override the system path. However, in a v2-build, at this point, the "system" path
 -- has already been extended by both the built-tools-depends paths, as well as the program-path-extra
@@ -253,7 +248,6 @@ addExtraIncludeLibDirsFromConfigFlags pkg_descr cfg =
 
 -- -----------------------------------------------------------------------------
 -- Helper functions for configure
-
 
 -- | Compute the effective value of the profiling flags
 -- @--enable-library-profiling@ and @--enable-executable-profiling@
@@ -288,38 +282,35 @@ computeEffectiveProfiling cfg =
           (configProfShared cfg)
    in (tryLibProfiling, tryLibProfilingShared, tryExeProfiling)
 
-
-
-
 -- | List all installed packages in the given package databases.
 -- Non-existent package databases do not cause errors, they just get skipped
 -- with a warning and treated as empty ones, since technically they do not
 -- contain any package.
 getInstalledPackages
-  :: Verbosity
+  :: Logger
   -> Compiler
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBStackX (SymbolicPath from (Dir PkgDB))
   -- ^ The stack of package databases.
   -> ProgramDb
   -> IO InstalledPackageIndex
-getInstalledPackages verbosity comp mbWorkDir packageDBs progdb = do
+getInstalledPackages logger comp mbWorkDir packageDBs progdb = do
   when (null packageDBs) $
-    dieWithException verbosity NoPackageDatabaseSpecified
+    dieWithException NoPackageDatabaseSpecified
 
-  info verbosity "Reading installed packages..."
+  logDebug logger "Reading installed packages..."
   -- do not check empty packagedbs (ghc-pkg would error out)
   packageDBs' <- filterM packageDBExists packageDBs
   case compilerFlavor comp of
-    GHC -> GHC.getInstalledPackages verbosity mbWorkDir packageDBs' progdb
+    GHC -> GHC.getInstalledPackages logger mbWorkDir packageDBs' progdb
     flv ->
-      dieWithException verbosity $ HowToFindInstalledPackages flv
+      dieWithException $ HowToFindInstalledPackages flv
   where
     packageDBExists (SpecificPackageDB path0) = do
       let path = interpretSymbolicPath mbWorkDir path0
       exists <- doesPathExist path
       unless exists $
-        warn verbosity $
+        logWarn logger $
           "Package db " <> path <> " does not exist yet"
       return exists
     -- Checking the user and global package dbs is more complicated and needs
@@ -335,40 +326,40 @@ getInstalledPackages verbosity comp mbWorkDir packageDBs progdb = do
 -- on the package database stack in question.  However, when sandboxes
 -- are involved these sanity checks are not desirable.
 getPackageDBContents
-  :: Verbosity
+  :: Logger
   -> Compiler
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> ProgramDb
   -> IO InstalledPackageIndex
-getPackageDBContents verbosity comp mbWorkDir packageDB progdb = do
-  info verbosity "Reading installed packages..."
+getPackageDBContents logger comp mbWorkDir packageDB progdb = do
+  logDebug logger "Reading installed packages..."
   case compilerFlavor comp of
-    GHC -> GHC.getPackageDBContents verbosity mbWorkDir packageDB progdb
+    GHC -> GHC.getPackageDBContents logger mbWorkDir packageDB progdb
     -- For other compilers, try to fall back on 'getInstalledPackages'.
-    _ -> getInstalledPackages verbosity comp mbWorkDir [packageDB] progdb
+    _ -> getInstalledPackages logger comp mbWorkDir [packageDB] progdb
 
 -- | A set of files (or directories) that can be monitored to detect when
 -- there might have been a change in the installed packages.
 getInstalledPackagesMonitorFiles
-  :: Verbosity
+  :: Logger
   -> Compiler
   -> Maybe (SymbolicPath CWD ('Dir from))
   -> PackageDBStackS from
   -> ProgramDb
   -> Platform
   -> IO [FilePath]
-getInstalledPackagesMonitorFiles verbosity comp mbWorkDir packageDBs progdb platform =
+getInstalledPackagesMonitorFiles logger comp mbWorkDir packageDBs progdb platform =
   case compilerFlavor comp of
     GHC ->
       GHC.getInstalledPackagesMonitorFiles
-        verbosity
+        logger
         mbWorkDir
         platform
         progdb
         packageDBs
     other -> do
-      warn verbosity $
+      logWarn logger $
         "don't know how to find change monitoring files for "
           ++ "the installed package databases for "
           ++ prettyShow other
@@ -377,8 +368,8 @@ getInstalledPackagesMonitorFiles verbosity comp mbWorkDir packageDBs progdb plat
 -- | Looks up the 'InstalledPackageInfo' of the given 'UnitId's from the
 -- 'PackageDBStack' in the 'LocalBuildInfo'.
 getInstalledPackagesById
-  :: Exception (VerboseException exception)
-  => Verbosity
+  :: Exception exception
+  => Logger
   -> LocalBuildInfo
   -> (UnitId -> exception)
   -- ^ Construct an exception that is thrown if a
@@ -387,12 +378,12 @@ getInstalledPackagesById
   -> [UnitId]
   -- ^ The unit ids to lookup in the installed packages
   -> IO [InstalledPackageInfo]
-getInstalledPackagesById verbosity lbi@LocalBuildInfo{compiler = comp, withPackageDB = pkgDb, withPrograms = progDb} mkException unitids = do
+getInstalledPackagesById logger lbi@LocalBuildInfo{compiler = comp, withPackageDB = pkgDb, withPrograms = progDb} mkException unitids = do
   let mbWorkDir = mbWorkDirLBI lbi
-  ipindex <- getInstalledPackages verbosity comp mbWorkDir pkgDb progDb
+  ipindex <- getInstalledPackages logger comp mbWorkDir pkgDb progDb
   mapM
     ( \uid -> case lookupUnitId ipindex uid of
-        Nothing -> dieWithException verbosity (mkException uid)
+        Nothing -> dieWithException (mkException uid)
         Just ipkg -> return ipkg
     )
     unitids
@@ -413,17 +404,16 @@ interpretPackageDbFlags userInstall specificDBs =
     extra _ (Nothing : dbs) = extra [] dbs
     extra dbs' (Just db : dbs) = extra (dbs' ++ [db]) dbs
 
-
 -- -----------------------------------------------------------------------------
 -- Configuring program dependencies
 
 configureRequiredPrograms
-  :: Verbosity
+  :: Logger
   -> [LegacyExeDependency]
   -> ProgramDb
   -> IO ProgramDb
-configureRequiredPrograms verbosity deps progdb =
-  foldM (configureRequiredProgram verbosity) progdb deps
+configureRequiredPrograms logger deps progdb =
+  foldM (configureRequiredProgram logger) progdb deps
 
 -- | Configure a required program, ensuring that it exists in the PATH
 -- (or where the user has specified the program must live) and making it
@@ -432,12 +422,12 @@ configureRequiredPrograms verbosity deps progdb =
 -- program matches the required version; otherwise we will accept
 -- any version of the program and assume that it is a simpleProgram.
 configureRequiredProgram
-  :: Verbosity
+  :: Logger
   -> ProgramDb
   -> LegacyExeDependency
   -> IO ProgramDb
 configureRequiredProgram
-  verbosity
+  logger
   progdb
   (LegacyExeDependency progName verRange) =
     case lookupProgramByName progName progdb of
@@ -454,13 +444,13 @@ configureRequiredProgram
                 | verRange == anyVersion ->
                     return progdb
                 | otherwise ->
-                    dieWithException verbosity $!
+                    dieWithException $!
                       UnknownVersionDb (programId prog) verRange loc
               Just version
                 | withinRange version verRange ->
                     return progdb
                 | otherwise ->
-                    dieWithException verbosity $!
+                    dieWithException $!
                       BadVersionDb (programId prog) version verRange loc
       Nothing ->
         -- Otherwise, try to configure it as a 'simpleProgram' automatically
@@ -500,21 +490,20 @@ configureRequiredProgram
             -- would also be incompatible with future work to support
             -- external executable dependencies: we definitely cannot
             -- assume they will be preinitialized in the 'ProgramDb'.
-            configureProgram verbosity (simpleProgram progName) progdb
+            configureProgram logger (simpleProgram progName) progdb
           Just prog
             -- requireProgramVersion always requires the program have a version
             -- but if the user says "build-depends: foo" ie no version constraint
             -- then we should not fail if we cannot discover the program version.
             | verRange == anyVersion -> do
-                (_, progdb') <- requireProgram verbosity prog progdb
+                (_, progdb') <- requireProgram logger prog progdb
                 return progdb'
             | otherwise -> do
-                (_, _, progdb') <- requireProgramVersion verbosity prog verRange progdb
+                (_, _, progdb') <- requireProgramVersion logger prog verRange progdb
                 return progdb'
 
 -- -----------------------------------------------------------------------------
 -- Configuring pkg-config package dependencies
-
 
 -- | Makes a 'BuildInfo' from C compiler and linker flags.
 --
@@ -522,9 +511,9 @@ configureRequiredProgram
 -- and similar package-specific programs like mysql-config, freealut-config etc.
 -- For example:
 --
--- > ccflags <- getDbProgramOutput verbosity prog progdb ["--cflags"]
--- > ldflags <- getDbProgramOutput verbosity prog progdb ["--libs"]
--- > ldflags_static <- getDbProgramOutput verbosity prog progdb ["--libs", "--static"]
+-- > ccflags <- getDbProgramOutput logger prog progdb ["--cflags"]
+-- > ldflags <- getDbProgramOutput logger prog progdb ["--libs"]
+-- > ldflags_static <- getDbProgramOutput logger prog progdb ["--libs", "--static"]
 -- > return (ccldOptionsBuildInfo (words ccflags) (words ldflags) (words ldflags_static))
 ccLdOptionsBuildInfo :: [String] -> [String] -> [String] -> BuildInfo
 ccLdOptionsBuildInfo cflags ldflags ldflags_static =
@@ -546,7 +535,6 @@ ccLdOptionsBuildInfo cflags ldflags ldflags_static =
 -- -----------------------------------------------------------------------------
 -- Determining the compiler details
 
-
 -- | Configure the compiler and associated programs such as @hc-pkg@, @haddock@
 -- and toolchain program such as @ar@, @ld@.
 configCompilerEx
@@ -556,13 +544,13 @@ configCompilerEx
   -> Maybe FilePath
   -- ^ user-specified @hc-pkg@ path (optional)
   -> ProgramDb
-  -> Verbosity
+  -> Logger
   -> IO (Compiler, Platform, ProgramDb)
-configCompilerEx Nothing _ _ _ verbosity = dieWithException verbosity UnknownCompilerException
-configCompilerEx (Just hcFlavor) hcPath hcPkg progdb verbosity = do
+configCompilerEx Nothing _ _ _ _logger = dieWithException UnknownCompilerException
+configCompilerEx (Just hcFlavor) hcPath hcPkg progdb logger = do
   (comp, maybePlatform, programDb) <- case hcFlavor of
-    GHC -> GHC.configure verbosity hcPath hcPkg progdb
-    _ -> dieWithException verbosity UnknownCompilerException
+    GHC -> GHC.configure logger hcPath hcPkg progdb
+    _ -> dieWithException UnknownCompilerException
   return (comp, fromMaybe buildPlatform maybePlatform, programDb)
 
 -- | Configure the compiler ONLY.
@@ -571,36 +559,35 @@ configCompiler
   -> Maybe FilePath
   -- ^ user-specified @hc@ path (optional)
   -> ProgramDb
-  -> Verbosity
+  -> Logger
   -> IO (Compiler, Platform, ProgramDb)
-configCompiler mbFlavor hcPath progdb verbosity = do
+configCompiler mbFlavor hcPath progdb logger = do
   (comp, maybePlatform, programDb) <-
     case mbFlavor of
-      Nothing -> dieWithException verbosity UnknownCompilerException
+      Nothing -> dieWithException UnknownCompilerException
       Just hcFlavor ->
         case hcFlavor of
-          GHC -> GHC.configureCompiler verbosity hcPath progdb
-          _ -> dieWithException verbosity UnknownCompilerException
+          GHC -> GHC.configureCompiler logger hcPath progdb
+          _ -> dieWithException UnknownCompilerException
   return (comp, fromMaybe buildPlatform maybePlatform, programDb)
 
 -- | Configure programs associated to the compiler, such as @hc-pkg@, @haddock@
 -- and toolchain program such as @ar@, @ld@.
 configCompilerProgDb
-  :: Verbosity
+  :: Logger
   -> Compiler
   -> ProgramDb
   -- ^ program database containing the compiler
   -> Maybe FilePath
   -- ^ user-specified @hc-pkg@ path (optional)
   -> IO ProgramDb
-configCompilerProgDb verbosity comp hcProgDb hcPkgPath = do
+configCompilerProgDb logger comp hcProgDb hcPkgPath = do
   case compilerFlavor comp of
-    GHC -> GHC.compilerProgramDb verbosity comp hcProgDb hcPkgPath
+    GHC -> GHC.compilerProgramDb logger comp hcProgDb hcPkgPath
     _ -> return hcProgDb
 
 -- -----------------------------------------------------------------------------
 -- Testing C lib and header dependencies
-
 
 -- -----------------------------------------------------------------------------
 -- Testing foreign library requirements

@@ -24,6 +24,7 @@ module Distribution.Simple.PreProcess.Types
   )
 where
 
+import Latti.Process (Stdio (..))
 import Data.Binary (Binary)
 import Data.String (IsString)
 import Distribution.Utils.Structured (Structured)
@@ -32,12 +33,13 @@ import GHC.Generics (Generic)
 import Distribution.ModuleName (ModuleName)
 import Distribution.Pretty
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 import qualified Text.PrettyPrint as Disp
 
 -- | The interface to a preprocessor, which may be implemented using an
 --  external program, but need not be.  The arguments are the name of
---  the input file, the name of the output file and a verbosity level.
+--  the input file, the name of the output file, a logger and where the
+--  preprocessor's output goes.
 --  Here is a simple example that merely prepends a comment to the given
 --  source file:
 --
@@ -46,8 +48,8 @@ import qualified Text.PrettyPrint as Disp
 --  >   PreProcessor {
 --  >     platformIndependent = True,
 --  >     ppOrdering = \_ _ -> return,
---  >     runPreProcessor = mkSimplePreProcessor $ \inFile outFile verbosity ->
---  >       do info verbosity (inFile++" has been preprocessed to "++outFile)
+--  >     runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger ->
+--  >       do logDebug logger (inFile++" has been preprocessed to "++outFile)
 --  >          stuff <- readFile inFile
 --  >          writeFile outFile ("-- preprocessed as a test\n\n" ++ stuff)
 --  >          return ()
@@ -82,7 +84,7 @@ data PreProcessor = PreProcessor
     --       ghc-specific code into supposedly portable source tarballs.
 
     ppOrdering
-      :: Verbosity
+      :: Logger
       -> [SymbolicPath Pkg (Dir Source)] -- Source directories
       -> [ModuleName] -- Module names
       -> IO [ModuleName] -- Sorted modules
@@ -106,7 +108,8 @@ type PreProcessCommand =
   -- ^ Location of the source file relative to a base dir
   -> (FilePath, FilePath)
   -- ^ Output file name, relative to an output base dir
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> IO () -- Should exit if the preprocessor fails
 
 -- | A suffix (or file extension).

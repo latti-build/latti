@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Benchmark
   , benchmarkOptions'
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
@@ -42,7 +43,6 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -57,7 +57,7 @@ data BenchmarkFlags = BenchmarkFlags
   deriving (Show, Generic)
 
 pattern BenchmarkCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

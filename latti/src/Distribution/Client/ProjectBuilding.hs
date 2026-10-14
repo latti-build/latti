@@ -41,8 +41,10 @@ module Distribution.Client.ProjectBuilding (
     BuildFailureReason (..),
 ) where
 
+import Latti.Process (detached)
+import System.IO (stderr)
 import Distribution.Pretty (Pretty (..), prettyShow)
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logDebug)
 
 import Distribution.Client.ProjectBuilding.Types
 import Distribution.Client.ProjectConfig
@@ -309,7 +311,7 @@ improveInstallPlanWithUpToDatePackages pkgsBuildStatus =
 --
 -- It requires the 'BuildStatusMap' gathered by 'rebuildTargetsDryRun'.
 rebuildTargets ::
-    Verbosity ->
+    Logger ->
     ProjectConfig ->
     BuildEnvironment ->
     ConcreteInstallPlan ->
@@ -317,7 +319,7 @@ rebuildTargets ::
     BuildTimeSettings ->
     IO BuildOutcomes
 rebuildTargets
-    verbosity
+    logger
     ProjectConfig
         { projectConfigBuildOnly = config
         }
@@ -336,7 +338,7 @@ rebuildTargets
         | otherwise = do
             registerLock <- newMVar () -- serialise registration
             -- TODO: [code cleanup] eliminate setup exe cache
-            info verbosity $
+            logDebug logger $
                 "Executing install plan "
                     ++ if buildSettingNumJobs > 1
                         then "in parallel using " ++ show buildSettingNumJobs ++ " threads."
@@ -344,8 +346,8 @@ rebuildTargets
 
             -- Each unit creates its own build directory; the scratch
             -- directory is shared.
-            createDirectoryIfMissingVerbose verbosity True envTempDirectory
-            traverse_ (createPackageDBIfMissing verbosity compiler progdb) packageDBsToUse
+            createDirectoryIfMissingVerbose logger True envTempDirectory
+            traverse_ (createPackageDBIfMissing logger compiler progdb) packageDBsToUse
 
             -- The analysis of the plan: what each unit's dependents may
             -- know about it, computed from the plan and the environment
@@ -358,7 +360,7 @@ rebuildTargets
             -- Before traversing the install plan, preemptively find all packages that
             -- will need to be downloaded and start downloading them.
             asyncDownloadPackages
-                verbosity
+                logger
                 withRepoCtx
                 installPlan
                 pkgsBuildStatus
@@ -376,7 +378,7 @@ rebuildTargets
                                     pkgBuildStatus = Map.findWithDefault (error "rebuildTargets") uid pkgsBuildStatus
 
                                 rebuildTarget
-                                    verbosity
+                                    logger
                                     env
                                     buildSettings
                                     downloadMap
@@ -389,7 +391,7 @@ rebuildTargets
         keepGoing = buildSettingKeepGoing
         withRepoCtx =
             projectConfigWithBuilderRepoContext
-                verbosity
+                logger
                 buildSettings
         packageDBsToUse =
             -- all the package dbs we may need to create
@@ -437,25 +439,25 @@ rebuildTargets
 -- | Create a package DB if it does not currently exist. Note that this action
 -- is /not/ safe to run concurrently.
 createPackageDBIfMissing ::
-    Verbosity ->
+    Logger ->
     Compiler ->
     ProgramDb ->
     PackageDBCWD ->
     IO ()
 createPackageDBIfMissing
-    verbosity
+    logger
     compiler
     progdb
     (SpecificPackageDB dbPath) = do
         exists <- Cabal.doesPackageDBExist dbPath
         unless exists $ do
-            createDirectoryIfMissingVerbose verbosity True (takeDirectory dbPath)
-            Cabal.createPackageDB verbosity compiler progdb dbPath
+            createDirectoryIfMissingVerbose logger True (takeDirectory dbPath)
+            Cabal.createPackageDB logger (detached stderr) compiler progdb dbPath
 createPackageDBIfMissing _ _ _ _ = return ()
 
 -- | Given all the context and resources, (re)build an individual package.
 rebuildTarget ::
-    Verbosity ->
+    Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
     AsyncFetchMap ->
@@ -466,7 +468,7 @@ rebuildTarget ::
     BuildStatus ->
     IO BuildResult
 rebuildTarget
-    verbosity
+    logger
     env@BuildEnvironment{envTempDirectory}
     buildSettings
     downloadMap
@@ -491,7 +493,7 @@ rebuildTarget
         downloadPhase = do
             fetched <-
                 annotateFailureNoLog DownloadFailed $
-                    waitAsyncFetchPackage verbosity downloadMap (elabPkgSourceLocation pkg)
+                    waitAsyncFetchPackage logger downloadMap (elabPkgSourceLocation pkg)
             case fetched of
                 SourceTarball tarball -> unpackTarballPhase tarball
                 -- 'checkFetched' never reports a local directory as missing,
@@ -520,7 +522,7 @@ rebuildTarget
                                     ++ "."
                         }
             withTarballLocalDirectory
-                verbosity
+                logger
                 envTempDirectory
                 unit
                 tarball
@@ -551,7 +553,7 @@ rebuildTarget
         buildAndInstall :: SymbolicPath CWD (Dir Pkg) -> SymbolicPath Pkg (Dir Dist) -> IO BuildResult
         buildAndInstall srcdir builddir =
             buildAndInstallUnpackedPackage
-                verbosity
+                logger
                 env
                 buildSettings
                 registerLock
@@ -565,7 +567,7 @@ rebuildTarget
         buildInplace buildStatus srcdir builddir =
             -- TODO: [nice to have] use a relative build dir rather than absolute
             buildInplaceUnpackedPackage
-                verbosity
+                logger
                 env
                 buildSettings
                 registerLock
@@ -589,17 +591,17 @@ rebuildTarget
 -- location) to a completion var for that package. So the body action should
 -- lookup the location and use 'waitAsyncFetchPackage' to get the result.
 asyncDownloadPackages ::
-    Verbosity ->
+    Logger ->
     ((RepoContext -> IO a) -> IO a) ->
     ConcreteInstallPlan ->
     BuildStatusMap ->
     (AsyncFetchMap -> IO a) ->
     IO a
-asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
+asyncDownloadPackages logger withRepoCtx installPlan pkgsBuildStatus body
     | null pkgsToDownload = body Map.empty
     | otherwise = withRepoCtx $ \repoctx ->
         asyncFetchPackages
-            verbosity
+            logger
             repoctx
             pkgsToDownload
             body
@@ -620,7 +622,7 @@ asyncDownloadPackages verbosity withRepoCtx installPlan pkgsBuildStatus body
 -- persistent source directory under the project's build directory for an
 -- inplace one.
 withTarballLocalDirectory ::
-    Verbosity ->
+    Logger ->
     -- | The scratch directory
     FilePath ->
     ConcreteUnit ->
@@ -632,7 +634,7 @@ withTarballLocalDirectory ::
     ) ->
     IO a
 withTarballLocalDirectory
-    verbosity
+    logger
     tmpdir
     unit@ConcreteUnit{unitPlan = pkg}
     tarball
@@ -651,7 +653,7 @@ withTarballLocalDirectory
                  in withTempDirectory tmpdir "src" $ \unpackdir -> do
                         let srcdir = makeSymbolicPath $ unpackdir </> prettyShow pkgid
                         unpackPackageTarball
-                            verbosity
+                            logger
                             tarball
                             unpackdir
                             pkgid
@@ -672,15 +674,15 @@ withTarballLocalDirectory
                 -- TODO: [nice to have] use a proper file monitor rather
                 -- than this dir exists test
                 unless exists $ do
-                    createDirectoryIfMissingVerbose verbosity True srcrootdir
+                    createDirectoryIfMissingVerbose logger True srcrootdir
                     unpackPackageTarball
-                        verbosity
+                        logger
                         tarball
                         srcrootdir
                         pkgid
                         pkgTextOverride
                     moveTarballShippedDistDirectory
-                        verbosity
+                        logger
                         srcrootdir
                         pkgid
                         (unitBuildDirectory unit)
@@ -690,33 +692,32 @@ withTarballLocalDirectory
         pkgTextOverride = elabPkgDescriptionOverride pkg
 
 unpackPackageTarball ::
-    Verbosity ->
+    Logger ->
     FilePath ->
     FilePath ->
     PackageId ->
     Maybe CabalFileText ->
     IO ()
-unpackPackageTarball verbosity tarball parentdir pkgid pkgTextOverride =
+unpackPackageTarball logger tarball parentdir pkgid pkgTextOverride =
     -- TODO: [nice to have] switch to tar package and catch tar exceptions
     annotateFailureNoLog UnpackFailed $ do
         -- Unpack the tarball
         --
-        info verbosity $ "Extracting " ++ tarball ++ " to " ++ parentdir ++ "..."
+        logDebug logger $ "Extracting " ++ tarball ++ " to " ++ parentdir ++ "..."
         Tar.extractTarGzFile parentdir pkgsubdir tarball
 
         -- Sanity check
         --
         exists <- doesFileExist cabalFile
         unless exists
-            $ dieWithException verbosity
-            $ CabalFileNotFound cabalFile
+            $ dieWithException $ CabalFileNotFound cabalFile
 
         -- Overwrite the .cabal with the one from the index, when appropriate
         --
         case pkgTextOverride of
             Nothing -> return ()
             Just pkgtxt -> do
-                info verbosity $
+                logDebug logger $
                     "Updating "
                         ++ prettyShow pkgname <.> "cabal"
                         ++ " with the latest revision from the index."
@@ -738,7 +739,7 @@ unpackPackageTarball verbosity tarball parentdir pkgid pkgTextOverride =
 -- approach to shipped pre-processed files ought to be replaced by a proper
 -- system, though we'll still need to keep this hack for older packages.
 moveTarballShippedDistDirectory ::
-    Verbosity ->
+    Logger ->
     -- | Where the tarball was unpacked
     FilePath ->
     PackageId ->
@@ -746,13 +747,13 @@ moveTarballShippedDistDirectory ::
     FilePath ->
     IO ()
 moveTarballShippedDistDirectory
-    verbosity
+    logger
     parentdir
     pkgid
     targetDistDir = do
         distDirExists <- doesDirectoryExist tarballDistDir
         when distDirExists $ do
-            debug verbosity $
+            logDebug logger $
                 "Moving '"
                     ++ tarballDistDir
                     ++ "' to '"

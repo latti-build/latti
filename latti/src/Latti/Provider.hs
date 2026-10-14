@@ -44,6 +44,7 @@ module Latti.Provider (
     unitDistDirectory,
 ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Client.InstallPlan (GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectBuilding.SetupFlags (setupHsCommonFlags, setupHsConfigureArgs, setupHsConfigureFlags)
@@ -82,7 +83,7 @@ import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.LogProgress
 import Distribution.Utils.Path
-import Distribution.Verbosity (Verbosity, defaultVerbosityHandles, mkVerbosity, silent)
+import Latti.Logger (Logger, nullLogger)
 
 import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
@@ -125,15 +126,14 @@ providers env plan = provs
     unitProvider :: ConcreteUnit -> Either Doc Provider
     unitProvider unit = do
         index <- dependencyIndex provs plan unit
-        -- The records do not depend on the programs or the verbosity;
+        -- The records do not depend on the programs or the logger;
         -- the environment's programs stand in.
         lbi <-
-            snd . runLogProgressPure quiet $
-                localBuildInfo quiet env plan index unit srcdir builddir (envPrograms env) False
+            snd . runLogProgressPure $
+                localBuildInfo nullLogger Normal env plan index unit srcdir builddir (envPrograms env) False
         return (Provider (unitRecords unit srcdir builddir lbi))
       where
         (srcdir, builddir) = analysisDirectories unit
-        quiet = mkVerbosity defaultVerbosityHandles silent
 
 -- | The directories 'localBuildInfo' is given when a unit is analysed
 -- rather than built. An inplace unit registers its build directory, so
@@ -228,7 +228,9 @@ dependencyIndex provs plan unit =
 -- is not in the index, a language, extension or foreign library the
 -- compiler does not support, a component graph that does not link.
 localBuildInfo ::
-    Verbosity ->
+    Logger ->
+    -- | How chatty the tools are, for the configure flags on the record.
+    VerbosityLevel ->
     BuildEnvironment ->
     ConcreteInstallPlan ->
     -- | The unit's dependency closure, 'dependencyIndex'.
@@ -244,7 +246,8 @@ localBuildInfo ::
     Bool ->
     LogProgress LocalBuildInfo
 localBuildInfo
-    verbosity
+    logger
+    toolLevel
     env@BuildEnvironment
         { envShared =
             ElaboratedSharedConfig
@@ -296,7 +299,7 @@ localBuildInfo
         -- through the command line.
         (clbis, packageDependsIndex) <-
             configureComponentLocalBuildInfos
-                verbosity
+                logger
                 useExternalInternalDeps
                 enabledSpec
                 False -- deterministic: the ids are given
@@ -367,7 +370,7 @@ localBuildInfo
                     env
                     plan
                     unit
-                    (setupHsCommonFlags verbosity (Just srcdir) builddir configureArgs keepTempFiles)
+                    (setupHsCommonFlags toolLevel (Just srcdir) builddir configureArgs keepTempFiles)
 
         configureArgs :: [String]
         configureArgs = setupHsConfigureArgs elab

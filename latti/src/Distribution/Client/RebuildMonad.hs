@@ -58,14 +58,14 @@ module Distribution.Client.RebuildMonad (
     findFileMonitored,
 ) where
 
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logDebug)
 
 import Distribution.Client.FileMonitor
 import Distribution.Client.Glob hiding (matchFileGlob)
 import qualified Distribution.Client.Glob as Glob (matchFileGlob)
 import Distribution.Simple.PreProcess.Types (Suffix (..))
 
-import Distribution.Simple.Utils (debug, ordNub)
+import Distribution.Simple.Utils (ordNub)
 
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
 import Control.Monad.Reader as Reader
@@ -120,12 +120,12 @@ askRoot = Rebuild Reader.ask
 -- Do not share 'FileMonitor's between different uses of 'rerunIfChanged'.
 rerunIfChanged ::
     (Binary a, Binary b, Structured a, Structured b) =>
-    Verbosity ->
+    Logger ->
     FileMonitor a b ->
     a ->
     Rebuild b ->
     Rebuild b
-rerunIfChanged verbosity monitor key action = do
+rerunIfChanged logger monitor key action = do
     rootDir <- askRoot
     -- latti: a cache is only as good as the code that filled it, so each
     -- one also depends on the running executable, by path and by content.
@@ -134,7 +134,7 @@ rerunIfChanged verbosity monitor key action = do
     let selfMonitor = monitorFileHashed self
         rerun reason = do
             liftIO
-                $ debug verbosity
+                $ logDebug logger
                 $ "File monitor '"
                     ++ monitorName
                     ++ "' changed: "
@@ -157,7 +157,7 @@ rerunIfChanged verbosity monitor key action = do
         MonitorUnchanged result files
             | selfMonitor `elem` files -> do
                 liftIO
-                    $ debug verbosity
+                    $ logDebug logger
                     $ "File monitor '"
                         ++ monitorName
                         ++ "' unchanged."
@@ -176,7 +176,7 @@ rerunIfChanged verbosity monitor key action = do
 -- sometimes the case that each action needs to make use of some resource. e.g.
 --
 -- > sequence
--- >   [ rerunIfChanged verbosity monitor key $ do
+-- >   [ rerunIfChanged logger monitor key $ do
 -- >       resource <- mkResource
 -- >       ... -- use the resource
 -- >   | ... ]
@@ -187,7 +187,7 @@ rerunIfChanged verbosity monitor key action = do
 --
 -- > resource <- mkResource
 -- > sequence
--- >   [ rerunIfChanged verbosity monitor key $ do
+-- >   [ rerunIfChanged logger monitor key $ do
 -- >       ... -- use the resource
 -- >   | ... ]
 --
@@ -195,7 +195,7 @@ rerunIfChanged verbosity monitor key action = do
 --
 -- > getResource <- delayInitSharedResource mkResource
 -- > sequence
--- >   [ rerunIfChanged verbosity monitor key $ do
+-- >   [ rerunIfChanged logger monitor key $ do
 -- >       resource <- getResource
 -- >       ... -- use the resource
 -- >   | ... ]
@@ -216,7 +216,7 @@ delayInitSharedResource action = do
 --
 -- > getResource <- delayInitSharedResource mkResource
 -- > sequence
--- >   [ rerunIfChanged verbosity monitor key $ do
+-- >   [ rerunIfChanged logger monitor key $ do
 -- >       resource <- getResource key
 -- >       ... -- use the resource
 -- >   | ... ]

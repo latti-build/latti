@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Copy
   , copyCommand
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
@@ -44,7 +45,6 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -52,7 +52,7 @@ import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
--- | Flags to @copy@: (destdir, copy-prefix (backwards compat), verbosity)
+-- | Flags to @copy@: (destdir, copy-prefix (backwards compat), logger)
 data CopyFlags = CopyFlags
   { copyCommonFlags :: !CommonSetupFlags
   , copyDest :: Flag CopyDest
@@ -60,7 +60,7 @@ data CopyFlags = CopyFlags
   deriving (Show, Generic)
 
 pattern CopyCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

@@ -12,32 +12,32 @@
 module Distribution.Simple.Program.Strip (stripLib, stripExe)
 where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (unless)
 
 import Distribution.Simple.Program
-import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Verbosity
+import Latti.Logger (Logger, logWarn)
 import Distribution.Version
 
 import System.FilePath (takeBaseName)
 
-runStrip :: Verbosity -> ProgramDb -> FilePath -> [String] -> IO ()
-runStrip verbosity progDb path args =
+runStrip :: Logger -> Stdio -> ProgramDb -> FilePath -> [String] -> IO ()
+runStrip logger stdio progDb path args =
   case lookupProgram stripProgram progDb of
-    Just strip -> runProgram verbosity strip (args ++ [path])
+    Just strip -> runProgram logger stdio strip (args ++ [path])
     Nothing ->
       unless (buildOS == Windows) $
         -- Don't bother warning on windows, we don't expect them to
         -- have the strip program anyway.
-        warn verbosity $
+        logWarn logger $
           "Unable to strip executable or library '"
             ++ takeBaseName path
             ++ "' (missing the 'strip' program)"
 
-stripExe :: Verbosity -> Platform -> ProgramDb -> FilePath -> IO ()
-stripExe verbosity (Platform _arch os) progdb path =
-  runStrip verbosity progdb path args
+stripExe :: Logger -> Stdio -> Platform -> ProgramDb -> FilePath -> IO ()
+stripExe logger stdio (Platform _arch os) progdb path =
+  runStrip logger stdio progdb path args
   where
     args = case os of
       OSX -> ["-x"] -- By default, stripping the ghc binary on at least
@@ -46,8 +46,8 @@ stripExe verbosity (Platform _arch os) progdb path =
       -- The -x flag fixes that.
       _ -> []
 
-stripLib :: Verbosity -> Platform -> ProgramDb -> FilePath -> IO ()
-stripLib verbosity (Platform arch os) progdb path = do
+stripLib :: Logger -> Stdio -> Platform -> ProgramDb -> FilePath -> IO ()
+stripLib logger stdio (Platform arch os) progdb path = do
   case os of
     OSX ->
       -- '--strip-unneeded' is not supported on OS X, iOS, AIX, or
@@ -73,13 +73,13 @@ stripLib verbosity (Platform arch os) progdb path = do
            in case programVersion =<< lookupProgram stripProgram progdb of
                 Just v
                   | withinRange v okVersion ->
-                      runStrip verbosity progdb path args
+                      runStrip logger stdio progdb path args
                 _ ->
-                  warn verbosity $
+                  logWarn logger $
                     "Unable to strip library '"
                       ++ takeBaseName path
                       ++ "' (version of 'strip' too old; "
                       ++ "requires >= 2.18 on 32-bit Linux)"
-    _ -> runStrip verbosity progdb path args
+    _ -> runStrip logger stdio progdb path args
   where
     args = ["--strip-unneeded"]

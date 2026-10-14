@@ -177,35 +177,39 @@ first step, at every verbosity, is the regression check.
 
 1. **Decisions and plan** (done 2026-10-14). This section and the §13 and
    §17 entries.
-2. **`Latti.Logger` and `Latti.Process`.** The logger, its sinks and the
+2. **`Latti.Logger` and `Latti.Process`** (done 2026-10-14). The logger, its sinks and the
    `log*` helpers; `Stdio`, `runProcess`, `captureProcess` and
    `withBuildLog`; `co-log-core` as a dependency. `Main` reads `-q`, `-v`
    and `-vv`.
-3. **Replace `Distribution.Verbosity`.** Delete it; every `Verbosity`
+3. **Replace `Distribution.Verbosity`** (done 2026-10-14, with 4 to 6 as one commit). Delete it; every `Verbosity`
    becomes a `Logger`; `notice`, `info`, `debug` and `warn` become the
    `log*` helpers; the formatting flags and the metadata code go.
    `VerbosityLevel` survives only as the tool-chattiness value in the
    setup flags, which removes `verbosityHack` and the `SetupCompat`
    scrubbing.
-4. **Errors.** No `VerboseException`; `dieWithException` and `die'` lose
+4. **Errors** (done 2026-10-14). No `VerboseException`; `dieWithException` and `die'` lose
    their logger; `annotateIO`, `exceptionWithMetadata` and both
    `dieNoWrap`s go; `Main`'s handler renders through the logger.
-5. **The sites that read the level.** `lessVerbose` becomes a local
+5. **The sites that read the level** (done 2026-10-14). `lessVerbose` becomes a local
    `cfilter`; `>= Verbose` tests become an explicit flag or two messages at
    two severities; `silent` becomes the null logger; tool-flag sites read
    the level from the configure flags; `LogProgress` and the solver fold
    write to the logger.
-6. **`Stdio`.** `VerbosityHandles` becomes `Stdio` where it is already
+6. **`Stdio`** (done 2026-10-14). `VerbosityHandles` becomes `Stdio` where it is already
    explicit; the `rawSystem*` family and `compatWithCreateProcess` collapse
    into `runProcess` and `captureProcess`; `withLogging` becomes
    `withBuildLog`; build-time spawns are detached from stdin.
 7. **Rename the `*Verbose` helpers**, which now take a logger.
-8. **Compare with the captured output** and fix every difference that is
-   not an intended one (stream, wrapping, dropped dumps).
+8. **Compare with the captured output** (done 2026-10-14: forty runs, the
+   same exit codes, and at the default level the same messages, on stderr)
+   and fix every difference that is not an intended one (stream, wrapping,
+   dropped dumps).
 9. **Typed events.** `Message` gains constructors for what `Latti.*`
    reports; `--message-format json` becomes a second sink.
 
-Steps 3 to 5 land as one commit, since nothing compiles between them.
+Steps 3 to 6 landed as one commit: the build code reconstructs its
+`Verbosity` from the setup flags and the handles, so neither half compiles
+without the other. Steps 7 and 9 remain.
 
 ### M3. Solver and lock
 

@@ -27,11 +27,10 @@ import Distribution.Simple.Compiler
 import Distribution.Simple.InstallDirs
 import qualified Distribution.Simple.LocalBuildInfo as LBI
 import Distribution.Simple.Setup.Test (TestShowDetails (Always, Never))
-import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.TestSuite
 import Distribution.Types.UnqualComponentName
-import Distribution.Verbosity
+import Latti.Logger (Logger, logInfo)
 
 -- | Logs all test results for a package, broken down first by test suite and
 -- then by test case.
@@ -138,8 +137,8 @@ testSuiteLogPath template pkg_descr lbi test_name result =
 -- | Print a summary to the console after all test suites have been run
 -- indicating the number of successful test suites and cases.  Returns 'True' if
 -- all test suites passed and 'False' otherwise.
-summarizePackage :: Verbosity -> PackageLog -> IO Bool
-summarizePackage verbosity packageLog = do
+summarizePackage :: Logger -> PackageLog -> IO Bool
+summarizePackage logger packageLog = do
   let counts = map (countTestResults . testLogs) $ testSuites packageLog
       (passed, failed, errors) = Prelude.foldl1 addTriple counts
       totalCases = passed + failed + errors
@@ -148,7 +147,7 @@ summarizePackage verbosity packageLog = do
           filter (suitePassed . testLogs) $
             testSuites packageLog
       totalSuites = length $ testSuites packageLog
-  notice verbosity $
+  logInfo logger $
     show passedSuites
       ++ " of "
       ++ show totalSuites
@@ -162,12 +161,12 @@ summarizePackage verbosity packageLog = do
     addTriple (p1, f1, e1) (p2, f2, e2) = (p1 + p2, f1 + f2, e1 + e2)
 
 -- | Print a summary of a single test case's result to the console, suppressing
--- output for certain verbosity or test filter levels.
-summarizeTest :: Verbosity -> TestShowDetails -> TestLogs -> IO ()
+-- output for certain logger or test filter levels.
+summarizeTest :: Logger -> TestShowDetails -> TestLogs -> IO ()
 summarizeTest _ _ (GroupLogs{}) = return ()
-summarizeTest verbosity details t =
+summarizeTest logger details t =
   when shouldPrint $
-    notice verbosity $
+    logInfo logger $
       "Test case "
         ++ testName t
         ++ ": "
@@ -177,7 +176,7 @@ summarizeTest verbosity details t =
     notPassed = testResult t /= Pass
 
 -- | Print a summary of the test suite's results on the console, suppressing
--- output for certain verbosity or test filter levels.
+-- output for certain logger or test filter levels.
 summarizeSuiteFinish :: TestSuiteLog -> String
 summarizeSuiteFinish testLog =
   unlines

@@ -14,7 +14,7 @@ import Prelude (Bool, id)
 -- function can be used for expensive assertions that should only be turned on
 -- during testing or debugging.
 #ifdef DEBUG_EXPENSIVE_ASSERTIONS
-expensiveAssert :: HasCallStack => Bool -> a -> a
+expensiveAssert :: Bool -> a -> a
 expensiveAssert = assert
 #else
 expensiveAssert :: Bool -> a -> a

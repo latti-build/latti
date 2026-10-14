@@ -26,6 +26,7 @@ module Distribution.Simple.Hpc
   , markupPackage
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (when)
 
 import Distribution.ModuleName (ModuleName, main)
@@ -45,10 +46,10 @@ import Distribution.Simple.Program
   , requireProgramVersion
   )
 import Distribution.Simple.Program.Hpc (markup, union)
-import Distribution.Simple.Utils (notice)
+
 import Distribution.Types.UnqualComponentName
 import Distribution.Utils.Path
-import Distribution.Verbosity (Verbosity ())
+import Latti.Logger (Logger, logInfo)
 import Distribution.Version (anyVersion)
 
 import System.Directory (createDirectoryIfMissing, doesFileExist)
@@ -128,7 +129,8 @@ data HPCMarkupInfo = HPCMarkupInfo
 
 -- | Generate the HTML markup for a package's test suites.
 markupPackage
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> HPCMarkupInfo
   -> LocalBuildInfo
   -> SymbolicPath Pkg (Dir Dist)
@@ -136,7 +138,7 @@ markupPackage
   -> PD.PackageDescription
   -> [TestSuite]
   -> IO ()
-markupPackage verbosity HPCMarkupInfo{pathsToLibsArtifacts, libsModulesToInclude} lbi testDistPref pkg_descr suites = do
+markupPackage logger stdio HPCMarkupInfo{pathsToLibsArtifacts, libsModulesToInclude} lbi testDistPref pkg_descr suites = do
   let tixFiles = map (tixFilePath testDistPref way) testNames
       mbWorkDir = mbWorkDirLBI lbi
       i = interpretSymbolicPathLBI lbi -- See Note [Symbolic paths] in Distribution.Utils.Path
@@ -146,7 +148,7 @@ markupPackage verbosity HPCMarkupInfo{pathsToLibsArtifacts, libsModulesToInclude
     -- but no particular one
     (hpc, hpcVer, _) <-
       requireProgramVersion
-        verbosity
+        logger
         hpcProgram
         anyVersion
         (withPrograms lbi)
@@ -173,11 +175,11 @@ markupPackage verbosity HPCMarkupInfo{pathsToLibsArtifacts, libsModulesToInclude
             pkgName = prettyShow $ PD.package pkg_descr
             summedTixFile = tixFilePath testDistPref way pkgName
         createDirectoryIfMissing True $ i $ takeDirectorySymbolicPath summedTixFile
-        union mbWorkDir hpc verbosity tixFiles summedTixFile excluded
+        union mbWorkDir hpc logger stdio tixFiles summedTixFile excluded
         return summedTixFile
 
-    markup mbWorkDir hpc hpcVer verbosity tixFile mixDirs htmlDir' libsModulesToInclude
-    notice verbosity $
+    markup mbWorkDir hpc hpcVer logger stdio tixFile mixDirs htmlDir' libsModulesToInclude
+    logInfo logger $
       "Package coverage report written to "
         ++ i htmlDir'
         </> "hpc_index.html"

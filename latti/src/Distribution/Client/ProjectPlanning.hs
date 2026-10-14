@@ -79,6 +79,7 @@ module Distribution.Client.ProjectPlanning (
     userInstallDirTemplates,
 ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty (Pretty (..), prettyShow)
 import Text.PrettyPrint (
     colon,
@@ -188,7 +189,7 @@ import Distribution.Backpack.LinkedComponent
 import Distribution.Backpack.ModuleShape
 
 import Distribution.Simple.Utils
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logInfo)
 import Distribution.Version
 
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -240,7 +241,7 @@ import qualified Text.PrettyPrint as Disp
 -- | Return the up-to-date project config and information about the local
 -- packages within the project.
 rebuildProjectConfig ::
-    Verbosity ->
+    Logger ->
     DistDirLayout ->
     ProjectConfig ->
     IO
@@ -248,7 +249,7 @@ rebuildProjectConfig ::
         , [PackageSpecifier (SourcePackage PackageLocation)]
         )
 rebuildProjectConfig
-    verbosity
+    logger
     distDirLayout@DistDirLayout
         { distProjectRootDirectory
         , distDirectory
@@ -262,12 +263,12 @@ rebuildProjectConfig
         (projectConfig, localPackages) <-
             runRebuild distProjectRootDirectory
                 $ rerunIfChanged
-                    verbosity
+                    logger
                     fileMonitorProjectConfig
                     (distProjectFileMain distProjectFile)
                 $ do
-                    liftIO $ info verbosity "Project settings changed, reconfiguring..."
-                    projectConfig <- readProjectConfig verbosity distDirLayout
+                    liftIO $ logDebug logger "Project settings changed, reconfiguring..."
+                    projectConfig <- readProjectConfig logger distDirLayout
                     localPackages <- phaseReadLocalPackages projectConfig
                     return (projectConfig, localPackages)
 
@@ -285,16 +286,16 @@ rebuildProjectConfig
             -- Create folder only if findProjectPackages did not throw a
             -- BadPackageLocations exception.
             liftIO $ do
-                createDirectoryIfMissingVerbose verbosity True distDirectory
-                createDirectoryIfMissingVerbose verbosity True distProjectCacheDirectory
+                createDirectoryIfMissingVerbose logger True distDirectory
+                createDirectoryIfMissingVerbose logger True distProjectCacheDirectory
 
-            sourcePackages <- fetchAndReadSourcePackages verbosity pkgLocations
+            sourcePackages <- fetchAndReadSourcePackages logger pkgLocations
 
             case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
                 [] -> return ()
                 duplicateSourcePkgs ->
                     liftIO
-                        $ noticeDoc verbosity
+                        $ noticeDoc logger
                         $ vcat
                             [ text "the project has multiple sources for"
                                 Disp.<+> (pretty (srcpkgPackageId (NE.head dupeGroup)) <> text ":")
@@ -316,12 +317,12 @@ rebuildProjectConfig
 -- unconfigured attendant programs such as @hsc2hs@, @haddock@ and toolchain
 -- programs such as @ar@, @ld@. See 'Distribution.Simple.GHC.configure'.
 configureCompiler ::
-    Verbosity ->
+    Logger ->
     DistDirLayout ->
     ProjectConfig ->
     Rebuild (Compiler, Platform, ProgramDb)
 configureCompiler
-    verbosity
+    logger
     DistDirLayout
         { distProjectCacheFile
         }
@@ -345,7 +346,7 @@ configureCompiler
 
         (hc, plat, hcProgDb) <-
             rerunIfChanged
-                verbosity
+                logger
                 fileMonitorCompiler
                 ( hcFlavor
                 , hcPath
@@ -355,10 +356,10 @@ configureCompiler
                 , packageConfigProgramPathExtra
                 )
                 $ do
-                    liftIO $ info verbosity "Compiler settings changed, reconfiguring..."
+                    liftIO $ logDebug logger "Compiler settings changed, reconfiguring..."
                     progdb <- liftIO $ do
                         -- Add paths in the global config then paths in the local config
-                        let addPaths pathList = prependProgramSearchPath verbosity (fromNubList pathList) []
+                        let addPaths pathList = prependProgramSearchPath logger (fromNubList pathList) []
                         let globalPaths :: IO ProgramDb = addPaths projectConfigProgPathExtra defaultProgramDb
                         let localPaths :: ProgramDb -> IO ProgramDb = addPaths packageConfigProgramPathExtra
                         let userPaths :: ProgramDb -> ProgramDb = userSpecifyPaths (Map.toList $ getMapLast packageConfigProgramPaths)
@@ -369,7 +370,7 @@ configureCompiler
                                 hcFlavor
                                 hcPath
                                 progdb
-                                verbosity
+                                logger
                     -- Note that we added the user-supplied program locations and args
                     -- for /all/ programs, not just those for the compiler prog and
                     -- compiler-related utils. In principle we don't know which programs
@@ -387,7 +388,7 @@ configureCompiler
         --     (e.g. hsc2hs, haddock, ar, ld...).
         --
         -- See Note [Caching the result of configuring the compiler]
-        finalProgDb <- liftIO $ Cabal.configCompilerProgDb verbosity hc (clearUnconfiguredPrograms hcProgDb) hcPkg
+        finalProgDb <- liftIO $ Cabal.configCompilerProgDb logger hc (clearUnconfiguredPrograms hcProgDb) hcPkg
         return (hc, plat, finalProgDb)
       where
         hcFlavor = flagToMaybe projectConfigHcFlavor
@@ -455,7 +456,7 @@ See #9840 for more information about the problems surrounding the lossy
 -- dependencies of executables and setup scripts.
 --
 rebuildInstallPlan ::
-    Verbosity ->
+    Logger ->
     DistDirLayout ->
     CabalDirLayout ->
     ProjectConfig ->
@@ -475,7 +476,7 @@ rebuildInstallPlan ::
         , IndexUtils.ActiveRepos
         )
 rebuildInstallPlan
-    verbosity
+    logger
     distDirLayout@DistDirLayout
         { distProjectRootDirectory
         , distProjectCacheFile
@@ -492,7 +493,7 @@ rebuildInstallPlan
 
             -- The overall improved plan is cached
             (improvedPlan, elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <- rerunIfChanged
-                verbosity
+                logger
                 fileMonitorImprovedPlan
                 -- react to changes in the project config,
                 -- the package .cabal files and the path
@@ -501,7 +502,7 @@ rebuildInstallPlan
                     -- And so is the elaborated plan that the improved plan based on
                     (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <-
                         rerunIfChanged
-                            verbosity
+                            logger
                             fileMonitorElaboratedPlan
                             ( projectConfigMonitored
                             , localPackages
@@ -563,7 +564,7 @@ rebuildInstallPlan
         phaseConfigureCompiler ::
             ProjectConfig ->
             Rebuild (Compiler, Platform, ProgramDb)
-        phaseConfigureCompiler = configureCompiler verbosity distDirLayout
+        phaseConfigureCompiler = configureCompiler logger distDirLayout
 
         -- Configuring other programs.
         --
@@ -595,11 +596,11 @@ rebuildInstallPlan
             -- configured programs are part of the build environment, which
             -- is rebuilt every run, and the probes are not free.
             rerunIfChanged
-                verbosity
+                logger
                 fileMonitorPrograms
                 (programDbSignature compilerProgDb)
                 $ do
-                    progdb <- liftIO $ configureAllKnownPrograms verbosity compilerProgDb
+                    progdb <- liftIO $ configureAllKnownPrograms logger compilerProgDb
                     monitorFiles (programsMonitorFiles progdb)
                     return progdb
 
@@ -630,7 +631,7 @@ rebuildInstallPlan
             pkgConfigBuildInfo <-
                 liftIO $
                     queryPkgConfig
-                        verbosity
+                        logger
                         progdb
                         [ elab
                         | node <- InstallPlan.toList plan
@@ -678,7 +679,7 @@ rebuildInstallPlan
             lockUse
             installedPackages =
                 rerunIfChanged
-                    verbosity
+                    logger
                     fileMonitorSolverPlan
                     ( solverSettings
                     , localPackages
@@ -691,21 +692,22 @@ rebuildInstallPlan
                     $ do
                         installedPkgIndex <-
                             getInstalledPackages
-                                verbosity
+                                logger
                                 compiler
                                 progdb
                                 platform
                                 corePackageDbs
                         (sourcePkgDb, tis, ar) <-
                             getSourcePackages
-                                verbosity
+                                logger
                                 withRepoCtx
                                 (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
                                 (solverSettingActiveRepos solverSettings)
-                        pkgConfigDB <- getPkgConfigDb verbosity progdb
+                        pkgConfigDB <- getPkgConfigDb logger progdb
                         let params =
                                 solverParams
-                                    verbosity
+                                    logger
+                                    (fromFlag (projectConfigVerbosity projectConfigBuildOnly))
                                     solverSettings
                                     (installedPackages <> installedPkgIndex)
                                     sourcePkgDb
@@ -722,7 +724,7 @@ rebuildInstallPlan
                                     foldProgress logMsg (pure . Left) (pure . Right) $
                                         resolveDependencies platform (compilerInfo compiler) pkgConfigDB params
                                 case planOrError of
-                                    Left failure -> dieWithException verbosity . PhaseRunSolverErr $ resolverFailureMessage failure
+                                    Left failure -> dieWithException . PhaseRunSolverErr $ resolverFailureMessage failure
                                     Right plan -> return (canonicalOrder plan)
                             fromLock lock onMisfit =
                                 case planFromLock
@@ -735,7 +737,7 @@ rebuildInstallPlan
                                     Right plan -> return plan
                                     Left problems
                                         | mismatches@(_ : _) <- [m | PinMismatch m <- problems] ->
-                                            dieWithException verbosity . PhaseRunSolverErr . unlines $
+                                            dieWithException . PhaseRunSolverErr . unlines $
                                                 (lockFileName ++ " pins packages the package index disagrees with:")
                                                     : map ("  " ++) mismatches
                                         | otherwise -> onMisfit [m | Misfit m <- problems]
@@ -744,30 +746,30 @@ rebuildInstallPlan
 
                         plan <- liftIO $ case lockUse of
                             NoLock -> do
-                                notice verbosity "Resolving dependencies..."
+                                logInfo logger "Resolving dependencies..."
                                 solve
                             LockOnly lock ->
                                 fromLock lock $
-                                    dieWithException verbosity . PhaseRunSolverErr . unlines
+                                    dieWithException . PhaseRunSolverErr . unlines
                                         . (++ ["--locked does not allow solving around it."])
                                         . doesNotFit
                             LockOrResolve lock ->
                                 fromLock lock $ \misfits -> do
-                                    noticeNoWrap verbosity . unlines $
+                                    logInfo logger . unlines $
                                         doesNotFit misfits
                                             ++ ["Resolving dependencies, keeping the locked versions the solver does not have to move..."]
                                     planOrError <-
                                         foldProgress logMsg (pure . Left) (pure . Right) $
                                             resolveAroundLock platform (compilerInfo compiler) pkgConfigDB params lock
                                     case planOrError of
-                                        Left msg -> dieWithException verbosity $ PhaseRunSolverErr msg
+                                        Left msg -> dieWithException $ PhaseRunSolverErr msg
                                         Right (plan, _released) -> return plan
                         -- Solved or read from the lock, the plan may not
                         -- use a Custom or Hooks package that does not say
                         -- what its Setup is compiled against.
                         case checkCustomSetup plan of
                             [] -> return ()
-                            problems -> liftIO . dieWithException verbosity . PhaseRunSolverErr $ unlines problems
+                            problems -> liftIO . dieWithException . PhaseRunSolverErr $ unlines problems
                         return (plan, pkgConfigDB, tis, ar)
               where
                 corePackageDbs :: PackageDBStackCWD
@@ -777,13 +779,13 @@ rebuildInstallPlan
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
-                        verbosity
+                        logger
                         projectConfigShared
                         projectConfigBuildOnly
 
                 solverSettings = resolveSolverSettings projectConfig
                 logMsg :: String -> IO a -> IO a
-                logMsg message rest = debugNoWrap verbosity message >> rest
+                logMsg message rest = logDebug logger message >> rest
 
                 localPackagesEnabledStanzas =
                     Map.fromList
@@ -847,7 +849,7 @@ rebuildInstallPlan
             solverPlan
             localPackages
             mbLock = do
-                liftIO $ debug verbosity "Elaborating the install plan..."
+                liftIO $ logDebug logger "Elaborating the install plan..."
 
                 -- A lock carries the tarball hashes of the packages it pins,
                 -- read from the index once when the lock was made. Only the
@@ -863,14 +865,14 @@ rebuildInstallPlan
                     if null unpinned
                         then return Map.empty
                         else
-                            rerunIfChanged verbosity fileMonitorSourceHashes unpinned $
-                                getPackageSourceHashes verbosity withRepoCtx unpinned
+                            rerunIfChanged logger fileMonitorSourceHashes unpinned $
+                                getPackageSourceHashes logger withRepoCtx unpinned
                 let sourcePackageHashes = Map.union pinnedHashes lookedUpHashes
 
                 (elaboratedPlan, elaboratedShared) <-
-                    liftIO . runLogProgress verbosity $
+                    liftIO . runLogProgress logger $
                         elaborateInstallPlan
-                            verbosity
+                            logger
                             platform
                             compiler
                             configuredCompilerProgDb
@@ -883,13 +885,13 @@ rebuildInstallPlan
                             projectConfigLocalPackages
                             (getMapMappend projectConfigSpecificPackage)
                 let instantiatedPlan = instantiateInstallPlan elaboratedPlan
-                liftIO $ debugNoWrap verbosity (showElaboratedInstallPlan instantiatedPlan)
+                liftIO $ logDebug logger (showElaboratedInstallPlan instantiatedPlan)
                 return (instantiatedPlan, elaboratedShared)
               where
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
-                        verbosity
+                        logger
                         projectConfigShared
                         projectConfigBuildOnly
 
@@ -907,13 +909,13 @@ rebuildInstallPlan
             ElaboratedSharedConfig ->
             Rebuild ElaboratedInstallPlan
         phaseImprovePlan elaboratedPlan elaboratedShared = do
-            liftIO $ debug verbosity "Improving the install plan..."
+            liftIO $ logDebug logger "Improving the install plan..."
             storePkgIdSet <- getStoreEntries cabalStoreDirLayout compiler
             let improvedPlan =
                     improveInstallPlanWithInstalledPackages
                         storePkgIdSet
                         elaboratedPlan
-            liftIO $ debugNoWrap verbosity (showElaboratedInstallPlan improvedPlan)
+            liftIO $ logDebug logger (showElaboratedInstallPlan improvedPlan)
             -- TODO: [nice to have] having checked which packages from the store
             -- we're using, it may be sensible to sanity check those packages
             -- by loading up the compiler package db and checking everything
@@ -947,17 +949,17 @@ programDbSignature progdb =
     ]
 
 getInstalledPackages ::
-    Verbosity ->
+    Logger ->
     Compiler ->
     ProgramDb ->
     Platform ->
     PackageDBStackCWD ->
     Rebuild InstalledPackageIndex
-getInstalledPackages verbosity compiler progdb platform packagedbs = do
+getInstalledPackages logger compiler progdb platform packagedbs = do
     monitorFiles . map monitorFileOrDirectory
         =<< liftIO
             ( IndexUtils.getInstalledPackagesMonitorFiles
-                verbosity
+                logger
                 compiler
                 Nothing -- use ambient working directory
                 (coercePackageDBStack packagedbs)
@@ -966,39 +968,39 @@ getInstalledPackages verbosity compiler progdb platform packagedbs = do
             )
     liftIO $
         IndexUtils.getInstalledPackages
-            verbosity
+            logger
             compiler
             packagedbs
             progdb
 
 {-
 --TODO: [nice to have] use this but for sanity / consistency checking
-getPackageDBContents :: Verbosity
+getPackageDBContents :: Logger
                      -> Compiler -> ProgramDb -> Platform
                      -> PackageDB
                      -> Rebuild InstalledPackageIndex
-getPackageDBContents verbosity compiler progdb platform packagedb = do
+getPackageDBContents logger compiler progdb platform packagedb = do
     monitorFiles . map monitorFileOrDirectory
       =<< liftIO (IndexUtils.getInstalledPackagesMonitorFiles
-                    verbosity compiler
+                    logger compiler
                     [packagedb] progdb platform)
     liftIO $ do
-      createPackageDBIfMissing verbosity compiler progdb packagedb
-      Cabal.getPackageDBContents verbosity compiler
+      createPackageDBIfMissing logger compiler progdb packagedb
+      Cabal.getPackageDBContents logger compiler
                                  packagedb progdb
 -}
 
 getSourcePackages ::
-    Verbosity ->
+    Logger ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
     Maybe IndexUtils.TotalIndexState ->
     Maybe IndexUtils.ActiveRepos ->
     Rebuild (SourcePackageDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
-getSourcePackages verbosity withRepoCtx idxState activeRepos = do
+getSourcePackages logger withRepoCtx idxState activeRepos = do
     (sourcePkgDbWithTIS, repos) <-
         liftIO $
             withRepoCtx $ \repoctx -> do
-                sourcePkgDbWithTIS <- IndexUtils.getSourcePackagesAtIndexState verbosity repoctx idxState activeRepos
+                sourcePkgDbWithTIS <- IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState activeRepos
                 return (sourcePkgDbWithTIS, repoContextRepos repoctx)
 
     traverse_ needIfExists
@@ -1006,13 +1008,13 @@ getSourcePackages verbosity withRepoCtx idxState activeRepos = do
         $ repos
     return sourcePkgDbWithTIS
 
-getPkgConfigDb :: Verbosity -> ProgramDb -> Rebuild (Maybe PkgConfigDb)
-getPkgConfigDb verbosity progdb = do
-    dirs <- liftIO $ getPkgConfigDbDirs verbosity progdb
+getPkgConfigDb :: Logger -> ProgramDb -> Rebuild (Maybe PkgConfigDb)
+getPkgConfigDb logger progdb = do
+    dirs <- liftIO $ getPkgConfigDbDirs logger progdb
     -- Just monitor the dirs so we'll notice new .pc files.
     -- Alternatively we could monitor all the .pc files too.
     traverse_ monitorDirectoryStatus dirs
-    liftIO $ readPkgConfigDb verbosity progdb
+    liftIO $ readPkgConfigDb logger progdb
 
 -- | Select the config values to monitor for changes package source hashes.
 packageLocationsSignature ::
@@ -1029,11 +1031,11 @@ packageLocationsSignature solverPlan =
 --
 -- Note that we don't get hashes for local unpacked packages.
 getPackageSourceHashes ::
-    Verbosity ->
+    Logger ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
     [(PackageId, PackageLocation)] ->
     Rebuild (Map PackageId PackageSourceHash)
-getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
+getPackageSourceHashes logger withRepoCtx allPkgLocations = do
     -- Determine if and where to get the package's source hash from.
     --
     let -- Tarballs from repositories, either where the repository provides
@@ -1061,7 +1063,7 @@ getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
         liftIO $
             withRepoCtx $ \repoctx ->
                 flip concatMapM (Map.toList repoTarballPkgsWithMetadataUnvalidatedMap) $
-                    uncurry (verifyFetchedTarballs verbosity repoctx)
+                    uncurry (verifyFetchedTarballs logger repoctx)
 
     -- For tarballs from repos that do not have hashes available we now have
     -- to check if the packages were downloaded already.
@@ -1125,7 +1127,7 @@ getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
                 repoTarballPkgsNewlyDownloaded <-
                     sequence
                         [ do
-                            tarball <- fetchRepoTarball verbosity repoctx repo pkgid
+                            tarball <- fetchRepoTarball logger repoctx repo pkgid
                             return (pkgid, tarball)
                         | (repo, pkgid) <- repoTarballPkgsToDownload
                         ]
@@ -1172,7 +1174,9 @@ getPackageSourceHashes verbosity withRepoCtx allPkgLocations = do
 -- that a plan built from a lock sees the same source packages the solver
 -- would ('phaseRunSolver').
 solverParams ::
-    Verbosity ->
+    Logger ->
+    -- | How chatty the solver's trace is: latti's @-vv@ (DESIGN.md §13).
+    VerbosityLevel ->
     SolverSettings ->
     InstalledPackageIndex ->
     SourcePackageDb ->
@@ -1180,7 +1184,8 @@ solverParams ::
     Map PackageName (Map OptionalStanza Bool) ->
     DepResolverParams
 solverParams
-    verbosity
+    _logger
+    toolLevel
     SolverSettings{..}
     installedPkgIndex
     sourcePkgDb
@@ -1210,7 +1215,7 @@ solverParams
                 . setStrongFlags solverSettingStrongFlags
                 . setAllowBootLibInstalls solverSettingAllowBootLibInstalls
                 . setOnlyConstrained solverSettingOnlyConstrained
-                . setSolverVerbosity (verbosityLevel verbosity)
+                . setSolverVerbosity toolLevel
                 -- TODO: [required eventually] decide if we need to prefer
                 -- installed for global packages, or prefer latest even for
                 -- global packages. Perhaps should be configurable but with a
@@ -1418,7 +1423,7 @@ solverParams
 -- In theory should be able to make an elaborated install plan with a policy
 -- matching that of the classic @cabal install --user@ or @--global@
 elaborateInstallPlan ::
-    Verbosity ->
+    Logger ->
     Platform ->
     Compiler ->
     -- | __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
@@ -1433,7 +1438,7 @@ elaborateInstallPlan ::
     Map PackageName PackageConfig ->
     LogProgress (ElaboratedInstallPlan, ElaboratedSharedConfig)
 elaborateInstallPlan
-    verbosity
+    logger
     platform
     compiler
     compilerProgDb
@@ -1450,7 +1455,7 @@ elaborateInstallPlan
       where
         ctx =
             elaborationContext
-                verbosity
+                logger
                 platform
                 compiler
                 compilerProgDb
@@ -1472,7 +1477,7 @@ elaborateInstallPlan
 -- from the whole solver plan (which packages are local, which build
 -- inplace, which need shared or profiling libraries).
 data ElaborationContext = ElaborationContext
-    { ectxVerbosity :: Verbosity
+    { ectxLogger :: Logger
     , ectxCompiler :: Compiler
     , ectxCompilerProgDb :: ProgramDb
     -- ^ __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
@@ -1499,7 +1504,7 @@ data ElaborationContext = ElaborationContext
     }
 
 elaborationContext ::
-    Verbosity ->
+    Logger ->
     Platform ->
     Compiler ->
     ProgramDb ->
@@ -1513,7 +1518,7 @@ elaborationContext ::
     Map PackageName PackageConfig ->
     ElaborationContext
 elaborationContext
-    verbosity
+    logger
     platform
     compiler
     compilerProgDb
@@ -1526,7 +1531,7 @@ elaborationContext
     localPackagesConfig
     perPackageConfig =
         ElaborationContext
-            { ectxVerbosity = verbosity
+            { ectxLogger = logger
             , ectxCompiler = compiler
             , ectxCompilerProgDb = compilerProgDb
             , ectxPkgConfigDb = pkgConfigDB
@@ -2338,7 +2343,7 @@ elaborateComponent pelab (cc_map, lc_map) comp =
                         Nothing -> error ("lookup_uid: " ++ prettyShow def_uid)
             lc <-
                 toLinkedComponent
-                    (ectxVerbosity ctx)
+                    (ectxLogger ctx)
                     False
                     lookup_uid
                     pkgid

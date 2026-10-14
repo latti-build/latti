@@ -77,6 +77,7 @@ module Distribution.Simple.GHC
   , GhcImplInfo (..)
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Char (isDigit, isSpace)
 import Data.List (isPrefixOf)
@@ -119,7 +120,7 @@ import Distribution.Types.ParStrat
 import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug)
 import Distribution.Version
 import Language.Haskell.Extension
 import System.FilePath
@@ -154,29 +155,29 @@ import Distribution.Simple.Setup.Build
 -- | Configure GHC, and then auxiliary programs such as @ghc-pkg@, @haddock@
 -- as well as toolchain programs such as @ar@, @ld.
 configure
-  :: Verbosity
+  :: Logger
   -> Maybe FilePath
   -- ^ user-specified @ghc@ path (optional)
   -> Maybe FilePath
   -- ^ user-specified @ghc-pkg@ path (optional)
   -> ProgramDb
   -> IO (Compiler, Maybe Platform, ProgramDb)
-configure verbosity hcPath hcPkgPath conf0 = do
-  (comp, compPlatform, progdb1) <- configureCompiler verbosity hcPath conf0
-  compProgDb <- compilerProgramDb verbosity comp progdb1 hcPkgPath
+configure logger hcPath hcPkgPath conf0 = do
+  (comp, compPlatform, progdb1) <- configureCompiler logger hcPath conf0
+  compProgDb <- compilerProgramDb logger comp progdb1 hcPkgPath
   return (comp, compPlatform, compProgDb)
 
 -- | Configure GHC.
 configureCompiler
-  :: Verbosity
+  :: Logger
   -> Maybe FilePath
   -- ^ user-specified @ghc@ path (optional)
   -> ProgramDb
   -> IO (Compiler, Maybe Platform, ProgramDb)
-configureCompiler verbosity hcPath conf0 = do
+configureCompiler logger hcPath conf0 = do
   (ghcProg, ghcVersion, progdb1) <-
     requireProgramVersion
-      verbosity
+      logger
       ghcProgram
       (orLaterVersion (mkVersion [7, 0, 1]))
       (userMaybeSpecifyPath "ghc" hcPath conf0)
@@ -184,7 +185,7 @@ configureCompiler verbosity hcPath conf0 = do
   -- Cabal currently supports GHC less than `maxGhcVersion`
   let maxGhcVersion = mkVersion [10, 2]
   unless (ghcVersion < maxGhcVersion) $
-    info verbosity $
+    logDebug logger $
       "Unknown/unsupported 'ghc' version detected "
         ++ "(Cabal "
         ++ prettyShow cabalVersion
@@ -197,9 +198,9 @@ configureCompiler verbosity hcPath conf0 = do
 
   let implInfo = ghcVersionImplInfo ghcVersion
   languages <- Internal.getLanguages implInfo
-  extensions0 <- Internal.getExtensions verbosity ghcProg
+  extensions0 <- Internal.getExtensions logger ghcProg
 
-  ghcInfo <- Internal.getGhcInfo verbosity implInfo ghcProg
+  ghcInfo <- Internal.getGhcInfo logger implInfo ghcProg
 
   let ghcInfoMap = Map.fromList ghcInfo
       filterJS = if ghcVersion < mkVersion [9, 8] then filterExt JavaScriptFFI else id
@@ -273,13 +274,13 @@ configureCompiler verbosity hcPath conf0 = do
 --  - the location of the @ghc@ executable,
 --  - toolchain information in the GHC settings file.
 compilerProgramDb
-  :: Verbosity
+  :: Logger
   -> Compiler
   -> ProgramDb
   -> Maybe FilePath
   -- ^ user-specified @ghc-pkg@ path (optional)
   -> IO ProgramDb
-compilerProgramDb verbosity comp progdb1 hcPkgPath = do
+compilerProgramDb logger comp progdb1 hcPkgPath = do
   -- Likewise we try to find the matching hsc2hs and haddock programs.
   let hsc2hsProgram' =
         hsc2hsProgram
@@ -331,13 +332,13 @@ compilerProgramDb verbosity comp progdb1 hcPkgPath = do
   -- specify the location of ghc-pkg directly:
   (ghcPkgProg, ghcPkgVersion, progdb4) <-
     requireProgramVersion
-      verbosity
+      logger
       ghcPkgProgram'
       anyVersion
       progdb3
 
   when (ghcVersion /= ghcPkgVersion) $
-    dieWithException verbosity $
+    dieWithException $
       VersionMismatchGHC (programPath ghcProg) ghcVersion (programPath ghcPkgProg) ghcPkgVersion
 
   return progdb4
@@ -352,10 +353,10 @@ compilerProgramDb verbosity comp progdb1 hcPkgPath = do
 guessToolFromGhcPath
   :: Program
   -> ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
-guessToolFromGhcPath tool ghcProg verbosity searchpath =
+guessToolFromGhcPath tool ghcProg logger searchpath =
   do
     let toolname = programName tool
         given_path = programPath ghcProg
@@ -388,19 +389,19 @@ guessToolFromGhcPath tool ghcProg verbosity searchpath =
               else mkGuesses real_dir real_suf
           )
             ++ mkGuesses given_dir given_suf
-    info verbosity $
+    logDebug logger $
       "looking for tool "
         ++ toolname
         ++ " near compiler in "
         ++ given_dir
-    debug verbosity $ "candidate locations: " ++ show guesses
+    logDebug logger $ "candidate locations: " ++ show guesses
     exists <- traverse doesFileExist guesses
     case [file | (file, True) <- zip guesses exists] of
       -- If we can't find it near ghc, fall back to the usual
       -- method.
-      [] -> programFindLocation tool verbosity searchpath
+      [] -> programFindLocation tool logger searchpath
       (fp : _) -> do
-        info verbosity $ "found " ++ toolname ++ " in " ++ fp
+        logDebug logger $ "found " ++ toolname ++ " in " ++ fp
         let lookedAt =
               map fst
                 . takeWhile (\(_file, exist) -> not exist)
@@ -422,7 +423,7 @@ guessToolFromGhcPath tool ghcProg verbosity searchpath =
 -- > /usr/local/bin/ghc-pkg(.exe)
 guessGhcPkgFromGhcPath
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessGhcPkgFromGhcPath = guessToolFromGhcPath ghcPkgProgram
@@ -436,7 +437,7 @@ guessGhcPkgFromGhcPath = guessToolFromGhcPath ghcPkgProgram
 -- > /usr/local/bin/hsc2hs(.exe)
 guessHsc2hsFromGhcPath
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessHsc2hsFromGhcPath = guessToolFromGhcPath hsc2hsProgram
@@ -450,54 +451,54 @@ guessHsc2hsFromGhcPath = guessToolFromGhcPath hsc2hsProgram
 -- > /usr/local/bin/haddock(.exe)
 guessHaddockFromGhcPath
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessHaddockFromGhcPath = guessToolFromGhcPath haddockProgram
 
 guessHpcFromGhcPath
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessHpcFromGhcPath = guessToolFromGhcPath hpcProgram
 
 guessRunghcFromGhcPath
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> ProgramSearchPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessRunghcFromGhcPath = guessToolFromGhcPath runghcProgram
 
-getGhcInfo :: Verbosity -> ConfiguredProgram -> IO [(String, String)]
-getGhcInfo verbosity ghcProg = Internal.getGhcInfo verbosity implInfo ghcProg
+getGhcInfo :: Logger -> ConfiguredProgram -> IO [(String, String)]
+getGhcInfo logger ghcProg = Internal.getGhcInfo logger implInfo ghcProg
   where
     version = fromMaybe (error "GHC.getGhcInfo: no ghc version") $ programVersion ghcProg
     implInfo = ghcVersionImplInfo version
 
 -- | Given a single package DB, return all installed packages.
 getPackageDBContents
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBX (SymbolicPath from (Dir PkgDB))
   -> ProgramDb
   -> IO InstalledPackageIndex
-getPackageDBContents verbosity mbWorkDir packagedb progdb = do
-  pkgss <- getInstalledPackages' verbosity mbWorkDir [packagedb] progdb
-  toPackageIndex verbosity pkgss progdb
+getPackageDBContents logger mbWorkDir packagedb progdb = do
+  pkgss <- getInstalledPackages' logger mbWorkDir [packagedb] progdb
+  toPackageIndex logger pkgss progdb
 
 -- | Given a package DB stack, return all installed packages.
 getInstalledPackages
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBStackX (SymbolicPath from (Dir PkgDB))
   -> ProgramDb
   -> IO InstalledPackageIndex
-getInstalledPackages verbosity mbWorkDir packagedbs progdb = do
-  checkPackageDbEnvVar verbosity
-  checkPackageDbStack verbosity packagedbs
-  pkgss <- getInstalledPackages' verbosity mbWorkDir packagedbs progdb
-  index <- toPackageIndex verbosity pkgss progdb
+getInstalledPackages logger mbWorkDir packagedbs progdb = do
+  checkPackageDbEnvVar logger
+  checkPackageDbStack logger packagedbs
+  pkgss <- getInstalledPackages' logger mbWorkDir packagedbs progdb
+  index <- toPackageIndex logger pkgss progdb
   return $! hackRtsPackage index
   where
     hackRtsPackage index =
@@ -511,15 +512,15 @@ getInstalledPackages verbosity mbWorkDir packagedbs progdb = do
 -- @PackageIndex@. Helper function used by 'getPackageDBContents' and
 -- 'getInstalledPackages'.
 toPackageIndex
-  :: Verbosity
+  :: Logger
   -> [(PackageDBX a, [InstalledPackageInfo])]
   -> ProgramDb
   -> IO InstalledPackageIndex
-toPackageIndex verbosity pkgss progdb = do
+toPackageIndex logger pkgss progdb = do
   -- On Windows, various fields have $topdir/foo rather than full
   -- paths. We need to substitute the right value in so that when
   -- we, for example, call gcc, we have proper paths to give it.
-  topDir <- getLibDir' verbosity ghcProg
+  topDir <- getLibDir' logger ghcProg
   let indices =
         [ PackageIndex.fromList (map (Internal.substTopDir topDir) pkgs)
         | (_, pkgs) <- pkgss
@@ -534,30 +535,30 @@ toPackageIndex verbosity pkgss progdb = do
 getGhcAppDir :: IO FilePath
 getGhcAppDir = getAppUserDataDirectory "ghc"
 
-getLibDir :: Verbosity -> LocalBuildInfo -> IO FilePath
-getLibDir verbosity lbi =
+getLibDir :: Logger -> LocalBuildInfo -> IO FilePath
+getLibDir logger lbi =
   dropWhileEndLE isSpace
     `fmap` getDbProgramOutput
-      verbosity
+      logger
       ghcProgram
       (withPrograms lbi)
       ["--print-libdir"]
 
-getLibDir' :: Verbosity -> ConfiguredProgram -> IO FilePath
-getLibDir' verbosity ghcProg =
+getLibDir' :: Logger -> ConfiguredProgram -> IO FilePath
+getLibDir' logger ghcProg =
   dropWhileEndLE isSpace
-    `fmap` getProgramOutput verbosity ghcProg ["--print-libdir"]
+    `fmap` getProgramOutput logger ghcProg ["--print-libdir"]
 
 -- | Return the 'FilePath' to the global GHC package database.
-getGlobalPackageDB :: Verbosity -> ConfiguredProgram -> IO FilePath
-getGlobalPackageDB verbosity ghcProg =
+getGlobalPackageDB :: Logger -> ConfiguredProgram -> IO FilePath
+getGlobalPackageDB logger ghcProg =
   dropWhileEndLE isSpace
-    `fmap` getProgramOutput verbosity ghcProg ["--print-global-package-db"]
+    `fmap` getProgramOutput logger ghcProg ["--print-global-package-db"]
 
 -- | Return the 'FilePath' to the per-user GHC package database.
 getUserPackageDB
-  :: Verbosity -> ConfiguredProgram -> Platform -> IO FilePath
-getUserPackageDB _verbosity ghcProg platform = do
+  :: Logger -> ConfiguredProgram -> Platform -> IO FilePath
+getUserPackageDB _logger ghcProg platform = do
   -- It's rather annoying that we have to reconstruct this, because ghc
   -- hides this information from us otherwise. But for certain use cases
   -- like change monitoring it really can't remain hidden.
@@ -571,49 +572,49 @@ getUserPackageDB _verbosity ghcProg platform = do
     packageConfFileName = "package.conf.d"
     ghcVersion = fromMaybe (error "GHC.getUserPackageDB: no ghc version") $ programVersion ghcProg
 
-checkPackageDbEnvVar :: Verbosity -> IO ()
-checkPackageDbEnvVar verbosity =
-  Internal.checkPackageDbEnvVar verbosity "GHC" "GHC_PACKAGE_PATH"
+checkPackageDbEnvVar :: Logger -> IO ()
+checkPackageDbEnvVar logger =
+  Internal.checkPackageDbEnvVar logger "GHC" "GHC_PACKAGE_PATH"
 
-checkPackageDbStack :: Eq fp => Verbosity -> PackageDBStackX fp -> IO ()
+checkPackageDbStack :: Eq fp => Logger -> PackageDBStackX fp -> IO ()
 checkPackageDbStack _ (GlobalPackageDB : rest)
   | GlobalPackageDB `notElem` rest = return ()
-checkPackageDbStack verbosity rest
+checkPackageDbStack _logger rest
   | GlobalPackageDB `elem` rest =
-      dieWithException verbosity CheckPackageDbStack
+      dieWithException CheckPackageDbStack
 checkPackageDbStack _ _ = return ()
 
 -- | Get the packages from specific PackageDBs, not cumulative.
 getInstalledPackages'
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> [PackageDBX (SymbolicPath from (Dir PkgDB))]
   -> ProgramDb
   -> IO [(PackageDBX (SymbolicPath from (Dir PkgDB)), [InstalledPackageInfo])]
-getInstalledPackages' verbosity mbWorkDir packagedbs progdb =
+getInstalledPackages' logger mbWorkDir packagedbs progdb =
   sequenceA
     [ do
-      pkgs <- HcPkg.dump (hcPkgInfo progdb) verbosity mbWorkDir packagedb
+      pkgs <- HcPkg.dump (hcPkgInfo progdb) logger mbWorkDir packagedb
       return (packagedb, pkgs)
     | packagedb <- packagedbs
     ]
 
 getInstalledPackagesMonitorFiles
   :: forall from
-   . Verbosity
+   . Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> Platform
   -> ProgramDb
   -> [PackageDBS from]
   -> IO [FilePath]
-getInstalledPackagesMonitorFiles verbosity mbWorkDir platform progdb =
+getInstalledPackagesMonitorFiles logger mbWorkDir platform progdb =
   traverse getPackageDBPath
   where
     getPackageDBPath :: PackageDBS from -> IO FilePath
     getPackageDBPath GlobalPackageDB =
-      selectMonitorFile =<< getGlobalPackageDB verbosity ghcProg
+      selectMonitorFile =<< getGlobalPackageDB logger ghcProg
     getPackageDBPath UserPackageDB =
-      selectMonitorFile =<< getUserPackageDB verbosity ghcProg platform
+      selectMonitorFile =<< getUserPackageDB logger ghcProg platform
     getPackageDBPath (SpecificPackageDB path) = selectMonitorFile (interpretSymbolicPath mbWorkDir path)
 
     -- GHC has old style file dbs, and new style directory dbs.
@@ -636,7 +637,7 @@ getInstalledPackagesMonitorFiles verbosity mbWorkDir platform progdb =
 -- Building a library
 
 buildLib
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> BuildFlags
   -> Flag ParStrat
   -> PackageDescription
@@ -644,8 +645,8 @@ buildLib
   -> Library
   -> ComponentLocalBuildInfo
   -> IO ()
-buildLib verbHandles flags numJobs pkg lbi lib clbi =
-  GHC.build numJobs verbHandles pkg $
+buildLib logger stdio flags numJobs pkg lbi lib clbi =
+  GHC.build numJobs logger stdio pkg $
     PreBuildComponentInputs
       { buildingWhat = BuildNormal flags
       , localBuildInfo = lbi
@@ -654,21 +655,22 @@ buildLib verbHandles flags numJobs pkg lbi lib clbi =
 
 -- | Build a foreign library
 buildFLib
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Flag ParStrat
   -> PackageDescription
   -> LocalBuildInfo
   -> ForeignLib
   -> ComponentLocalBuildInfo
   -> IO ()
-buildFLib v numJobs pkg lbi flib clbi =
-  GHC.build numJobs (verbosityHandles v) pkg $
+buildFLib logger stdio numJobs pkg lbi flib clbi =
+  GHC.build numJobs logger stdio pkg $
     PreBuildComponentInputs
       { buildingWhat =
           BuildNormal $
             mempty
               { buildCommonFlags =
-                  mempty{setupVerbosity = toFlag $ verbosityFlags v}
+                  mempty{setupVerbosity = toFlag (toolVerbosity lbi)}
               }
       , localBuildInfo = lbi
       , targetInfo = TargetInfo clbi (CFLib flib)
@@ -676,21 +678,22 @@ buildFLib v numJobs pkg lbi flib clbi =
 
 -- | Build an executable with GHC.
 buildExe
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Flag ParStrat
   -> PackageDescription
   -> LocalBuildInfo
   -> Executable
   -> ComponentLocalBuildInfo
   -> IO ()
-buildExe v njobs pkg lbi exe clbi =
-  GHC.build njobs (verbosityHandles v) pkg $
+buildExe logger stdio njobs pkg lbi exe clbi =
+  GHC.build njobs logger stdio pkg $
     PreBuildComponentInputs
       { buildingWhat =
           BuildNormal $
             mempty
               { buildCommonFlags =
-                  mempty{setupVerbosity = toFlag $ verbosityFlags v}
+                  mempty{setupVerbosity = toFlag (toolVerbosity lbi)}
               }
       , localBuildInfo = lbi
       , targetInfo = TargetInfo clbi (CExe exe)
@@ -699,20 +702,20 @@ buildExe v njobs pkg lbi exe clbi =
 -- | Extracts a String representing a hash of the ABI of a built
 -- library.  It can fail if the library has not yet been built.
 libAbiHash
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> LocalBuildInfo
   -> Library
   -> ComponentLocalBuildInfo
   -> IO String
-libAbiHash verbosity _pkg_descr lbi lib clbi = do
+libAbiHash logger _pkg_descr lbi lib clbi = do
   let
     libBi = libBuildInfo lib
     comp = compiler lbi
     platform = hostPlatform lbi
     mbWorkDir = mbWorkDirLBI lbi
     vanillaArgs =
-      Internal.componentGhcOptions (verbosityLevel verbosity) lbi libBi clbi (componentBuildDir lbi clbi)
+      Internal.componentGhcOptions (toolVerbosity lbi) lbi libBi clbi (componentBuildDir lbi clbi)
         `mappend` mempty
           { ghcOptMode = toFlag GhcModeAbiHash
           , ghcOptInputModules = toNubListR $ exposedModules lib
@@ -761,12 +764,12 @@ libAbiHash verbosity _pkg_descr lbi lib clbi = do
             (DynWay : _) -> sharedArgs
             _ -> error "libAbiHash: Can't find an enabled library way"
 
-  (ghcProg, _) <- requireProgram verbosity ghcProgram (withPrograms lbi)
+  (ghcProg, _) <- requireProgram logger ghcProgram (withPrograms lbi)
 
   hash <-
     getProgramInvocationOutput
-      verbosity
-      =<< ghcInvocation verbosity ghcProg comp platform mbWorkDir ghcArgs
+      logger
+      =<< ghcInvocation logger ghcProg comp platform mbWorkDir ghcArgs
 
   return (takeWhile (not . isSpace) hash)
 
@@ -775,7 +778,8 @@ libAbiHash verbosity _pkg_descr lbi lib clbi = do
 
 -- | Install executables for GHC.
 installExe
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> LocalBuildInfo
   -> FilePath
   -- ^ Where to copy the files to
@@ -787,25 +791,27 @@ installExe
   -> Executable
   -> IO ()
 installExe
-  verbosity
+  logger
+  stdio
   lbi
   binDir
   buildPref
   (progprefix, progsuffix)
   _pkg
   exe = do
-    createDirectoryIfMissingVerbose verbosity True binDir
+    createDirectoryIfMissingVerbose logger True binDir
     let exeName' = unUnqualComponentName $ exeName exe
         exeFileName = exeTargetName (hostPlatform lbi) (exeName exe)
         fixedExeBaseName = progprefix ++ exeName' ++ progsuffix
         installBinary dest = do
           installExecutableFile
-            verbosity
+            logger
             (buildPref </> exeName' </> exeFileName)
             (dest <.> exeExtension (hostPlatform lbi))
           when (stripExes lbi) $
             Strip.stripExe
-              verbosity
+              logger
+              stdio
               (hostPlatform lbi)
               (withPrograms lbi)
               (dest <.> exeExtension (hostPlatform lbi))
@@ -813,7 +819,7 @@ installExe
 
 -- | Install foreign library for GHC.
 installFLib
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> FilePath
   -- ^ install location
@@ -822,7 +828,7 @@ installFLib
   -> PackageDescription
   -> ForeignLib
   -> IO ()
-installFLib verbosity lbi targetDir builtDir _pkg flib =
+installFLib logger lbi targetDir builtDir _pkg flib =
   install
     (foreignLibIsShared flib)
     builtDir
@@ -832,15 +838,15 @@ installFLib verbosity lbi targetDir builtDir _pkg flib =
     install isShared srcDir dstDir name = do
       let src = srcDir </> name
           dst = dstDir </> name
-      createDirectoryIfMissingVerbose verbosity True targetDir
+      createDirectoryIfMissingVerbose logger True targetDir
       -- TODO: Should we strip? (stripLibs lbi)
       if isShared
-        then installExecutableFile verbosity src dst
-        else installOrdinaryFile verbosity src dst
+        then installExecutableFile logger src dst
+        else installOrdinaryFile logger src dst
       -- Now install appropriate symlinks if library is versioned
       let (Platform _ os) = hostPlatform lbi
       unless (null (foreignLibVersion flib os)) $ do
-        when (os /= Linux) $ dieWithException verbosity CantInstallForeignLib
+        when (os /= Linux) $ dieWithException CantInstallForeignLib
 #ifndef mingw32_HOST_OS
         -- 'createSymbolicLink file1 file2' creates a symbolic link
         -- named 'file2' which points to the file 'file1'.
@@ -863,7 +869,8 @@ installFLib verbosity lbi targetDir builtDir _pkg flib =
 
 -- | Install for ghc, .hi, .a, .so, .bytecodelib and, if --with-ghci given, .o
 installLib
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> LocalBuildInfo
   -> FilePath
   -- ^ install location
@@ -877,13 +884,13 @@ installLib
   -> Library
   -> ComponentLocalBuildInfo
   -> IO ()
-installLib verbosity lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDir pkg lib clbi = do
+installLib logger stdio lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDir pkg lib clbi = do
   let
     (wantedLibWays, _, _) = buildWays lbi
     isIndef = componentIsIndefinite clbi
     libWays = wantedLibWays isIndef
 
-  info verbosity ("Wanted install ways: " ++ show libWays)
+  logDebug logger ("Wanted install ways: " ++ show libWays)
 
   -- copy .hi files over:
   forM_ (wantedLibWays isIndef) $ \case
@@ -978,15 +985,16 @@ installLib verbosity lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDir p
       let src = i $ srcDir </> makeRelativePathEx name
           dst = dstDir </> name
 
-      createDirectoryIfMissingVerbose verbosity True dstDir
+      createDirectoryIfMissingVerbose logger True dstDir
 
       if isShared
-        then installExecutableFile verbosity src dst
-        else installOrdinaryFile verbosity src dst
+        then installExecutableFile logger src dst
+        else installOrdinaryFile logger src dst
 
       when (shouldStrip && stripLibs lbi) $
         Strip.stripLib
-          verbosity
+          logger
+          stdio
           platform
           (withPrograms lbi)
           dst
@@ -996,16 +1004,16 @@ installLib verbosity lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDir p
     installShared = install True True
 
     copyModuleFiles ext = do
-      files <- findModuleFilesCwd verbosity mbWorkDir [builtDir] [ext] (allLibModules lib clbi)
+      files <- findModuleFilesCwd logger mbWorkDir [builtDir] [ext] (allLibModules lib clbi)
       let files' = map (i *** getSymbolicPath) files
-      installOrdinaryFiles verbosity targetDir files'
+      installOrdinaryFiles logger targetDir files'
 
     copyDirectoryIfExists :: RelativePath Build (Dir Artifacts) -> IO ()
     copyDirectoryIfExists dirName = do
       let src = i $ builtDir </> dirName
           dst = targetDir </> getSymbolicPath dirName
       dirExists <- doesDirectoryExist src
-      when dirExists $ copyDirectoryRecursive verbosity src dst
+      when dirExists $ copyDirectoryRecursive logger src dst
 
     compiler_id = compilerId (compiler lbi)
     platform = hostPlatform lbi
@@ -1038,28 +1046,30 @@ hcPkgInfo progdb =
   fromMaybe (error "GHC.hcPkgInfo: no ghc program") $ lookupProgram ghcPkgProgram progdb
 
 registerPackage
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> ProgramDb
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBStackS from
   -> InstalledPackageInfo
   -> HcPkg.RegisterOptions
   -> IO ()
-registerPackage verbosity progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
+registerPackage logger stdio progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
   HcPkg.register
     (hcPkgInfo progdb)
-    verbosity
+    logger
+    stdio
     mbWorkDir
     packageDbs
     installedPkgInfo
     registerOptions
 
-pkgRoot :: Verbosity -> LocalBuildInfo -> PackageDB -> IO (SymbolicPath CWD (Dir Pkg))
-pkgRoot verbosity lbi = fmap makeSymbolicPath . pkgRoot'
+pkgRoot :: Logger -> LocalBuildInfo -> PackageDB -> IO (SymbolicPath CWD (Dir Pkg))
+pkgRoot logger lbi = fmap makeSymbolicPath . pkgRoot'
   where
     pkgRoot' GlobalPackageDB =
       let ghcProg = fromMaybe (error "GHC.pkgRoot: no ghc program") $ lookupProgram ghcProgram (withPrograms lbi)
-       in fmap takeDirectory (getGlobalPackageDB verbosity ghcProg)
+       in fmap takeDirectory (getGlobalPackageDB logger ghcProg)
     pkgRoot' UserPackageDB = do
       appDir <- getGhcAppDir
       let ver = compilerVersion (compiler lbi)

@@ -131,7 +131,7 @@ module Distribution.Simple.Program
   , hpcProgram
   ) where
 
-
+import Latti.Process (Stdio (..))
 import Distribution.Simple.Errors
 import Distribution.Simple.Program.Builtin
 import Distribution.Simple.Program.Db
@@ -140,24 +140,26 @@ import Distribution.Simple.Program.Run
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 -- | Runs the given configured program.
 runProgram
-  :: Verbosity
-  -- ^ Verbosity
+  :: Logger
+  -> Stdio
+  -- ^ Logger
   -> ConfiguredProgram
   -- ^ The program to run
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO ()
-runProgram verbosity prog args =
-  runProgramInvocation verbosity (programInvocation prog args)
+runProgram logger stdio prog args =
+  runProgramInvocation logger stdio (programInvocation prog args)
 
 -- | Runs the given configured program.
 runProgramCwd
-  :: Verbosity
-  -- ^ Verbosity
+  :: Logger
+  -> Stdio
+  -- ^ Logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ Working directory
   -> ConfiguredProgram
@@ -165,25 +167,26 @@ runProgramCwd
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO ()
-runProgramCwd verbosity mbWorkDir prog args =
-  runProgramInvocation verbosity (programInvocationCwd mbWorkDir prog args)
+runProgramCwd logger stdio mbWorkDir prog args =
+  runProgramInvocation logger stdio (programInvocationCwd mbWorkDir prog args)
 
 -- | Runs the given configured program and gets the output.
 getProgramOutput
-  :: Verbosity
-  -- ^ Verbosity
+  :: Logger
+  -- ^ Logger
   -> ConfiguredProgram
   -- ^ The program to run
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO String
-getProgramOutput verbosity prog args =
-  getProgramInvocationOutput verbosity (programInvocation prog args)
+getProgramOutput logger prog args =
+  getProgramInvocationOutput logger (programInvocation prog args)
 
 -- | Looks up the given program in the program database and runs it.
 runDbProgram
-  :: Verbosity
-  -- ^ verbosity
+  :: Logger
+  -> Stdio
+  -- ^ logger
   -> Program
   -- ^ The program to run
   -> ProgramDb
@@ -191,13 +194,14 @@ runDbProgram
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO ()
-runDbProgram verbosity prog progDb args =
-  runDbProgramCwd verbosity Nothing prog progDb args
+runDbProgram logger stdio prog progDb args =
+  runDbProgramCwd logger stdio Nothing prog progDb args
 
 -- | Looks up the given program in the program database and runs it.
 runDbProgramCwd
-  :: Verbosity
-  -- ^ verbosity
+  :: Logger
+  -> Stdio
+  -- ^ logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ working directory
   -> Program
@@ -207,16 +211,16 @@ runDbProgramCwd
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO ()
-runDbProgramCwd verbosity mbWorkDir prog programDb args =
+runDbProgramCwd logger stdio mbWorkDir prog programDb args =
   case lookupProgram prog programDb of
     Nothing ->
-      dieWithException verbosity $ ProgramNotFound (programName prog)
-    Just configuredProg -> runProgramCwd verbosity mbWorkDir configuredProg args
+      dieWithException $ ProgramNotFound (programName prog)
+    Just configuredProg -> runProgramCwd logger stdio mbWorkDir configuredProg args
 
 -- | Looks up the given program in the program database and runs it.
 getDbProgramOutput
-  :: Verbosity
-  -- ^ verbosity
+  :: Logger
+  -- ^ logger
   -> Program
   -- ^ The program to run
   -> ProgramDb
@@ -229,8 +233,8 @@ getDbProgramOutput verb prog progDb args =
 
 -- | Looks up the given program in the program database and runs it.
 getDbProgramOutputCwd
-  :: Verbosity
-  -- ^ verbosity
+  :: Logger
+  -- ^ logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ working directory
   -> Program
@@ -240,9 +244,9 @@ getDbProgramOutputCwd
   -> [ProgArg]
   -- ^ Any /extra/ arguments to add
   -> IO String
-getDbProgramOutputCwd verbosity mbWorkDir prog programDb args =
+getDbProgramOutputCwd logger mbWorkDir prog programDb args =
   case lookupProgram prog programDb of
-    Nothing -> dieWithException verbosity $ ProgramNotFound (programName prog)
+    Nothing -> dieWithException $ ProgramNotFound (programName prog)
     Just configuredProg ->
-      getProgramInvocationOutput verbosity $
+      getProgramInvocationOutput logger $
         programInvocationCwd mbWorkDir configuredProg args

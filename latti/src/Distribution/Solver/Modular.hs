@@ -12,6 +12,7 @@ module Distribution.Solver.Modular
 -- and finally, we have to convert back the resulting install
 -- plan.
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Map (Map)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
@@ -76,7 +77,6 @@ import Distribution.Simple.Setup
          ( BooleanFlag(..) )
 import Distribution.Simple.Utils
     ( ordNubBy )
-import Distribution.Verbosity
 import Distribution.Solver.Modular.Message ( renderSummarizedMessage )
 
 -- | Ties the two worlds together: classic cabal-install vs. the modular

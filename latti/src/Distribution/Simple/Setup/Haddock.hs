@@ -40,6 +40,7 @@ module Distribution.Simple.Setup.Haddock
   , haddockProjectOptions
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
@@ -54,7 +55,6 @@ import Distribution.Simple.InstallDirs
 import Distribution.Simple.Program
 import Distribution.Simple.Setup.Common
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 import qualified Text.PrettyPrint as Disp
 
@@ -119,7 +119,7 @@ data HaddockFlags = HaddockFlags
   deriving (Show, Generic)
 
 pattern HaddockCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

@@ -18,6 +18,8 @@ module Distribution.Simple.Program.Ar
   , multiStageProgramInvocation
   ) where
 
+import Latti.Process (Stdio (..))
+import Distribution.Verbosity (VerbosityLevel (..))
 import Control.Monad (unless)
 import Data.Char (isSpace)
 
@@ -25,7 +27,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as BSL
 import Distribution.Simple.Compiler (arDashLSupported, arResponseFilesSupported)
-import Distribution.Simple.LocalBuildInfo (LocalBuildInfo (..), mbWorkDirLBI)
+import Distribution.Simple.LocalBuildInfo (LocalBuildInfo (..), mbWorkDirLBI, toolVerbosity)
 import Distribution.Simple.Program
   ( ProgramInvocation
   , arProgram
@@ -54,11 +56,7 @@ import Distribution.System
   , Platform (..)
   )
 import Distribution.Utils.Path
-import Distribution.Verbosity
-  ( Verbosity
-  , VerbosityLevel (..)
-  , verbosityLevel
-  )
+import Latti.Logger (Logger)
 
 import System.Directory (doesFileExist, renameFile)
 import System.FilePath (splitFileName)
@@ -73,13 +71,14 @@ import System.IO
 
 -- | Call @ar@ to create a library archive from a bunch of object files.
 createArLibArchive
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> LocalBuildInfo
   -> SymbolicPath Pkg File
   -> [SymbolicPath Pkg File]
   -> IO ()
-createArLibArchive verbosity lbi targetPath files = do
-  (arProg, _) <- requireProgram verbosity arProgram progDb
+createArLibArchive logger stdio lbi targetPath files = do
+  (arProg, _) <- requireProgram logger arProgram progDb
 
   let (targetDir0, targetName0) = splitFileName $ getSymbolicPath targetPath
       targetDir = makeSymbolicPath targetDir0
@@ -124,7 +123,7 @@ createArLibArchive verbosity lbi targetPath files = do
           _ | dashLSupported -> ["-qL"]
           _ -> ["-q"]
 
-        extraArgs = verbosityOpts verbosity ++ [u tmpPath]
+        extraArgs = verbosityOpts (toolVerbosity lbi) ++ [u tmpPath]
 
         ar = programInvocationCwd mbWorkDir arProg
         simple = ar (simpleArgs ++ extraArgs)
@@ -146,29 +145,29 @@ createArLibArchive verbosity lbi targetPath files = do
     if oldVersionManualOverride || responseArgumentsNotSupported
       then
         sequence_
-          [ runProgramInvocation verbosity inv
+          [ runProgramInvocation logger stdio inv
           | inv <-
               multiStageProgramInvocation
                 simple
                 (initial, middle, final)
                 (map getSymbolicPath files)
           ]
-      else withResponseFile verbosity defaultTempFileOptions "ar.rsp" Nothing (map getSymbolicPath files) $
-        \path -> runProgramInvocation verbosity $ invokeWithResponseFile path
+      else withResponseFile logger defaultTempFileOptions "ar.rsp" Nothing (map getSymbolicPath files) $
+        \path -> runProgramInvocation logger stdio $ invokeWithResponseFile path
 
     unless
       ( hostArch == Arm -- See #1537
           || hostOS == AIX
       )
-      $ wipeMetadata verbosity (i tmpPath) -- AIX uses its own "ar" format variant
+      $ wipeMetadata logger (i tmpPath) -- AIX uses its own "ar" format variant
     equal <- filesEqual (i tmpPath) (i targetPath)
     unless equal $ renameFile (i tmpPath) (i targetPath)
   where
     progDb = withPrograms lbi
     Platform hostArch hostOS = hostPlatform lbi
     verbosityOpts v
-      | verbosityLevel v >= Deafening = ["-v"]
-      | verbosityLevel v >= Verbose = []
+      | v >= Deafening = ["-v"]
+      | v >= Verbose = []
       | otherwise = ["-c"] -- Do not warn if library had to be created.
 
 -- | Checks if two files are byte-identical.
@@ -197,15 +196,15 @@ filesEqual f1 f2 = do
 -- (@-D@) flag that always writes zero for the mtime, UID and GID, and 0644
 -- for the file mode. However detecting whether @-D@ is supported seems
 -- rather harder than just re-implementing this feature.
-wipeMetadata :: Verbosity -> FilePath -> IO ()
-wipeMetadata verbosity path = do
+wipeMetadata :: Logger -> FilePath -> IO ()
+wipeMetadata _logger path = do
   -- Check for existence first (ReadWriteMode would create one otherwise)
   exists <- doesFileExist path
   unless exists $ wipeError "Temporary file disappeared"
   withBinaryFile path ReadWriteMode $ \h -> hFileSize h >>= wipeArchive h
   where
     wipeError msg =
-      dieWithLocation' verbosity path Nothing $
+      dieWithLocation' path Nothing $
         "Distribution.Simple.Program.Ar.wipeMetadata: " ++ msg
     archLF = "!<arch>\x0a" -- global magic, 8 bytes
     x60LF = "\x60\x0a" -- header magic, 2 bytes

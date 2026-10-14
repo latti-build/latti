@@ -21,6 +21,7 @@ module Distribution.Simple.Build.Inputs
   )
 where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Simple.Compiler
 import Distribution.Simple.Setup hiding
   ( BuildFlags (buildVerbosity)
@@ -30,7 +31,6 @@ import Distribution.Types.Component
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.LocalBuildInfo
 import Distribution.Types.TargetInfo
-import Distribution.Verbosity
 
 -- | The information required for a build computation which is available right
 -- before building each component, i.e. the pre-build component inputs.
@@ -44,7 +44,7 @@ data PreBuildComponentInputs = PreBuildComponentInputs
   }
 
 -- | Get the @'Verbosity'@ from the context the component being built is in.
-buildVerbosity :: PreBuildComponentInputs -> VerbosityFlags
+buildVerbosity :: PreBuildComponentInputs -> VerbosityLevel
 buildVerbosity = buildingWhatVerbosity . buildingWhat
 
 -- | Get the @'Component'@ being built.

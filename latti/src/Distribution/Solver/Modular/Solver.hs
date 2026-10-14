@@ -4,11 +4,10 @@ module Distribution.Solver.Modular.Solver
     , PruneAfterFirstSuccess(..)
     ) where
 
-
+import Distribution.Verbosity (VerbosityLevel (..))
 import qualified Data.Map as M
 import qualified Data.List as L
 import qualified Data.Set as S
-import Distribution.Verbosity
 
 import Distribution.Compiler (CompilerInfo)
 

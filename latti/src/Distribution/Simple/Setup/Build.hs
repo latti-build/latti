@@ -34,6 +34,7 @@ module Distribution.Simple.Setup.Build
   , buildOptions
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
@@ -45,7 +46,6 @@ import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.Types.DumpBuildInfo
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -63,7 +63,7 @@ data BuildFlags = BuildFlags
   deriving (Read, Show, Generic)
 
 pattern BuildCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

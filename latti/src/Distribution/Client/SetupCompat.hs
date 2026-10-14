@@ -27,7 +27,7 @@ import Distribution.Types.LibraryName
 import Distribution.Types.PackageId
 import Distribution.Types.UnqualComponentName
 import Distribution.Utils.NubList (toNubList)
-import Distribution.Verbosity
+
 import Distribution.Version (Version, mkVersion, nullVersion)
 
 filterCommonFlags :: CommonSetupFlags -> Version -> CommonSetupFlags
@@ -48,17 +48,10 @@ filterCommonFlags flags cabalLibVersion
             , -- Or the --keep-temp-files flag.
               setupKeepTempFiles = NoFlag
             }
-    flags_2_1_0 =
-        flags_3_13_0
-            { -- Cabal < 2.1 doesn't know about -v +timestamp modifier
-              setupVerbosity = fmap verboseNoTimestamp (setupVerbosity flags_3_13_0)
-            }
-    flags_1_2_5 =
-        flags_2_1_0
-            { -- Cabal < 1.25 doesn't have extended verbosity syntax
-              setupVerbosity =
-                fmap verboseNoFlags (setupVerbosity flags_2_1_0)
-            }
+    -- latti sends a Setup a plain verbosity level, never cabal's @+flag@
+    -- syntax, so nothing changes below Cabal 3.13.
+    flags_2_1_0 = flags_3_13_0
+    flags_1_2_5 = flags_2_1_0
 
 -- | Given some 'ConfigFlags' for the version of Cabal that
 -- cabal-install was built with, and a target older 'Version' of

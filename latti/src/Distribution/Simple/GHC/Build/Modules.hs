@@ -10,6 +10,7 @@ module Distribution.Simple.GHC.Build.Modules
   , componentInputs
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad.IO.Class
 import Control.Monad (unless, when)
 import Data.Maybe (isNothing, maybeToList)
@@ -42,7 +43,7 @@ import Distribution.Types.TestSuite
 import Distribution.Types.TestSuiteInterface
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Distribution.Verbosity (VerbosityHandles, mkVerbosity, verbosityLevel)
+import Latti.Logger (Logger, logWarn)
 import System.FilePath ()
 
 {-
@@ -112,7 +113,7 @@ buildHaskellModules
   -- has already been created.
   -> [BuildWay]
   -- ^ The set of needed build ways according to user options
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -- ^ Logging handles
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
@@ -121,11 +122,10 @@ buildHaskellModules
   -- invocation used to compile the component in that 'BuildWay'.
   -- This can be useful in, eg, a linker invocation, in which we want to use the
   -- same options and list the same inputs as those used for building.
-buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neededLibWays verbHandles pbci = do
+buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neededLibWays logger stdio pbci = do
   -- See Note [Building Haskell Modules accounting for TH]
 
   let
-    verbosity = mkVerbosity verbHandles $ buildVerbosity pbci
     isLib = buildIsLib pbci
     clbi = buildCLBI pbci
     lbi = localBuildInfo pbci
@@ -160,7 +160,8 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
         "ghc.rsp"
         Nothing
         tempFileOptions
-        verbosity
+        logger
+        stdio
         ghcProg
         comp
         platform
@@ -172,7 +173,7 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
     -- We define the base opts which are shared across different build ways in
     -- 'buildHaskellModules'
     baseOpts way =
-      Internal.componentGhcOptions (verbosityLevel verbosity) lbi bi clbi buildTargetDir
+      Internal.componentGhcOptions (toolVerbosity lbi) lbi bi clbi buildTargetDir
         `mappend` mempty
           { ghcOptMode = toFlag GhcModeMake
           , -- Previously we didn't pass -no-link when building libs,
@@ -274,7 +275,7 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
     ( withBytecode
         && not (hasWay StaticWay || hasWay DynWay)
     )
-    $ dieWithException verbosity StandaloneBytecodeNotSupportedYet
+    $ dieWithException StandaloneBytecodeNotSupportedYet
 
   -- If there aren't modules, or if we're loading the modules in repl, don't build.
   unless (forRepl || (isNothing mbMainFile && null inputModules)) $ liftIO $ do
@@ -338,7 +339,7 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
             -- static and dynamically linked executables. We copy
             -- the modules interfaces so they are available under
             -- both ways.
-            copyDirectoryRecursive verbosity (i dynDir) (i vanillaDir)
+            copyDirectoryRecursive logger (i dynDir) (i vanillaDir)
           _ -> return ()
 
       buildProfAndProfDynamicToo = do
@@ -351,10 +352,10 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
             -- static and dynamically linked executables. We copy
             -- the modules interfaces so they are available under
             -- both ways.
-            copyDirectoryRecursive verbosity (i profDynDir) (i profDir)
+            copyDirectoryRecursive logger (i profDynDir) (i profDir)
           _ -> return ()
      in
-      -- REVIEW:ADD? info verbosity "Building Haskell Sources..."
+      -- REVIEW:ADD? logDebug logger "Building Haskell Sources..."
       sequence_ orderedBuilds
   return buildOpts
 
@@ -383,14 +384,14 @@ buildWayExtraHcOptions = \case
 componentInputs
   :: SymbolicPath Pkg (Dir Artifacts)
   -- ^ Target build dir
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -- ^ Logging handles
   -> PD.PackageDescription
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
   -> IO (Maybe (SymbolicPath Pkg File), [ModuleName])
   -- ^ The main input file, and the Haskell modules
-componentInputs buildTargetDir verbHandles pkg_descr pbci =
+componentInputs buildTargetDir logger _stdio pkg_descr pbci =
   case component of
     CLib lib ->
       pure (Nothing, allLibModules lib clbi)
@@ -405,12 +406,11 @@ componentInputs buildTargetDir verbHandles pkg_descr pbci =
     CTest TestSuite{} -> error "testSuiteExeV10AsExe: wrong kind"
     CBench Benchmark{} -> error "benchmarkExeV10asExe: wrong kind"
   where
-    verbosity = mkVerbosity verbHandles $ buildVerbosity pbci
     component = buildComponent pbci
     clbi = buildCLBI pbci
     mbWorkDir = mbWorkDirLBI $ localBuildInfo pbci
     exeLikeInputs bnfo modulePath = liftIO $ do
-      main <- findExecutableMain verbosity mbWorkDir buildTargetDir (bnfo, modulePath)
+      main <- findExecutableMain logger mbWorkDir buildTargetDir (bnfo, modulePath)
       let mainModName = exeMainModuleName bnfo
           otherModNames = otherModules bnfo
 
@@ -429,7 +429,7 @@ componentInputs buildTargetDir verbHandles pkg_descr pbci =
               -- Finally, we only enable this workaround for
               -- specVersion < 2, as 'cabal-version:>=2.0' cabal files
               -- have no excuse anymore to keep doing it wrong... ;-)
-              warn verbosity $
+              logWarn logger $
                 "Enabling workaround for Main module '"
                   ++ prettyShow mainModName
                   ++ "' listed in 'other-modules' illegally!"

@@ -2,6 +2,7 @@
 
 module Distribution.Simple.GHC.Build where
 
+import Latti.Process (Stdio (..))
 import Data.Maybe (fromMaybe)
 
 import qualified Distribution.Utils.Graph as Graph
@@ -23,7 +24,7 @@ import Distribution.Types.ParStrat
 import Distribution.Utils.NubList (fromNubListR)
 import Distribution.Utils.Path
 
-import Distribution.Verbosity (VerbosityHandles, mkVerbosity, verbosityHandles)
+import Latti.Logger (Logger, logDebug)
 
 import Control.Monad.IO.Class
 import System.FilePath (splitDirectories)
@@ -66,14 +67,13 @@ for linking libraries too (2024-01) (TODO)
 -- Includes building Haskell modules, extra build sources, and linking.
 build
   :: Flag ParStrat
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -> PackageDescription
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
   -> IO ()
-build numJobs verbHandles pkg_descr pbci = do
+build numJobs logger stdio pkg_descr pbci = do
   let
-    verbosity = mkVerbosity verbHandles $ buildVerbosity pbci
     isLib = buildIsLib pbci
     lbi = localBuildInfo pbci
     comp = buildComponent pbci
@@ -96,8 +96,8 @@ build numJobs verbHandles pkg_descr pbci = do
         | otherwise = error "GHC.build: targetDir is empty"
 
   liftIO $ do
-    createDirectoryIfMissingVerbose verbosity True $ i targetDir0
-    createDirectoryIfMissingVerbose verbosity True $ i buildTargetDir0
+    createDirectoryIfMissingVerbose logger True $ i targetDir0
+    createDirectoryIfMissingVerbose logger True $ i buildTargetDir0
 
   -- See Note [Build Target Dir vs Target Dir] as well
   let targetDir = targetDir0 -- NB: no 'makeRelative'
@@ -113,7 +113,7 @@ build numJobs verbHandles pkg_descr pbci = do
   -- instead of passing the path to object file -- that's something else we
   -- can now fix after the refactor lands.
 
-  (ghcProg, _) <- liftIO $ requireProgram verbosity ghcProgram (withPrograms lbi)
+  (ghcProg, _) <- liftIO $ requireProgram logger ghcProgram (withPrograms lbi)
 
   -- Ways which are wanted from configuration flags
   let wantedWays@(wantedLibWays, wantedFLibWay, wantedExeWay) = buildWays lbi
@@ -158,12 +158,12 @@ build numJobs verbHandles pkg_descr pbci = do
           ++ [defaultGhcWay | doingTH && defaultGhcWay `notElem` wantedModBuildWays]
       compNameStr = showComponentName $ componentName comp
 
-  liftIO $ info verbosity ("Wanted module build ways(" ++ compNameStr ++ "): " ++ show wantedModBuildWays)
-  liftIO $ info verbosity ("Final module build ways(" ++ compNameStr ++ "): " ++ show finalModBuildWays)
+  liftIO $ logDebug logger ("Wanted module build ways(" ++ compNameStr ++ "): " ++ show wantedModBuildWays)
+  liftIO $ logDebug logger ("Final module build ways(" ++ compNameStr ++ "): " ++ show finalModBuildWays)
   -- We need a separate build and link phase, and C sources must be compiled
   -- after Haskell modules, because C sources may depend on stub headers
   -- generated from compiling Haskell modules (#842, #3294).
-  (mbMainFile, inputModules) <- componentInputs buildTargetDir verbHandles pkg_descr pbci
+  (mbMainFile, inputModules) <- componentInputs buildTargetDir logger stdio pkg_descr pbci
   let (hsMainFile, nonHsMainFile) =
         case mbMainFile of
           Just mainFile
@@ -172,11 +172,12 @@ build numJobs verbHandles pkg_descr pbci = do
             | otherwise ->
                 (Nothing, Just mainFile)
           Nothing -> (Nothing, Nothing)
-  buildOpts <- buildHaskellModules numJobs ghcProg hsMainFile inputModules buildTargetDir finalModBuildWays verbHandles pbci
-  extraSources <- buildAllExtraSources nonHsMainFile ghcProg buildTargetDir wantedWays verbHandles pbci
+  buildOpts <- buildHaskellModules numJobs ghcProg hsMainFile inputModules buildTargetDir finalModBuildWays logger stdio pbci
+  extraSources <- buildAllExtraSources nonHsMainFile ghcProg buildTargetDir wantedWays logger stdio pbci
   linkOrLoadComponent
     ghcProg
-    (verbosityHandles verbosity)
+    logger
+    stdio
     pkg_descr
     (fromNubListR extraSources)
     (buildTargetDir, targetDir)

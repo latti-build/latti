@@ -19,6 +19,7 @@ module Distribution.Client.InLibrary (
 )
 where
 
+import Latti.Process (Stdio (..))
 import Distribution.Client.FileMonitor (MonitorFilePath)
 
 import qualified Distribution.PackageDescription as PD
@@ -26,7 +27,7 @@ import Distribution.Simple.Build (build_setupHooks, builtinPreBuildHooks)
 import Distribution.Simple.ConfigureScript (runConfigureScript)
 import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.PackageDescription (readHookedBuildInfo)
-import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, info, ordNub)
+import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub)
 import Distribution.Simple.Install (install_setupHooks)
 import qualified Distribution.Simple.PreProcess as Cabal
 import qualified Distribution.Simple.Register as Cabal
@@ -38,7 +39,7 @@ import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo
 import Distribution.Simple.LocalBuildInfo (mbWorkDirLBI)
 import Distribution.Types.LocalBuildInfo
 import Distribution.Utils.Path (getSymbolicPath, interpretSymbolicPath)
-import Distribution.Verbosity (Verbosity, VerbosityHandles, verbosityHandles)
+import Latti.Logger (Logger, logDebug)
 
 import Control.Monad (when)
 import Data.List ((\\))
@@ -56,35 +57,36 @@ import System.Directory (doesDirectoryExist)
 -- it. Its configure flags give the script's arguments, as Cabal's
 -- configure flags did: the install directories, the extra include and
 -- library directories, and the C compiler.
-configureAction :: Verbosity -> Bool -> LocalBuildInfo -> IO LocalBuildInfo
-configureAction verbosity rerun lbi = do
+configureAction :: Logger -> Stdio -> Bool -> LocalBuildInfo -> IO LocalBuildInfo
+configureAction logger stdio rerun lbi = do
     ran <- doesDirectoryExist (interpretSymbolicPath mbWorkDir (buildDir lbi))
     when (rerun || not ran) $
         runConfigureScript
-            (verbosityHandles verbosity)
+            logger
+            stdio
             (configFlags lbi)
             (flagAssignment lbi)
             (withPrograms lbi)
             (hostPlatform lbi)
     hbi <-
-        findHookedPackageDesc verbosity mbWorkDir (buildDir lbi) >>= \case
+        findHookedPackageDesc logger mbWorkDir (buildDir lbi) >>= \case
             Nothing -> return emptyHookedBuildInfo
             Just infoFile -> do
-                info verbosity $ "Reading parameters from " ++ getSymbolicPath infoFile
-                readHookedBuildInfo verbosity mbWorkDir infoFile
-    sanityCheckHookedBuildInfo verbosity (localPkgDescr lbi) hbi
+                logDebug logger $ "Reading parameters from " ++ getSymbolicPath infoFile
+                readHookedBuildInfo logger mbWorkDir infoFile
+    sanityCheckHookedBuildInfo logger (localPkgDescr lbi) hbi
     return lbi{localPkgDescr = PD.updatePackageDescription hbi (localPkgDescr lbi)}
   where
     mbWorkDir = mbWorkDirLBI lbi
 
 -- | A @.buildinfo@ file may only mention a library the package has and
 -- executables it declares. Cabal's 'Distribution.Simple.sanityCheckHookedBuildInfo'.
-sanityCheckHookedBuildInfo :: Verbosity -> PD.PackageDescription -> HookedBuildInfo -> IO ()
-sanityCheckHookedBuildInfo verbosity PD.PackageDescription{PD.library = Nothing} (Just _, _) =
-    dieWithException verbosity NoLibraryForPackage
-sanityCheckHookedBuildInfo verbosity pkgDescr (_, hookExes)
+sanityCheckHookedBuildInfo :: Logger -> PD.PackageDescription -> HookedBuildInfo -> IO ()
+sanityCheckHookedBuildInfo _logger PD.PackageDescription{PD.library = Nothing} (Just _, _) =
+    dieWithException NoLibraryForPackage
+sanityCheckHookedBuildInfo _logger pkgDescr (_, hookExes)
     | exe1 : _ <- nonExistent =
-        dieWithException verbosity $ SanityCheckHookedBuildInfo exe1
+        dieWithException $ SanityCheckHookedBuildInfo exe1
   where
     pkgExeNames = ordNub (map PD.exeName (PD.executables pkgDescr))
     hookExeNames = ordNub (map fst hookExes)
@@ -92,41 +94,43 @@ sanityCheckHookedBuildInfo verbosity pkgDescr (_, hookExes)
 sanityCheckHookedBuildInfo _ _ _ = return ()
 
 build ::
-    VerbosityHandles ->
+    Logger -> Stdio ->
     Cabal.BuildFlags ->
     LocalBuildInfo ->
     [String] ->
     IO [MonitorFilePath]
-build verbHandles flags lbi _args =
+build logger stdio flags lbi _args =
     build_setupHooks
         (builtinPreBuildHooks Simple, const (return ()))
-        verbHandles
+        logger stdio
         (localPkgDescr lbi)
         lbi
         flags
         Cabal.knownSuffixHandlers
 
 copy ::
-    VerbosityHandles ->
+    Logger -> Stdio ->
     Cabal.CopyFlags ->
     LocalBuildInfo ->
     [String] ->
     IO ()
-copy verbHandles flags lbi _args =
-    install_setupHooks noInstallHooks verbHandles (localPkgDescr lbi) lbi flags
+copy logger stdio flags lbi _args =
+    install_setupHooks noInstallHooks logger stdio (localPkgDescr lbi) lbi flags
 
 test ::
-    VerbosityHandles ->
+    Logger -> Stdio ->
     Cabal.TestFlags ->
     LocalBuildInfo ->
     [String] ->
     IO ()
-test verb flags lbi args =
-    Cabal.test args verb (localPkgDescr lbi) lbi flags
+test logger stdio flags lbi args =
+    Cabal.test args logger stdio (localPkgDescr lbi) lbi flags
 
 register ::
+    Logger ->
+    Stdio ->
     Cabal.RegisterFlags ->
     LocalBuildInfo ->
     [String] ->
     IO ()
-register flags lbi _args = Cabal.register (localPkgDescr lbi) lbi flags
+register logger stdio flags lbi _args = Cabal.register logger stdio (localPkgDescr lbi) lbi flags

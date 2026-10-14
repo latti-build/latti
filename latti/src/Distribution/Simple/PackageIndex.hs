@@ -124,7 +124,6 @@ import qualified Data.Graph as Graph
 import Data.List as List (deleteBy, deleteFirstsBy, groupBy)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Tree as Tree
-import GHC.Stack (HasCallStack)
 
 
 -- | The collection of information about packages from one or more 'PackageDB's.
@@ -171,7 +170,7 @@ instance Semigroup (PackageIndex IPI.InstalledPackageInfo) where
   (<>) = merge
 
 {-# NOINLINE invariant #-}
-invariant :: HasCallStack => InstalledPackageIndex -> Bool
+invariant :: InstalledPackageIndex -> Bool
 invariant (PackageIndex pids pnames) =
   -- trace (show pids' ++ "\n" ++ show pnames') $
   pids' == pnames'
@@ -208,8 +207,7 @@ invariant (PackageIndex pids pnames) =
 --
 
 mkPackageIndex
-  :: HasCallStack
-  => Map UnitId IPI.InstalledPackageInfo
+  :: Map UnitId IPI.InstalledPackageInfo
   -> Map
       (PackageName, LibraryName)
       (Map Version [IPI.InstalledPackageInfo])

@@ -46,10 +46,10 @@ import Distribution.Simple.Program
        (ProgramDb, getProgramOutput, pkgConfigProgram, needProgram, ConfiguredProgram)
 import Distribution.Simple.Program.Run
        (getProgramInvocationOutputAndErrors, programInvocation, getProgramInvocationLBSAndErrors)
-import Distribution.Simple.Utils                (info)
+
 import Distribution.Types.PkgconfigVersion
 import Distribution.Types.PkgconfigVersionRange
-import Distribution.Verbosity                   (Verbosity)
+import Latti.Logger (Logger, logDebug)
 
 -- | The list of packages installed in the system visible to
 -- @pkg-config@.
@@ -66,16 +66,16 @@ instance Structured PkgConfigDb
 -- | Query pkg-config for the list of installed packages, together
 -- with their versions. Return a `PkgConfigDb` encapsulating this
 -- information.
-readPkgConfigDb :: Verbosity -> ProgramDb -> IO (Maybe PkgConfigDb)
-readPkgConfigDb verbosity progdb = handle ioErrorHandler $ do
-    mpkgConfig <- needProgram verbosity pkgConfigProgram progdb
+readPkgConfigDb :: Logger -> ProgramDb -> IO (Maybe PkgConfigDb)
+readPkgConfigDb logger progdb = handle ioErrorHandler $ do
+    mpkgConfig <- needProgram logger pkgConfigProgram progdb
     case mpkgConfig of
       Nothing             -> noPkgConfig "cannot find pkg-config program"
       Just (pkgConfig, _) -> do
         -- To prevent malformed Unicode in the descriptions from crashing cabal,
         -- read without interpreting any encoding first. (#9608)
         (listAllOutput, listAllErrs, listAllExitcode) <-
-          getProgramInvocationLBSAndErrors verbosity (programInvocation pkgConfig ["--list-all"])
+          getProgramInvocationLBSAndErrors logger (programInvocation pkgConfig ["--list-all"])
         when (listAllExitcode /= ExitSuccess) $
           ioError (userError ("pkg-config --list-all failed: " ++ listAllErrs))
         let pkgList = LBS.split (fromIntegral (ord '\n')) listAllOutput
@@ -101,9 +101,9 @@ readPkgConfigDb verbosity progdb = handle ioErrorHandler $ do
                             Right name -> Right (T.unpack name)) . LBS.takeWhile (not . isAsciiSpace))
               $ pkgList
         unless (null failedPkgNames) $
-          info verbosity ("Some pkg-config packages have names containing invalid unicode: " ++ intercalate ", " failedPkgNames)
+          logDebug logger ("Some pkg-config packages have names containing invalid unicode: " ++ intercalate ", " failedPkgNames)
         (outs, _errs, exitCode) <-
-                     getProgramInvocationOutputAndErrors verbosity
+                     getProgramInvocationOutputAndErrors logger
                        (programInvocation pkgConfig ("--modversion" : pkgNames))
         let pkgVersions = lines outs
         if exitCode == ExitSuccess && length pkgVersions == length pkgNames
@@ -116,13 +116,13 @@ readPkgConfigDb verbosity progdb = handle ioErrorHandler $ do
           -- one package version, so if the returned list is shorter than the
           -- requested one, we fall back to querying one by one.
           do
-            info verbosity "call to pkg-config --modversion on all packages failed. Falling back to querying pkg-config individually on each package"
+            logDebug logger "call to pkg-config --modversion on all packages failed. Falling back to querying pkg-config individually on each package"
             Just . pkgConfigDbFromList . catMaybes <$> mapM (getIndividualVersion pkgConfig) pkgNames
   where
     -- For when pkg-config invocation fails (possibly because of a
     -- too long command line).
     noPkgConfig extra = do
-        info verbosity ("Warning: Failed to query pkg-config, Cabal will backtrack "
+        logDebug logger ("Warning: Failed to query pkg-config, Cabal will backtrack "
                         ++ "if a package from pkg-config is requested. Error message: "
                         ++ extra)
         return Nothing
@@ -133,7 +133,7 @@ readPkgConfigDb verbosity progdb = handle ioErrorHandler $ do
     getIndividualVersion :: ConfiguredProgram -> String -> IO (Maybe (String, String))
     getIndividualVersion pkgConfig pkg = do
        (pkgVersion, _errs, exitCode) <-
-               getProgramInvocationOutputAndErrors verbosity
+               getProgramInvocationOutputAndErrors logger
                  (programInvocation pkgConfig ["--modversion", pkg])
        return $ case exitCode of
          ExitSuccess -> Just (pkg, pkgVersion)
@@ -174,8 +174,8 @@ pkgConfigDbPkgVersion (PkgConfigDb db) pn = M.lookup pn db
 -- | Query pkg-config for the locations of pkg-config's package files. Use this
 -- to monitor for changes in the pkg-config DB.
 --
-getPkgConfigDbDirs :: Verbosity -> ProgramDb -> IO [FilePath]
-getPkgConfigDbDirs verbosity progdb =
+getPkgConfigDbDirs :: Logger -> ProgramDb -> IO [FilePath]
+getPkgConfigDbDirs logger progdb =
     (++) <$> getEnvPath <*> getDefPath
  where
     -- According to @man pkg-config@:
@@ -196,11 +196,11 @@ getPkgConfigDbDirs verbosity progdb =
     -- > pkg-config --variable pc_path pkg-config
     --
     getDefPath = handle ioErrorHandler $ do
-      mpkgConfig <- needProgram verbosity pkgConfigProgram progdb
+      mpkgConfig <- needProgram logger pkgConfigProgram progdb
       case mpkgConfig of
         Nothing -> return []
         Just (pkgConfig, _) -> parseSearchPath <$>
-          getProgramOutput verbosity pkgConfig ["--variable", "pc_path", "pkg-config"]
+          getProgramOutput logger pkgConfig ["--variable", "pc_path", "pkg-config"]
 
     parseSearchPath str =
       case lines str of

@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Register
   , unregisterCommand
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import GHC.Generics (Generic, Generically (..))
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
@@ -40,7 +41,6 @@ import Distribution.Simple.Compiler
 import Distribution.Simple.Flag
 import Distribution.Simple.Setup.Common
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- ------------------------------------------------------------
 
@@ -49,7 +49,7 @@ import Distribution.Verbosity
 -- ------------------------------------------------------------
 
 -- | Flags to @register@ and @unregister@: (user package, gen-script,
--- in-place, verbosity)
+-- in-place, logger)
 data RegisterFlags = RegisterFlags
   { registerCommonFlags :: !CommonSetupFlags
   , regPackageDB :: Flag PackageDB
@@ -61,7 +61,7 @@ data RegisterFlags = RegisterFlags
   deriving (Show, Generic)
 
 pattern RegisterCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)

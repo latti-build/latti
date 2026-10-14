@@ -50,6 +50,8 @@ module Distribution.Simple.GHC.Internal
   , renderGhcEnvironmentFileEntry
   ) where
 
+import Latti.Process (detached)
+import Distribution.Verbosity (VerbosityLevel (..))
 import Control.Exception (IOException, catch)
 import Control.Monad (unless, when)
 import Data.Char (isSpace)
@@ -90,7 +92,7 @@ import Distribution.Types.UnitId
 import Distribution.Types.Version
 import Distribution.Utils.NubList (NubListR, toNubListR)
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 import Language.Haskell.Extension
 import System.Directory (listDirectory)
 import System.Environment (getEnv)
@@ -100,7 +102,7 @@ import System.FilePath
   , takeExtension
   , takeFileName
   )
-import System.IO (hClose, hPutStrLn)
+import System.IO (hClose, hPutStrLn, stderr)
 
 targetPlatform :: [(String, String)] -> Maybe Platform
 targetPlatform ghcInfo = platformFromTriple =<< lookup "Target platform" ghcInfo
@@ -181,7 +183,7 @@ configureToolchain _implInfo ghcProg ghcInfo =
     findProg
       :: String
       -> [FilePath]
-      -> Verbosity
+      -> Logger
       -> ProgramSearchPath
       -> IO (Maybe (FilePath, [FilePath]))
     findProg progName extraPath v searchpath =
@@ -216,7 +218,7 @@ configureToolchain _implInfo ghcProg ghcInfo =
           | (flags', "") : _ <- reads flags -> flags'
           | otherwise -> tokenizeQuotedWords flags
 
-    configureGcc :: Verbosity -> ConfiguredProgram -> IO ConfiguredProgram
+    configureGcc :: Logger -> ConfiguredProgram -> IO ConfiguredProgram
     configureGcc _v gccProg = do
       return
         gccProg
@@ -226,7 +228,7 @@ configureToolchain _implInfo ghcProg ghcInfo =
                 ++ gccLinkerFlags
           }
 
-    configureGpp :: Verbosity -> ConfiguredProgram -> IO ConfiguredProgram
+    configureGpp :: Logger -> ConfiguredProgram -> IO ConfiguredProgram
     configureGpp _v gppProg = do
       return
         gppProg
@@ -235,7 +237,7 @@ configureToolchain _implInfo ghcProg ghcInfo =
                 ++ cxxFlags
           }
 
-    configureLd :: Verbosity -> ConfiguredProgram -> IO ConfiguredProgram
+    configureLd :: Logger -> ConfiguredProgram -> IO ConfiguredProgram
     configureLd v ldProg = do
       ldProg' <- configureLd' v ldProg
       return
@@ -244,15 +246,14 @@ configureToolchain _implInfo ghcProg ghcInfo =
           }
 
     -- we need to find out if ld supports the -x flag
-    configureLd' :: Verbosity -> ConfiguredProgram -> IO ConfiguredProgram
-    configureLd' verbosity ldProg = do
+    configureLd' :: Logger -> ConfiguredProgram -> IO ConfiguredProgram
+    configureLd' logger ldProg = do
       ldx <- withTempFile ".c" $ \testcfile testchnd ->
         withTempFile ".o" $ \testofile testohnd -> do
           hPutStrLn testchnd "int foo() { return 0; }"
           hClose testchnd
           hClose testohnd
-          runProgram
-            verbosity
+          runProgram logger (detached stderr)
             ghcProg
             [ "-hide-all-packages"
             , "-c"
@@ -265,7 +266,7 @@ configureToolchain _implInfo ghcProg ghcInfo =
               hClose testohnd'
               _ <-
                 getProgramOutput
-                  verbosity
+                  logger
                   ldProg
                   ["-x", "-r", testofile, "-o", testofile']
               return True
@@ -300,14 +301,14 @@ getLanguages implInfo
         ]
 
 getGhcInfo
-  :: Verbosity
+  :: Logger
   -> GhcImplInfo
   -> ConfiguredProgram
   -> IO [(String, String)]
-getGhcInfo verbosity _implInfo ghcProg = do
+getGhcInfo logger _implInfo ghcProg = do
   xs <-
     getProgramOutput
-      verbosity
+      logger
       (suppressOverrideArgs ghcProg)
       ["--info"]
   case reads xs of
@@ -315,16 +316,16 @@ getGhcInfo verbosity _implInfo ghcProg = do
       | all isSpace ss ->
           return i
     _ ->
-      dieWithException verbosity CantParseGHCOutput
+      dieWithException CantParseGHCOutput
 
 getExtensions
-  :: Verbosity
+  :: Logger
   -> ConfiguredProgram
   -> IO [(Extension, Maybe String)]
-getExtensions verbosity ghcProg = do
+getExtensions logger ghcProg = do
   str <-
     getProgramOutput
-      verbosity
+      logger
       (suppressOverrideArgs ghcProg)
       ["--supported-languages"]
   return
@@ -363,19 +364,19 @@ splitCandCxxOptions
   -> SymbolicPath Pkg (Dir Artifacts)
   -> SymbolicPath Pkg File
   -> GhcOptions
-splitCandCxxOptions source verbosity lbi bi clbi odir filename = case source of
+splitCandCxxOptions source logger lbi bi clbi odir filename = case source of
   CxxProgram ->
     -- For C++ sources: reset ccOptions for GHC < 8.10, because on those
     -- old GHCs there's no -optcxx flag — all options go through -optc.
     -- Without this reset, C-specific flags (ccOptions) would leak into
     -- C++ compilation via -optc, which is wrong.
-    setGppProgram $ setCcOptions $ sourcesGhcOptions verbosity lbi bi clbi odir filename
+    setGppProgram $ setCcOptions $ sourcesGhcOptions logger lbi bi clbi odir filename
   CcProgram ->
     -- For C sources: reset cxxOptions for GHC < 8.10, because on those
     -- old GHCs there's no -optcxx flag — all options go through -optc.
     -- Without this reset, C++-specific flags (cxxOptions) would leak into
     -- C compilation via -optc, which is wrong.
-    setCcProgram $ setCxxOptions $ sourcesGhcOptions verbosity lbi bi clbi odir filename
+    setCcProgram $ setCxxOptions $ sourcesGhcOptions logger lbi bi clbi odir filename
   where
     setCcOptions xxx =
       xxx
@@ -450,9 +451,9 @@ sourcesGhcOptions
   -> SymbolicPath Pkg (Dir Artifacts)
   -> SymbolicPath Pkg File
   -> GhcOptions
-sourcesGhcOptions verbosity lbi bi clbi odir filename =
-  (componentGhcOptions verbosity lbi bi clbi odir)
-    { ghcOptVerbosity = toFlag (min verbosity Normal)
+sourcesGhcOptions logger lbi bi clbi odir filename =
+  (componentGhcOptions logger lbi bi clbi odir)
+    { ghcOptVerbosity = toFlag (min logger Normal)
     , ghcOptMode = toFlag GhcModeCompile
     , ghcOptInputFiles = toNubListR [filename]
     , ghcOptObjDir = toFlag odir
@@ -719,8 +720,8 @@ substTopDir topDir ipo =
 -- CABAL_SANDBOX_PACKAGE_PATH to the same value that it set
 -- GHC{,JS}_PACKAGE_PATH to. If that is the case it is OK to allow
 -- GHC{,JS}_PACKAGE_PATH.
-checkPackageDbEnvVar :: Verbosity -> String -> String -> IO ()
-checkPackageDbEnvVar verbosity compilerName packagePathEnvVar = do
+checkPackageDbEnvVar :: Logger -> String -> String -> IO ()
+checkPackageDbEnvVar _logger compilerName packagePathEnvVar = do
   mPP <- lookupEnv packagePathEnvVar
   when (isJust mPP) $ do
     mcsPP <- lookupEnv "CABAL_SANDBOX_PACKAGE_PATH"
@@ -731,7 +732,7 @@ checkPackageDbEnvVar verbosity compilerName packagePathEnvVar = do
       (Just `fmap` getEnv name)
         `catch` (\(_ :: IOException) -> return Nothing)
     abort =
-      dieWithException verbosity $ IncompatibleWithCabal compilerName packagePathEnvVar
+      dieWithException $ IncompatibleWithCabal compilerName packagePathEnvVar
     _ = callStack -- TODO: output stack when erroring
 
 profDetailLevelFlag :: Bool -> ProfDetailLevel -> Flag GhcProfAuto

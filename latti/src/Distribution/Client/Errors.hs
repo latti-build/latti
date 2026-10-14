@@ -768,15 +768,6 @@ exceptionMessageCabalInstall e = case e of
             , "or 'optional-packages', but neither was specified."
             ]
 
-instance Exception (VerboseException CabalInstallException) where
-    displayException :: VerboseException CabalInstallException -> [Char]
-    displayException (VerboseException stack timestamp verb cabalInstallException) =
-        withOutputMarker
-            verb
-            ( concat
-                [ "Error: [Cabal-"
-                , show (exceptionCodeCabalInstall cabalInstallException)
-                , "]\n"
-                ]
-            )
-            ++ exceptionWithMetadata stack timestamp verb (exceptionMessageCabalInstall cabalInstallException)
+-- | Thrown where it happens and rendered once, at the top (DESIGN.md §13).
+instance Exception CabalInstallException where
+    displayException = exceptionMessageCabalInstall

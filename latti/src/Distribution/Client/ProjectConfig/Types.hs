@@ -21,7 +21,8 @@ module Distribution.Client.ProjectConfig.Types (
     MapMappend (..),
 ) where
 
-import Distribution.Verbosity ( Verbosity, VerbosityFlags )
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Logger (Logger)
 
 import Distribution.Client.Dependency (
     PreSolver
@@ -140,7 +141,7 @@ data ProjectConfig = ProjectConfig
 -- does not need to be tracked for changes since it does not affect the
 -- outcome.
 data ProjectConfigBuildOnly = ProjectConfigBuildOnly
-    { projectConfigVerbosity :: Flag VerbosityFlags
+    { projectConfigVerbosity :: Flag VerbosityLevel
     , projectConfigDryRun :: Flag Bool
     , projectConfigSummaryFile :: NubList PathTemplate
     , projectConfigLogFile :: Flag PathTemplate
@@ -433,7 +434,10 @@ data BuildTimeSettings = BuildTimeSettings
               UnitId ->
               FilePath
             )
-    , buildSettingLogVerbosity :: Verbosity
+    , buildSettingLogger :: Logger
+    , buildSettingToolVerbosity :: VerbosityLevel
+    -- ^ How chatty the tools are (DESIGN.md §13): latti's @-vv@, and
+    -- nothing to do with the logger.
     , buildSettingNumJobs :: Int
     -- ^ How many packages may build at once; at least one.
     , buildSettingKeepGoing :: Bool
@@ -448,4 +452,3 @@ data BuildTimeSettings = BuildTimeSettings
     }
     deriving Generic
 
-instance NFData BuildTimeSettings

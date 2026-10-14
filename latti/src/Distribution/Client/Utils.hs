@@ -42,7 +42,7 @@ module Distribution.Client.Utils (
     giveRTSWarning,
 ) where
 
-import Distribution.Verbosity (Verbosity)
+import Latti.Logger (Logger, logInfo)
 
 import qualified Control.Exception as Exception (
     finally,
@@ -65,7 +65,7 @@ import Data.List (
  )
 import Distribution.Client.Errors
 import Distribution.Simple.Setup (Flag, pattern Flag, pattern NoFlag)
-import Distribution.Simple.Utils (dieWithException, findPackageDesc, noticeNoWrap, removeFileForcibly)
+import Distribution.Simple.Utils (dieWithException, findPackageDesc, removeFileForcibly)
 import Distribution.Utils.ModTime (getModTime)
 import Distribution.Utils.Path (
     CWD,
@@ -354,43 +354,43 @@ relaxEncodingErrors handle = do
 
 -- | Like 'tryFindPackageDesc', but with error specific to add-source deps.
 tryReadAddSourcePackageDesc ::
-    Verbosity ->
+    Logger ->
     FilePath ->
     String ->
     IO GenericPackageDescription
-tryReadAddSourcePackageDesc verbosity depPath err = do
+tryReadAddSourcePackageDesc logger depPath err = do
     let pkgDir = makeSymbolicPath depPath
     pkgDescPath <-
-        try_find_package_desc verbosity pkgDir $
+        try_find_package_desc logger pkgDir $
             err
                 ++ "\n"
                 ++ "Failed to read cabal file of add-source dependency: "
                 ++ depPath
-    readGenericPackageDescription verbosity (Just pkgDir) (relativeSymbolicPath pkgDescPath)
+    readGenericPackageDescription logger (Just pkgDir) (relativeSymbolicPath pkgDescPath)
 
 -- | Try to read a @.cabal@ file, in directory @depPath@. Fails if one cannot be
 --  found, with @err@ prefixing the error message. This function simply allows
 --  us to give a more descriptive error than that provided by @findPackageDesc@.
 tryReadGenericPackageDesc ::
-    Verbosity ->
+    Logger ->
     SymbolicPath CWD (Dir Pkg) ->
     String ->
     IO GenericPackageDescription
-tryReadGenericPackageDesc verbosity pkgDir err = do
-    pkgDescPath <- try_find_package_desc verbosity pkgDir err
-    readGenericPackageDescription verbosity (Just pkgDir) (relativeSymbolicPath pkgDescPath)
+tryReadGenericPackageDesc logger pkgDir err = do
+    pkgDescPath <- try_find_package_desc logger pkgDir err
+    readGenericPackageDescription logger (Just pkgDir) (relativeSymbolicPath pkgDescPath)
 
 -- | Internal helper function for 'tryReadAddSourcePackageDesc' and 'tryReadGenericPackageDesc'.
 try_find_package_desc ::
-    Verbosity ->
+    Logger ->
     SymbolicPath CWD (Dir Pkg) ->
     String ->
     IO (RelativePath Pkg File)
-try_find_package_desc verbosity pkgDir err = do
+try_find_package_desc _logger pkgDir err = do
     errOrCabalFile <- findPackageDesc (Just pkgDir)
     case errOrCabalFile of
         Right file -> return file
-        Left _ -> dieWithException verbosity $ TryFindPackageDescErr err
+        Left _ -> dieWithException $ TryFindPackageDescErr err
 
 -- | Phase of building a dependency. Represents current status of package
 -- dependency processing. See #4040 for details.
@@ -402,9 +402,9 @@ data ProgressPhase
     | ProgressInstalling
     | ProgressCompleted
 
-progressMessage :: Verbosity -> ProgressPhase -> String -> IO ()
-progressMessage verbosity phase subject = do
-    noticeNoWrap verbosity $ phaseStr ++ subject ++ "\n"
+progressMessage :: Logger -> ProgressPhase -> String -> IO ()
+progressMessage logger phase subject = do
+    logInfo logger $ phaseStr ++ subject ++ "\n"
   where
     phaseStr = case phase of
         ProgressDownloading ->

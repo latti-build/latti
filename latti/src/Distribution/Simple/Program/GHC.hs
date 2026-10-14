@@ -25,6 +25,8 @@ module Distribution.Simple.Program.GHC
   , normaliseGhcArgs
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Process (Stdio (..))
 import Data.List (intercalate, isPrefixOf)
 import Data.Map (Map)
 import Data.Maybe (maybeToList)
@@ -44,13 +46,13 @@ import Distribution.Simple.Program.Find (getExtraPathEnv)
 import Distribution.Simple.Program.ResponseFile
 import Distribution.Simple.Program.Run
 import Distribution.Simple.Program.Types
-import Distribution.Simple.Utils (TempFileOptions, infoNoWrap)
+import Distribution.Simple.Utils (TempFileOptions)
 import Distribution.System
 import Distribution.Types.ComponentId
 import Distribution.Types.ParStrat
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug)
 import Distribution.Version
 
 import GHC.IO.Encoding (TextEncoding)
@@ -669,30 +671,32 @@ data GhcProfAuto
   deriving (Show, Eq)
 
 runGHC
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> ConfiguredProgram
   -> Compiler
   -> Platform
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
   -> IO ()
-runGHC verbosity ghcProg comp platform mbWorkDir opts = do
-  runProgramInvocation verbosity
-    =<< ghcInvocation verbosity ghcProg comp platform mbWorkDir opts
+runGHC logger stdio ghcProg comp platform mbWorkDir opts = do
+  runProgramInvocation logger stdio
+    =<< ghcInvocation logger ghcProg comp platform mbWorkDir opts
 
 runGHCWithResponseFile
   :: FilePath
   -> Maybe TextEncoding
   -> TempFileOptions
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> ConfiguredProgram
   -> Compiler
   -> Platform
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
   -> IO ()
-runGHCWithResponseFile fileNameTemplate encoding tempFileOptions verbosity ghcProg comp platform maybeWorkDir opts = do
-  invocation <- ghcInvocation verbosity ghcProg comp platform maybeWorkDir opts
+runGHCWithResponseFile fileNameTemplate encoding tempFileOptions logger stdio ghcProg comp platform maybeWorkDir opts = do
+  invocation <- ghcInvocation logger ghcProg comp platform maybeWorkDir opts
 
   let compilerSupportsResponseFiles =
         case compilerCompatVersion GHC comp of
@@ -703,12 +707,12 @@ runGHCWithResponseFile fileNameTemplate encoding tempFileOptions verbosity ghcPr
       args = progInvokeArgs invocation
 
   if not compilerSupportsResponseFiles
-    then runProgramInvocation verbosity invocation
+    then runProgramInvocation logger stdio invocation
     else do
       let (rtsArgs, otherArgs) = splitRTSArgs args
 
       withResponseFile
-        verbosity
+        logger
         tempFileOptions
         fileNameTemplate
         encoding
@@ -717,47 +721,48 @@ runGHCWithResponseFile fileNameTemplate encoding tempFileOptions verbosity ghcPr
           let newInvocation =
                 invocation{progInvokeArgs = ('@' : responseFile) : rtsArgs}
 
-          infoNoWrap verbosity $
+          logDebug logger $
             "GHC response file arguments: "
               <> case otherArgs of
                 [] -> ""
                 arg : args' -> Process.showCommandForUser arg args'
 
-          runProgramInvocation verbosity newInvocation
+          runProgramInvocation logger stdio newInvocation
 
 -- Start the repl.  Either use `ghc`, or the program specified by the --with-repl flag.
 runReplProgram
   :: Maybe FilePath
   -- ^ --with-repl argument
   -> TempFileOptions
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> ConfiguredProgram
   -> Compiler
   -> Platform
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
   -> IO ()
-runReplProgram withReplProg tempFileOptions verbosity ghcProg comp platform mbWorkDir ghcOpts =
+runReplProgram withReplProg tempFileOptions logger stdio ghcProg comp platform mbWorkDir ghcOpts =
   let replProg = case withReplProg of
         Just path -> ghcProg{programLocation = FoundOnSystem path}
         Nothing -> ghcProg
-   in runGHCWithResponseFile "ghci.rsp" Nothing tempFileOptions verbosity replProg comp platform mbWorkDir ghcOpts
+   in runGHCWithResponseFile "ghci.rsp" Nothing tempFileOptions logger stdio replProg comp platform mbWorkDir ghcOpts
 
 ghcInvocation
-  :: Verbosity
+  :: Logger
   -> ConfiguredProgram
   -> Compiler
   -> Platform
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
   -> IO ProgramInvocation
-ghcInvocation verbosity ghcProg comp platform mbWorkDir opts = do
+ghcInvocation logger ghcProg comp platform mbWorkDir opts = do
   -- NOTE: GHC is the only program whose path we modify with more values than
   -- the standard @extra-prog-path@, namely the folders of the executables in
   -- the components, see @componentGhcOptions@.
   let envOverrides = programOverrideEnv ghcProg
   extraPath <-
-    getExtraPathEnv verbosity envOverrides $
+    getExtraPathEnv logger envOverrides $
       map getSymbolicPath $
         fromNubListR $
           ghcOptExtraPath opts
@@ -1012,7 +1017,8 @@ verbosityOpts :: VerbosityLevel -> [String]
 verbosityOpts verbosity
   | verbosity >= Deafening = ["-v"]
   | verbosity >= Normal = []
-  | otherwise = ["-w", "-v0"]
+  -- Quiet, not silent: -q keeps the warnings (DESIGN.md §13), so no -w.
+  | otherwise = ["-v0"]
 
 packageDbArgsDb :: PackageDBStackCWD -> [String]
 -- special cases to make arguments prettier in common scenarios

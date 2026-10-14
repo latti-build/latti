@@ -80,7 +80,7 @@ import Distribution.Simple.Setup.Haddock (HaddockTarget (..))
 import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 -- ---------------------------------------------------------------------------
 -- Build directories and files
@@ -227,13 +227,13 @@ haddockLibraryPath pkg_descr lib = haddockLibraryName pkg_descr lib <.> "haddock
 -- Source File helper
 
 getLibSourceFiles
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> Library
   -> ComponentLocalBuildInfo
   -> IO [(ModuleName.ModuleName, SymbolicPath Pkg File)]
-getLibSourceFiles verbosity lbi lib clbi =
-  getSourceFiles verbosity mbWorkDir searchpaths modules
+getLibSourceFiles logger lbi lib clbi =
+  getSourceFiles logger mbWorkDir searchpaths modules
   where
     bi = libBuildInfo lib
     modules = allLibModules lib clbi
@@ -246,14 +246,14 @@ getLibSourceFiles verbosity lbi lib clbi =
            ]
 
 getExeSourceFiles
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> Executable
   -> ComponentLocalBuildInfo
   -> IO [(ModuleName.ModuleName, SymbolicPath Pkg 'File)]
-getExeSourceFiles verbosity lbi exe clbi = do
-  moduleFiles <- getSourceFiles verbosity mbWorkDir searchpaths modules
-  srcMainPath <- findFileCwd verbosity mbWorkDir (hsSourceDirs bi) (modulePath exe)
+getExeSourceFiles logger lbi exe clbi = do
+  moduleFiles <- getSourceFiles logger mbWorkDir searchpaths modules
+  srcMainPath <- findFileCwd logger mbWorkDir (hsSourceDirs bi) (modulePath exe)
   return ((ModuleName.main, srcMainPath) : moduleFiles)
   where
     mbWorkDir = mbWorkDirLBI lbi
@@ -266,14 +266,14 @@ getExeSourceFiles verbosity lbi exe clbi = do
         : hsSourceDirs bi
 
 getTestSourceFiles
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> TestSuite
   -> ComponentLocalBuildInfo
   -> IO [(ModuleName.ModuleName, SymbolicPath Pkg 'File)]
-getTestSourceFiles verbosity lbi test@TestSuite{testInterface = TestSuiteExeV10 _ path} clbi = do
-  moduleFiles <- getSourceFiles verbosity mbWorkDir searchpaths modules
-  srcMainPath <- findFileCwd verbosity mbWorkDir (hsSourceDirs bi) path
+getTestSourceFiles logger lbi test@TestSuite{testInterface = TestSuiteExeV10 _ path} clbi = do
+  moduleFiles <- getSourceFiles logger mbWorkDir searchpaths modules
+  srcMainPath <- findFileCwd logger mbWorkDir (hsSourceDirs bi) path
   return ((ModuleName.main, srcMainPath) : moduleFiles)
   where
     mbWorkDir = mbWorkDirLBI lbi
@@ -287,14 +287,14 @@ getTestSourceFiles verbosity lbi test@TestSuite{testInterface = TestSuiteExeV10 
 getTestSourceFiles _ _ _ _ = return []
 
 getBenchmarkSourceFiles
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> Benchmark
   -> ComponentLocalBuildInfo
   -> IO [(ModuleName.ModuleName, SymbolicPath Pkg 'File)]
-getBenchmarkSourceFiles verbosity lbi bench@Benchmark{benchmarkInterface = BenchmarkExeV10 _ path} clbi = do
-  moduleFiles <- getSourceFiles verbosity mbWorkDir searchpaths modules
-  srcMainPath <- findFileCwd verbosity mbWorkDir (hsSourceDirs bi) path
+getBenchmarkSourceFiles logger lbi bench@Benchmark{benchmarkInterface = BenchmarkExeV10 _ path} clbi = do
+  moduleFiles <- getSourceFiles logger mbWorkDir searchpaths modules
+  srcMainPath <- findFileCwd logger mbWorkDir (hsSourceDirs bi) path
   return ((ModuleName.main, srcMainPath) : moduleFiles)
   where
     mbWorkDir = mbWorkDirLBI lbi
@@ -308,13 +308,13 @@ getBenchmarkSourceFiles verbosity lbi bench@Benchmark{benchmarkInterface = Bench
 getBenchmarkSourceFiles _ _ _ _ = return []
 
 getFLibSourceFiles
-  :: Verbosity
+  :: Logger
   -> LocalBuildInfo
   -> ForeignLib
   -> ComponentLocalBuildInfo
   -> IO [(ModuleName.ModuleName, SymbolicPath Pkg File)]
-getFLibSourceFiles verbosity lbi flib clbi =
-  getSourceFiles verbosity mbWorkDir searchpaths modules
+getFLibSourceFiles logger lbi flib clbi =
+  getSourceFiles logger mbWorkDir searchpaths modules
   where
     bi = foreignLibBuildInfo flib
     modules = otherModules bi
@@ -326,12 +326,12 @@ getFLibSourceFiles verbosity lbi flib clbi =
         : hsSourceDirs bi
 
 getSourceFiles
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD ('Dir Pkg))
   -> [SymbolicPathX allowAbsolute Pkg (Dir Source)]
   -> [ModuleName.ModuleName]
   -> IO [(ModuleName.ModuleName, SymbolicPathX allowAbsolute Pkg File)]
-getSourceFiles verbosity mbWorkDir dirs modules = for modules $ \m ->
+getSourceFiles _logger mbWorkDir dirs modules = for modules $ \m ->
   fmap (m,) $
     findFileCwdWithExtension
       mbWorkDir
@@ -341,7 +341,7 @@ getSourceFiles verbosity mbWorkDir dirs modules = for modules $ \m ->
       >>= maybe (notFound m) (return . normaliseSymbolicPath)
   where
     notFound module_ =
-      dieWithException verbosity $ CantFindSourceModule module_
+      dieWithException $ CantFindSourceModule module_
 
 -- | The directory where we put build results for an executable
 exeBuildDir :: LocalBuildInfo -> Executable -> SymbolicPath Pkg (Dir Build)

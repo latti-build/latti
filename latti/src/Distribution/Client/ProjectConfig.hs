@@ -65,8 +65,7 @@ module Distribution.Client.ProjectConfig (
 
 import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity
-    ( Verbosity, makeVerbose, modifyVerbosityFlags )
+import Latti.Logger (Logger, logWarn)
 
 import Distribution.Client.Dependency (
     PreSolver (AlwaysModular),
@@ -131,9 +130,8 @@ import Distribution.Simple.Setup (
     pattern Flag,
  )
 import Distribution.Simple.Utils (
-    die',
-    warn,
- )
+    die'
+   )
 import Distribution.Solver.Types.ConstraintSource
 import Distribution.Solver.Types.PackageConstraint
 import Distribution.Solver.Types.ProjectConfigPath
@@ -218,13 +216,13 @@ lookupLocalPackageConfig
 
 -- | Use a 'RepoContext' based on the 'BuildTimeSettings'.
 projectConfigWithBuilderRepoContext ::
-    Verbosity ->
+    Logger ->
     BuildTimeSettings ->
     (RepoContext -> IO a) ->
     IO a
-projectConfigWithBuilderRepoContext verbosity BuildTimeSettings{..} =
+projectConfigWithBuilderRepoContext logger BuildTimeSettings{..} =
     withRepoContext'
-        verbosity
+        logger
         buildSettingRemoteRepos
         buildSettingLocalNoIndexRepos
         buildSettingCacheDir
@@ -237,17 +235,17 @@ projectConfigWithBuilderRepoContext verbosity BuildTimeSettings{..} =
 -- that doesn't have an http transport. And that avoids having to have access
 -- to the 'BuildTimeSettings'
 projectConfigWithSolverRepoContext ::
-    Verbosity ->
+    Logger ->
     ProjectConfigShared ->
     ProjectConfigBuildOnly ->
     (RepoContext -> IO a) ->
     IO a
 projectConfigWithSolverRepoContext
-    verbosity
+    logger
     ProjectConfigShared{..}
     ProjectConfigBuildOnly{..} =
         withRepoContext'
-            verbosity
+            logger
             (fromNubList projectConfigRemoteRepos)
             (fromNubList projectConfigLocalNoIndexRepos)
             ( fromFlagOrDefault
@@ -348,12 +346,12 @@ defaultMaxBackjumps = 4000
 -- | Resolve the project configuration, with all its optional fields, into
 -- 'BuildTimeSettings' with no optional fields (by applying defaults).
 resolveBuildTimeSettings ::
-    Verbosity ->
+    Logger ->
     CabalDirLayout ->
     ProjectConfig ->
     BuildTimeSettings
 resolveBuildTimeSettings
-    verbosity
+    logger
     CabalDirLayout
         { cabalLogsDirectory
         }
@@ -371,7 +369,7 @@ resolveBuildTimeSettings
         buildSettingDryRun = fromFlag projectConfigDryRun
         buildSettingSummaryFile = fromNubList projectConfigSummaryFile
         -- buildSettingLogFile       -- defined below, more complicated
-        -- buildSettingLogVerbosity  -- defined below, more complicated
+        -- buildSettingLogger  -- defined below, more complicated
         buildSettingNumJobs = determineNumJobs projectConfigNumJobs
         buildSettingKeepGoing = fromFlag projectConfigKeepGoing
         buildSettingOfflineMode = fromFlag projectConfigOfflineMode
@@ -396,7 +394,7 @@ resolveBuildTimeSettings
                 , projectConfigIgnoreExpiry = toFlag False
                 }
 
-        -- The logging logic: what log file to use and what verbosity.
+        -- The logging logic: what log file to use and what logger.
         --
         -- If the --build-log option is set, use the provided location.
         -- Otherwise don't use logging, unless building in parallel (in which
@@ -443,11 +441,8 @@ resolveBuildTimeSettings
                     (compilerInfo compiler)
                     platform
 
-        -- If the user has specified --build-log, use more verbose logging.
-        buildSettingLogVerbosity :: Verbosity
-        buildSettingLogVerbosity
-            | isJust givenTemplate = modifyVerbosityFlags makeVerbose verbosity
-            | otherwise = verbosity
+        buildSettingLogger = logger
+        buildSettingToolVerbosity = fromFlag projectConfigVerbosity
 
 ---------------------------------------------
 -- Defaults
@@ -551,10 +546,10 @@ findProjectRoot = do
 --
 -- Problems in the project file are fatal and reported all together.
 readProjectConfig ::
-    Verbosity ->
+    Logger ->
     DistDirLayout ->
     Rebuild ProjectConfig
-readProjectConfig verbosity distDirLayout = do
+readProjectConfig _logger distDirLayout = do
     let projectFile = distProjectFile distDirLayout ""
     exists <- liftIO $ doesFileExist projectFile
     if exists
@@ -563,10 +558,10 @@ readProjectConfig verbosity distDirLayout = do
             content <- liftIO $ BS.readFile projectFile
             case parseProjectFile content of
                 Left errs ->
-                    liftIO $ die' verbosity $ unlines (map (renderProjectFileError projectFile) errs)
+                    liftIO $ die' $ unlines (map (renderProjectFileError projectFile) errs)
                 Right pf ->
                     case projectFileToConfig projectFile pf of
-                        Left errs -> liftIO $ die' verbosity $ unlines (map ((projectFile ++ ": ") ++) errs)
+                        Left errs -> liftIO $ die' $ unlines (map ((projectFile ++ ": ") ++) errs)
                         Right config -> return config
         else do
             monitorFiles [monitorNonExistentFile projectFile]
@@ -728,13 +723,13 @@ globStarDotCabal dir =
 -- Note here is where we convert from project-root relative paths to absolute
 -- paths.
 fetchAndReadSourcePackages ::
-    Verbosity ->
+    Logger ->
     [ProjectPackageLocation] ->
     Rebuild [PackageSpecifier (SourcePackage PackageLocation)]
-fetchAndReadSourcePackages verbosity pkgLocations = do
+fetchAndReadSourcePackages logger pkgLocations = do
     pkgsLocalDirectory <-
         sequenceA
-            [ readSourcePackageLocalDirectory verbosity dir cabalFile
+            [ readSourcePackageLocalDirectory logger dir cabalFile
             | location <- pkgLocations
             , (dir, cabalFile) <- projectPackageLocal location
             ]
@@ -754,19 +749,19 @@ fetchAndReadSourcePackages verbosity pkgLocations = do
 -- 'ProjectPackageLocalDirectory' and 'ProjectPackageLocalCabalFile'.
 -- We simply read the @.cabal@ file.
 readSourcePackageLocalDirectory ::
-    Verbosity ->
+    Logger ->
     -- | The package directory
     FilePath ->
     -- | The package @.cabal@ file
     FilePath ->
     Rebuild (PackageSpecifier (SourcePackage PackageLocation))
-readSourcePackageLocalDirectory verbosity dir cabalFile = do
+readSourcePackageLocalDirectory logger dir cabalFile = do
     monitorFiles [monitorFileHashed cabalFile]
     root <- askRoot
     let location = LocalUnpackedPackage (root </> dir)
     liftIO $
         fmap (mkSpecificSourcePackage location)
-            . readSourcePackageCabalFile verbosity cabalFile
+            . readSourcePackageCabalFile logger cabalFile
             =<< BS.readFile (root </> cabalFile)
 
 -- | Make an appropriate @'PackageSpecifier' ('SourcePackage' (..))@ for a
@@ -784,15 +779,15 @@ mkSpecificSourcePackage location pkg =
             , srcpkgDescrOverride = Nothing
             }
 
--- | Wrapper for the @.cabal@ file parser. It reports warnings on higher
--- verbosity levels and throws 'CabalFileParseError' on failure.
+-- | Wrapper for the @.cabal@ file parser. It reports warnings through the
+-- logger and throws 'CabalFileParseError' on failure.
 readSourcePackageCabalFile ::
-    Verbosity ->
+    Logger ->
     FilePath ->
     BS.ByteString ->
     IO GenericPackageDescription
-readSourcePackageCabalFile verbosity pkgfilename content =
-    readSourcePackageCabalFile' (warn verbosity) pkgfilename content
+readSourcePackageCabalFile logger pkgfilename content =
+    readSourcePackageCabalFile' (logWarn logger) pkgfilename content
 
 -- | Like `readSourcePackageCabalFile`, but the `warn` function is an argument.
 --

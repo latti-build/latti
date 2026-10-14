@@ -54,7 +54,7 @@ import Distribution.Pretty
 import Distribution.Types.AnnotatedId
 import Distribution.Types.ComponentInclude
 import qualified Distribution.Utils.UnionFind as UnionFind
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import Control.Monad.ST
 import Data.IntMap (IntMap)
@@ -65,7 +65,7 @@ import qualified Data.Set as Set
 import Data.Traversable
 import Text.PrettyPrint hiding ((<>))
 
--- TODO: more detailed trace output on high verbosity would probably
+-- TODO: more detailed trace output on high logger would probably
 -- be appreciated by users debugging unification errors.  Collect
 -- some good examples!
 
@@ -84,8 +84,8 @@ renderErrMsg ErrMsg{err_msg = msg, err_ctx = ctx} =
 newtype UnifyM s a = UnifyM {unUnifyM :: UnifEnv s -> ST s (Maybe a)}
 
 -- | Run a computation in the unification monad.
-runUnifyM :: Verbosity -> ComponentId -> FullDb -> (forall s. UnifyM s a) -> Either [MsgDoc] a
-runUnifyM verbosity self_cid db m =
+runUnifyM :: Logger -> ComponentId -> FullDb -> (forall s. UnifyM s a) -> Either [MsgDoc] a
+runUnifyM logger self_cid db m =
   runST $ do
     i <- newSTRef 0
     hmap <- newSTRef Map.empty
@@ -97,7 +97,7 @@ runUnifyM verbosity self_cid db m =
           { unify_uniq = i
           , unify_reqs = hmap
           , unify_self_cid = self_cid
-          , unify_verbosity = verbosity
+          , unify_verbosity = logger
           , unify_ctx = []
           , unify_db = db
           , unify_errs = errs
@@ -127,7 +127,7 @@ data UnifEnv s = UnifEnv
   -- to detect if we fill a requirement with a local module,
   -- which in principle should be OK but is not currently
   -- supported by GHC.
-  , unify_verbosity :: Verbosity
+  , unify_verbosity :: Logger
   -- ^ How verbose the error message should be
   , unify_ctx :: [ErrCtx s]
   -- ^ The error reporting context

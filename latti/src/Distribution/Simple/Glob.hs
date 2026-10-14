@@ -52,18 +52,11 @@ import Distribution.Simple.Errors
   )
 import Distribution.Simple.Glob.Internal
 import Distribution.Simple.Utils
-  ( debug
-  , dieWithException
+  ( dieWithException
   , getDirectoryContentsRecursive
-  , warn
   )
 import Distribution.Utils.Path
-import Distribution.Verbosity
-  ( Verbosity
-  , defaultVerbosityHandles
-  , mkVerbosity
-  , silent
-  )
+import Latti.Logger (Logger, logDebug, logWarn, nullLogger)
 
 import Data.List (stripPrefix)
 import System.Directory
@@ -90,7 +83,7 @@ matchGlob root glob =
         GlobMatchesDirectory a -> Just a
         GlobMissingDirectory{} -> Nothing
     )
-    <$> runDirFileGlob (mkVerbosity defaultVerbosityHandles silent) Nothing root glob
+    <$> runDirFileGlob (nullLogger) Nothing root glob
 
 -- | Match a globbing pattern against a file path component
 matchGlobPieces :: GlobPieces -> String -> Bool
@@ -143,30 +136,30 @@ globMatches input = [a | GlobMatch a <- input]
 --
 -- The second 'FilePath' is the glob itself.
 matchDirFileGlob
-  :: Verbosity
+  :: Logger
   -> CabalSpecVersion
   -> Maybe (SymbolicPath CWD (Dir dir))
   -> SymbolicPathX allowAbs dir file
   -> IO [SymbolicPathX allowAbs dir file]
-matchDirFileGlob v = matchDirFileGlobWithDie v dieWithException
+matchDirFileGlob v = matchDirFileGlobWithDie v (const dieWithException)
 
 -- | Like 'matchDirFileGlob' but with customizable 'die'
 --
 -- @since 3.6.0.0
 matchDirFileGlobWithDie
-  :: Verbosity
-  -> (forall res. Verbosity -> CabalException -> IO [res])
+  :: Logger
+  -> (forall res. Logger -> CabalException -> IO [res])
   -> CabalSpecVersion
   -> Maybe (SymbolicPath CWD (Dir dir))
   -> SymbolicPathX allowAbs dir file
   -> IO [SymbolicPathX allowAbs dir file]
-matchDirFileGlobWithDie verbosity rip version mbWorkDir symPath =
+matchDirFileGlobWithDie logger rip version mbWorkDir symPath =
   let rawFilePath = getSymbolicPath symPath
       dir = maybe "." getSymbolicPath mbWorkDir
    in case parseFileGlob version rawFilePath of
-        Left err -> rip verbosity $ MatchDirFileGlob (explainGlobSyntaxError rawFilePath err)
+        Left err -> rip logger $ MatchDirFileGlob (explainGlobSyntaxError rawFilePath err)
         Right glob -> do
-          results <- runDirFileGlob verbosity (Just version) dir glob
+          results <- runDirFileGlob logger (Just version) dir glob
           let missingDirectories =
                 [missingDir | GlobMissingDirectory missingDir <- results]
               matches = globMatches results
@@ -196,10 +189,10 @@ matchDirFileGlobWithDie verbosity rip version mbWorkDir symPath =
           if null errors
             then do
               unless (null warns) $
-                warn verbosity $
+                logWarn logger $
                   unlines warns
               return $ map unsafeMakeSymbolicPath matches
-            else rip verbosity $ MatchDirFileGlobErrors errors
+            else rip logger $ MatchDirFileGlobErrors errors
 
 -------------------------------------------------------------------------------
 
@@ -354,20 +347,20 @@ data GlobResult a
 -- to. It must be a valid directory (and hence it can't be the empty
 -- string). The returned values will not include this prefix.
 runDirFileGlob
-  :: Verbosity
+  :: Logger
   -> Maybe CabalSpecVersion
   -- ^ If the glob we are running should care about the cabal spec, and warnings such as 'GlobWarnMultiDot', then this should be the version.
   -- If you want to run a glob but don't care about any of the cabal-spec restrictions on globs, use 'Nothing'!
   -> FilePath
   -> Glob
   -> IO [GlobResult FilePath]
-runDirFileGlob verbosity mspec rawRoot pat = do
+runDirFileGlob logger mspec rawRoot pat = do
   -- The default data-dir is null. Our callers -should- be
   -- converting that to '.' themselves, but it's a certainty that
   -- some future call-site will forget and trigger a really
   -- hard-to-debug failure if we don't check for that here.
   when (null rawRoot) $
-    warn verbosity $
+    logWarn logger $
       "Null dir passed to runDirFileGlob; interpreting it "
         ++ "as '.'. This is probably an internal error."
   let root = if null rawRoot then "." else rawRoot
@@ -434,7 +427,7 @@ runDirFileGlob verbosity mspec rawRoot pat = do
   case pathOrVariablePattern of
     Left filename -> do
       let filepath = joinedPrefix </> filename
-      debug verbosity $ "Treating glob as filepath literal '" ++ filepath ++ "' in directory '" ++ root ++ "'."
+      logDebug logger $ "Treating glob as filepath literal '" ++ filepath ++ "' in directory '" ++ root ++ "'."
       directoryExists <- doesDirectoryExist (root </> filepath)
       if directoryExists
         then pure [GlobMatchesDirectory filepath]
@@ -442,7 +435,7 @@ runDirFileGlob verbosity mspec rawRoot pat = do
           exist <- doesFileExist (root </> filepath)
           pure [GlobMatch filepath | exist]
     Right variablePattern -> do
-      debug verbosity $ "Expanding glob '" ++ show (pretty pat) ++ "' in directory '" ++ root ++ "'."
+      logDebug logger $ "Expanding glob '" ++ show (pretty pat) ++ "' in directory '" ++ root ++ "'."
       directoryExists <- doesDirectoryExist (root </> joinedPrefix)
       if directoryExists
         then go variablePattern joinedPrefix

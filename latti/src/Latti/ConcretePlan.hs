@@ -69,7 +69,7 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Path (getSymbolicPath)
-import Distribution.Verbosity (Verbosity, lessVerbose, modifyVerbosityFlags)
+import Latti.Logger (Logger, quieter)
 import Distribution.Version (mkVersion, orLaterVersion)
 
 import qualified Data.Map as Map
@@ -154,17 +154,17 @@ pkgConfigKey bi = ordNub [name | PkgconfigDependency name _ <- PD.pkgconfigDepen
 -- units name, once per set. The versions were checked by the solver; this
 -- asks only for the flags. Nothing is asked when no component has a
 -- @pkgconfig-depends@, so a plan without one needs no pkg-config.
-queryPkgConfig :: Verbosity -> ProgramDb -> [ElaboratedConfiguredPackage] -> IO (Map [PkgconfigName] PD.BuildInfo)
-queryPkgConfig verbosity progdb0 units
+queryPkgConfig :: Logger -> ProgramDb -> [ElaboratedConfiguredPackage] -> IO (Map [PkgconfigName] PD.BuildInfo)
+queryPkgConfig logger progdb0 units
     | null keys = return Map.empty
     | otherwise = do
         (_, _, progdb) <-
             requireProgramVersion
-                (modifyVerbosityFlags lessVerbose verbosity)
+                (quieter logger)
                 pkgConfigProgram
                 (orLaterVersion (mkVersion [0, 9, 0]))
                 progdb0
-        let pkgconfig = getDbProgramOutput (modifyVerbosityFlags lessVerbose verbosity) pkgConfigProgram progdb
+        let pkgconfig = getDbProgramOutput (quieter logger) pkgConfigProgram progdb
         Map.fromList <$> sequence
             [ do
                 ccflags <- pkgconfig ("--cflags" : pkgs)

@@ -42,6 +42,7 @@ module Distribution.Simple.Program.Builtin
   , hpcProgram
   ) where
 
+import Latti.Logger (quieter)
 import Control.Exception (IOException, catch)
 import Data.Char (isDigit)
 import Data.List (isPrefixOf)
@@ -52,7 +53,7 @@ import Distribution.Simple.Program.Internal
 import Distribution.Simple.Program.Run
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
-import Distribution.Verbosity
+
 import Distribution.Version
 
 import qualified Data.Map as Map
@@ -106,7 +107,7 @@ ghcProgram =
     , programNormaliseArgs = normaliseGhcArgs
     }
   where
-    ghcPostConf _verbosity ghcProg = do
+    ghcPostConf _logger ghcProg = do
       let ignorePackageEnv prog = prog{programDefaultArgs = "-package-env=-" : programDefaultArgs prog}
 
           canIgnorePackageEnv = orLaterVersion $ mkVersion [8, 4, 4]
@@ -230,11 +231,11 @@ arProgram = simpleProgram "ar"
 stripProgram :: Program
 stripProgram =
   (simpleProgram "strip")
-    { programFindVersion = \verbosity ->
+    { programFindVersion = \logger ->
         findProgramVersion
           "--version"
           stripExtractVersion
-          (modifyVerbosityFlags lessVerbose verbosity)
+          (quieter logger)
     }
 
 hsc2hsProgram :: Program
@@ -303,7 +304,7 @@ haddockProgram =
 ldProgram :: Program
 ldProgram =
   (simpleProgram "ld")
-    { programPostConf = \verbosity ldProg -> do
+    { programPostConf = \logger ldProg -> do
         -- The `lld` linker cannot create merge (relocatable) objects so we
         -- want to detect this.
         -- If the linker does support relocatable objects, we want to use that
@@ -318,7 +319,7 @@ ldProgram =
         -- we should still be good to generate pre-linked objects.
         ldHelpOutput <-
           getProgramInvocationOutput
-            verbosity
+            logger
             (programInvocation ldProg ["--help"])
             -- In case the linker does not support '--help'. Eg the LLVM linker,
             -- `lld` only accepts `-help`.
@@ -346,10 +347,10 @@ tarProgram =
   (simpleProgram "tar")
     { -- See #1901. Some versions of 'tar' (OpenBSD, NetBSD, ...) don't support the
       -- '--format' option.
-      programPostConf = \verbosity tarProg -> do
+      programPostConf = \logger tarProg -> do
         tarHelpOutput <-
           getProgramInvocationOutput
-            verbosity
+            logger
             (programInvocation tarProg ["--help"])
             -- Some versions of tar don't support '--help'.
             `catch` (\(_ :: IOException) -> return "")

@@ -5,6 +5,7 @@ module Distribution.Simple.Test.ExeV10
   ( runTest
   ) where
 
+import Latti.Process (Stdio (..), runProcessWith)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Control.Monad (unless, when)
@@ -38,7 +39,7 @@ import qualified Distribution.Types.LocalBuildInfo as LBI
   , testCoverage
   )
 import Distribution.Types.UnqualComponentName
-import Distribution.Verbosity
+import Latti.Logger (Logger, logInfo)
 
 import Distribution.Utils.Path
 
@@ -49,10 +50,12 @@ import System.Directory
   , doesFileExist
   , removePathForcibly
   )
+import System.IO (hClose, stdout)
 import System.Process (createPipe)
+import qualified System.Process as Process
 
 runTest
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> PD.PackageDescription
   -> LBI.LocalBuildInfo
   -> LBI.ComponentLocalBuildInfo
@@ -60,7 +63,7 @@ runTest
   -> TestFlags
   -> PD.TestSuite
   -> IO TestSuiteLog
-runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
+runTest logger stdio pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   let isCoverageEnabled = LBI.testCoverage lbi
       way = guessWay lbi
       tixDir_ = i $ tixDir distPref way
@@ -72,7 +75,7 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   -- Check that the test executable exists.
   exists <- doesFileExist cmd
   unless exists $
-    dieWithException verbosity $
+    dieWithException $
       Couldn'tFindTestProgram cmd
 
   -- Remove old .tix files if appropriate.
@@ -83,7 +86,7 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   createDirectoryIfMissing True tixDir_
 
   -- Write summary notices indicating start of test suite
-  notice verbosity $ summarizeSuiteStart testName'
+  logInfo logger $ summarizeSuiteStart testName'
 
   -- Run the test executable (with the appropriate environment set)
   let progDb = LBI.withPrograms lbi
@@ -112,19 +115,24 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
         return (addLibraryPath os paths shellEnv)
       else return shellEnv
 
-  -- Output logger
-  (wOut, wErr, getLogText) <- case details of
-    Direct -> return (Nothing, Nothing, return LBS.empty)
+  -- Where the test suite's output goes: straight to the 'Stdio' given, or
+  -- through a pipe that is read back, to be shown on failure or streamed.
+  (childStdio, getLogText) <- case details of
+    Direct -> return (stdio, return LBS.empty)
     _ -> do
       (rOut, wOut) <- createPipe
 
-      return $ (,,) (Just wOut) (Just wOut) $ do
+      return $ (,) stdio{stdioOut = Process.UseHandle wOut, stdioErr = Process.UseHandle wOut} $ do
+        -- The child has its own copy of the write end; ours must go, or
+        -- the read below never sees the end.
+        hClose wOut
+
         -- Read test executables' output
         logText <- LBS.hGetContents rOut
 
         -- '--show-details=streaming': print the log output in another thread
         when (details == Streaming) $
-          LBS.hPutStr (verbosityChosenOutputHandle verbosity) logText
+          LBS.hPutStr stdout logText
 
         -- drain the output.
         evaluate (force logText)
@@ -133,29 +141,21 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
         interpretSymbolicPathCWD
           <$> flagToMaybe (setupWorkingDir (testCommonFlags flags))
 
-  (exit, logText) <- case testWrapper flags of
-    Flag path ->
-      rawSystemIOWithEnvAndAction
-        verbosity
-        path
-        (cmd : opts)
-        mbWorkDir
-        (Just shellEnv')
-        (\_ _ _ -> getLogText)
-        Nothing
-        wOut
-        wErr
-    NoFlag ->
-      rawSystemIOWithEnvAndAction
-        verbosity
-        cmd
-        opts
-        mbWorkDir
-        (Just shellEnv')
-        (\_ _ _ -> getLogText)
-        Nothing
-        wOut
-        wErr
+      (exe, args) = case testWrapper flags of
+        Flag path -> (path, cmd : opts)
+        NoFlag -> (cmd, opts)
+
+  (exit, logText) <-
+    runProcessWith
+      logger
+      (proc exe args)
+        { Process.cwd = mbWorkDir
+        , Process.env = Just shellEnv'
+        , Process.std_in = stdioIn childStdio
+        , Process.std_out = stdioOut childStdio
+        , Process.std_err = stdioErr childStdio
+        }
+      (\_ _ _ -> getLogText)
 
   -- Generate TestSuiteLog from executable exit code and a machine-
   -- readable test log.
@@ -178,14 +178,12 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
           ( details == Always
               || details == Failures && not (suitePassed $ testLogs suiteLog)
           )
-            -- verbosity overrides show-details
-            && verbosityLevel verbosity >= Normal
   whenPrinting $ do
-    LBS.hPutStr (verbosityChosenOutputHandle verbosity) logText
+    LBS.hPutStr stdout logText
     putChar '\n'
 
   -- Write summary notice to terminal indicating end of test suite
-  notice verbosity $ summarizeSuiteFinish suiteLog
+  logInfo logger $ summarizeSuiteFinish suiteLog
 
   when isCoverageEnabled $ do
     -- Until #9493 is fixed, we expect cabal-install to pass one dist dir per
@@ -194,9 +192,9 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
     -- testsuite without a library to cover libraries in other packages of the
     -- same project
     when (null $ PD.allLibraries pkg_descr) $
-      dieWithException verbosity TestCoverageSupport
+      dieWithException TestCoverageSupport
 
-    markupPackage verbosity hpcMarkupInfo lbi distPref pkg_descr [suite]
+    markupPackage logger stdio hpcMarkupInfo lbi distPref pkg_descr [suite]
 
   return suiteLog
   where
@@ -206,7 +204,6 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
     testName' = unUnqualComponentName $ PD.testName suite
 
     distPref = fromFlag $ setupDistPref commonFlags
-    verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity commonFlags)
     details = fromFlag $ testShowDetails flags
     testLogDir = distPref </> makeRelativePathEx "test"
 

@@ -41,8 +41,10 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
     annotateFailureNoLog,
 ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Process (Stdio (..), detached, terminal, withBuildLog)
 import Distribution.Pretty (prettyShow)
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
 import Distribution.Client.PackageHash (renderPackageHashInputs)
 import Distribution.Client.ProjectBuilding.SetupFlags
@@ -112,7 +114,6 @@ import Distribution.Utils.NubList ( toNubListR )
 import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 
 import Distribution.Client.Errors
-import Distribution.ReadE ( runReadE )
 import Distribution.Simple.Utils hiding (moreRecentFile)
 import Distribution.Utils.Path hiding (
     (<.>),
@@ -134,8 +135,7 @@ import Control.Concurrent.MVar (MVar, withMVar)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, assert, catches, onException, throwIO)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath (dropDrive, normalise, takeDirectory, (<.>), (</>))
-import System.IO (Handle, IOMode (AppendMode), hPutStr, withFile)
-import System.Process (StdStream (..))
+import System.IO (stderr)
 import qualified System.Process as Process
 
 import Control.Monad (unless, when)
@@ -198,7 +198,7 @@ data PackageBuildingPhase r where
 -- building style (notably, inplace vs install) to the delegate function that
 -- receives as an argument t'PackageBuildingPhase')
 buildAndRegisterUnpackedPackage ::
-    Verbosity ->
+    Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
     -- | Serialises registration
@@ -214,7 +214,7 @@ buildAndRegisterUnpackedPackage ::
     (forall r. PackageBuildingPhase r -> IO r) ->
     IO ()
 buildAndRegisterUnpackedPackage
-    verbosity
+    logger
     env@BuildEnvironment
         { envShared =
             ElaboratedSharedConfig
@@ -224,7 +224,7 @@ buildAndRegisterUnpackedPackage
         , envPrograms = progdb
         , envTempDirectory
         }
-    BuildTimeSettings{buildSettingKeepTempFiles}
+    BuildTimeSettings{buildSettingKeepTempFiles, buildSettingToolVerbosity}
     registerLock
     plan
     rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
@@ -260,6 +260,7 @@ buildAndRegisterUnpackedPackage
                                 exe <- compileSetup
                                 flags <- configureFlags
                                 runSetup
+                                    (detached stderr)
                                     exe
                                     configureCommand
                                     Cabal.configCommonFlags
@@ -283,7 +284,7 @@ buildAndRegisterUnpackedPackage
                 -- the installed package id is, not the build system.
                 ipkg0 <-
                     withTempInstalledPackageInfoFile
-                        verbosity
+                        logger
                         envTempDirectory
                         (setupRegister configured)
                 return ipkg0{Installed.installedUnitId = uid}
@@ -298,7 +299,8 @@ buildAndRegisterUnpackedPackage
                         ipkg <- getIpkg
                         withMVar registerLock $ \() ->
                             Cabal.registerPackage
-                                verbosity
+                                logger
+                                (detached stderr)
                                 compiler
                                 progdb
                                 Nothing
@@ -356,7 +358,7 @@ buildAndRegisterUnpackedPackage
 
         mbWorkDir = Just srcdir
         commonFlags targets =
-            setupHsCommonFlags verbosity mbWorkDir builddir targets buildSettingKeepTempFiles
+            setupHsCommonFlags buildSettingToolVerbosity mbWorkDir builddir targets buildSettingKeepTempFiles
 
         configureCommand = Cabal.configureCommand defaultProgramDb
         configureFlags =
@@ -385,27 +387,27 @@ buildAndRegisterUnpackedPackage
         testArgs = setupHsTestArgs pkg
 
         -- Every phase appends to the build log, when there is one, and
-        -- its Setup writes there too.
-        withLogging :: (Verbosity -> Maybe Handle -> IO r) -> IO r
-        withLogging action =
+        -- its processes write there too. Without one they write where the
+        -- phase says: our stderr, or the terminal for a test suite.
+        withLogging :: Stdio -> (Logger -> Stdio -> IO r) -> IO r
+        withLogging stdio action =
             case mlogFile of
-                Nothing -> action verbosity Nothing
-                Just logFile -> withFile logFile AppendMode $ \h ->
-                    action (setVerbosityHandles (Just h) verbosity) (Just h)
+                Nothing -> action logger stdio
+                Just logFile -> withBuildLog logger logFile action
 
         -- In-library ---------------------------------------------------
 
         inLibrary :: Cabal.LocalBuildInfo -> ConfiguredSetup
         inLibrary lbi =
             ConfiguredSetup
-                { setupBuild = withLogging $ \v _ ->
-                    InLibrary.build (verbosityHandles v) buildFlags lbi buildArgs
-                , setupCopy = \destdir -> withLogging $ \v _ ->
-                    InLibrary.copy (verbosityHandles v) (copyFlags destdir) lbi copyArgs
-                , setupRegister = \pkgConfDest -> withLogging $ \_ _ ->
-                    InLibrary.register (registerFlags pkgConfDest) lbi []
-                , setupTest = withLogging $ \v _ ->
-                    InLibrary.test (verbosityHandles v) testFlags lbi testArgs
+                { setupBuild = withLogging (detached stderr) $ \l s ->
+                    InLibrary.build l s buildFlags lbi buildArgs
+                , setupCopy = \destdir -> withLogging (detached stderr) $ \l s ->
+                    InLibrary.copy l s (copyFlags destdir) lbi copyArgs
+                , setupRegister = \pkgConfDest -> withLogging (detached stderr) $ \l s ->
+                    InLibrary.register l s (registerFlags pkgConfDest) lbi []
+                , setupTest = withLogging terminal $ \l s ->
+                    InLibrary.test l s testFlags lbi testArgs
                 }
 
         -- The unit's 'Cabal.LocalBuildInfo': the projection of its plan
@@ -413,16 +415,17 @@ buildAndRegisterUnpackedPackage
         -- this machine rather than read off the plan, its programs; then,
         -- for a Configure unit, its configure action, run again or not.
         projectInLibrary :: Bool -> IO Cabal.LocalBuildInfo
-        projectInLibrary rerunScript = withLogging $ \v _ -> do
-            debug v $ "Using the in-library build for " ++ prettyShow pkgid
-            unitProgs <- unitProgramDb v env plan unit
+        projectInLibrary rerunScript = withLogging (detached stderr) $ \l s -> do
+            logDebug l $ "Using the in-library build for " ++ prettyShow pkgid
+            unitProgs <- unitProgramDb l env plan unit
             index <-
-                either (dieNoWrap v . render) return $
+                either (die' . render) return $
                     dependencyIndex provs plan unit
             lbi <-
-                runLogProgress v $
+                runLogProgress l $
                     localBuildInfo
-                        v
+                        l
+                        buildSettingToolVerbosity
                         env
                         plan
                         index
@@ -432,7 +435,7 @@ buildAndRegisterUnpackedPackage
                         unitProgs
                         buildSettingKeepTempFiles
             if runsConfigureScript
-                then InLibrary.configureAction v rerunScript lbi
+                then InLibrary.configureAction l s rerunScript lbi
                 else return lbi
 
         -- Setup executable ---------------------------------------------
@@ -441,37 +444,38 @@ buildAndRegisterUnpackedPackage
         external exe =
             ConfiguredSetup
                 { setupBuild =
-                    [] <$ runSetup exe buildCommand Cabal.buildCommonFlags
+                    [] <$ runSetup (detached stderr) exe buildCommand Cabal.buildCommonFlags
                         (filterBuildFlags buildFlags cabalLibVersion)
                         buildArgs
                 , setupCopy = \destdir ->
-                    runSetup exe Cabal.copyCommand Cabal.copyCommonFlags
+                    runSetup (detached stderr) exe Cabal.copyCommand Cabal.copyCommonFlags
                         (filterCopyFlags (copyFlags destdir) cabalLibVersion)
                         copyArgs
                 , setupRegister = \pkgConfDest ->
-                    runSetup exe Cabal.registerCommand Cabal.registerCommonFlags
+                    runSetup (detached stderr) exe Cabal.registerCommand Cabal.registerCommonFlags
                         (filterRegisterFlags (registerFlags pkgConfDest) cabalLibVersion)
                         []
                 , setupTest =
-                    runSetup exe testCommand Cabal.testCommonFlags
+                    runSetup terminal exe testCommand Cabal.testCommonFlags
                         (filterTestFlags testFlags cabalLibVersion)
                         testArgs
                 }
 
         compileSetup :: IO FilePath
-        compileSetup = withLogging $ \v h -> do
-            deps <- either (dieNoWrap v) return (setupDependencies plan pkg)
-            compileSetupExecutable v h scriptOptions deps pkgid buildType
+        compileSetup = withLogging (detached stderr) $ \l s -> do
+            deps <- either die' return (setupDependencies plan pkg)
+            compileSetupExecutable l s scriptOptions deps pkgid buildType
 
         runSetup ::
+            Stdio ->
             FilePath ->
             CommandUI flags ->
             (flags -> Cabal.CommonSetupFlags) ->
             flags ->
             [String] ->
             IO ()
-        runSetup exe cmd getCommonFlags flags args = withLogging $ \v h ->
-            runSetupExecutable v h scriptOptions exe cmd getCommonFlags flags args
+        runSetup stdio exe cmd getCommonFlags flags args = withLogging stdio $ \l s ->
+            runSetupExecutable l s scriptOptions exe cmd getCommonFlags flags args
 
         scriptOptions =
             SetupScriptOptions
@@ -506,16 +510,16 @@ buildAndRegisterUnpackedPackage
 -- must be found, or the build fails here; and the path is pushed into
 -- the configured programs' environment, so a program the compiler runs
 -- at compile time (a Template Haskell splice) finds them too.
-unitProgramDb :: Verbosity -> BuildEnvironment -> ConcreteInstallPlan -> ConcreteUnit -> IO ProgramDb
-unitProgramDb verbosity BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPlan = pkg} = do
+unitProgramDb :: Logger -> BuildEnvironment -> ConcreteInstallPlan -> ConcreteUnit -> IO ProgramDb
+unitProgramDb logger BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPlan = pkg} = do
     let progdb0 =
             userSpecifyArgss (Map.toList (elabProgramArgs pkg))
                 . userSpecifyPaths (Map.toList (unitProgramPaths unit))
                 $ restoreProgramDb builtinPrograms envPrograms
-    progdb1 <- prependProgramSearchPath verbosity extraPaths (dataDirsEnvironment plan) progdb0
-    progdb2 <- configureAllKnownPrograms (modifyVerbosityFlags lessVerbose verbosity) progdb1
-    progdb3 <- Cabal.configureRequiredPrograms verbosity requiredBuildTools progdb2
-    updatePathProgDb verbosity progdb3
+    progdb1 <- prependProgramSearchPath logger extraPaths (dataDirsEnvironment plan) progdb0
+    progdb2 <- configureAllKnownPrograms (quieter logger) progdb1
+    progdb3 <- Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
+    updatePathProgDb logger progdb3
   where
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
 
@@ -585,9 +589,9 @@ workingDir options
 -- which would otherwise delete its own executable. latti never runs
 -- @clean@ through Setup, so there is nothing to work around.
 runSetupExecutable ::
-    Verbosity ->
-    -- | Where the Setup's output goes; 'Nothing' inherits ours.
-    Maybe Handle ->
+    Logger ->
+    -- | Where the Setup's output goes.
+    Stdio ->
     SetupScriptOptions ->
     FilePath ->
     CommandUI flags ->
@@ -595,23 +599,17 @@ runSetupExecutable ::
     flags ->
     [String] ->
     IO ()
-runSetupExecutable verbosity mLogHandle options path cmd getCommonFlags flags extraArgs = do
+runSetupExecutable logger stdio options path cmd getCommonFlags flags extraArgs = do
     -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
     -- be passed before the individual command (e.g. 'configure' or 'build').
     let globalFlags = mempty{Cabal.globalWorkingDir = Cabal.setupWorkingDir (getCommonFlags flags)}
         args =
-            verbosityHack (useCabalLibVersion options) $
-                commandShowOptions (Cabal.globalCommand []) globalFlags
-                    ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
-
-    info verbosity $ unwords (path : args)
-    case mLogHandle of
-        Nothing -> return ()
-        Just logHandle -> info verbosity $ "Redirecting build log to " ++ show logHandle
+            commandShowOptions (Cabal.globalCommand []) globalFlags
+                ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
 
     progDb <-
         prependProgramSearchPath
-            verbosity
+            logger
             (useExtraPathEnv options)
             (useExtraEnvOverrides options)
             (useProgramDb options)
@@ -626,76 +624,42 @@ runSetupExecutable verbosity mLogHandle options path cmd getCommonFlags flags ex
             ]
                 ++ progOverrideEnv progDb
 
-    let loggingHandle = maybe Inherit UseHandle mLogHandle
-        cp =
+    let cp =
             (proc path args)
                 { Process.cwd = Just (getSymbolicPath (useWorkingDir options))
                 , Process.env = env
-                , Process.std_out = loggingHandle
-                , Process.std_err = loggingHandle
+                , Process.std_in = stdioIn stdio
+                , Process.std_out = stdioOut stdio
+                , Process.std_err = stdioErr stdio
                 , -- Setup scripts are never interactive: they run as background
                   -- tasks of the build, so ctrl+c is ours to handle.
                   Process.delegate_ctlc = False
                 }
-    maybeExit $ rawSystemProc verbosity cp
-
--- | This is a horrible hack to make sure passing fancy verbosity
--- flags (e.g., @-v'info +callstack'@) doesn't break horribly on
--- old Setup.  We can't do it in 'filterConfigureFlags' because
--- verbosity applies to ALL commands.
-verbosityHack :: Version -> [String] -> [String]
-verbosityHack ver args0
-    | ver >= mkVersion [2, 1] = args0
-    | otherwise = go args0
-  where
-    go (('-' : 'v' : rest) : args)
-        | Just rest' <- munch rest = ("-v" ++ rest') : go args
-    go (('-' : '-' : 'v' : 'e' : 'r' : 'b' : 'o' : 's' : 'e' : '=' : rest) : args)
-        | Just rest' <- munch rest = ("--verbose=" ++ rest') : go args
-    go ("--verbose" : rest : args)
-        | Just rest' <- munch rest = "--verbose" : rest' : go args
-    go rest@("--" : _) = rest
-    go (arg : args) = arg : go args
-    go [] = []
-
-    munch rest =
-        case runReadE flagToVerbosity rest of
-            Right v
-                | ver < mkVersion [2, 0]
-                , verboseHasFlags v ->
-                    -- We could preserve the prefix, but since we're assuming
-                    -- it's Cabal's verbosity flag, we can assume that
-                    -- any format is OK
-                    Just (showForCabal (verboseNoFlags v))
-                | ver < mkVersion [2, 1]
-                , isVerboseTimestamp v ->
-                    -- +timestamp wasn't yet available in Cabal-2.0.0
-                    Just (showForCabal (verboseNoTimestamp v))
-            _ -> Nothing
+    maybeExit $ rawSystemProc logger cp
 
 -- | The Setup executable for a package, compiled if it is out of date:
 -- from the package's own Setup.hs for Custom, from a generated Setup.hs
 -- that imports the package's SetupHooks.hs for Hooks, and for the other
 -- build types taken from the shared cache of generic Setup executables.
 compileSetupExecutable ::
-    Verbosity ->
-    -- | Where the compiler's output goes; 'Nothing' inherits ours.
-    Maybe Handle ->
+    Logger ->
+    -- | Where the compiler's output goes.
+    Stdio ->
     SetupScriptOptions ->
     -- | What to compile it against, 'setupDependencies'.
     [(ComponentId, PackageId)] ->
     PackageIdentifier ->
     BuildType ->
     IO FilePath
-compileSetupExecutable verbosity mLogHandle options deps pkgId bt = do
-    debug verbosity $ "Using external setup method with build-type " ++ show bt
-    createDirectoryIfMissingVerbose verbosity True $ i (setupDir options)
-    debug verbosity $ "Using Cabal library version " ++ prettyShow version
-    updateSetupScript verbosity options version bt
+compileSetupExecutable logger stdio options deps pkgId bt = do
+    logDebug logger $ "Using external setup method with build-type " ++ show bt
+    createDirectoryIfMissingVerbose logger True $ i (setupDir options)
+    logDebug logger $ "Using Cabal library version " ++ prettyShow version
+    updateSetupScript logger stdio options version bt
     -- 'compileSetupScript' recompiles when this file is newer than the
     -- executable.
     writeFile (i (setupVersionFile options)) (show version ++ "\n")
-    exePath <- compileSetupScript verbosity mLogHandle pkgId bt options deps
+    exePath <- compileSetupScript logger stdio pkgId bt options deps
     -- Since useWorkingDir can change the relative path, the path argument must
     -- be turned into an absolute path. On some systems, runProcess' will take
     -- path as relative to the new working directory instead of the current
@@ -708,37 +672,37 @@ compileSetupExecutable verbosity mLogHandle options deps pkgId bt = do
     i = interpretSymbolicPath (Just (useWorkingDir options))
 
 -- | Update a Setup.hs script, creating it if necessary.
-updateSetupScript :: Verbosity -> SetupScriptOptions -> Version -> BuildType -> IO ()
-updateSetupScript verbosity options _ Custom = do
+updateSetupScript :: Logger -> Stdio -> SetupScriptOptions -> Version -> BuildType -> IO ()
+updateSetupScript logger stdio options _ Custom = do
     useHs <- doesFileExist customSetupHs
     useLhs <- doesFileExist customSetupLhs
     unless (useHs || useLhs) $
-        dieWithException verbosity UpdateSetupScript
+        dieWithException UpdateSetupScript
     let src = if useHs then customSetupHs else customSetupLhs
     srcNewer <- src `moreRecentFile` i (setupHs options)
     when srcNewer $
         if useHs
-            then copyFileVerbose verbosity src (i (setupHs options))
-            else runSimplePreProcessor ppUnlit src (i (setupHs options)) verbosity
+            then copyFileVerbose logger src (i (setupHs options))
+            else runSimplePreProcessor ppUnlit src (i (setupHs options)) logger stdio
   where
     customSetupHs = workingDir options </> "Setup.hs"
     customSetupLhs = workingDir options </> "Setup.lhs"
     i = interpretSymbolicPath (Just (useWorkingDir options))
-updateSetupScript verbosity options cabalLibVersion Hooks = do
+updateSetupScript logger _stdio options cabalLibVersion Hooks = do
     let customSetupHooks = workingDir options </> "SetupHooks.hs"
     useHs <- doesFileExist customSetupHooks
     unless useHs $
-        die' verbosity "Using 'build-type: Hooks' but there is no SetupHooks.hs file."
+        die' "Using 'build-type: Hooks' but there is no SetupHooks.hs file."
     unless (cabalLibVersion >= mkVersion [3, 13, 0]) $
-        die' verbosity $
+        die' $
             "Using 'build-type: Hooks' needs Cabal 3.14 or later in the setup dependencies, not "
                 ++ prettyShow cabalLibVersion
                 ++ "."
-    copyFileVerbose verbosity customSetupHooks (i (setupHooks options))
-    rewriteFileLBS verbosity (i (setupHs options)) hooksSetupScript
+    copyFileVerbose logger customSetupHooks (i (setupHooks options))
+    rewriteFileLBS logger (i (setupHs options)) hooksSetupScript
   where
     i = interpretSymbolicPath (Just (useWorkingDir options))
-updateSetupScript _ _ _ bt =
+updateSetupScript _ _ _ _ bt =
     error ("updateSetupScript: build-type " ++ prettyShow bt ++ " has no Setup executable")
 
 -- | The @Setup.hs@ latti generates for a Hooks package, which has only
@@ -806,18 +770,18 @@ setupProgFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.
 -- when it or the Cabal version is newer than the executable. Currently
 -- this is GHC only. It should really be generalised.
 compileSetupScript ::
-    Verbosity ->
-    Maybe Handle ->
+    Logger ->
+    Stdio ->
     PackageIdentifier ->
     BuildType ->
     SetupScriptOptions ->
     [(ComponentId, PackageId)] ->
     IO FilePath
-compileSetupScript verbosity mLogHandle pkgId bt options deps = do
+compileSetupScript logger stdio pkgId bt options deps = do
     setupHsNewer <- i (setupHs options) `moreRecentFile` i outPath
     cabalVersionNewer <- i (setupVersionFile options) `moreRecentFile` i outPath
     when (setupHsNewer || cabalVersionNewer) $ do
-        debug verbosity "Setup executable needs to be updated, compiling..."
+        logDebug logger "Setup executable needs to be updated, compiling..."
         pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options))
         let addRenaming (ipid, _) =
                 -- Assert 'DefUnitId' invariant
@@ -827,10 +791,7 @@ compileSetupScript verbosity mLogHandle pkgId bt options deps = do
             cppMacrosFile = setupDir options Cabal.Path.</> makeRelativePathEx "setup_macros.h"
             ghcOptions =
                 mempty
-                    { -- Respect -v0, but don't crank up verbosity on GHC if
-                      -- Cabal verbosity is requested. For that, use
-                      -- --ghc-option=-v instead!
-                      ghcOptVerbosity = Cabal.Flag $ min (verbosityLevel verbosity) Normal
+                    { ghcOptVerbosity = Cabal.Flag Normal
                     , ghcOptMode = Cabal.Flag GhcModeMake
                     , ghcOptInputFiles = toNubListR [setupHs options]
                     , ghcOptOutputFile = Cabal.Flag outPath
@@ -860,21 +821,9 @@ compileSetupScript verbosity mLogHandle pkgId bt options deps = do
                       ghcOptExtensionMap = Map.fromList . compilerExtensions $ compiler
                     }
             ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
-        rewriteFileEx verbosity (i cppMacrosFile) $
+        rewriteFileEx logger (i cppMacrosFile) $
             generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
-        case mLogHandle of
-            Nothing -> runDbProgramCwd verbosity mbWorkDir ghcProgram progdb ghcCmdLine
-            -- If build logging is enabled, redirect compiler output to
-            -- the log file.
-            Just logHandle -> do
-                output <-
-                    getDbProgramOutputCwd
-                        verbosity
-                        mbWorkDir
-                        ghcProgram
-                        progdb
-                        ghcCmdLine
-                hPutStr logHandle output
+        runDbProgramCwd logger stdio mbWorkDir ghcProgram progdb ghcCmdLine
     return $ i outPath
   where
     outPath = setupProgFile options
@@ -895,7 +844,7 @@ isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"
 --------------------------------------------------------------------------------
 
 buildInplaceUnpackedPackage ::
-    Verbosity ->
+    Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
@@ -907,7 +856,7 @@ buildInplaceUnpackedPackage ::
     SymbolicPath Pkg (Dir Dist) ->
     IO BuildResult
 buildInplaceUnpackedPackage
-    verbosity
+    logger
     env
     buildSettings
     registerLock
@@ -920,11 +869,11 @@ buildInplaceUnpackedPackage
         -- TODO: [code cleanup] there is duplication between the
         --      unit's build directory and the builddir here: builddir is not
         --      enough, we also need the per-package cachedir
-        createDirectoryIfMissingVerbose verbosity True $ interpretSymbolicPath (Just srcdir) builddir
-        createDirectoryIfMissingVerbose verbosity True unitCacheDirectory
+        createDirectoryIfMissingVerbose logger True $ interpretSymbolicPath (Just srcdir) builddir
+        createDirectoryIfMissingVerbose logger True unitCacheDirectory
 
         buildAndRegisterUnpackedPackage
-            verbosity
+            logger
             env
             buildSettings
             registerLock
@@ -990,7 +939,7 @@ buildInplaceUnpackedPackage
                     execRebuild (getSymbolicPath srcdir) (needElaboratedConfiguredPackage pkg)
                 listSdist =
                     fmap (map monitorFileHashed) $
-                        allPackageSourceFiles verbosity (getSymbolicPath srcdir)
+                        allPackageSourceFiles logger (getSymbolicPath srcdir)
                 ifNullThen m m' = do
                     xs <- m
                     if null xs then m' else return xs
@@ -1030,11 +979,11 @@ buildInplaceUnpackedPackage
                 -- was picked up at startup.
                 -- See Note [Per-project InstalledPackageIndex] in Distribution.Client.ProjectBuilding.
                 BuildStatusBuild (Just _) _ ->
-                    info verbosity "whenReRegister: previously registered"
+                    logDebug logger "whenReRegister: previously registered"
                 -- There is nothing to register
                 _
                     | null (elabBuildTargets pkg) ->
-                        info verbosity "whenReRegister: nothing to register"
+                        logDebug logger "whenReRegister: nothing to register"
                     | otherwise -> action
 
 --------------------------------------------------------------------------------
@@ -1044,7 +993,7 @@ buildInplaceUnpackedPackage
 --------------------------------------------------------------------------------
 
 buildAndInstallUnpackedPackage ::
-    Verbosity ->
+    Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
     MVar () ->
@@ -1055,7 +1004,7 @@ buildAndInstallUnpackedPackage ::
     SymbolicPath Pkg (Dir Dist) ->
     IO BuildResult
 buildAndInstallUnpackedPackage
-    verbosity
+    logger
     env@BuildEnvironment
         { envShared =
             pkgshared@ElaboratedSharedConfig
@@ -1072,7 +1021,7 @@ buildAndInstallUnpackedPackage
     provs
     srcdir
     builddir = do
-        createDirectoryIfMissingVerbose verbosity True (interpretSymbolicPath (Just srcdir) builddir)
+        createDirectoryIfMissingVerbose logger True (interpretSymbolicPath (Just srcdir) builddir)
 
         -- TODO: [code cleanup] deal consistently with talking to older
         --      Setup.hs versions, much like we do for ghc, with a proper
@@ -1088,7 +1037,7 @@ buildAndInstallUnpackedPackage
         initLogFile
 
         buildAndRegisterUnpackedPackage
-            verbosity
+            logger
             env
             buildSettings
             registerLock
@@ -1111,7 +1060,7 @@ buildAndInstallUnpackedPackage
 
                     let registerPkg
                             | not (elabRequiresRegistration pkg) =
-                                debug verbosity $
+                                logDebug logger $
                                     "registerPkg: elab does NOT require registration for "
                                         ++ prettyShow uid
                             | otherwise = do
@@ -1129,11 +1078,11 @@ buildAndInstallUnpackedPackage
                     -- Actual installation
                     void $
                         newStoreEntry
-                            verbosity
+                            logger
                             storeDirLayout
                             compiler
                             uid
-                            (copyPkgFiles verbosity pkgshared unit runCopy)
+                            (copyPkgFiles logger pkgshared unit runCopy)
                             registerPkg
 
                 -- No tests on install
@@ -1183,7 +1132,7 @@ buildAndInstallUnpackedPackage
         noticeProgress :: ProgressPhase -> IO ()
         noticeProgress phase =
             when (buildSettingNumJobs > 1) $
-                progressMessage verbosity phase dispname
+                progressMessage logger phase dispname
 
         mlogFile :: Maybe FilePath
         mlogFile =
@@ -1201,7 +1150,7 @@ buildAndInstallUnpackedPackage
 
 -- | The copy part of the installation phase when doing build-and-install
 copyPkgFiles ::
-    Verbosity ->
+    Logger ->
     ElaboratedSharedConfig ->
     ConcreteUnit ->
     -- | The 'runCopy' function which invokes ./Setup copy for the
@@ -1210,7 +1159,7 @@ copyPkgFiles ::
     -- | The temporary dir file path
     FilePath ->
     IO (FilePath, [FilePath])
-copyPkgFiles verbosity pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} runCopy tmpDir = do
+copyPkgFiles logger pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} runCopy tmpDir = do
     let tmpDirNormalised = normalise tmpDir
     runCopy tmpDirNormalised
     -- Note that the copy command has put the files into
@@ -1224,19 +1173,19 @@ copyPkgFiles verbosity pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} r
     -- if there weren't anything to build, it might be that directory is not created
     -- the @setup Cabal.copyCommand@ above might do nothing.
     -- https://github.com/haskell/cabal/issues/4130
-    createDirectoryIfMissingVerbose verbosity True entryDir
+    createDirectoryIfMissingVerbose logger True entryDir
 
     let hashFileName = entryDir </> "cabal-hash.txt"
         outPkgHashInputs = renderPackageHashInputs (elabPackageHashInputs pkgshared pkg)
 
-    info verbosity $
+    logDebug logger $
         "creating file with the inputs used to compute the package hash: " ++ hashFileName
 
     LBS.writeFile hashFileName outPkgHashInputs
 
-    debug verbosity "Package hash inputs:"
+    logDebug logger "Package hash inputs:"
     traverse_
-        (debug verbosity . ("> " ++))
+        (logDebug logger . ("> " ++))
         (lines $ LBS.Char8.unpack outPkgHashInputs)
 
     -- Ensure that there are no files in `tmpDir`, that are
@@ -1300,11 +1249,11 @@ annotateFailure mlogFile annotate action =
 --------------------------------------------------------------------------------
 
 withTempInstalledPackageInfoFile
-  :: Verbosity
+  :: Logger
   -> FilePath
   -> (FilePath -> IO ())
   -> IO InstalledPackageInfo
-withTempInstalledPackageInfoFile verbosity tempdir action =
+withTempInstalledPackageInfoFile logger tempdir action =
   withTempDirectory tempdir "package-registration-" $ \dir -> do
     -- make absolute since @action@ will often change directory
     abs_dir <- canonicalizePath dir
@@ -1316,7 +1265,7 @@ withTempInstalledPackageInfoFile verbosity tempdir action =
   where
     pkgConfParseFailed :: String -> IO a
     pkgConfParseFailed perror =
-      dieWithException verbosity $ PkgConfParseFailed perror
+      dieWithException $ PkgConfParseFailed perror
 
     readPkgConf :: FilePath -> FilePath -> IO InstalledPackageInfo
     readPkgConf pkgConfDir pkgConfFile = do
@@ -1326,7 +1275,7 @@ withTempInstalledPackageInfoFile verbosity tempdir action =
         Right (warns, ipkg) -> return (warns, ipkg)
 
       unless (null warns) $
-        warn verbosity $
+        logWarn logger $
           unlines warns
 
       return ipkg

@@ -30,6 +30,7 @@ module Latti.Logger (
     terminalLogger,
     handleLogger,
     nullLogger,
+    quieter,
     render,
 
     -- * Combinators, from co-log-core
@@ -41,8 +42,9 @@ module Latti.Logger (
 
 import Colog.Core (LogAction (..), Severity (..), cfilter, cmap, (<&))
 import Control.Concurrent.MVar (newMVar, withMVar)
+import Control.Monad (when)
 import Data.List (dropWhileEnd)
-import System.IO (Handle, hFlush, hPutStr)
+import System.IO (BufferMode (..), Handle, hFlush, hGetBuffering, hPutStr, hSetBuffering)
 
 type Logger = LogAction IO Message
 
@@ -78,7 +80,12 @@ render (Text sev msg) = prefix sev ++ dropWhileEnd (== '\n') msg
 -- threads do not interleave, and the handle is flushed after each, so a
 -- message is on screen before the process it announces starts.
 terminalLogger :: Handle -> Severity -> IO Logger
-terminalLogger h threshold = cfilter ((>= threshold) . severity) <$> handleLogger h
+terminalLogger h threshold = do
+    -- A terminal's stderr is unbuffered, which writes a message character
+    -- by character; each message is flushed as a whole below anyway.
+    mode <- hGetBuffering h
+    when (mode == NoBuffering) $ hSetBuffering h LineBuffering
+    cfilter ((>= threshold) . severity) <$> handleLogger h
 
 -- | Everything, rendered to the handle, with the same locking and flushing
 -- as 'terminalLogger'. A build log is one of these on the log file.
@@ -92,3 +99,15 @@ handleLogger h = do
 -- | Drops everything.
 nullLogger :: Logger
 nullLogger = mempty
+
+-- | The same logger, one step less loud: a warning becomes information,
+-- information becomes debugging detail. For a sub-step whose chatter is not
+-- the user's concern at the default level, such as probing for optional
+-- programs. cabal's @lessVerbose@, as a contravariant map.
+quieter :: Logger -> Logger
+quieter = cmap demote
+  where
+    demote (Text sev msg) = Text (lower sev) msg
+    lower Warning = Info
+    lower Info = Debug
+    lower sev = sev

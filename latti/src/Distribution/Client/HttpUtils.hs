@@ -8,9 +8,9 @@ module Distribution.Client.HttpUtils (
     HttpCode,
 ) where
 
+import Latti.Logger (Logger, logDebug, logWarn)
 import Distribution.Pretty (prettyShow)
 import Distribution.Utils.Generic
-import Distribution.Verbosity (Verbosity)
 
 import qualified Control.Exception as Exception
 import Distribution.Client.Types.Credentials (Auth)
@@ -39,12 +39,8 @@ import Distribution.Simple.Program.Run (
     getProgramInvocationOutputAndErrors,
  )
 import Distribution.Simple.Utils (
-    IOData (..),
-    debug,
-    dieWithException,
-    warn,
-    withTempFile,
- )
+    IOData (..), dieWithException, withTempFile
+   )
 import Distribution.System (
     buildArch,
     buildOS,
@@ -119,7 +115,7 @@ isHttpsURI uri = uriScheme uri == "https:"
 
 data HttpTransport = HttpTransport
     { getHttp ::
-        Verbosity ->
+        Logger ->
         URI ->
         Maybe ETag ->
         FilePath ->
@@ -129,7 +125,7 @@ data HttpTransport = HttpTransport
     -- write the resource to the given file and return the HTTP status code,
     -- and optional ETag.
     , postHttp ::
-        Verbosity ->
+        Logger ->
         URI ->
         String ->
         Maybe Auth ->
@@ -137,7 +133,7 @@ data HttpTransport = HttpTransport
     -- ^ POST a resource to a URI, with optional 'Auth'
     -- and return the HTTP status code and any redirect URL.
     , postHttpFile ::
-        Verbosity ->
+        Logger ->
         URI ->
         FilePath ->
         Maybe Auth ->
@@ -146,7 +142,7 @@ data HttpTransport = HttpTransport
     -- with optional 'Auth' and return the HTTP status
     -- code and any error string.
     , putHttpFile ::
-        Verbosity ->
+        Logger ->
         URI ->
         FilePath ->
         Maybe Auth ->
@@ -170,12 +166,12 @@ type HttpCode = Int
 type ETag = String
 
 noPostYet ::
-    Verbosity ->
+    Logger ->
     URI ->
     String ->
     Maybe Auth ->
     IO (Int, String)
-noPostYet verbosity _ _ _ = dieWithException verbosity NoPostYet
+noPostYet _logger _ _ _ = dieWithException NoPostYet
 
 supportedTransports ::
     [ ( String
@@ -211,32 +207,32 @@ supportedTransports =
         )
     ]
 
-configureTransport :: Verbosity -> [FilePath] -> Maybe String -> IO HttpTransport
-configureTransport verbosity extraPath (Just name) =
+configureTransport :: Logger -> [FilePath] -> Maybe String -> IO HttpTransport
+configureTransport logger extraPath (Just name) =
     -- the user specifically selected a transport by name so we'll try and
     -- configure that one
 
     case find (\(name', _, _, _) -> name' == name) supportedTransports of
         Just (_, mprog, _tls, mkTrans) -> do
-            baseProgDb <- prependProgramSearchPath verbosity extraPath [] emptyProgramDb
+            baseProgDb <- prependProgramSearchPath logger extraPath [] emptyProgramDb
             progdb <- case mprog of
                 Nothing -> return emptyProgramDb
-                Just prog -> snd <$> requireProgram verbosity prog baseProgDb
+                Just prog -> snd <$> requireProgram logger prog baseProgDb
             --      ^^ if it fails, it'll fail here
 
             let transport = fromMaybe (error "configureTransport: failed to make transport") $ mkTrans progdb
             return transport{transportManuallySelected = True}
         Nothing ->
-            dieWithException verbosity $ UnknownHttpTransportSpecified name [name' | (name', _, _, _) <- supportedTransports]
-configureTransport verbosity extraPath Nothing = do
+            dieWithException $ UnknownHttpTransportSpecified name [name' | (name', _, _, _) <- supportedTransports]
+configureTransport logger extraPath Nothing = do
     -- the user hasn't selected a transport, so we'll pick the first one we
     -- can configure successfully, provided that it supports tls
 
     -- for all the transports except plain-http we need to try and find
     -- their external executable
-    baseProgDb <- prependProgramSearchPath verbosity extraPath [] emptyProgramDb
+    baseProgDb <- prependProgramSearchPath logger extraPath [] emptyProgramDb
     progdb <-
-        configureAllKnownPrograms verbosity $
+        configureAllKnownPrograms logger $
             addKnownPrograms
                 [prog | (_, Just prog, _, _) <- supportedTransports]
                 baseProgDb
@@ -248,7 +244,7 @@ configureTransport verbosity extraPath Nothing = do
             ]
     let (name, transport) =
             fromMaybe ("plain-http", plainHttpTransport) (safeHead availableTransports)
-    debug verbosity $ "Selected http transport implementation: " ++ name
+    logDebug logger $ "Selected http transport implementation: " ++ name
 
     return transport{transportManuallySelected = False}
 
@@ -260,7 +256,7 @@ curlTransport :: ConfiguredProgram -> HttpTransport
 curlTransport prog =
     HttpTransport gethttp posthttp posthttpfile puthttpfile True False
   where
-    gethttp verbosity uri etag destPath reqHeaders = do
+    gethttp logger uri etag destPath reqHeaders = do
         withTempFile
             "curl-headers.txt"
             $ \tmpFile tmpHandle -> do
@@ -289,7 +285,7 @@ curlTransport prog =
                                 ]
 
                 resp <-
-                    getProgramInvocationOutput verbosity $
+                    getProgramInvocationOutput logger $
                         addAuthConfig
                             Nothing
                             uri
@@ -297,7 +293,7 @@ curlTransport prog =
 
                 withFile tmpFile ReadMode $ \hnd -> do
                     headers <- hGetContents hnd
-                    (code, _err, etag') <- parseResponse verbosity uri resp headers
+                    (code, _err, etag') <- parseResponse logger uri resp headers
                     evaluate $ force (code, etag')
 
     posthttp = noPostYet
@@ -338,7 +334,7 @@ curlTransport prog =
                     }
             Nothing -> progInvocation
 
-    posthttpfile verbosity uri path auth = do
+    posthttpfile logger uri path auth = do
         let args =
                 [ show uri
                 , "--form"
@@ -354,15 +350,15 @@ curlTransport prog =
                 , "--location"
                 ]
         resp <-
-            getProgramInvocationOutput verbosity $
+            getProgramInvocationOutput logger $
                 addAuthConfig
                     auth
                     uri
                     (programInvocation prog args)
-        (code, err, _etag) <- parseResponse verbosity uri resp ""
+        (code, err, _etag) <- parseResponse logger uri resp ""
         return (code, err)
 
-    puthttpfile verbosity uri path auth headers = do
+    puthttpfile logger uri path auth headers = do
         let args =
                 [ show uri
                 , "--request"
@@ -384,18 +380,18 @@ curlTransport prog =
                         | Header name value <- headers
                         ]
         resp <-
-            getProgramInvocationOutput verbosity $
+            getProgramInvocationOutput logger $
                 addAuthConfig
                     auth
                     uri
                     (programInvocation prog args)
-        (code, err, _etag) <- parseResponse verbosity uri resp ""
+        (code, err, _etag) <- parseResponse logger uri resp ""
         return (code, err)
 
     -- on success these curl invocations produces an output like "200"
     -- and on failure it has the server error response first
-    parseResponse :: Verbosity -> URI -> String -> String -> IO (Int, String, Maybe ETag)
-    parseResponse verbosity uri resp headers =
+    parseResponse :: Logger -> URI -> String -> String -> IO (Int, String, Maybe ETag)
+    parseResponse logger uri resp headers =
         let codeerr =
                 case reverse (lines resp) of
                     (codeLine : rerrLines) ->
@@ -418,14 +414,14 @@ curlTransport prog =
                         ]
          in case codeerr of
                 Just (i, err) -> return (i, err, mb_etag)
-                _ -> statusParseFail verbosity uri resp
+                _ -> statusParseFail logger uri resp
 
 wgetTransport :: ConfiguredProgram -> HttpTransport
 wgetTransport prog =
     HttpTransport gethttp posthttp posthttpfile puthttpfile True False
   where
-    gethttp verbosity uri etag destPath reqHeaders = do
-        resp <- runWGet verbosity uri args
+    gethttp logger uri etag destPath reqHeaders = do
+        resp <- runWGet logger uri args
 
         -- wget doesn't support range requests.
         -- so, we not only ignore range request headers,
@@ -439,8 +435,8 @@ wgetTransport prog =
                     ++ " Note that the 'plain-http' transport doesn't"
                     ++ " support HTTPS.\n"
 
-        when hasRangeHeader $ warn verbosity warningMsg
-        (code, etag') <- parseOutput verbosity uri resp
+        when hasRangeHeader $ logWarn logger warningMsg
+        (code, etag') <- parseOutput logger uri resp
         return (code, etag')
       where
         args =
@@ -467,7 +463,7 @@ wgetTransport prog =
 
     posthttp = noPostYet
 
-    posthttpfile verbosity uri path auth =
+    posthttpfile logger uri path auth =
         withTempFile
             (takeFileName path)
             $ \tmpFile tmpHandle ->
@@ -488,13 +484,13 @@ wgetTransport prog =
                                     ++ boundary
                                 ]
                                     ++ toList (authTokenHeader auth)
-                        out <- runWGet verbosity (addUriAuth auth uri) args
-                        (code, _etag) <- parseOutput verbosity uri out
+                        out <- runWGet logger (addUriAuth auth uri) args
+                        (code, _etag) <- parseOutput logger uri out
                         withFile responseFile ReadMode $ \hnd -> do
                             resp <- hGetContents hnd
                             evaluate $ force (code, resp)
 
-    puthttpfile verbosity uri path auth headers =
+    puthttpfile logger uri path auth headers =
         withTempFile "response" $
             \responseFile responseHandle -> do
                 hClose responseHandle
@@ -511,8 +507,8 @@ wgetTransport prog =
                                ]
                             ++ toList (authTokenHeader auth)
 
-                out <- runWGet verbosity (addUriAuth auth uri) args
-                (code, _etag) <- parseOutput verbosity uri out
+                out <- runWGet logger (addUriAuth auth uri) args
+                (code, _etag) <- parseOutput logger uri out
                 withFile responseFile ReadMode $ \hnd -> do
                     resp <- hGetContents hnd
                     evaluate $ force (code, resp)
@@ -528,7 +524,7 @@ wgetTransport prog =
         a = fromMaybe (URIAuth "" "" "") (uriAuthority uri)
     addUriAuth _ uri = uri
 
-    runWGet verbosity uri args = do
+    runWGet logger uri args = do
         -- We pass the URI via STDIN because it contains the users' credentials
         -- and sensitive data should not be passed via command line arguments.
         let
@@ -540,18 +536,18 @@ wgetTransport prog =
         -- wget returns its output on stderr rather than stdout
         (_, resp, exitCode) <-
             getProgramInvocationOutputAndErrors
-                verbosity
+                logger
                 invocation
         -- wget returns exit code 8 for server "errors" like "304 not modified"
         if exitCode == ExitSuccess || exitCode == ExitFailure 8
             then return resp
-            else dieWithException verbosity $ WGetServerError (programPath prog) resp
+            else dieWithException $ WGetServerError (programPath prog) resp
 
     -- With the --server-response flag, wget produces output with the full
     -- http server response with all headers, we want to find a line like
     -- "HTTP/1.1 200 OK", but only the last one, since we can have multiple
     -- requests due to redirects.
-    parseOutput verbosity uri resp =
+    parseOutput logger uri resp =
         let parsedCode =
                 listToMaybe
                     [ code
@@ -568,15 +564,15 @@ wgetTransport prog =
                     ]
          in case parsedCode of
                 Just i -> return (i, mb_etag)
-                _ -> statusParseFail verbosity uri resp
+                _ -> statusParseFail logger uri resp
 
 powershellTransport :: ConfiguredProgram -> HttpTransport
 powershellTransport prog =
     HttpTransport gethttp posthttp posthttpfile puthttpfile True False
   where
-    gethttp verbosity uri etag destPath reqHeaders = do
+    gethttp logger uri etag destPath reqHeaders = do
         resp <-
-            runPowershellScript verbosity $
+            runPowershellScript logger $
                 webclientScript
                     (escape (show uri))
                     ( ("$targetStream = New-Object -TypeName System.IO.FileStream -ArgumentList " ++ escape destPath ++ ", Create")
@@ -606,16 +602,16 @@ powershellTransport prog =
             case lines $ trim x of
                 (code : etagv : _) -> (,Just etagv) <$> parseCode code x
                 (code : _) -> (,Nothing) <$> parseCode code x
-                _ -> statusParseFail verbosity uri x
+                _ -> statusParseFail logger uri x
         parseCode :: String -> String -> IO HttpCode
         parseCode code x = case readMaybe code of
             Just i -> return i
-            Nothing -> statusParseFail verbosity uri x
+            Nothing -> statusParseFail logger uri x
         etagHeader = [Header HdrIfNoneMatch t | t <- toList etag]
 
     posthttp = noPostYet
 
-    posthttpfile verbosity uri path auth =
+    posthttpfile logger uri path auth =
         withTempFile
             (takeFileName path)
             $ \tmpFile tmpHandle -> do
@@ -629,26 +625,26 @@ powershellTransport prog =
                             HdrContentType
                             ("multipart/form-data; boundary=" ++ boundary)
                 resp <-
-                    runPowershellScript verbosity $
+                    runPowershellScript logger $
                         webclientScript
                             (escape (show uri))
                             (setupHeaders (contentHeader : extraHeaders) ++ setupAuth auth)
                             (uploadFileAction "POST" uri fullPath)
                             uploadFileCleanup
-                parseUploadResponse verbosity uri resp
+                parseUploadResponse logger uri resp
 
-    puthttpfile verbosity uri path auth headers = do
+    puthttpfile logger uri path auth headers = do
         fullPath <- canonicalizePath path
         resp <-
-            runPowershellScript verbosity $
+            runPowershellScript logger $
                 webclientScript
                     (escape (show uri))
                     (setupHeaders (extraHeaders ++ headers) ++ setupAuth auth)
                     (uploadFileAction "PUT" uri fullPath)
                     uploadFileCleanup
-        parseUploadResponse verbosity uri resp
+        parseUploadResponse logger uri resp
 
-    runPowershellScript verbosity script = do
+    runPowershellScript logger script = do
         let args =
                 [ "-InputFormat"
                 , "None"
@@ -661,9 +657,9 @@ powershellTransport prog =
                 , "-Command"
                 , "-"
                 ]
-        debug verbosity script
+        logDebug logger script
         getProgramInvocationOutput
-            verbosity
+            logger
             (programInvocation prog args)
                 { progInvokeInput = Just $ IODataText $ script ++ "\nExit(0);"
                 }
@@ -741,10 +737,10 @@ powershellTransport prog =
         , "$responseStream.Close()"
         ]
 
-    parseUploadResponse verbosity uri resp = case lines (trim resp) of
+    parseUploadResponse logger uri resp = case lines (trim resp) of
         (codeStr : message)
             | Just code <- readMaybe codeStr -> return (code, unlines message)
-        _ -> statusParseFail verbosity uri resp
+        _ -> statusParseFail logger uri resp
 
     webclientScript uri setup action cleanup =
         unlines
@@ -781,7 +777,7 @@ plainHttpTransport :: HttpTransport
 plainHttpTransport =
     HttpTransport gethttp posthttp posthttpfile puthttpfile False False
   where
-    gethttp verbosity uri etag destPath reqHeaders = do
+    gethttp logger uri etag destPath reqHeaders = do
         let req =
                 Request
                     { rqURI = uri
@@ -793,7 +789,7 @@ plainHttpTransport =
                             ++ reqHeaders
                     , rqBody = LBS.empty
                     }
-        (_, resp) <- cabalBrowse verbosity Nothing (request req)
+        (_, resp) <- cabalBrowse logger Nothing (request req)
         let code = convertRspCode (rspCode resp)
             etag' = lookupHeader HdrETag (rspHeaders resp)
         -- 206 Partial Content is a normal response to a range request; see #3385.
@@ -804,7 +800,7 @@ plainHttpTransport =
 
     posthttp = noPostYet
 
-    posthttpfile verbosity uri path auth = do
+    posthttpfile logger uri path auth = do
         (body, boundary) <- generateMultipartBody path
         let headers =
                 [ Header
@@ -821,10 +817,10 @@ plainHttpTransport =
                     , rqHeaders = headers
                     , rqBody = body
                     }
-        (_, resp) <- cabalBrowse verbosity auth (request req)
+        (_, resp) <- cabalBrowse logger auth (request req)
         return (convertRspCode (rspCode resp), rspErrorString resp)
 
-    puthttpfile verbosity uri path auth headers = do
+    puthttpfile logger uri path auth headers = do
         body <- LBS8.readFile path
         let req =
                 Request
@@ -837,7 +833,7 @@ plainHttpTransport =
                             ++ headers
                     , rqBody = body
                     }
-        (_, resp) <- cabalBrowse verbosity auth (request req)
+        (_, resp) <- cabalBrowse logger auth (request req)
         return (convertRspCode (rspCode resp), rspErrorString resp)
 
     convertRspCode (a, b, c) = a * 100 + b * 10 + c
@@ -849,16 +845,16 @@ plainHttpTransport =
                     LBS8.unpack (rspBody resp)
             _ -> rspReason resp
 
-    cabalBrowse verbosity auth act = do
+    cabalBrowse logger auth act = do
         p <- fixupEmptyProxy <$> fetchProxy True
         Exception.handleJust
             (guard . isDoesNotExistError)
-            (const . dieWithException verbosity $ Couldn'tEstablishHttpConnection)
+            (const . dieWithException $ Couldn'tEstablishHttpConnection)
             $ browse
             $ do
                 setProxy p
-                setErrHandler (warn verbosity . ("http error: " ++))
-                setOutHandler (debug verbosity)
+                setErrHandler (logWarn logger . ("http error: " ++))
+                setOutHandler (logDebug logger)
                 setUserAgent userAgent
                 setAllowBasicAuth False
                 case auth of
@@ -888,9 +884,9 @@ userAgent =
         , ")"
         ]
 
-statusParseFail :: Verbosity -> URI -> String -> IO a
-statusParseFail verbosity uri r =
-    dieWithException verbosity $ StatusParseFail uri r
+statusParseFail :: Logger -> URI -> String -> IO a
+statusParseFail _logger uri r =
+    dieWithException $ StatusParseFail uri r
 
 ------------------------------------------------------------------------------
 -- Multipart stuff partially taken from cgi package.

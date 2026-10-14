@@ -149,7 +149,6 @@ import qualified Data.List.NonEmpty as NE
 import Data.Map.Strict (Map)
 import qualified Data.Monoid as Mon
 import Distribution.Utils.Structured (Structured)
-import Distribution.Verbosity
 import GHC.Generics (Generic)
 import Text.PrettyPrint (hsep, parens, text)
 
@@ -169,14 +168,16 @@ type ElaboratedPlanPackage =
         ElaboratedConfiguredPackage
 
 -- | User-friendly display string for an 'ElaboratedPlanPackage'.
-elabPlanPackageName :: Verbosity -> ElaboratedPlanPackage -> String
-elabPlanPackageName verbosity (PreExisting ipkg)
-    | verbosityLevel verbosity <= Normal = prettyShow (packageName ipkg)
-    | otherwise = prettyShow (installedUnitId ipkg)
-elabPlanPackageName verbosity (Configured elab) =
-    elabConfiguredName verbosity elab
-elabPlanPackageName verbosity (Installed elab) =
-    elabConfiguredName verbosity elab
+-- | User-friendly display string for an 'ElaboratedPlanPackage': the unit
+-- id when asked, the package name otherwise.
+elabPlanPackageName :: Bool -> ElaboratedPlanPackage -> String
+elabPlanPackageName withUnitId (PreExisting ipkg)
+    | withUnitId = prettyShow (installedUnitId ipkg)
+    | otherwise = prettyShow (packageName ipkg)
+elabPlanPackageName withUnitId (Configured elab) =
+    elabConfiguredName withUnitId elab
+elabPlanPackageName withUnitId (Installed elab) =
+    elabConfiguredName withUnitId elab
 
 showElaboratedInstallPlan :: ElaboratedInstallPlan -> String
 showElaboratedInstallPlan = InstallPlan.showInstallPlan_gen showNode
@@ -623,9 +624,10 @@ elabComponentName elab =
         ElabComponent comp -> compComponentName comp
 
 -- | A user-friendly descriptor for an 'ElaboratedConfiguredPackage'.
-elabConfiguredName :: Verbosity -> ElaboratedConfiguredPackage -> String
-elabConfiguredName verbosity elab
-    | verbosityLevel verbosity <= Normal =
+elabConfiguredName :: Bool -> ElaboratedConfiguredPackage -> String
+elabConfiguredName withUnitId elab
+    | withUnitId = prettyShow (elabUnitId elab)
+    | otherwise =
         ( case elabPkgOrComp elab of
             ElabPackage _ -> ""
             ElabComponent comp ->
@@ -635,8 +637,6 @@ elabConfiguredName verbosity elab
                     Just cname -> prettyShow cname ++ " from "
         )
             ++ prettyShow (packageId elab)
-    | otherwise =
-        prettyShow (elabUnitId elab)
 
 -- | The full set of dependencies which dictate what order we
 -- need to build things in the install plan: "order dependencies"

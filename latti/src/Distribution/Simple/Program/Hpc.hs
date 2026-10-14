@@ -16,14 +16,13 @@ module Distribution.Simple.Program.Hpc
   , union
   ) where
 
-
+import Latti.Process (Stdio (..))
 import Distribution.ModuleName
 import Distribution.Pretty
 import Distribution.Simple.Program.Run
 import Distribution.Simple.Program.Types
-import Distribution.Simple.Utils
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logWarn)
 import Distribution.Version
 
 -- | Invoke hpc with the given parameters.
@@ -37,7 +36,8 @@ markup
   :: Maybe (SymbolicPath CWD (Dir Pkg))
   -> ConfiguredProgram
   -> Version
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> SymbolicPath Pkg File
   -- ^ Path to .tix file
   -> [SymbolicPath Pkg (Dir Mix)]
@@ -47,12 +47,12 @@ markup
   -> [ModuleName]
   -- ^ List of modules to include in the report
   -> IO ()
-markup mbWorkDir hpc hpcVer verbosity tixFile hpcDirs destDir included = do
+markup mbWorkDir hpc hpcVer logger stdio tixFile hpcDirs destDir included = do
   hpcDirs' <-
     if withinRange hpcVer (orLaterVersion version07)
       then return hpcDirs
       else do
-        warn verbosity $
+        logWarn logger $
           "Your version of HPC ("
             ++ prettyShow hpcVer
             ++ ") does not properly handle multiple search paths. "
@@ -69,8 +69,7 @@ markup mbWorkDir hpc hpcVer verbosity tixFile hpcDirs destDir included = do
   -- Prior to GHC 8.0, hpc assumes all .mix paths are relative.
   hpcDirs'' <- traverse (tryMakeRelative mbWorkDir) hpcDirs'
 
-  runProgramInvocation
-    verbosity
+  runProgramInvocation logger stdio
     (markupInvocation mbWorkDir hpc tixFile hpcDirs'' destDir included)
   where
     version07 = mkVersion [0, 7]
@@ -104,7 +103,8 @@ markupInvocation mbWorkDir hpc tixFile hpcDirs destDir included =
 union
   :: Maybe (SymbolicPath CWD (Dir Pkg))
   -> ConfiguredProgram
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> [SymbolicPath Pkg File]
   -- ^ Paths to .tix files
   -> SymbolicPath Pkg File
@@ -112,9 +112,8 @@ union
   -> [ModuleName]
   -- ^ List of modules to exclude from union
   -> IO ()
-union mbWorkDir hpc verbosity tixFiles outFile excluded =
-  runProgramInvocation
-    verbosity
+union mbWorkDir hpc logger stdio tixFiles outFile excluded =
+  runProgramInvocation logger stdio
     (unionInvocation mbWorkDir hpc tixFiles outFile excluded)
 
 unionInvocation

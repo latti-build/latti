@@ -22,6 +22,7 @@ module Distribution.Simple.Test
   ( test
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
 import Data.Traversable (for)
@@ -43,7 +44,7 @@ import Distribution.TestSuite
 import qualified Distribution.Types.LocalBuildInfo as LBI
 import Distribution.Types.UnqualComponentName
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logInfo)
 
 import Distribution.Simple.Configure (getInstalledPackagesById)
 import Distribution.Simple.Errors
@@ -62,7 +63,7 @@ import System.Directory
 test
   :: [String]
   -- ^ positional command-line arguments
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -> PD.PackageDescription
   -- ^ information from the .cabal file
   -> LBI.LocalBuildInfo
@@ -70,10 +71,9 @@ test
   -> TestFlags
   -- ^ flags sent to test
   -> IO ()
-test args verbHandles pkg_descr lbi0 flags = do
+test args logger stdio pkg_descr lbi0 flags = do
   curDir <- LBI.absoluteWorkingDirLBI lbi0
   let common = testCommonFlags flags
-      verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity common)
       distPref = fromFlag $ setupDistPref common
       i = LBI.interpretSymbolicPathLBI lbi -- See Note [Symbolic paths] in Distribution.Utils.Path
       machineTemplate = fromFlag $ testMachineLog flags
@@ -106,9 +106,9 @@ test args verbHandles pkg_descr lbi0 flags = do
                 }
         case PD.testInterface suite of
           PD.TestSuiteExeV10 _ _ ->
-            ExeV10.runTest verbHandles pkg_descr lbiForTest clbi hpcMarkupInfo flags suite
+            ExeV10.runTest logger stdio pkg_descr lbiForTest clbi hpcMarkupInfo flags suite
           PD.TestSuiteLibV09 _ _ ->
-            LibV09.runTest verbHandles pkg_descr lbiForTest clbi hpcMarkupInfo flags suite
+            LibV09.runTest logger stdio pkg_descr lbiForTest clbi hpcMarkupInfo flags suite
           _ ->
             return
               TestSuiteLog
@@ -126,11 +126,11 @@ test args verbHandles pkg_descr lbi0 flags = do
                 }
 
   unless (PD.hasTests pkg_descr) $ do
-    notice verbosity "Package has no test suites."
+    logInfo logger "Package has no test suites."
     exitSuccess
 
   when (PD.hasTests pkg_descr && null enabledTests) $
-    dieWithException verbosity NoTestSuitesEnabled
+    dieWithException NoTestSuitesEnabled
 
   testsToRun <- case testNames of
     [] -> return $ map (,Nothing) enabledTests
@@ -143,8 +143,8 @@ test args verbHandles pkg_descr lbi0 flags = do
             Just t -> return (t, Nothing)
             _
               | tCompName `elem` allNames ->
-                  dieWithException verbosity $ TestNameDisabled tName
-              | otherwise -> dieWithException verbosity $ NoSuchTest tName
+                  dieWithException $ TestNameDisabled tName
+              | otherwise -> dieWithException $ NoSuchTest tName
 
   createDirectoryIfMissing True $ i testLogDir
 
@@ -162,7 +162,7 @@ test args verbHandles pkg_descr lbi0 flags = do
         ordNub $
           fromFlagOrDefault [] (configCoverageFor (configFlags lbi))
             <> extraCoverageFor lbi
-  ipkginfos <- getInstalledPackagesById verbosity lbi MissingCoveredInstalledLibrary coverageFor
+  ipkginfos <- getInstalledPackagesById logger lbi MissingCoveredInstalledLibrary coverageFor
   let ( concat -> pathsToLibsArtifacts
         , concat -> libsModulesToInclude
         ) =
@@ -177,17 +177,17 @@ test args verbHandles pkg_descr lbi0 flags = do
       hpcMarkupInfo = HPCMarkupInfo{pathsToLibsArtifacts, libsModulesToInclude}
 
   let totalSuites = length testsToRun
-  notice verbosity $ "Running " ++ show totalSuites ++ " test suites..."
+  logInfo logger $ "Running " ++ show totalSuites ++ " test suites..."
   suites <- traverse (doTest hpcMarkupInfo) testsToRun
   let packageLog = (localPackageLog pkg_descr lbi){testSuites = suites}
       packageLogFile =
         i testLogDir
           </> packageLogPath machineTemplate pkg_descr lbi
-  allOk <- summarizePackage verbosity packageLog
+  allOk <- summarizePackage logger packageLog
   writeFile packageLogFile $ show packageLog
 
   when (LBI.testCoverage lbi) $
-    markupPackage verbosity hpcMarkupInfo lbi distPref pkg_descr $
+    markupPackage logger stdio hpcMarkupInfo lbi distPref pkg_descr $
       map (fst . fst) testsToRun
 
   unless allOk exitFailure

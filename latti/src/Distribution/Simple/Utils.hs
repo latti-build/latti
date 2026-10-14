@@ -3,7 +3,6 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
-{-# LANGUAGE ImplicitParams #-}
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
@@ -28,29 +27,11 @@ module Distribution.Simple.Utils
   ( cabalVersion
 
     -- * logging and errors
-  , dieNoVerbosity
   , die'
   , dieWithException
   , dieWithLocation'
-  , dieNoWrap
-  , topHandler
-  , topHandlerWith
-  , isUserException
-  , warn
-  , warnError
-  , notice
-  , noticeNoWrap
   , noticeDoc
   , setupMessage
-  , info
-  , infoNoWrap
-  , debug
-  , debugNoWrap
-  , chattyTry
-  , annotateIO
-  , exceptionWithMetadata
-  , withOutputMarker
-  , withLexicalCallStack
 
     -- * exceptions
   , handleDoesNotExist
@@ -61,13 +42,11 @@ module Distribution.Simple.Utils
   , rawSystemExitCode
   , proc
   , rawSystemProc
-  , rawSystemProcAction
   , rawSystemExitWithEnv
   , rawSystemExitWithEnvCwd
   , rawSystemStdout
   , rawSystemStdInOut
   , rawSystemIOWithEnv
-  , rawSystemIOWithEnvAndAction
   , fromCreatePipe
   , maybeExit
   , xargs
@@ -82,7 +61,6 @@ module Distribution.Simple.Utils
   , IOData (..)
   , KnownIODataMode (..)
   , IODataMode (..)
-  , VerboseException (..)
 
     -- * copying files
   , createDirectoryIfMissingVerbose
@@ -202,18 +180,14 @@ module Distribution.Simple.Utils
     -- * FilePath stuff
   , isAbsoluteOnAnyPlatform
   , isRelativeOnAnyPlatform
-  , exceptionWithCallStackPrefix
   ) where
 
-import Distribution.Utils.Lens (Lens', over)
-import Control.Exception (catch, evaluate, Exception(fromException, displayException), IOException, SomeException(..), throwIO, try)
+import Latti.Process (Stdio (..), runProcess, runProcessWith)
+import Control.Exception (catch, evaluate, Exception(fromException), IOException, throwIO, try)
 import Control.Monad (filterM, unless, when)
-import Data.Char (isDigit)
 import Data.Foldable (find, traverse_)
-import Data.List (isPrefixOf, unfoldr)
+import Data.List (unfoldr)
 import Data.Maybe (fromMaybe)
-import Data.Proxy (Proxy(..))
-import Data.Typeable (Typeable)
 import System.Exit (ExitCode(..), exitWith)
 import Distribution.ModuleName as ModuleName
 import Distribution.Simple.Errors
@@ -224,37 +198,22 @@ import Distribution.Utils.Generic
 import Distribution.Utils.IOData (IOData (..), IODataMode (..), KnownIODataMode (..))
 import qualified Distribution.Utils.IOData as IOData
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logInfo, logWarn)
 import Distribution.Version
 
 import Distribution.Parsec
 import Distribution.Pretty
 
 import qualified Data.ByteString.Lazy as BS
-import Data.Typeable
-  ( cast
-  )
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, waitCatch, withAsync)
 import qualified Control.DeepSeq as DeepSeq
 import qualified Control.Exception as Exception
 import Data.IORef (IORef, newIORef)
-import Data.Time.Clock.POSIX (POSIXTime, getPOSIXTime)
 import Foreign.C.Error (Errno (..), ePIPE)
 import qualified GHC.IO.Exception as GHC
 import GHC.IORef (atomicModifyIORef'_)
-import GHC.Stack
-  ( CallStack
-  , HasCallStack
-  , callStack
-  , getCallStack
-  , prettyCallStack
-  , srcLocFile
-  , srcLocStartLine
-  , withFrozenCallStack
-  )
-import Numeric (showFFloat)
 import System.Directory
   ( Permissions (executable)
   , createDirectory
@@ -266,9 +225,6 @@ import System.Directory
   , listDirectory
   , removeFile
   , removePathForcibly
-  )
-import System.Environment
-  ( getProgName
   )
 import System.FilePath (takeFileName)
 import System.FilePath as FilePath
@@ -283,19 +239,18 @@ import System.FilePath as FilePath
   , takeDirectory
   )
 import System.IO
-  ( BufferMode (..)
-  , Handle
+  ( Handle
   , hClose
-  , hFlush
+  
   , hGetContents
-  , hPutStr
-  , hPutStrLn
+  
+  
   , hSetBinaryMode
-  , hSetBuffering
+  
   , openTempFile
-  , stderr
-  , stdin
-  , stdout
+  
+  
+  
   )
 import System.IO.Error
 import System.IO.Unsafe
@@ -305,10 +260,6 @@ import System.IO.Unsafe
 import System.Posix.Internals (c_getpid)
 import qualified System.Process as Process
 import qualified Text.PrettyPrint as Disp
-
-#if MIN_VERSION_base(4,21,0)
-import Control.Exception.Context
-#endif
 
 #ifndef mingw32_HOST_OS
 import Data.Bits ((.|.))
@@ -320,7 +271,6 @@ import System.Posix.Files (fileMode, getFileStatus, setFileMode)
 import System.Posix.Types (FileMode)
 #else
 import System.Directory (copyFileWithMetadata)
-import System.Win32.Info.Version (dwMajorVersion, dwMinorVersion, getVersionEx)
 #endif
 
 -- | The version of the Cabal library this code was taken from. The planner
@@ -333,336 +283,32 @@ cabalVersion = mkVersion [3, 18, 1, 0]
 #else
 #endif
 
-dieNoVerbosity :: String -> IO a
-dieNoVerbosity msg =
-  ioError (userError msg)
-  where
-    _ = callStack -- TODO: Attach CallStack to exception
+-- ---------------------------------------------------------------------------
+-- Errors. A fatal error is an exception: thrown where it happens, carrying
+-- nothing but what went wrong, and rendered once, by the handler in Main,
+-- through the logger (DESIGN.md §13).
 
--- | Tag an 'IOError' whose error string should be output to the screen
--- verbatim.
-ioeSetVerbatim :: IOError -> IOError
-ioeSetVerbatim e = ioeSetLocation e "dieVerbatim"
+-- | Fail with a message for the user.
+die' :: String -> IO a
+die' = throwIO . userError
 
--- | Check if an 'IOError' should be output verbatim to screen.
-ioeGetVerbatim :: IOError -> Bool
-ioeGetVerbatim e = ioeGetLocation e == "dieVerbatim"
+dieWithLocation' :: FilePath -> Maybe Int -> String -> IO a
+dieWithLocation' filename mb_lineno msg =
+  die' $ filename ++ maybe "" ((':' :) . show) mb_lineno ++ ": " ++ msg
 
--- | Create a 'userError' whose error text will be output verbatim
-verbatimUserError :: String -> IOError
-verbatimUserError = ioeSetVerbatim . userError
+-- | Fail with one of the typed exceptions ('CabalException', or
+-- "Distribution.Client.Errors"' own), which say what went wrong in their
+-- 'displayException'.
+dieWithException :: Exception e => e -> IO a
+dieWithException = throwIO
 
-dieWithLocation' :: Verbosity -> FilePath -> Maybe Int -> String -> IO a
-dieWithLocation' verbosity filename mb_lineno msg =
-  die' verbosity $
-    filename
-      ++ ( case mb_lineno of
-            Just lineno -> ":" ++ show lineno
-            Nothing -> ""
-         )
-      ++ ": "
-      ++ msg
+-- | A status message naming a package: @Building foo-1.0...@.
+setupMessage :: Logger -> String -> PackageIdentifier -> IO ()
+setupMessage logger msg pkgid = logInfo logger (msg ++ ' ' : prettyShow pkgid ++ "...")
 
-die' :: Verbosity -> String -> IO a
-die' verbosity msg = withFrozenCallStack $ do
-  ioError . verbatimUserError
-    =<< annotateErrorString verbosity
-    =<< pure . wrapTextVerbosity (verbosityFlags verbosity)
-    =<< pure . addErrorPrefix
-    =<< prefixWithProgName msg
-
--- Type which will be a wrapper for cabal -exceptions and cabal-install exceptions
-data VerboseException a = VerboseException CallStack POSIXTime VerbosityFlags a
-  deriving (Show)
-
--- Function which will replace the existing die' call sites
-dieWithException :: (HasCallStack, Exception (VerboseException a1)) => Verbosity -> a1 -> IO a
-dieWithException verbosity exception = do
-  ts <- getPOSIXTime
-  throwIO $ VerboseException callStack ts (verbosityFlags verbosity) exception
-
--- Instance for Cabal Exception which will display error code and error message with callStack info
-instance Exception (VerboseException CabalException) where
-  displayException :: VerboseException CabalException -> [Char]
-  displayException (VerboseException stack timestamp verb cabalexception) =
-    withOutputMarker
-      verb
-      ( concat
-          [ "Error: [Cabal-"
-          , show (exceptionCode cabalexception)
-          , "]\n"
-          ]
-      )
-      ++ exceptionWithMetadata stack timestamp verb (exceptionMessage cabalexception)
-
-dieNoWrap :: Verbosity -> String -> IO a
-dieNoWrap verbosity msg = withFrozenCallStack $ do
-  -- TODO: should this have program name or not?
-  ioError . verbatimUserError
-    =<< annotateErrorString
-      verbosity
-      (addErrorPrefix msg)
-
--- | Prefixing a message to indicate that it is a fatal error,
--- if the 'errorPrefix' is not already present.
-addErrorPrefix :: String -> String
-addErrorPrefix msg
-  | errorPrefix `isPrefixOf` msg = msg
-  -- Backpack prefixes its errors already with "Error:", see
-  -- 'Distribution.Utils.LogProgress.dieProgress'.
-  -- Taking it away there destroys the layout, so we rather
-  -- check here whether the prefix is already present.
-  | otherwise = unwords [errorPrefix, msg]
-
--- | A prefix indicating that a message is a fatal error.
-errorPrefix :: String
-errorPrefix = "Error:"
-
--- | Prefix an error string with program name from 'getProgName'
-prefixWithProgName :: String -> IO String
-prefixWithProgName msg = do
-  pname <- getProgName
-  return $ pname ++ ": " ++ msg
-
--- | Annotate an error string with timestamp and 'withMetadata'.
-annotateErrorString :: Verbosity -> String -> IO String
-annotateErrorString verbosity msg = do
-  ts <- getPOSIXTime
-  return $ withMetadata ts AlwaysMark VerboseTrace (verbosityFlags verbosity) msg
-
--- | Given a block of IO code that may raise an exception, annotate
--- it with the metadata from the current scope.  Use this as close
--- to external code that raises IO exceptions as possible, since
--- this function unconditionally wraps the error message with a trace
--- (so it is NOT idempotent.)
-annotateIO :: Verbosity -> IO a -> IO a
-annotateIO verbosity act = do
-  ts <- getPOSIXTime
-  flip modifyIOError act $
-    ioeModifyErrorString $
-      withMetadata ts NeverMark VerboseTrace (verbosityFlags verbosity)
-
--- | A semantic editor for the error message inside an 'IOError'.
-ioeModifyErrorString :: (String -> String) -> IOError -> IOError
-ioeModifyErrorString = over ioeErrorString
-
--- | A lens for the error message inside an 'IOError'.
-ioeErrorString :: Lens' IOError String
-ioeErrorString f ioe = ioeSetErrorString ioe <$> f (ioeGetErrorString ioe)
-
--- | Check that the type of the exception matches the given user error type.
-isUserException :: forall user_err. Typeable user_err => Proxy user_err -> Exception.SomeException -> Bool
-isUserException Proxy (SomeException se) =
-  case cast se :: Maybe user_err of
-    Just{} -> True
-    Nothing -> False
-
-{-# NOINLINE topHandlerWith #-}
-topHandlerWith
-  :: forall a
-   . (Exception.SomeException -> Bool)
-  -- ^ Identify when the error is an exception to display to users.
-  -> (Exception.SomeException -> IO a)
-  -> IO a
-  -> IO a
-topHandlerWith is_user_exception cont prog = do
-  -- By default, stderr to a terminal device is NoBuffering. But this
-  -- is *really slow*
-  hSetBuffering stderr LineBuffering
-  Exception.catches
-    prog
-    [ Exception.Handler rethrowAsyncExceptions
-    , Exception.Handler rethrowExitStatus
-    , Exception.Handler handle
-    ]
-  where
-    -- Let async exceptions rise to the top for the default top-handler
-    rethrowAsyncExceptions :: Exception.AsyncException -> IO a
-    rethrowAsyncExceptions a = throwIO a
-
-    -- ExitCode gets thrown asynchronously too, and we don't want to print it
-    rethrowExitStatus :: ExitCode -> IO a
-    rethrowExitStatus = throwIO
-
-    -- Print all other exceptions
-    handle :: Exception.SomeException -> IO a
-    handle se = do
-      hFlush stdout
-      pname <- getProgName
-      hPutStr stderr (message pname se)
-      cont se
-
-    message :: String -> Exception.SomeException -> String
-    message pname e@(Exception.SomeException se) =
-      case cast se :: Maybe Exception.IOException of
-        Just ioe
-          | ioeGetVerbatim ioe ->
-              -- Use the message verbatim
-              ioeGetErrorString ioe ++ "\n"
-          | isUserError ioe ->
-              let file = case ioeGetFileName ioe of
-                    Nothing -> ""
-                    Just path -> path ++ location ++ ": "
-                  location = case ioeGetLocation ioe of
-                    l@(n : _) | isDigit n -> ':' : l
-                    _ -> ""
-                  detail = ioeGetErrorString ioe
-               in wrapText $ addErrorPrefix $ pname ++ ": " ++ file ++ detail
-        -- Don't print a call stack for a "user exception"
-        _
-          | is_user_exception e -> displayException e
-          -- Other errors which have are not intended for user display, print with a callstack.
-          | otherwise -> displaySomeExceptionWithContext e ++ "\n"
-
--- | BC wrapper around 'Exception.displayException'.
-displaySomeExceptionWithContext :: SomeException -> String
-#if MIN_VERSION_base(4,21,0)
-displaySomeExceptionWithContext (SomeException e) =
-  case displayExceptionContext ?exceptionContext of
-    "" -> msg
-    dc -> msg ++ "\n\n" ++ dc
-  where
-    msg = displayException e
-#else
-displaySomeExceptionWithContext e = displayException e
-#endif
-
-topHandler :: (Exception.SomeException -> Bool) -> IO a -> IO a
-topHandler is_user_exception prog = topHandlerWith is_user_exception (const $ exitWith (ExitFailure 1)) prog
-
--- | Non fatal conditions that may be indicative of an error or problem.
---
--- We display these at the 'normal' verbosity level.
-warn :: Verbosity -> String -> IO ()
-warn verbosity msg = warnMessage "Warning" verbosity msg
-
--- | Like 'warn', but prepend @Error: …@ instead of @Warning: …@ before the
--- the message. Useful when you want to highlight the condition is an error
--- but do not want to quit the program yet.
-warnError :: Verbosity -> String -> IO ()
-warnError verbosity message = warnMessage "Error" verbosity message
-
--- | Warning message, with a custom label.
-warnMessage :: String -> Verbosity -> String -> IO ()
-warnMessage l verbosity msg = withFrozenCallStack $ do
-  when (verbosityLevel verbosity >= Normal && not (isVerboseNoWarn flags)) $ do
-    ts <- getPOSIXTime
-    let outHandle = verbosityChosenOutputHandle verbosity
-        errHandle = verbosityErrorHandle verbosity
-    hFlush outHandle
-    hPutStr errHandle
-      . withMetadata ts NormalMark FlagTrace flags
-      . wrapTextVerbosity flags
-      $ l ++ ": " ++ msg
-  where
-    flags = verbosityFlags verbosity
-
--- | Useful status messages.
---
--- We display these at the 'normal' verbosity level.
---
--- This is for the ordinary helpful status messages that users see. Just
--- enough information to know that things are working but not floods of detail.
-notice :: Verbosity -> String -> IO ()
-notice verbosity msg = withFrozenCallStack $ do
-  when (verbosityLevel verbosity >= Normal) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NormalMark FlagTrace flags $
-        wrapTextVerbosity flags msg
-
--- | Display a message at 'normal' verbosity level, but without
--- wrapping.
-noticeNoWrap :: Verbosity -> String -> IO ()
-noticeNoWrap verbosity msg = withFrozenCallStack $ do
-  when (verbosityLevel verbosity >= Normal) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h . withMetadata ts NormalMark FlagTrace flags $ msg
-
--- | Pretty-print a 'Disp.Doc' status message at 'normal' verbosity
--- level.  Use this if you need fancy formatting.
-noticeDoc :: Verbosity -> Disp.Doc -> IO ()
-noticeDoc verbosity msg = withFrozenCallStack $ do
-  when (verbosityLevel verbosity >= Normal) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NormalMark FlagTrace flags $
-        Disp.renderStyle defaultStyle msg
-
--- | Display a "setup status message".  Prefer using setupMessage'
--- if possible.
-setupMessage :: Verbosity -> String -> PackageIdentifier -> IO ()
-setupMessage verbosity msg pkgid = withFrozenCallStack $ do
-  noticeNoWrap verbosity (msg ++ ' ' : prettyShow pkgid ++ "...")
-
--- | More detail on the operation of some action.
---
--- We display these messages when the verbosity level is 'verbose'
-info :: Verbosity -> String -> IO ()
-info verbosity msg = withFrozenCallStack $
-  when (verbosityLevel verbosity >= Verbose) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NeverMark FlagTrace flags $
-        wrapTextVerbosity flags msg
-
-infoNoWrap :: Verbosity -> String -> IO ()
-infoNoWrap verbosity msg = withFrozenCallStack $
-  when (verbosityLevel verbosity >= Verbose) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NeverMark FlagTrace flags msg
-
--- | Detailed internal debugging information
---
--- We display these messages when the verbosity level is 'deafening'
-debug :: Verbosity -> String -> IO ()
-debug verbosity msg = withFrozenCallStack $
-  when (verbosityLevel verbosity >= Deafening) $ do
-    let h = verbosityChosenOutputHandle verbosity
-        flags = verbosityFlags verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NeverMark FlagTrace flags $
-        wrapTextVerbosity flags msg
-    -- ensure that we don't lose output if we segfault/infinite loop
-    hFlush stdout
-
--- | A variant of 'debug' that doesn't perform the automatic line
--- wrapping. Produces better output in some cases.
-debugNoWrap :: Verbosity -> String -> IO ()
-debugNoWrap verbosity msg = withFrozenCallStack $
-  when (verbosityLevel verbosity >= Deafening) $ do
-    let h = verbosityChosenOutputHandle verbosity
-    ts <- getPOSIXTime
-    hPutStr h $
-      withMetadata ts NeverMark FlagTrace (verbosityFlags verbosity) msg
-    -- ensure that we don't lose output if we segfault/infinite loop
-    hFlush stdout
-
--- | Perform an IO action, catching any IO exceptions and printing an error
---   if one occurs.
-chattyTry
-  :: Verbosity
-  -> String
-  -- ^ a description of the action we were attempting
-  -> IO ()
-  -- ^ the action itself
-  -> IO ()
-chattyTry verbosity desc action =
-  catch action $ \(exception :: IOException) ->
-    hPutStrLn (verbosityErrorHandle verbosity) $
-      "Error while " ++ desc ++ ": " ++ show exception
+-- | A status message with layout.
+noticeDoc :: Logger -> Disp.Doc -> IO ()
+noticeDoc logger = logInfo logger . Disp.renderStyle defaultStyle
 
 -- | Run an IO computation, returning @e@ if it raises a "file
 -- does not exist" error.
@@ -672,231 +318,14 @@ handleDoesNotExist e =
     (\ioe -> if isDoesNotExistError ioe then Just ioe else Nothing)
     (\_ -> return e)
 
--- -----------------------------------------------------------------------------
--- Helper functions
+-- ---------------------------------------------------------------------------
+-- Child processes. Every spawn goes through "Latti.Process"; these are the
+-- shapes the inherited code asks for them in.
 
--- | Wraps text unless the @+nowrap@ verbosity flag is active
-wrapTextVerbosity :: VerbosityFlags -> String -> String
-wrapTextVerbosity verb
-  | isVerboseNoWrap verb = withTrailingNewline
-  | otherwise = withTrailingNewline . wrapText
-
--- | Prepends a timestamp if @+timestamp@ verbosity flag is set
---
--- This is used by 'withMetadata'
-withTimestamp :: VerbosityFlags -> POSIXTime -> String -> String
-withTimestamp v ts msg
-  | isVerboseTimestamp v = msg'
-  | otherwise = msg -- no-op
-  where
-    msg' = case lines msg of
-      [] -> tsstr "\n"
-      l1 : rest -> unlines (tsstr (' ' : l1) : map (contpfx ++) rest)
-
-    -- format timestamp to be prepended to first line with msec precision
-    tsstr = showFFloat (Just 3) (realToFrac ts :: Double)
-
-    -- continuation prefix for subsequent lines of msg
-    contpfx = replicate (length (tsstr " ")) ' '
-
--- | Wrap output with a marker if @+markoutput@ verbosity flag is set.
---
--- NB: Why is markoutput done with start/end markers, and not prefixes?
--- Markers are more convenient to add (if we want to add prefixes,
--- we have to 'lines' and then 'map'; here's it's just some
--- concatenates).  Note that even in the prefix case, we can't
--- guarantee that the markers are unambiguous, because some of
--- Cabal's output comes straight from external programs, where
--- we don't have the ability to interpose on the output.
---
--- This is used by 'withMetadata'
-withOutputMarker :: VerbosityFlags -> String -> String
-withOutputMarker v xs | not (isVerboseMarkOutput v) = xs
-withOutputMarker _ "" = "" -- Minor optimization, don't mark uselessly
-withOutputMarker _ xs =
-  "-----BEGIN CABAL OUTPUT-----\n"
-    ++ withTrailingNewline xs
-    ++ "-----END CABAL OUTPUT-----\n"
-
--- | Append a trailing newline to a string if it does not
--- already have a trailing newline.
-withTrailingNewline :: String -> String
-withTrailingNewline "" = ""
-withTrailingNewline (x : xs) = x : go x xs
-  where
-    go _ (c : cs) = c : go c cs
-    go '\n' "" = ""
-    go _ "" = "\n"
-
--- | Prepend a call-site and/or call-stack based on Verbosity
-withCallStackPrefix :: HasCallStack => TraceWhen -> VerbosityFlags -> String -> String
-withCallStackPrefix tracer verbosity s =
-  withFrozenCallStack $
-    ( if isVerboseCallSite verbosity
-        then
-          parentSrcLocPrefix
-            ++
-            -- Hack: need a newline before starting output marker :(
-            if isVerboseMarkOutput verbosity
-              then "\n"
-              else ""
-        else ""
-    )
-      ++ ( case traceWhen verbosity tracer of
-            Just pre -> pre ++ prettyCallStack callStack ++ "\n"
-            Nothing -> ""
-         )
-      ++ s
-
--- | When should we emit the call stack?  We always emit
--- for internal errors, emit the trace for errors when we
--- are in verbose mode, and otherwise only emit it if
--- explicitly asked for using the @+callstack@ verbosity
--- flag.  (At the moment, 'AlwaysTrace' is not used.
-data TraceWhen
-  = AlwaysTrace
-  | VerboseTrace
-  | FlagTrace
-  deriving (Eq)
-
--- | Determine if we should emit a call stack.
--- If we trace, it also emits any prefix we should append.
-traceWhen :: VerbosityFlags -> TraceWhen -> Maybe String
-traceWhen _ AlwaysTrace = Just ""
-traceWhen v VerboseTrace | vLevel v >= Verbose = Just ""
-traceWhen v FlagTrace | isVerboseCallStack v = Just "----\n"
-traceWhen _ _ = Nothing
-
--- | When should we output the marker?  Things like 'die'
--- always get marked, but a 'NormalMark' will only be
--- output if we're not a quiet verbosity.
-data MarkWhen = AlwaysMark | NormalMark | NeverMark
-
--- | Add all necessary metadata to a logging message
-withMetadata :: HasCallStack => POSIXTime -> MarkWhen -> TraceWhen -> VerbosityFlags -> String -> String
-withMetadata ts marker tracer verbosity x =
-  withFrozenCallStack
-    $
-    -- NB: order matters.  Output marker first because we
-    -- don't want to capture call stacks.
-    withTrailingNewline
-      . withCallStackPrefix tracer verbosity
-      . ( case marker of
-            AlwaysMark -> withOutputMarker verbosity
-            NormalMark
-              | not (isVerboseQuiet verbosity) ->
-                  withOutputMarker verbosity
-              | otherwise ->
-                  id
-            NeverMark -> id
-        )
-      -- Clear out any existing markers
-      . clearMarkers
-      . withTimestamp verbosity ts
-    $ x
-
--- | Add all necessary metadata to a logging message
-exceptionWithMetadata :: CallStack -> POSIXTime -> VerbosityFlags -> String -> String
-exceptionWithMetadata stack ts verbosity x =
-  withTrailingNewline
-    . exceptionWithCallStackPrefix stack verbosity
-    . withOutputMarker verbosity
-    . clearMarkers
-    . withTimestamp verbosity ts
-    $ x
-
-clearMarkers :: String -> String
-clearMarkers s = unlines . filter isMarker $ lines s
-  where
-    isMarker "-----BEGIN CABAL OUTPUT-----" = False
-    isMarker "-----END CABAL OUTPUT-----" = False
-    isMarker _ = True
-
--- | Append a call-site and/or call-stack based on Verbosity
-exceptionWithCallStackPrefix :: CallStack -> VerbosityFlags -> String -> String
-exceptionWithCallStackPrefix stack verbosity s =
-  s
-    ++ withFrozenCallStack
-      ( ( if isVerboseCallSite verbosity
-            then
-              parentSrcLocPrefix
-                ++
-                -- Hack: need a newline before starting output marker :(
-                if isVerboseMarkOutput verbosity
-                  then "\n"
-                  else ""
-            else ""
-        )
-          ++ ( if vLevel verbosity >= Verbose
-                then prettyCallStack stack ++ "\n"
-                else ""
-             )
-      )
-
--- | Give the *parent* of the person who invoked this;
--- so it's most suitable for being called from a utility function.
--- You probably want to call this using 'withFrozenCallStack'; otherwise
--- it's not very useful.
-parentSrcLocPrefix :: HasCallStack => String
-parentSrcLocPrefix =
-  case getCallStack callStack of
-    (_ : (_, loc) : _) -> showLoc loc
-    [(_, loc)] -> showLoc loc
-    [] -> error "parentSrcLocPrefix: empty call stack"
-  where
-    showLoc loc =
-      srcLocFile loc ++ ":" ++ show (srcLocStartLine loc) ++ ": "
-
--- | Run a function with the call stack of the place where it was written,
--- rather than of the place where it is applied to its argument.
--- Yeah, this uses skivvy implementation details.
-withLexicalCallStack :: HasCallStack => (a -> (HasCallStack => IO b)) -> a -> IO b
-withLexicalCallStack f =
-  let stk = ?callStack
-   in \x -> let ?callStack = stk in f x
-
--- -----------------------------------------------------------------------------
--- rawSystem variants
---
--- These all use 'proc' to ensure we
--- consistently use process jobs on Windows and Ctrl-C delegation
--- on Unix.
---
--- Additionally, they take care of logging command execution.
---
-
--- | 'System.Process.proc' with process jobs enabled when appropriate,
--- and defaulting 'delegate_ctlc' to 'True'.
+-- | 'System.Process.proc' with ctrl-c delegated to the child: a build tool
+-- that gets the interrupt first can clean up before we do.
 proc :: FilePath -> [String] -> Process.CreateProcess
-proc path args = enableProcessJobs (Process.proc path args){Process.delegate_ctlc = True}
-
--- | Enable process jobs to ensure accurate determination of process completion
--- in the presence of @exec(3)@ on Windows.
---
--- On Windows 7 or before the jobs are disabled due to the fact that
--- processes on these systems can only have one job. This prevents
--- spawned process from assigning jobs to its own children. Suppose
--- process A spawns process B. The B process has a job assigned (call
--- it J1) and when it tries to spawn a new process C the C
--- automatically inherits the job. But at it also tries to assign a
--- new job J2 to C since it doesn’t have access J1. This fails on
--- Windows 7 or before.
-enableProcessJobs :: Process.CreateProcess -> Process.CreateProcess
-#if defined(mingw32_HOST_OS)
-enableProcessJobs cp = cp {Process.use_process_jobs = isWindows8OrLater}
-
--- This exception, needed to support Windows 7, could be removed when
--- the lowest GHC version cabal supports is a GHC that doesn’t support
--- Windows 7 any more.
-{-# NOINLINE isWindows8OrLater #-}
-isWindows8OrLater :: Bool
-isWindows8OrLater = unsafePerformIO $ do
-  v <- getVersionEx
-  pure $ (dwMajorVersion v, dwMinorVersion v) >= (6, 2)
-#else
-enableProcessJobs cp = cp
-#endif
-
+proc path args = (Process.proc path args){Process.delegate_ctlc = True}
 
 -- | Helper to use with one of the 'rawSystem' variants, and exit
 -- unless the command completes successfully.
@@ -905,264 +334,79 @@ maybeExit cmd = do
   exitcode <- cmd
   unless (exitcode == ExitSuccess) $ exitWith exitcode
 
--- | Log a command execution (that's typically about to happen)
--- at info level, and log working directory and environment overrides
--- at debug level if specified.
-logCommand :: Verbosity -> Process.CreateProcess -> IO ()
-logCommand verbosity cp = do
-  infoNoWrap verbosity $
-    "Running: " <> case Process.cmdspec cp of
-      Process.ShellCommand sh -> sh
-      Process.RawCommand path args -> Process.showCommandForUser path args
-  case Process.env cp of
-    Just env -> debugNoWrap verbosity $ "with environment: " ++ show env
-    Nothing -> return ()
-  case Process.cwd cp of
-    Just cwd -> debugNoWrap verbosity $ "with working directory: " ++ show cwd
-    Nothing -> return ()
-  hFlush stdout
-
 -- | Execute the given command with the given arguments, exiting
 -- with the same exit code if the command fails.
-rawSystemExit :: Verbosity -> Maybe (SymbolicPath CWD (Dir Pkg)) -> FilePath -> [String] -> IO ()
-rawSystemExit verbosity mbWorkDir path args =
-  withFrozenCallStack $
-    maybeExit $
-      rawSystemExitCode verbosity mbWorkDir path args Nothing
+rawSystemExit :: Logger -> Stdio -> Maybe (SymbolicPath CWD (Dir Pkg)) -> FilePath -> [String] -> IO ()
+rawSystemExit logger stdio mbWorkDir path args =
+  maybeExit $ rawSystemExitCode logger stdio mbWorkDir path args Nothing
 
 -- | Execute the given command with the given arguments, returning
 -- the command's exit code.
 rawSystemExitCode
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir to))
   -> FilePath
   -> [String]
   -> Maybe [(String, String)]
   -> IO ExitCode
-rawSystemExitCode verbosity mbWorkDir path args menv =
-  withFrozenCallStack $
-    fmap fst $
-      rawSystemIOWithEnvAndAction
-        verbosity
-        path
-        args
-        (fmap getSymbolicPath mbWorkDir)
-        menv
-        (\_ _ _ -> return ())
-        Nothing
-        Nothing
-        Nothing
+rawSystemExitCode logger stdio mbWorkDir path args menv =
+  rawSystemIOWithEnv logger stdio path args (fmap getSymbolicPath mbWorkDir) menv
 
--- | Execute the given command with the given arguments, returning
--- the command's exit code.
---
--- Create the process argument with 'proc'
--- to ensure consistent options with other 'rawSystem' functions in this
--- module.
-rawSystemProc :: Verbosity -> Process.CreateProcess -> IO ExitCode
-rawSystemProc verbosity cp = withFrozenCallStack $ do
-  (exitcode, _) <- rawSystemProcAction verbosity cp $ \_ _ _ -> return ()
-  return exitcode
-
--- | Execute the given command with the given arguments, returning
--- the command's exit code. 'action' is executed while the command
--- is running, and would typically be used to communicate with the
--- process through pipes.
---
--- Create the process argument with 'proc'
--- to ensure consistent options with other 'rawSystem' functions in this
--- module.
-rawSystemProcAction
-  :: Verbosity
-  -> Process.CreateProcess
-  -> (Maybe Handle -> Maybe Handle -> Maybe Handle -> IO a)
-  -> IO (ExitCode, a)
-rawSystemProcAction verbosity cp action = withFrozenCallStack $ do
-  logCommand verbosity cp
-  (exitcode, a) <- compatWithCreateProcess verbosity cp $ \mStdin mStdout mStderr p -> do
-    a <- action mStdin mStdout mStderr
-    exitcode <- Process.waitForProcess p
-    return (exitcode, a)
-  unless (exitcode == ExitSuccess) $ do
-    let cmd = case Process.cmdspec cp of
-          Process.ShellCommand sh -> sh
-          Process.RawCommand path _args -> path
-    debug verbosity $ cmd ++ " returned " ++ show exitcode
-  return (exitcode, a)
-
--- | A version of 'Process.withCreateProcess' that is careful to not close
--- the handles stored in 'Verbosity'.
-compatWithCreateProcess
-  :: Verbosity
-  -> Process.CreateProcess
-  -> (Maybe Handle -> Maybe Handle -> Maybe Handle -> Process.ProcessHandle -> IO a)
-  -> IO a
-compatWithCreateProcess verbosity cp action =
-  Exception.bracket
-    create
-    Process.cleanupProcess
-    (\(m_in, m_out, m_err, ph) -> action m_in m_out m_err ph)
-  where
-    -- The 'process' documentation for 'createProcess'/'withCreateProcess'
-    -- states:
-    --
-    --   Note that `Handle`s provided for `std_in`, `std_out`, or `std_err` via the
-    --   `UseHandle` constructor will be closed by calling this function.
-    --
-    -- We don't want that, because we don't want the Verbosity handles being
-    -- closed if they are passed to the subprocess, which would prevent
-    -- us from continuing logging.
-    --
-    -- To avoid this, we copy the implementation of 'withCreateProcess' in terms
-    -- of 'withCreateProcess_', but with special logic to avoid closing the
-    -- verbosity handles.
-    create =
-      Process.createProcess_ "createProcess" cp
-        `Exception.finally` do
-          maybeClose (Process.std_in cp)
-          maybeClose (Process.std_out cp)
-          maybeClose (Process.std_err cp)
-
-    maybeClose :: Process.StdStream -> IO ()
-    maybeClose (Process.UseHandle hdl)
-      | hdl
-          `elem` [ stdin
-                 , stdout
-                 , stderr
-                 , vStdoutHandle (verbosityHandles verbosity)
-                 , vStderrHandle (verbosityHandles verbosity)
-                 ] -- Don't close the verbosity handles!
-        =
-          return ()
-      | otherwise =
-          hClose hdl
-    maybeClose _ = return ()
-
--- | fromJust for dealing with 'Maybe Handle' values as obtained via
--- 'System.Process.CreatePipe'. Creating a pipe using 'CreatePipe' guarantees
--- a 'Just' value for the corresponding handle.
-fromCreatePipe :: Maybe Handle -> Handle
-fromCreatePipe = fromMaybe (error "fromCreatePipe: Nothing")
+-- | Run a process whose streams the 'Process.CreateProcess' already names,
+-- returning its exit code. Create it with 'proc'.
+rawSystemProc :: Logger -> Process.CreateProcess -> IO ExitCode
+rawSystemProc logger cp = fst <$> runProcessWith logger cp (\_ _ _ -> return ())
 
 -- | Execute the given command with the given arguments and
 -- environment, exiting with the same exit code if the command fails.
 rawSystemExitWithEnv
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> FilePath
   -> [String]
   -> [(String, String)]
   -> IO ()
-rawSystemExitWithEnv verbosity =
-  rawSystemExitWithEnvCwd verbosity Nothing
+rawSystemExitWithEnv logger stdio =
+  rawSystemExitWithEnvCwd logger stdio Nothing
 
 -- | Like 'rawSystemExitWithEnv', but setting a working directory.
 rawSystemExitWithEnvCwd
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir to))
   -> FilePath
   -> [String]
   -> [(String, String)]
   -> IO ()
-rawSystemExitWithEnvCwd verbosity mbWorkDir path args env =
-  withFrozenCallStack $
-    maybeExit $
-      rawSystemExitCode verbosity mbWorkDir path args (Just env)
+rawSystemExitWithEnvCwd logger stdio mbWorkDir path args env =
+  maybeExit $ rawSystemExitCode logger stdio mbWorkDir path args (Just env)
 
 -- | Execute the given command with the given arguments, returning
--- the command's exit code.
---
--- Optional arguments allow setting working directory, environment
--- and input and output handles.
+-- the command's exit code. Optional arguments set the working directory
+-- and the environment.
 rawSystemIOWithEnv
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> FilePath
   -> [String]
   -> Maybe FilePath
   -- ^ New working dir or inherit
   -> Maybe [(String, String)]
   -- ^ New environment or inherit
-  -> Maybe Handle
-  -- ^ stdin
-  -> Maybe Handle
-  -- ^ stdout
-  -> Maybe Handle
-  -- ^ stderr
   -> IO ExitCode
-rawSystemIOWithEnv verbosity path args mcwd menv inp out err = withFrozenCallStack $ do
-  (exitcode, _) <-
-    rawSystemIOWithEnvAndAction
-      verbosity
-      path
-      args
-      mcwd
-      menv
-      (\_ _ _ -> action)
-      inp
-      out
-      err
-  return exitcode
-  where
-    action = return ()
-
--- | Execute the given command with the given arguments, returning
--- the command's exit code. 'action' is executed while the command
--- is running, and would typically be used to communicate with the
--- process through pipes.
---
--- Optional arguments allow setting working directory, environment
--- and input and output handles.
-rawSystemIOWithEnvAndAction
-  :: Verbosity
-  -> FilePath
-  -> [String]
-  -- ^ arguments
-  -> Maybe FilePath
-  -- ^ New working dir or inherit
-  -> Maybe [(String, String)]
-  -- ^ New environment or inherit
-  -> (Maybe Handle -> Maybe Handle -> Maybe Handle -> IO a)
-  -- ^ action to perform after process is created, but before 'waitForProcess'.
-  -> Maybe Handle
-  -- ^ stdin
-  -> Maybe Handle
-  -- ^ stdout
-  -> Maybe Handle
-  -- ^ stderr
-  -> IO (ExitCode, a)
-rawSystemIOWithEnvAndAction verbosity path args mcwd menv action inp out err =
-  withFrozenCallStack $ do
-    -- If the output/error handle is Nothing, we need to use the corresponding
-    -- logging handle stored in 'Verbosity'.
-    let
-      outHandle =
-        case out of
-          Just h -> h
-          Nothing -> verbosityChosenOutputHandle verbosity
-      errHandle =
-        case err of
-          Just h -> h
-          Nothing -> verbosityErrorHandle verbosity
-
-    let cp =
-          (proc path args)
-            { Process.cwd = mcwd
-            , Process.env = menv
-            , Process.std_in = maybe Process.Inherit Process.UseHandle inp
-            , Process.std_out = Process.UseHandle outHandle
-            , Process.std_err = Process.UseHandle errHandle
-            }
-
-    rawSystemProcAction verbosity cp action
+rawSystemIOWithEnv logger stdio path args mcwd menv =
+  runProcess logger stdio (proc path args){Process.cwd = mcwd, Process.env = menv}
 
 -- | Execute the given command with the given arguments, returning
 -- the command's output. Exits if the command exits with error.
 --
 -- Provides control over the binary/text mode of the output.
-rawSystemStdout :: forall mode. KnownIODataMode mode => Verbosity -> FilePath -> [String] -> IO mode
-rawSystemStdout verbosity path args = withFrozenCallStack $ do
+rawSystemStdout :: forall mode. KnownIODataMode mode => Logger -> FilePath -> [String] -> IO mode
+rawSystemStdout logger path args = do
   (output, errors, exitCode) <-
     rawSystemStdInOut
-      verbosity
+      logger
       path
       args
       Nothing
@@ -1170,7 +414,7 @@ rawSystemStdout verbosity path args = withFrozenCallStack $ do
       Nothing
       (IOData.iodataMode :: IODataMode mode)
   when (exitCode /= ExitSuccess) $
-    dieWithException verbosity $
+    dieWithException $
       RawSystemStdout errors
   return output
 
@@ -1183,7 +427,7 @@ rawSystemStdout verbosity path args = withFrozenCallStack $ do
 -- Provides control over the binary/text mode of the input and output.
 rawSystemStdInOut
   :: KnownIODataMode mode
-  => Verbosity
+  => Logger
   -> FilePath
   -- ^ Program location
   -> [String]
@@ -1198,7 +442,7 @@ rawSystemStdInOut
   -- ^ iodata mode, acts as proxy
   -> IO (mode, String, ExitCode)
   -- ^ output, errors, exit
-rawSystemStdInOut verbosity path args mcwd menv input _ = withFrozenCallStack $ do
+rawSystemStdInOut logger path args mcwd menv input _ = do
   let cp =
         (proc path args)
           { Process.cwd = mcwd
@@ -1208,7 +452,7 @@ rawSystemStdInOut verbosity path args mcwd menv input _ = withFrozenCallStack $ 
           , Process.std_err = Process.CreatePipe
           }
 
-  (exitcode, (mberr1, mberr2)) <- rawSystemProcAction verbosity cp $ \mb_in mb_out mb_err -> do
+  (exitcode, (mberr1, mberr2)) <- runProcessWith logger cp $ \mb_in mb_out mb_err -> do
     let (inh, outh, errh) = (fromCreatePipe mb_in, fromCreatePipe mb_out, fromCreatePipe mb_err)
     flip Exception.finally (hClose inh >> hClose outh >> hClose errh) $ do
       -- output mode depends on what the caller wants
@@ -1233,7 +477,7 @@ rawSystemStdInOut verbosity path args mcwd menv input _ = withFrozenCallStack $ 
   err <- reportOutputIOError mberr2
 
   unless (exitcode == ExitSuccess) $
-    debug verbosity $
+    logDebug logger $
       path
         ++ " returned "
         ++ show exitcode
@@ -1265,6 +509,12 @@ rawSystemStdInOut verbosity path args mcwd menv input _ = withFrozenCallStack $ 
     withAsyncNF :: DeepSeq.NFData b => IO b -> (Async b -> IO c) -> IO c
     withAsyncNF m = withAsync (m >>= Exception.evaluate . DeepSeq.force)
 
+-- | fromJust for dealing with 'Maybe Handle' values as obtained via
+-- 'System.Process.CreatePipe'. Creating a pipe using 'CreatePipe' guarantees
+-- a 'Just' value for the corresponding handle.
+fromCreatePipe :: Maybe Handle -> Handle
+fromCreatePipe = fromMaybe (error "fromCreatePipe: Nothing")
+
 -- | Ignore SIGPIPE in a subcomputation.
 ignoreSigPipe :: IO () -> IO ()
 ignoreSigPipe = Exception.handle $ \case
@@ -1281,26 +531,26 @@ findProgramVersion
   -> (String -> String)
   -- ^ function to select version
   --   number from program output
-  -> Verbosity
+  -> Logger
   -> FilePath
   -- ^ location
   -> IO (Maybe Version)
-findProgramVersion versionArg selectVersion verbosity path = withFrozenCallStack $ do
+findProgramVersion versionArg selectVersion logger path = do
   str <-
-    rawSystemStdout verbosity path [versionArg]
+    rawSystemStdout logger path [versionArg]
       `catch` (\(_ :: IOException) -> return "")
-      `catch` (\(_ :: VerboseException CabalException) -> return "")
+      `catch` (\(_ :: CabalException) -> return "")
       `catch` (\(_ :: ExitCode) -> return "")
   let version :: Maybe Version
       version = simpleParsec (selectVersion str)
   case version of
     Nothing ->
-      warn verbosity $
+      logWarn logger $
         "cannot determine version of "
           ++ path
           ++ " :\n"
           ++ show str
-    Just v -> debug verbosity $ path ++ " is version " ++ prettyShow v
+    Just v -> logDebug logger $ path ++ " is version " ++ prettyShow v
   return version
 
 -- | Like the Unix xargs program. Useful for when we've got very long command
@@ -1309,7 +559,7 @@ findProgramVersion versionArg selectVersion verbosity path = withFrozenCallStack
 --
 -- Use it with either of the rawSystem variants above. For example:
 --
--- > xargs (32*1024) (rawSystemExit verbosity) prog fixedArgs bigArgs
+-- > xargs (32*1024) (rawSystemExit logger stdio) prog fixedArgs bigArgs
 xargs
   :: Int
   -> ([String] -> IO ())
@@ -1347,7 +597,7 @@ xargs maxSize rawSystemFun fixedArgs bigArgs =
 -- @since 3.4.0.0
 findFileCwd
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ working directory
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
@@ -1355,18 +605,18 @@ findFileCwd
   -> RelativePath searchDir File
   -- ^ File Name
   -> IO (SymbolicPathX allowAbsolute Pkg File)
-findFileCwd verbosity mbWorkDir searchPath fileName =
+findFileCwd _logger mbWorkDir searchPath fileName =
   findFirstFile
     (interpretSymbolicPath mbWorkDir)
     [ path </> fileName
     | path <- ordNub searchPath
     ]
-    >>= maybe (dieWithException verbosity $ FindFile $ getSymbolicPath fileName) return
+    >>= maybe (dieWithException $ FindFile $ getSymbolicPath fileName) return
 
 -- | Find a file by looking in a search path. The file path must match exactly.
 findFileEx
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ search directories
   -> RelativePath searchDir File
@@ -1477,7 +727,7 @@ findAllFiles file = filterM (doesFileExist . file)
 -- As 'findModuleFile' but for a list of module names.
 findModuleFilesEx
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
@@ -1485,15 +735,15 @@ findModuleFilesEx
   -> [ModuleName]
   -- ^ modules
   -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesEx verbosity searchPath extensions moduleNames =
-  traverse (findModuleFileEx verbosity searchPath extensions) moduleNames
+findModuleFilesEx logger searchPath extensions moduleNames =
+  traverse (findModuleFileEx logger searchPath extensions) moduleNames
 
 -- | Finds the files corresponding to a list of Haskell module names.
 --
 -- As 'findModuleFileCwd' but for a list of module names.
 findModuleFilesCwd
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
@@ -1502,8 +752,8 @@ findModuleFilesCwd
   -> [ModuleName]
   -- ^ modules
   -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesCwd verbosity cwd searchPath extensions moduleNames =
-  traverse (findModuleFileCwd verbosity cwd searchPath extensions) moduleNames
+findModuleFilesCwd logger cwd searchPath extensions moduleNames =
+  traverse (findModuleFileCwd logger cwd searchPath extensions) moduleNames
 
 -- | Find the file corresponding to a Haskell module name.
 --
@@ -1511,7 +761,7 @@ findModuleFilesCwd verbosity cwd searchPath extensions moduleNames =
 -- name. The function fails if the file corresponding to the module is missing.
 findModuleFileEx
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
   -> [Suffix]
@@ -1519,8 +769,8 @@ findModuleFileEx
   -> ModuleName
   -- ^ module
   -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileEx verbosity =
-  findModuleFileCwd verbosity Nothing
+findModuleFileEx logger =
+  findModuleFileCwd logger Nothing
 
 -- | Find the file corresponding to a Haskell module name.
 --
@@ -1528,7 +778,7 @@ findModuleFileEx verbosity =
 -- name. The function fails if the file corresponding to the module is missing.
 findModuleFileCwd
   :: forall searchDir allowAbsolute
-   . Verbosity
+   . Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
   -- ^ build prefix (location of objects)
@@ -1537,7 +787,7 @@ findModuleFileCwd
   -> ModuleName
   -- ^ module
   -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileCwd verbosity cwd searchPath extensions mod_name = do
+findModuleFileCwd _logger cwd searchPath extensions mod_name = do
   mbRes <-
     findFileCwdWithExtension'
       cwd
@@ -1546,7 +796,7 @@ findModuleFileCwd verbosity cwd searchPath extensions mod_name = do
       (makeRelativePathEx $ ModuleName.toFilePath mod_name)
   case mbRes of
     Nothing ->
-      dieWithException verbosity $
+      dieWithException $
         FindModuleFileEx mod_name extensions (map getSymbolicPath searchPath)
     Just res -> return res
 
@@ -1632,16 +882,16 @@ existsAndIsMoreRecentThan a b = do
 ----------------------------------------
 -- Copying and installing files and dirs
 
--- | Same as 'createDirectoryIfMissing' but logs at higher verbosity levels.
+-- | Same as 'createDirectoryIfMissing' but logs what it creates at debug level.
 createDirectoryIfMissingVerbose
-  :: Verbosity
+  :: Logger
   -> Bool
   -- ^ Create its parents too?
   -> FilePath
   -> IO ()
-createDirectoryIfMissingVerbose verbosity create_parents path0
-  | create_parents = withFrozenCallStack $ createDirs (parents path0)
-  | otherwise = withFrozenCallStack $ createDirs (take 1 (parents path0))
+createDirectoryIfMissingVerbose logger create_parents path0
+  | create_parents = createDirs (parents path0)
+  | otherwise = createDirs (take 1 (parents path0))
   where
     parents = reverse . scanl1 (</>) . splitDirectories . normalise
 
@@ -1654,7 +904,7 @@ createDirectoryIfMissingVerbose verbosity create_parents path0
 
     createDir :: FilePath -> (IOException -> IO ()) -> IO ()
     createDir dir notExistHandler = do
-      r <- try $ createDirectoryVerbose verbosity dir
+      r <- try $ createDirectoryVerbose logger dir
       case (r :: Either IOException ()) of
         Right () -> return ()
         Left e
@@ -1674,56 +924,55 @@ createDirectoryIfMissingVerbose verbosity create_parents path0
                 `catch` ((\_ -> return ()) :: IOException -> IO ())
           | otherwise -> throwIO e
 
-createDirectoryVerbose :: Verbosity -> FilePath -> IO ()
-createDirectoryVerbose verbosity dir = withFrozenCallStack $ do
-  info verbosity $ "creating " ++ dir
+createDirectoryVerbose :: Logger -> FilePath -> IO ()
+createDirectoryVerbose logger dir = do
+  logDebug logger $ "creating " ++ dir
   createDirectory dir
   setDirOrdinary dir
 
 -- | Copies a file without copying file permissions. The target file is created
 -- with default permissions. Any existing target file is replaced.
 --
--- At higher verbosity levels it logs an info message.
-copyFileVerbose :: Verbosity -> FilePath -> FilePath -> IO ()
-copyFileVerbose verbosity src dest = withFrozenCallStack $ do
-  info verbosity ("copy " ++ src ++ " to " ++ dest)
+-- Logs what it copies at debug level.
+copyFileVerbose :: Logger -> FilePath -> FilePath -> IO ()
+copyFileVerbose logger src dest = do
+  logDebug logger ("copy " ++ src ++ " to " ++ dest)
   copyFile src dest
 
 -- | Install an ordinary file. This is like a file copy but the permissions
 -- are set appropriately for an installed file. On Unix it is \"-rw-r--r--\"
 -- while on Windows it uses the default permissions for the target directory.
-installOrdinaryFile :: Verbosity -> FilePath -> FilePath -> IO ()
-installOrdinaryFile verbosity src dest = withFrozenCallStack $ do
-  info verbosity ("Installing " ++ src ++ " to " ++ dest)
+installOrdinaryFile :: Logger -> FilePath -> FilePath -> IO ()
+installOrdinaryFile logger src dest = do
+  logDebug logger ("Installing " ++ src ++ " to " ++ dest)
   copyOrdinaryFile src dest
 
 -- | Install an executable file. This is like a file copy but the permissions
 -- are set appropriately for an installed file. On Unix it is \"-rwxr-xr-x\"
 -- while on Windows it uses the default permissions for the target directory.
-installExecutableFile :: Verbosity -> FilePath -> FilePath -> IO ()
-installExecutableFile verbosity src dest = withFrozenCallStack $ do
-  info verbosity ("Installing executable " ++ src ++ " to " ++ dest)
+installExecutableFile :: Logger -> FilePath -> FilePath -> IO ()
+installExecutableFile logger src dest = do
+  logDebug logger ("Installing executable " ++ src ++ " to " ++ dest)
   copyExecutableFile src dest
 
 -- | Install a file that may or not be executable, preserving permissions.
-installMaybeExecutableFile :: Verbosity -> FilePath -> FilePath -> IO ()
-installMaybeExecutableFile verbosity src dest = withFrozenCallStack $ do
+installMaybeExecutableFile :: Logger -> FilePath -> FilePath -> IO ()
+installMaybeExecutableFile logger src dest = do
   perms <- getPermissions src
   if executable perms -- only checks user x bit
-    then installExecutableFile verbosity src dest
-    else installOrdinaryFile verbosity src dest
+    then installExecutableFile logger src dest
+    else installOrdinaryFile logger src dest
 
 -- | Given a relative path to a file, copy it to the given directory, preserving
 -- the relative path and creating the parent directories if needed.
 copyFileTo
-  :: Verbosity
+  :: Logger
   -> FilePath
   -> FilePath
   -> IO ()
-copyFileTo verbosity dir file =
-  withFrozenCallStack $
-    copyFileToCwd
-      verbosity
+copyFileTo logger dir file =
+  copyFileToCwd
+      logger
       Nothing
       (makeSymbolicPath dir)
       (makeRelativePathEx file)
@@ -1731,15 +980,15 @@ copyFileTo verbosity dir file =
 -- | Given a relative path to a file, copy it to the given directory, preserving
 -- the relative path and creating the parent directories if needed.
 copyFileToCwd
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> SymbolicPath Pkg (Dir target)
   -> RelativePath Pkg File
   -> IO ()
-copyFileToCwd verbosity mbWorkDir dir file = withFrozenCallStack $ do
+copyFileToCwd logger mbWorkDir dir file = do
   let targetFile = i $ dir </> unsafeCoerceSymbolicPath file
-  createDirectoryIfMissingVerbose verbosity True (takeDirectory targetFile)
-  installOrdinaryFile verbosity (i file) targetFile
+  createDirectoryIfMissingVerbose logger True (takeDirectory targetFile)
+  installOrdinaryFile logger (i file) targetFile
   where
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
     i = interpretSymbolicPath mbWorkDir
@@ -1747,21 +996,21 @@ copyFileToCwd verbosity mbWorkDir dir file = withFrozenCallStack $ do
 -- | Common implementation of 'copyFiles', 'installOrdinaryFiles',
 -- 'installExecutableFiles' and 'installMaybeExecutableFiles'.
 copyFilesWith
-  :: (Verbosity -> FilePath -> FilePath -> IO ())
-  -> Verbosity
+  :: (Logger -> FilePath -> FilePath -> IO ())
+  -> Logger
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-copyFilesWith doCopy verbosity targetDir srcFiles = withFrozenCallStack $ do
+copyFilesWith doCopy logger targetDir srcFiles = do
   -- Create parent directories for everything
   let dirs = map (targetDir </>) . ordNub . map (takeDirectory . snd) $ srcFiles
-  traverse_ (createDirectoryIfMissingVerbose verbosity True) dirs
+  traverse_ (createDirectoryIfMissingVerbose logger True) dirs
 
   -- Copy all the files
   sequence_
     [ let src = srcBase </> srcFile
           dest = targetDir </> srcFile
-       in doCopy verbosity src dest
+       in doCopy logger src dest
     | (srcBase, srcFile) <- srcFiles
     ]
 
@@ -1785,8 +1034,8 @@ copyFilesWith doCopy verbosity targetDir srcFiles = withFrozenCallStack $ do
 -- missing source files) leaves the target in an unknown state so it is best to
 -- use it with a freshly created directory so that it can be simply deleted if
 -- anything goes wrong.
-copyFiles :: Verbosity -> FilePath -> [(FilePath, FilePath)] -> IO ()
-copyFiles v fp fs = withFrozenCallStack (copyFilesWith copyFileVerbose v fp fs)
+copyFiles :: Logger -> FilePath -> [(FilePath, FilePath)] -> IO ()
+copyFiles v fp fs = (copyFilesWith copyFileVerbose v fp fs)
 
 -- | A robust helper to remove an existing file, which does not throw
 -- an exception if such file never existed, thus akin to removePathForcibly.
@@ -1809,42 +1058,42 @@ removeFileForcibly fp = catch (removeFile fp) $ \case
     | otherwise -> throwIO e
 
 -- | This is like 'copyFiles' but uses 'installOrdinaryFile'.
-installOrdinaryFiles :: Verbosity -> FilePath -> [(FilePath, FilePath)] -> IO ()
-installOrdinaryFiles v fp fs = withFrozenCallStack (copyFilesWith installOrdinaryFile v fp fs)
+installOrdinaryFiles :: Logger -> FilePath -> [(FilePath, FilePath)] -> IO ()
+installOrdinaryFiles v fp fs = (copyFilesWith installOrdinaryFile v fp fs)
 
 -- | This is like 'copyFiles' but uses 'installExecutableFile'.
 installExecutableFiles
-  :: Verbosity
+  :: Logger
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-installExecutableFiles v fp fs = withFrozenCallStack (copyFilesWith installExecutableFile v fp fs)
+installExecutableFiles v fp fs = (copyFilesWith installExecutableFile v fp fs)
 
 -- | This is like 'copyFiles' but uses 'installMaybeExecutableFile'.
 installMaybeExecutableFiles
-  :: Verbosity
+  :: Logger
   -> FilePath
   -> [(FilePath, FilePath)]
   -> IO ()
-installMaybeExecutableFiles v fp fs = withFrozenCallStack (copyFilesWith installMaybeExecutableFile v fp fs)
+installMaybeExecutableFiles v fp fs = (copyFilesWith installMaybeExecutableFile v fp fs)
 
 -- | This installs all the files in a directory to a target location,
 -- preserving the directory layout. All the files are assumed to be ordinary
 -- rather than executable files.
-installDirectoryContents :: Verbosity -> FilePath -> FilePath -> IO ()
-installDirectoryContents verbosity srcDir destDir = withFrozenCallStack $ do
-  info verbosity ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
+installDirectoryContents :: Logger -> FilePath -> FilePath -> IO ()
+installDirectoryContents logger srcDir destDir = do
+  logDebug logger ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
   srcFiles <- getDirectoryContentsRecursive srcDir
-  installOrdinaryFiles verbosity destDir [(srcDir, f) | f <- srcFiles]
+  installOrdinaryFiles logger destDir [(srcDir, f) | f <- srcFiles]
 
 -- | Recursively copy the contents of one directory to another path.
-copyDirectoryRecursive :: Verbosity -> FilePath -> FilePath -> IO ()
-copyDirectoryRecursive verbosity srcDir destDir = withFrozenCallStack $ do
-  info verbosity ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
+copyDirectoryRecursive :: Logger -> FilePath -> FilePath -> IO ()
+copyDirectoryRecursive logger srcDir destDir = do
+  logDebug logger ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
   srcFiles <- getDirectoryContentsRecursive srcDir
   copyFilesWith
     (const copyFile)
-    verbosity
+    logger
     destDir
     [ (srcDir, f)
     | f <- srcFiles
@@ -1932,8 +1181,7 @@ withTempFile
   -- ^ File name template. See 'openTempFile'.
   -> (FilePath -> Handle -> IO a)
   -> IO a
-withTempFile template f = withFrozenCallStack $
-  withTempFileCwd template $
+withTempFile template f = withTempFileCwd template $
     \fp h -> f (getSymbolicPath fp) h
 
 -- | Use a temporary filename that doesn't already exist.
@@ -1942,7 +1190,7 @@ withTempFileCwd
   -- ^ File name template. See 'openTempFile'.
   -> (SymbolicPath Pkg File -> Handle -> IO a)
   -> IO a
-withTempFileCwd = withFrozenCallStack $ withTempFileEx defaultTempFileOptions
+withTempFileCwd = withTempFileEx defaultTempFileOptions
 
 -- | A version of 'withTempFile' that additionally takes a 'TempFileOptions'
 -- argument.
@@ -1955,8 +1203,7 @@ withTempFileEx
   -> IO a
 withTempFileEx opts template action = do
   tmp <- getTemporaryDirectory
-  withFrozenCallStack $
-    Exception.bracket
+  Exception.bracket
       (openTempFile tmp template)
       ( \(name, handle) -> do
           hClose handle
@@ -1964,7 +1211,7 @@ withTempFileEx opts template action = do
             handleDoesNotExist () $
               removeFile name
       )
-      (withLexicalCallStack (\(fn, h) -> action (mkRelToPkg tmp fn) h))
+      (\(fn, h) -> action (mkRelToPkg tmp fn) h)
   where
     mkRelToPkg :: FilePath -> FilePath -> SymbolicPath Pkg File
     mkRelToPkg tmp fp =
@@ -1991,8 +1238,7 @@ withTempDirectory
   -> (FilePath -> IO a)
   -> IO a
 withTempDirectory targetDir template f =
-  withFrozenCallStack $
-    withTempDirectoryCwd
+  withTempDirectoryCwd
       Nothing
       (makeSymbolicPath targetDir)
       template
@@ -2015,13 +1261,12 @@ withTempDirectoryCwd
   -> (SymbolicPath Pkg (Dir tmpDir2) -> IO a)
   -> IO a
 withTempDirectoryCwd mbWorkDir targetDir template f =
-  withFrozenCallStack $
-    withTempDirectoryCwdEx
+  withTempDirectoryCwdEx
       defaultTempFileOptions
       mbWorkDir
       targetDir
       template
-      (withLexicalCallStack (\x -> f x))
+      (\x -> f x)
 
 -- | A version of 'withTempDirectory' that additionally takes a
 -- 'TempFileOptions' argument.
@@ -2032,8 +1277,7 @@ withTempDirectoryEx
   -> (FilePath -> IO a)
   -> IO a
 withTempDirectoryEx opts targetDir template f =
-  withFrozenCallStack $
-    withTempDirectoryCwdEx opts Nothing (makeSymbolicPath targetDir) template $
+  withTempDirectoryCwdEx opts Nothing (makeSymbolicPath targetDir) template $
       \fp -> f (getSymbolicPath fp)
 
 -- | A version of 'withTempDirectoryCwd' that additionally takes a
@@ -2048,14 +1292,13 @@ withTempDirectoryCwdEx
   -> (SymbolicPath Pkg (Dir tmpDir2) -> IO a)
   -> IO a
 withTempDirectoryCwdEx opts mbWorkDir targetDir template f =
-  withFrozenCallStack $
-    Exception.bracket
+  Exception.bracket
       (createTempDirectory (i targetDir) template)
       ( \tmpDirRelPath ->
           unless (optKeepTempFiles opts) $
             removePathForcibly (i targetDir </> tmpDirRelPath)
       )
-      (withLexicalCallStack (\tmpDirRelPath -> f $ targetDir </> makeRelativePathEx tmpDirRelPath))
+      (\tmpDirRelPath -> f $ targetDir </> makeRelativePathEx tmpDirRelPath)
   where
     i = interpretSymbolicPath mbWorkDir -- See Note [Symbolic paths] in Distribution.Utils.Path
 
@@ -2098,23 +1341,22 @@ mkPrivateDir s = System.Posix.createDirectory s 0o700
 -- NB: Before Cabal-3.0 the file content was assumed to be
 --     ASCII-representable. Since Cabal-3.0 the file is assumed to be
 --     UTF-8 encoded.
-rewriteFileEx :: Verbosity -> FilePath -> String -> IO ()
-rewriteFileEx verbosity path =
-  rewriteFileLBS verbosity path . toUTF8LBS
+rewriteFileEx :: Logger -> FilePath -> String -> IO ()
+rewriteFileEx logger path =
+  rewriteFileLBS logger path . toUTF8LBS
 
 -- | Same as `rewriteFileEx` but for 'ByteString's.
-rewriteFileLBS :: Verbosity -> FilePath -> BS.ByteString -> IO ()
-rewriteFileLBS verbosity path newContent =
+rewriteFileLBS :: Logger -> FilePath -> BS.ByteString -> IO ()
+rewriteFileLBS _logger path newContent =
   flip catch mightNotExist $ do
-    existingContent <- annotateIO verbosity $ BS.readFile path
+    existingContent <- BS.readFile path
     _ <- evaluate (BS.length existingContent)
     unless (existingContent == newContent) $
-      annotateIO verbosity $
-        writeFileAtomic path newContent
+      writeFileAtomic path newContent
   where
     mightNotExist e
       | isDoesNotExistError e =
-          annotateIO verbosity $ writeFileAtomic path newContent
+          writeFileAtomic path newContent
       | otherwise =
           ioError e
 
@@ -2176,8 +1418,8 @@ exeExtensions = case (buildArch, buildOS) of
 
 -- | Package description file (/pkgname/@.cabal@) in the current
 -- working directory.
-defaultPackageDescCwd :: Verbosity -> IO (RelativePath Pkg File)
-defaultPackageDescCwd verbosity = tryFindPackageDesc verbosity Nothing
+defaultPackageDescCwd :: Logger -> IO (RelativePath Pkg File)
+defaultPackageDescCwd logger = tryFindPackageDesc logger Nothing
 
 -- | Find a package description file in the given directory.  Looks for
 --  @.cabal@ files.
@@ -2206,24 +1448,24 @@ findPackageDesc mbPkgDir =
 
 -- | Like 'findPackageDesc', but calls 'die' in case of error.
 tryFindPackageDesc
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ directory in which to look
   -> IO (RelativePath Pkg File)
-tryFindPackageDesc verbosity dir =
-  either (dieWithException verbosity) return =<< findPackageDesc dir
+tryFindPackageDesc _logger dir =
+  either dieWithException return =<< findPackageDesc dir
 
 -- | Find auxiliary package information in the given directory.
 --  Looks for @.buildinfo@ files.
 findHookedPackageDesc
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ Working directory
   -> SymbolicPath Pkg (Dir Build)
   -- ^ Directory to search
   -> IO (Maybe (SymbolicPath Pkg File))
   -- ^ /dir/@\/@/pkgname/@.buildinfo@, if present
-findHookedPackageDesc verbosity mbWorkDir dir = do
+findHookedPackageDesc _logger mbWorkDir dir = do
   files <- listDirectory $ interpretSymbolicPath mbWorkDir dir
   buildInfoFiles <-
     filterM
@@ -2236,7 +1478,7 @@ findHookedPackageDesc verbosity mbWorkDir dir = do
   case buildInfoFiles of
     [] -> return Nothing
     [f] -> return (Just f)
-    _ -> dieWithException verbosity $ MultipleFilesWithExtension buildInfoExt
+    _ -> dieWithException $ MultipleFilesWithExtension buildInfoExt
 
 buildInfoExt :: String
 buildInfoExt = ".buildinfo"

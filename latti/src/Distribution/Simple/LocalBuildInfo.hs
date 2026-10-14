@@ -32,6 +32,7 @@ module Distribution.Simple.LocalBuildInfo
   , progSuffix
   , interpretSymbolicPathLBI
   , mbWorkDirLBI
+  , toolVerbosity
   , absoluteWorkingDirLBI
   , buildWays
 
@@ -73,6 +74,7 @@ module Distribution.Simple.LocalBuildInfo
   , substPathTemplate
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Maybe (isJust)
 
 import Distribution.Types.Component
@@ -156,6 +158,11 @@ interpretSymbolicPathLBI lbi =
 mbWorkDirLBI :: LocalBuildInfo -> Maybe (SymbolicPath CWD (Dir Pkg))
 mbWorkDirLBI =
   flagToMaybe . setupWorkingDir . configCommonFlags . configFlags
+
+-- | How chatty the tools run for this package are (DESIGN.md §13): the
+-- level in the configure flags, which is latti's @-vv@, not its logger.
+toolVerbosity :: LocalBuildInfo -> VerbosityLevel
+toolVerbosity = fromFlag . setupVerbosity . configCommonFlags . configFlags
 
 -- | Absolute path to the current working directory.
 absoluteWorkingDirLBI :: LocalBuildInfo -> IO (AbsolutePath (Dir Pkg))

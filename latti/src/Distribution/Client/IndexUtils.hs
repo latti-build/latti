@@ -64,7 +64,7 @@ import Distribution.Client.Types.Repo
 import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
@@ -94,13 +94,8 @@ import Distribution.Simple.Program (
     ProgramDb,
  )
 import Distribution.Simple.Utils (
-    createDirectoryIfMissingVerbose,
-    dieWithException,
-    fromUTF8LBS,
-    info,
-    warn,
-    warnError,
- )
+    createDirectoryIfMissingVerbose, dieWithException, fromUTF8LBS
+   )
 import Distribution.Types.Dependency
 import Distribution.Types.PackageName (PackageName)
 import Distribution.Version (
@@ -163,17 +158,17 @@ import GHC.Generics (Generic)
 import qualified Hackage.Security.Client as Sec
 import qualified Hackage.Security.Util.Some as Sec
 
--- | Reduced-verbosity version of 'Configure.getInstalledPackages'
+-- | Reduced-logger version of 'Configure.getInstalledPackages'
 getInstalledPackages ::
-    Verbosity ->
+    Logger ->
     Compiler ->
     PackageDBStackCWD ->
     ProgramDb ->
     IO InstalledPackageIndex
-getInstalledPackages verbosity comp packageDbs progdb =
-    Configure.getInstalledPackages verbosity' comp Nothing (coercePackageDBStack packageDbs) progdb
+getInstalledPackages logger comp packageDbs progdb =
+    Configure.getInstalledPackages logger' comp Nothing (coercePackageDBStack packageDbs) progdb
   where
-    verbosity' = modifyVerbosityFlags lessVerbose verbosity
+    logger' = quieter logger
 
 -- | Get filename base (i.e. without file extension) for index-related files
 --
@@ -241,9 +236,9 @@ filterCache (IndexStateTime ts0) cache0 = (cache, IndexStateInfo{..})
 -- 'Repo'.
 --
 -- This is a higher level wrapper used internally in cabal-install.
-getSourcePackages :: Verbosity -> RepoContext -> IO SourcePackageDb
-getSourcePackages verbosity repoCtxt =
-    fstOf3 <$> getSourcePackagesAtIndexState verbosity repoCtxt Nothing Nothing
+getSourcePackages :: Logger -> RepoContext -> IO SourcePackageDb
+getSourcePackages logger repoCtxt =
+    fstOf3 <$> getSourcePackagesAtIndexState logger repoCtxt Nothing Nothing
 
 -- | Variant of 'getSourcePackages' which allows getting the source
 -- packages at a particular 'IndexState'.
@@ -254,16 +249,16 @@ getSourcePackages verbosity repoCtxt =
 -- Returns also the total index where repositories'
 -- RepoIndexState's are not HEAD. This is used in v2-freeze.
 getSourcePackagesAtIndexState ::
-    Verbosity ->
+    Logger ->
     RepoContext ->
     Maybe TotalIndexState ->
     Maybe ActiveRepos ->
     IO (SourcePackageDb, TotalIndexState, ActiveRepos)
-getSourcePackagesAtIndexState verbosity repoCtxt _ _
+getSourcePackagesAtIndexState logger repoCtxt _ _
     | null (repoContextRepos repoCtxt) = do
         -- In the test suite, we routinely don't have any remote package
         -- servers, so don't bleat about it
-        warn (modifyVerbosityFlags verboseUnmarkOutput verbosity) $
+        logWarn logger $
             "No remote package servers have been specified. Usually "
                 ++ "you would have one specified in the config file."
         return
@@ -274,7 +269,7 @@ getSourcePackagesAtIndexState verbosity repoCtxt _ _
             , headTotalIndexState
             , ActiveRepos []
             )
-getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
+getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
     let describeState IndexStateHead = "most recent state"
         describeState (IndexStateTime time) = "historical state as of " ++ prettyShow time
 
@@ -282,24 +277,24 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
         let rname :: RepoName
             rname = repoName r
 
-        info verbosity ("Reading available packages of " ++ unRepoName rname ++ "...")
+        logDebug logger ("Reading available packages of " ++ unRepoName rname ++ "...")
 
         idxState <- case mb_idxState of
             Just totalIdxState -> do
                 let idxState = lookupIndexState rname totalIdxState
-                info verbosity $
+                logDebug logger $
                     "Using "
                         ++ describeState idxState
                         ++ " as explicitly requested (via command line / project configuration)"
                 return idxState
             Nothing -> do
-                mb_idxState' <- readIndexTimestamp verbosity (RepoIndex repoCtxt r)
+                mb_idxState' <- readIndexTimestamp logger (RepoIndex repoCtxt r)
                 case mb_idxState' of
                     Nothing -> do
-                        info verbosity "Using most recent state (could not read timestamp file)"
+                        logDebug logger "Using most recent state (could not read timestamp file)"
                         return IndexStateHead
                     Just idxState -> do
-                        info verbosity $
+                        logDebug logger $
                             "Using "
                                 ++ describeState idxState
                                 ++ " specified from most recent latti update"
@@ -307,18 +302,18 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
 
         unless (idxState == IndexStateHead) $
             case r of
-                RepoLocalNoIndex{} -> warn verbosity "index-state ignored for file+noindex repositories"
+                RepoLocalNoIndex{} -> logWarn logger "index-state ignored for file+noindex repositories"
                 RepoSecure{} -> pure ()
 
         let idxState' = case r of
                 RepoSecure{} -> idxState
                 _ -> IndexStateHead
 
-        (pis, deps, isi) <- readRepoIndex verbosity repoCtxt r idxState'
+        (pis, deps, isi) <- readRepoIndex logger repoCtxt r idxState'
 
         case idxState' of
             IndexStateHead -> do
-                info verbosity ("index-state(" ++ unRepoName rname ++ ") = " ++ prettyShow (isiHeadTime isi))
+                logDebug logger ("index-state(" ++ unRepoName rname ++ ") = " ++ prettyShow (isiHeadTime isi))
                 return ()
             IndexStateTime ts0 ->
                 -- isiMaxTime is the latest timestamp in the filtered view returned by
@@ -335,13 +330,13 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
                                 ++ "). "
                      in if isNothing $ timestampToUTCTime (isiMaxTime isi)
                             then
-                                warn verbosity $
+                                logWarn logger $
                                     commonMsg
                                         ++ "Also, there are no index-states before the one requested, so the repository '"
                                         ++ unRepoName rname
                                         ++ "' will be empty."
                             else
-                                info verbosity $
+                                logDebug logger $
                                     commonMsg
                                         ++ "Falling back to the previous index-state that exists: "
                                         ++ prettyShow (isiMaxTime isi)
@@ -358,7 +353,7 @@ getSourcePackagesAtIndexState verbosity repoCtxt mb_idxState mb_activeRepos = do
 
     pkgss' <- case organizeByRepos activeRepos rdRepoName pkgss of
         Right x -> return x
-        Left err -> warn verbosity err >> return (map (,CombineStrategyMerge) pkgss)
+        Left err -> logWarn logger err >> return (map (,CombineStrategyMerge) pkgss)
 
     let activeRepos' :: ActiveRepos
         activeRepos' =
@@ -469,16 +464,16 @@ deprecationAwareStrategy idx prefsByPkg pkgname
 --
 -- This is a higher level wrapper used internally in cabal-install.
 readRepoIndex ::
-    Verbosity ->
+    Logger ->
     RepoContext ->
     Repo ->
     RepoIndexState ->
     IO (PackageIndex (SourcePackage PackageLocation), [Dependency], IndexStateInfo)
-readRepoIndex verbosity repoCtxt repo idxState =
+readRepoIndex logger repoCtxt repo idxState =
     handleNotFound $ do
         ret@(_, _, isi) <-
             readPackageIndexCacheFile
-                verbosity
+                logger
                 mkAvailablePackage
                 (RepoIndex repoCtxt repo)
                 idxState
@@ -499,9 +494,9 @@ readRepoIndex verbosity repoCtxt repo idxState =
         if isDoesNotExistError e
             then do
                 case repo of
-                    RepoSecure{..} -> warn verbosity $ exceptionMessageCabalInstall $ MissingPackageList repoRemote
+                    RepoSecure{..} -> logWarn logger $ exceptionMessageCabalInstall $ MissingPackageList repoRemote
                     RepoLocalNoIndex local _ ->
-                        warn verbosity $
+                        logWarn logger $
                             "Error during construction of file+noindex "
                                 ++ unRepoName (localRepoName local)
                                 ++ " repository index: "
@@ -513,7 +508,7 @@ readRepoIndex verbosity repoCtxt repo idxState =
     isOldThreshold = 15 -- days
     warnIfIndexIsOld dt = do
         when (dt >= isOldThreshold) $ case repo of
-            RepoSecure{..} -> warn verbosity $ warnOutdatedPackageList repoRemote dt
+            RepoSecure{..} -> logWarn logger $ warnOutdatedPackageList repoRemote dt
             RepoLocalNoIndex{} -> return ()
 
     dieIfRequestedIdxIsNewer isi =
@@ -521,7 +516,7 @@ readRepoIndex verbosity repoCtxt repo idxState =
          in case idxState of
                 IndexStateTime t -> when (t > latestTime) $ case repo of
                     RepoSecure{..} ->
-                        dieWithException verbosity $ UnusableIndexState repoRemote latestTime t
+                        dieWithException $ UnusableIndexState repoRemote latestTime t
                     RepoLocalNoIndex{} -> return ()
                 IndexStateHead -> pure ()
 
@@ -552,9 +547,9 @@ getSourcePackagesMonitorFiles repos =
 
 -- | It is not necessary to call this, as the cache will be updated when the
 -- index is read normally. However you can do the work earlier if you like.
-updateRepoIndexCache :: Verbosity -> Index -> IO ()
-updateRepoIndexCache verbosity index =
-    whenCacheOutOfDate index $ updatePackageIndexCacheFile verbosity index
+updateRepoIndexCache :: Logger -> Index -> IO ()
+updateRepoIndexCache logger index =
+    whenCacheOutOfDate index $ updatePackageIndexCacheFile logger index
 
 whenCacheOutOfDate :: Index -> IO () -> IO ()
 whenCacheOutOfDate index action = do
@@ -674,10 +669,10 @@ cacheFile (RepoIndex _ctxt repo) = indexBaseName repo <.> "cache"
 timestampFile :: Index -> FilePath
 timestampFile (RepoIndex _ctxt repo) = indexBaseName repo <.> "timestamp"
 
-updatePackageIndexCacheFile :: Verbosity -> Index -> IO ()
-updatePackageIndexCacheFile verbosity index = do
-    info verbosity ("Updating index cache file " ++ cacheFile index ++ " ...")
-    withIndexEntries verbosity index callback callbackNoIndex
+updatePackageIndexCacheFile :: Logger -> Index -> IO ()
+updatePackageIndexCacheFile logger index = do
+    logDebug logger ("Updating index cache file " ++ cacheFile index ++ " ...")
+    withIndexEntries logger index callback callbackNoIndex
   where
     callback entries = do
         let !maxTs = maximumTimestamp (map cacheEntryTimestamp entries)
@@ -687,15 +682,14 @@ updatePackageIndexCacheFile verbosity index = do
                     , cacheEntries = entries
                     }
         writeIndexCache index cache
-        info
-            verbosity
+        logDebug logger
             ( "Index cache updated to index-state "
                 ++ prettyShow (cacheHeadTs cache)
             )
 
     callbackNoIndex entries = do
-        writeNoIndexCache verbosity index $ NoIndexCache entries
-        info verbosity "Index cache updated"
+        writeNoIndexCache logger index $ NoIndexCache entries
+        logDebug logger "Index cache updated"
 
 -- | Read the index (for the purpose of building a cache)
 --
@@ -718,7 +712,7 @@ updatePackageIndexCacheFile verbosity index = do
 -- cache, rather than reconstruct it from zero on each update. However, this
 -- would require a change in the cache format.
 withIndexEntries ::
-    Verbosity ->
+    Logger ->
     Index ->
     ([IndexCacheEntry] -> IO a) ->
     ([NoIndexCacheEntry] -> IO a) ->
@@ -756,7 +750,7 @@ withIndexEntries _ (RepoIndex repoCtxt repo@RepoSecure{}) callback _ =
         timestamp =
             epochTimeToTimestamp $
                 Sec.indexEntryTime sie
-withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name localDir _) _cacheDir)) _ callback = do
+withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name localDir _) _cacheDir)) _ callback = do
     dirContents <- listDirectory localDir
     let contentSet = Set.fromList dirContents
 
@@ -768,16 +762,16 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
                     let versionPreferencesParsed = parsePreferredVersionsWarnings contents
                     let (warnings, versionPreferences) = partitionEithers versionPreferencesParsed
                     unless (null warnings) $ do
-                        warn verbosity $
+                        logWarn logger $
                             "withIndexEntries: failed to parse some entries of \"preferred-versions\" found at: "
                                 ++ (localDir </> file)
                         for_ warnings $ \err -> do
-                            warn verbosity $ "* \"" ++ preferredVersionsOriginalDependency err
-                            warn verbosity $ "Parser Error: " ++ preferredVersionsParsecError err
+                            logWarn logger $ "* \"" ++ preferredVersionsOriginalDependency err
+                            logWarn logger $ "Parser Error: " ++ preferredVersionsParsecError err
                     return $ Just $ NoIndexCachePreference versionPreferences
                 | otherwise -> do
                     unless (takeFileName file == "noindex.cache" || ".cabal" `isSuffixOf` file)
-                        $ info verbosity
+                        $ logDebug logger
                         $ "Skipping " ++ file
                     return Nothing
             Just pkgid | cabalPath `Set.member` contentSet -> do
@@ -802,7 +796,7 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
                         entries
                 case tarballPackageDescription of
                     Just ce -> return (Just ce)
-                    Nothing -> dieWithException verbosity $ CannotReadCabalFile expectFilename tarFile
+                    Nothing -> dieWithException $ CannotReadCabalFile expectFilename tarFile
 
     let (prefs, gpds) =
             partitionEithers $
@@ -813,18 +807,18 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
                     )
                     entries
 
-    info verbosity $ "Entries in file+noindex repository " ++ unRepoName name
+    logDebug logger $ "Entries in file+noindex repository " ++ unRepoName name
     for_ gpds $ \gpd ->
-        info verbosity $ "- " ++ prettyShow (package $ Distribution.PackageDescription.packageDescription gpd)
+        logDebug logger $ "- " ++ prettyShow (package $ Distribution.PackageDescription.packageDescription gpd)
     unless (null prefs) $ do
-        info verbosity $ "Preferred versions in file+noindex repository " ++ unRepoName name
+        logDebug logger $ "Preferred versions in file+noindex repository " ++ unRepoName name
         for_ (concat prefs) $ \pref ->
-            info verbosity ("* " ++ prettyShow pref)
+            logDebug logger ("* " ++ prettyShow pref)
 
     callback entries
   where
     handler :: IOException -> IO a
-    handler e = dieWithException verbosity $ ErrorUpdatingIndex (unRepoName name) e
+    handler e = dieWithException $ ErrorUpdatingIndex (unRepoName name) e
 
     isTarGz :: FilePath -> Maybe PackageIdentifier
     isTarGz fp = do
@@ -837,7 +831,7 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
     handleTarFormatError tarFile formatError = do
         -- This is printed at warning-level because malformed `.tar.gz`s in
         -- indexes are unexpected and we want users to tell us about them.
-        warnError verbosity $
+        logWarn logger $
             "Failed to parse "
                 <> tarFile
                 <> ": "
@@ -871,13 +865,13 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
                                 -- transitive dependency tree, as long as it's not causing
                                 -- issues. If it is causing issues, you can add `-v` to see
                                 -- the warnings!
-                                try $ readSourcePackageCabalFile' (info verbosity) expectFilename bytes
+                                try $ readSourcePackageCabalFile' (logDebug logger) expectFilename bytes
                             case maybePackageDescription of
                                 Left exception -> do
                                     -- Here we show the _failure_ to parse the `.cabal` file as
                                     -- a warning. This will impact which versions/packages are
                                     -- available in your index, so users should know!
-                                    warn verbosity $ "In " <> tarFile <> ": " <> displayException exception
+                                    logWarn logger $ "In " <> tarFile <> ": " <> displayException exception
                                     pure Nothing
                                 Right genericPackageDescription ->
                                     pure $ Just $ CacheGPD genericPackageDescription bytes
@@ -888,49 +882,49 @@ withIndexEntries verbosity (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo nam
 -- is corrupted and cannot be regenerated correctly.
 readPackageIndexCacheFile ::
     Package pkg =>
-    Verbosity ->
+    Logger ->
     (PackageEntry -> pkg) ->
     Index ->
     RepoIndexState ->
     IO (PackageIndex pkg, [Dependency], IndexStateInfo)
-readPackageIndexCacheFile verbosity mkPkg index idxState
+readPackageIndexCacheFile logger mkPkg index idxState
     | localNoIndex index = do
-        cache0 <- readNoIndexCache verbosity index
-        (pkgs, prefs) <- packageNoIndexFromCache verbosity mkPkg cache0
+        cache0 <- readNoIndexCache logger index
+        (pkgs, prefs) <- packageNoIndexFromCache logger mkPkg cache0
         pure (pkgs, prefs, emptyStateInfo)
     | otherwise = do
-        (cache, isi) <- getIndexCache verbosity index idxState
+        (cache, isi) <- getIndexCache logger index idxState
         indexHnd <- openFile (indexFile index) ReadMode
-        (pkgs, deps) <- packageIndexFromCache verbosity mkPkg indexHnd cache
+        (pkgs, deps) <- packageIndexFromCache logger mkPkg indexHnd cache
         pure (pkgs, deps, isi)
 
 -- | Read 'Cache' and 'IndexStateInfo' from the repository index file.
 -- Throws IOException if any arise (e.g. the index or its cache are missing).
 -- Dies if the index cache is corrupted and cannot be regenerated correctly.
-getIndexCache :: Verbosity -> Index -> RepoIndexState -> IO (Cache, IndexStateInfo)
-getIndexCache verbosity index idxState =
-    filterCache idxState <$> readIndexCache verbosity index
+getIndexCache :: Logger -> Index -> RepoIndexState -> IO (Cache, IndexStateInfo)
+getIndexCache logger index idxState =
+    filterCache idxState <$> readIndexCache logger index
 
 packageIndexFromCache ::
     Package pkg =>
-    Verbosity ->
+    Logger ->
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
     IO (PackageIndex pkg, [Dependency])
-packageIndexFromCache verbosity mkPkg hnd cache = do
-    (pkgs, prefs) <- packageListFromCache verbosity mkPkg hnd cache
+packageIndexFromCache logger mkPkg hnd cache = do
+    (pkgs, prefs) <- packageListFromCache logger mkPkg hnd cache
     pkgIndex <- evaluate $ PackageIndex.fromList pkgs
     return (pkgIndex, prefs)
 
 packageNoIndexFromCache ::
     forall pkg.
     Package pkg =>
-    Verbosity ->
+    Logger ->
     (PackageEntry -> pkg) ->
     NoIndexCache ->
     IO (PackageIndex pkg, [Dependency])
-packageNoIndexFromCache _verbosity mkPkg cache = do
+packageNoIndexFromCache _logger mkPkg cache = do
     let (pkgs, prefs) = packageListFromNoIndexCache
     pkgIndex <- evaluate $ PackageIndex.fromList pkgs
     pure (pkgIndex, prefs)
@@ -955,12 +949,12 @@ packageNoIndexFromCache _verbosity mkPkg cache = do
 -- here, i.e. the semantics that later entries in a tar file mask
 -- earlier ones is resolved in this function.
 packageListFromCache ::
-    Verbosity ->
+    Logger ->
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
     IO ([pkg], [Dependency])
-packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
+packageListFromCache _logger mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
   where
     accum !srcpkgs !prefs [] = return (Map.elems srcpkgs, Map.elems prefs)
     accum srcpkgs prefs (CachePackageId pkgid blockno _ : entries) = do
@@ -1014,7 +1008,7 @@ packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty mempty cacheEn
 
     interror :: String -> IO a
     interror msg =
-        dieWithException verbosity $ InternalError msg
+        dieWithException $ InternalError msg
 
 ------------------------------------------------------------------------
 -- Index cache data structure --
@@ -1024,12 +1018,12 @@ packageListFromCache verbosity mkPkg hnd Cache{..} = accum mempty mempty cacheEn
 -- If a corrupted index cache is detected this function regenerates
 -- the index cache and then reattempt to read the index once (and
 -- 'dieWithException's if it fails again).
-readIndexCache :: Verbosity -> Index -> IO Cache
-readIndexCache verbosity index = do
+readIndexCache :: Logger -> Index -> IO Cache
+readIndexCache logger index = do
     cacheOrFail <- readIndexCache' index
     case cacheOrFail of
         Left msg -> do
-            warn verbosity $
+            logWarn logger $
                 concat
                     [ "Parsing the index cache failed ("
                     , msg
@@ -1037,9 +1031,9 @@ readIndexCache verbosity index = do
                     , "Trying to regenerate the index cache..."
                     ]
 
-            updatePackageIndexCacheFile verbosity index
+            updatePackageIndexCacheFile logger index
 
-            either (dieWithException verbosity . CorruptedIndexCache) (return . hashConsCache) =<< readIndexCache' index
+            either (dieWithException . CorruptedIndexCache) (return . hashConsCache) =<< readIndexCache' index
         Right res -> return (hashConsCache res)
 
 -- | Read a no-index repository cache from the filesystem
@@ -1047,12 +1041,12 @@ readIndexCache verbosity index = do
 -- If a corrupted index cache is detected this function regenerates
 -- the index cache and then reattempts to read the index once (and
 -- 'dieWithException's if it fails again). Throws IOException if any arise.
-readNoIndexCache :: Verbosity -> Index -> IO NoIndexCache
-readNoIndexCache verbosity index = do
-    cacheOrFail <- readNoIndexCache' verbosity index
+readNoIndexCache :: Logger -> Index -> IO NoIndexCache
+readNoIndexCache logger index = do
+    cacheOrFail <- readNoIndexCache' logger index
     case cacheOrFail of
         Left msg -> do
-            warn verbosity $
+            logWarn logger $
                 concat
                     [ "Parsing the index cache for repo \""
                     , unRepoName (repoName repo)
@@ -1062,9 +1056,9 @@ readNoIndexCache verbosity index = do
                     , "Trying to regenerate the index cache..."
                     ]
 
-            updatePackageIndexCacheFile verbosity index
+            updatePackageIndexCacheFile logger index
 
-            either (dieWithException verbosity . CorruptedIndexCache) return =<< readNoIndexCache' verbosity index
+            either (dieWithException . CorruptedIndexCache) return =<< readNoIndexCache' logger index
 
         -- we don't hash cons local repository cache, they are hopefully small
         Right res -> return res
@@ -1076,21 +1070,21 @@ readNoIndexCache verbosity index = do
 readIndexCache' :: Index -> IO (Either String Cache)
 readIndexCache' index = structuredDecodeFileOrFail (cacheFile index)
 
-readNoIndexCache' :: Verbosity -> Index -> IO (Either String NoIndexCache)
-readNoIndexCache' verbosity index = do
+readNoIndexCache' :: Logger -> Index -> IO (Either String NoIndexCache)
+readNoIndexCache' logger index = do
     exists <- doesFileExist (cacheFile index)
     if exists
         then structuredDecodeFileOrFail (cacheFile index)
-        else updatePackageIndexCacheFile verbosity index >> readNoIndexCache' verbosity index
+        else updatePackageIndexCacheFile logger index >> readNoIndexCache' logger index
 
 -- | Write the 'Index' cache to the filesystem
 writeIndexCache :: Index -> Cache -> IO ()
 writeIndexCache index cache = structuredEncodeFile (cacheFile index) cache
 
-writeNoIndexCache :: Verbosity -> Index -> NoIndexCache -> IO ()
-writeNoIndexCache verbosity index cache = do
+writeNoIndexCache :: Logger -> Index -> NoIndexCache -> IO ()
+writeNoIndexCache logger index cache = do
     let path = cacheFile index
-    createDirectoryIfMissingVerbose verbosity True (takeDirectory path)
+    createDirectoryIfMissingVerbose logger True (takeDirectory path)
     structuredEncodeFile path cache
 
 -- | Write the 'IndexState' to the filesystem
@@ -1106,30 +1100,30 @@ writeIndexTimestamp index st =
 -- the index latest known timestamp.
 --
 -- Return NoTimestamp if the index has never been updated.
-currentIndexTimestamp :: Verbosity -> Index -> IO Timestamp
-currentIndexTimestamp verbosity index = do
-    mb_is <- readIndexTimestamp verbosity index
+currentIndexTimestamp :: Logger -> Index -> IO Timestamp
+currentIndexTimestamp logger index = do
+    mb_is <- readIndexTimestamp logger index
     case mb_is of
         -- If the index timestamp file specifies an index state time, use that
         Just (IndexStateTime ts) ->
             return ts
         -- Otherwise used the head time as stored in the index cache
         _otherwise ->
-            fmap (isiHeadTime . snd) (getIndexCache verbosity index IndexStateHead)
+            fmap (isiHeadTime . snd) (getIndexCache logger index IndexStateHead)
                 `catchIO` \e ->
                     if isDoesNotExistError e
                         then return NoTimestamp
                         else ioError e
 
 -- | Read the 'IndexState' from the filesystem
-readIndexTimestamp :: Verbosity -> Index -> IO (Maybe RepoIndexState)
-readIndexTimestamp verbosity index =
+readIndexTimestamp :: Logger -> Index -> IO (Maybe RepoIndexState)
+readIndexTimestamp logger index =
     fmap simpleParsec (readFile (timestampFile index))
         `catchIO` \e ->
             if isDoesNotExistError e
                 then return Nothing
                 else do
-                    warn verbosity $ "Warning: could not read current index timestamp: " ++ displayException e
+                    logWarn logger $ "Warning: could not read current index timestamp: " ++ displayException e
                     return Nothing
 
 -- | Optimise sharing of equal values inside 'Cache'

@@ -37,7 +37,7 @@ import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.PackageDescription
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 import Distribution.Version
 
 import qualified Data.Map as Map
@@ -50,7 +50,7 @@ data Program = Program
   { programName :: String
   -- ^ The simple name of the program, eg. ghc
   , programFindLocation
-      :: Verbosity
+      :: Logger
       -> ProgramSearchPath
       -> IO (Maybe (FilePath, [FilePath]))
   -- ^ A function to search for the program if its location was not
@@ -63,10 +63,10 @@ data Program = Program
   -- For the purpose of change monitoring, in addition to the location
   -- where the program was found, it returns all the other places that
   -- were tried.
-  , programFindVersion :: Verbosity -> FilePath -> IO (Maybe Version)
+  , programFindVersion :: Logger -> FilePath -> IO (Maybe Version)
   -- ^ Try to find the version of the program. For many programs this is
   -- not possible or is not necessary so it's OK to return Nothing.
-  , programPostConf :: Verbosity -> ConfiguredProgram -> IO ConfiguredProgram
+  , programPostConf :: Logger -> ConfiguredProgram -> IO ConfiguredProgram
   -- ^ A function to do any additional configuration after we have
   -- located the program (and perhaps identified its version). For example
   -- it could add args, or environment vars.

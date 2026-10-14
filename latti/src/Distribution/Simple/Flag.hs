@@ -34,7 +34,6 @@ module Distribution.Simple.Flag
 
 import Data.Monoid (Last (..))
 import Data.Maybe (fromMaybe, maybeToList)
-import GHC.Stack (HasCallStack)
 
 -- ------------------------------------------------------------
 
@@ -76,7 +75,7 @@ toFlag :: a -> Flag a
 toFlag = Flag
 
 -- | Extracts a value from a 'Flag', and throws an exception on 'NoFlag'.
-fromFlag :: HasCallStack => Flag a -> a
+fromFlag :: Flag a -> a
 fromFlag (Flag x) = x
 fromFlag NoFlag = error "fromFlag NoFlag. Use fromFlagOrDefault"
 

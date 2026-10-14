@@ -25,6 +25,7 @@ module Distribution.Client.ProjectBuilding.SetupFlags (
     setupHsRegisterFlags,
 ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty (prettyShow)
 
 import Distribution.Client.ProjectPlanning (elabPackageHashInputs)
@@ -48,7 +49,6 @@ import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.PackageVersionConstraint (thisPackageVersionConstraint)
 import Distribution.Utils.NubList (toNubList)
 import Distribution.Utils.Path
-import Distribution.Verbosity (Verbosity, verbosityFlags)
 import Distribution.Version (mkVersion)
 
 import Control.Exception (assert)
@@ -57,16 +57,17 @@ import Data.Maybe (fromMaybe, mapMaybe)
 import qualified Data.Set as Set
 
 setupHsCommonFlags ::
-    Verbosity ->
+    -- | How chatty the tools are: latti's @-vv@ (DESIGN.md §13).
+    VerbosityLevel ->
     Maybe (SymbolicPath CWD (Dir Pkg)) ->
     SymbolicPath Pkg (Dir Dist) ->
     [String] ->
     Bool ->
     Cabal.CommonSetupFlags
-setupHsCommonFlags verbosity mbWorkDir builddir targets keepTempFiles =
+setupHsCommonFlags toolLevel mbWorkDir builddir targets keepTempFiles =
     Cabal.CommonSetupFlags
         { setupDistPref = toFlag builddir
-        , setupVerbosity = toFlag $ verbosityFlags verbosity
+        , setupVerbosity = toFlag toolLevel
         , setupCabalFilePath = mempty
         , setupWorkingDir = maybeToFlag mbWorkDir
         , setupTargets = targets

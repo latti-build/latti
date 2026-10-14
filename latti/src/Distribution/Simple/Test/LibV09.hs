@@ -13,6 +13,8 @@ module Distribution.Simple.Test.LibV09
   , writeSimpleTestStub
   ) where
 
+import Latti.Process (Stdio (..), runProcessWith)
+import Latti.Logger (Logger, Severity (Info), logDebug, logInfo, terminalLogger)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Control.Monad (unless, when)
@@ -41,7 +43,7 @@ import Distribution.System
 import Distribution.TestSuite
 import qualified Distribution.Types.LocalBuildInfo as LBI
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import System.IO (stdout)
 
 import qualified Control.Exception as CE
 import qualified Data.ByteString.Lazy as LBS
@@ -57,7 +59,7 @@ import System.IO (hClose, hPutStr, openTempFile)
 import qualified System.Process as Process
 
 runTest
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> PD.PackageDescription
   -> LBI.LocalBuildInfo
   -> LBI.ComponentLocalBuildInfo
@@ -65,7 +67,7 @@ runTest
   -> TestFlags
   -> PD.TestSuite
   -> IO TestSuiteLog
-runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
+runTest logger stdio pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   let isCoverageEnabled = LBI.testCoverage lbi
       way = guessWay lbi
 
@@ -79,7 +81,7 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   -- Check that the test executable exists.
   exists <- doesFileExist cmd
   unless exists $
-    dieWithException verbosity $
+    dieWithException $
       Couldn'tFindTestProgLibV09 cmd
 
   -- Remove old .tix files if appropriate.
@@ -90,7 +92,7 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
   createDirectoryIfMissing True tDir
 
   -- Write summary notices indicating start of test suite
-  notice verbosity $ summarizeSuiteStart testName'
+  logInfo logger $ summarizeSuiteStart testName'
 
   suiteLog <- CE.bracket openCabalTemp removeFileForcibly $ \tempLog -> do
     -- Compute the appropriate environment for running the test suite
@@ -125,8 +127,8 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
     -- TODO: this setup is broken,
     -- if the test output is too big, we will deadlock.
     (rOut, wOut) <- Process.createPipe
-    (exitcode, logText) <- rawSystemProcAction
-      verbosity
+    (exitcode, logText) <- runProcessWith
+      logger
       (proc cmd' opts')
         { Process.env = Just shellEnv'
         , Process.std_in = Process.CreatePipe
@@ -138,6 +140,9 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
         hPutStr wIn $ show (tempLog, PD.testName suite)
         hClose wIn
 
+        -- The child has its own copy of the write end; ours must go, or
+        -- the read below never sees the end.
+        hClose wOut
         -- Append contents of temporary log file to the final human-
         -- readable log file
         logText <- LBS.hGetContents rOut
@@ -145,7 +150,7 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
         _ <- evaluate (force logText)
         return logText
     unless (exitcode == ExitSuccess) $
-      debug verbosity $
+      logDebug logger $
         cmd ++ " returned " ++ show exitcode
 
     -- Generate final log file name
@@ -183,15 +188,14 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
           when $
             (details > Never)
               && (not (suitePassed $ testLogs suiteLog) || details == Always)
-              && verbosityLevel verbosity >= Normal
     whenPrinting $ do
-      LBS.hPutStr (verbosityChosenOutputHandle verbosity) logText
+      LBS.hPutStr stdout logText
       putChar '\n'
 
     return suiteLog
 
   -- Write summary notice to terminal indicating end of test suite
-  notice verbosity $ summarizeSuiteFinish suiteLog
+  logInfo logger $ summarizeSuiteFinish suiteLog
 
   when isCoverageEnabled $ do
     -- Until #9493 is fixed, we expect cabal-install to pass one dist dir per
@@ -200,9 +204,9 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
     -- testsuite without a library to cover libraries in other packages of the
     -- same project
     when (null $ PD.allLibraries pkg_descr) $
-      dieWithException verbosity TestCoverageSupport
+      dieWithException TestCoverageSupport
 
-    markupPackage verbosity hpcMarkupInfo lbi distPref pkg_descr [suite]
+    markupPackage logger stdio hpcMarkupInfo lbi distPref pkg_descr [suite]
 
   return suiteLog
   where
@@ -216,7 +220,6 @@ runTest verbHandles pkg_descr lbi clbi hpcMarkupInfo flags suite = do
       hClose h >> return f
 
     distPref = fromFlag $ setupDistPref common
-    verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity common)
 
 -- TODO: This is abusing the notion of a 'PathTemplate'.  The result isn't
 -- necessarily a path.
@@ -303,12 +306,13 @@ stubMain tests = do
 -- by the calling Cabal process.
 stubRunTests :: [Test] -> IO TestLogs
 stubRunTests tests = do
-  logs <- traverse stubRunTests' tests
+  logger <- terminalLogger stdout Info
+  logs <- traverse (stubRunTests' logger) tests
   return $ GroupLogs "Default" logs
   where
-    stubRunTests' (Test t) = do
+    stubRunTests' logger (Test t) = do
       l <- run t >>= finish
-      summarizeTest (mkVerbosity defaultVerbosityHandles normal) Always l
+      summarizeTest logger Always l
       return l
       where
         finish (Finished result) =
@@ -319,10 +323,10 @@ stubRunTests tests = do
               , testResult = result
               }
         finish (Progress _ next) = next >>= finish
-    stubRunTests' g@(Group{}) = do
-      logs <- traverse stubRunTests' $ groupTests g
+    stubRunTests' logger g@(Group{}) = do
+      logs <- traverse (stubRunTests' logger) $ groupTests g
       return $ GroupLogs (groupName g) logs
-    stubRunTests' (ExtraOptions _ t) = stubRunTests' t
+    stubRunTests' logger (ExtraOptions _ t) = stubRunTests' logger t
     maybeDefaultOption opt =
       (\d -> Just (optionName opt, d)) =<< optionDefault opt
     defaultOptions testInst = mapMaybe maybeDefaultOption $ options testInst

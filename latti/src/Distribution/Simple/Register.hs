@@ -28,9 +28,7 @@
 -- generation and the unregister feature are not well used or tested.
 module Distribution.Simple.Register
   ( register
-  , registerWithHandles
   , unregister
-  , unregisterWithHandles
   , internalPackageDBPath
   , initPackageDB
   , doesPackageDBExist
@@ -47,6 +45,8 @@ module Distribution.Simple.Register
   , generalInstalledPackageInfo
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Process (Stdio (..))
 import Control.Monad (when)
 import Data.Foldable (for_)
 import Data.List (partition)
@@ -84,7 +84,7 @@ import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Utils.MapAccum
 import Distribution.Utils.Path
-import Distribution.Verbosity as Verbosity
+import Latti.Logger (Logger, logDebug, logInfo)
 import Distribution.Version
 import System.Directory
 import System.FilePath (isAbsolute)
@@ -95,27 +95,19 @@ import qualified Data.ByteString.Lazy.Char8 as BS.Char8
 -- Registration
 
 register
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> RegisterFlags
-  -- ^ Install in the user's database?; verbose
-  -> IO ()
-register = registerWithHandles defaultVerbosityHandles
-
-registerWithHandles
-  :: VerbosityHandles
+  :: Logger
+  -> Stdio
   -> PackageDescription
   -> LocalBuildInfo
   -> RegisterFlags
   -- ^ Install in the user's database?; verbose
   -> IO ()
-registerWithHandles verbHandles pkg_descr lbi0 flags = do
+register logger stdio pkg_descr lbi0 flags = do
   -- Duncan originally asked for us to not register/install files
   -- when there was no public library.  But with per-component
   -- configure, we legitimately need to install internal libraries
   -- so that we can get them.  So just unconditionally install.
-  let verbosity = mkVerbosity verbHandles (fromFlag $ registerVerbosity flags)
-  targets <- readTargetInfos verbosity pkg_descr lbi0 $ registerTargets flags
+  targets <- readTargetInfos logger pkg_descr lbi0 $ registerTargets flags
 
   -- It's important to register in build order, because ghc-pkg
   -- will complain if a dependency is not registered.
@@ -128,26 +120,26 @@ registerWithHandles verbHandles pkg_descr lbi0 flags = do
         CLib lib -> do
           let clbi = targetCLBI tgt
               lbi = lbi0{installedPkgs = index}
-          ipi <- generateOne verbHandles pkg_descr lib lbi clbi flags
+          ipi <- generateOne logger stdio pkg_descr lib lbi clbi flags
           return (Index.insert ipi index, Just ipi)
         _ -> return (index, Nothing)
 
-  registerAll verbHandles pkg_descr lbi0 flags (catMaybes ipi_mbs)
+  registerAll logger stdio pkg_descr lbi0 flags (catMaybes ipi_mbs)
 
 generateOne
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> PackageDescription
   -> Library
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -> RegisterFlags
   -> IO InstalledPackageInfo
-generateOne verbHandles pkg lib lbi clbi regFlags =
+generateOne logger _stdio pkg lib lbi clbi regFlags =
   do
     absPackageDBs <- absolutePackageDBPaths mbWorkDir packageDbs
     installedPkgInfo <-
       generateRegistrationInfo
-        verbosity
+        logger
         pkg
         lib
         lbi
@@ -156,7 +148,7 @@ generateOne verbHandles pkg lib lbi clbi regFlags =
         reloc
         distPref
         (registrationPackageDB absPackageDBs)
-    info verbosity (IPI.showInstalledPackageInfo installedPkgInfo)
+    logDebug logger (IPI.showInstalledPackageInfo installedPkgInfo)
     return installedPkgInfo
   where
     common = registerCommonFlags regFlags
@@ -170,17 +162,16 @@ generateOne verbHandles pkg lib lbi clbi regFlags =
         withPackageDB lbi
           ++ maybeToList (flagToMaybe (regPackageDB regFlags))
     distPref = fromFlag $ setupDistPref common
-    verbosity = mkVerbosity verbHandles (fromFlag $ setupVerbosity common)
     mbWorkDir = flagToMaybe $ setupWorkingDir common
 
 registerAll
-  :: VerbosityHandles
+  :: Logger -> Stdio
   -> PackageDescription
   -> LocalBuildInfo
   -> RegisterFlags
   -> [InstalledPackageInfo]
   -> IO ()
-registerAll verbHandles pkg lbi regFlags ipis =
+registerAll logger stdio pkg lbi regFlags ipis =
   do
     when (Just True == flagToMaybe (regPrintId regFlags)) $ do
       for_ ipis $ \installedPkgInfo ->
@@ -189,7 +180,7 @@ registerAll verbHandles pkg lbi regFlags ipis =
           ( packageId installedPkgInfo == packageId pkg
               && IPI.sourceLibName installedPkgInfo == LMainLibName
           )
-          $ notice verbosity
+          $ logInfo logger
           $ prettyShow (IPI.installedUnitId installedPkgInfo)
 
     -- Three different modes:
@@ -200,13 +191,14 @@ registerAll verbHandles pkg lbi regFlags ipis =
         | otherwise -> do
             for_ ipis $ \ipi -> do
               setupMessage'
-                verbosity
+                logger
                 "Registering"
                 (packageId pkg)
                 (CLibName (IPI.sourceLibName ipi))
                 (Just (IPI.instantiatedWith ipi))
               registerPackage
-                verbosity
+                logger
+                stdio
                 (compiler lbi)
                 (withPrograms lbi)
                 (mbWorkDirLBI lbi)
@@ -230,8 +222,6 @@ registerAll verbHandles pkg lbi regFlags ipis =
       ordNub $
         withPackageDB lbi
           ++ maybeToList (flagToMaybe (regPackageDB regFlags))
-    common = registerCommonFlags regFlags
-    verbosity = mkVerbosity verbHandles (fromFlag (setupVerbosity common))
     mbWorkDir = mbWorkDirLBI lbi
 
     writeRegistrationFileOrDirectory = do
@@ -239,10 +229,10 @@ registerAll verbHandles pkg lbi regFlags ipis =
       deletePackageDB regFile
       case ipis of
         [installedPkgInfo] -> do
-          info verbosity ("Creating package registration file: " ++ regFile)
+          logDebug logger ("Creating package registration file: " ++ regFile)
           writeUTF8File regFile (IPI.showInstalledPackageInfo installedPkgInfo)
         _ -> do
-          info verbosity ("Creating package registration directory: " ++ regFile)
+          logDebug logger ("Creating package registration directory: " ++ regFile)
           createDirectory regFile
           let num_ipis = length ipis
               lpad m xs = replicate (m - length ys) '0' ++ ys
@@ -256,14 +246,14 @@ registerAll verbHandles pkg lbi regFlags ipis =
 
     writeRegisterScript =
       withHcPkg
-        verbosity
+        logger
         "Registration scripts are not implemented for this compiler"
         (compiler lbi)
         (withPrograms lbi)
-        (writeHcPkgRegisterScript verbosity mbWorkDir ipis packageDbs)
+        (writeHcPkgRegisterScript logger mbWorkDir ipis packageDbs)
 
 generateRegistrationInfo
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> Library
   -> LocalBuildInfo
@@ -273,7 +263,7 @@ generateRegistrationInfo
   -> SymbolicPath Pkg (Dir Dist)
   -> PackageDB
   -> IO InstalledPackageInfo
-generateRegistrationInfo verbosity pkg lib lbi clbi inplace reloc distPref packageDb = do
+generateRegistrationInfo logger pkg lib lbi clbi inplace reloc distPref packageDb = do
   inplaceDir <- absoluteWorkingDirLBI lbi
   installedPkgInfo <-
     if inplace
@@ -292,11 +282,11 @@ generateRegistrationInfo verbosity pkg lib lbi clbi inplace reloc distPref packa
               clbi
           )
       else do
-        abi_hash <- abiHash verbosity pkg distPref lbi lib clbi
+        abi_hash <- abiHash logger pkg distPref lbi lib clbi
         if reloc
           then
             relocRegistrationInfo
-              verbosity
+              logger
               pkg
               lib
               lbi
@@ -317,17 +307,17 @@ generateRegistrationInfo verbosity pkg lib lbi clbi inplace reloc distPref packa
 
 -- | Compute the 'AbiHash' of a library that we built inplace.
 abiHash
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> SymbolicPath Pkg (Dir Dist)
   -> LocalBuildInfo
   -> Library
   -> ComponentLocalBuildInfo
   -> IO AbiHash
-abiHash verbosity pkg distPref lbi lib clbi =
+abiHash logger pkg distPref lbi lib clbi =
   case compilerFlavor comp of
     GHC -> do
-      fmap mkAbiHash $ GHC.libAbiHash verbosity pkg lbi' lib clbi
+      fmap mkAbiHash $ GHC.libAbiHash logger pkg lbi' lib clbi
     _ -> return (mkAbiHash "")
   where
     comp = compiler lbi
@@ -339,7 +329,7 @@ abiHash verbosity pkg distPref lbi lib clbi =
         }
 
 relocRegistrationInfo
-  :: Verbosity
+  :: Logger
   -> PackageDescription
   -> Library
   -> LocalBuildInfo
@@ -347,10 +337,10 @@ relocRegistrationInfo
   -> AbiHash
   -> PackageDB
   -> IO InstalledPackageInfo
-relocRegistrationInfo verbosity pkg lib lbi clbi abi_hash packageDb =
+relocRegistrationInfo logger pkg lib lbi clbi abi_hash packageDb =
   case compilerFlavor (compiler lbi) of
     GHC -> do
-      fs <- GHC.pkgRoot verbosity lbi packageDb
+      fs <- GHC.pkgRoot logger lbi packageDb
       return
         ( relocatableInstalledPackageInfo
             pkg
@@ -360,23 +350,24 @@ relocRegistrationInfo verbosity pkg lib lbi clbi abi_hash packageDb =
             clbi
             fs
         )
-    _ -> dieWithException verbosity RelocRegistrationInfo
+    _ -> dieWithException RelocRegistrationInfo
 
-initPackageDB :: Verbosity -> Compiler -> ProgramDb -> FilePath -> IO ()
-initPackageDB verbosity comp progdb dbPath =
-  createPackageDB verbosity comp progdb dbPath
+initPackageDB :: Logger -> Stdio -> Compiler -> ProgramDb -> FilePath -> IO ()
+initPackageDB logger stdio comp progdb dbPath =
+  createPackageDB logger stdio comp progdb dbPath
 
 -- | Create an empty package DB at the specified location.
 createPackageDB
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Compiler
   -> ProgramDb
   -> FilePath
   -> IO ()
-createPackageDB verbosity comp progdb dbPath =
+createPackageDB logger stdio comp progdb dbPath =
   case compilerFlavor comp of
-    GHC -> HcPkg.init (GHC.hcPkgInfo progdb) verbosity dbPath
-    _ -> dieWithException verbosity CreatePackageDB
+    GHC -> HcPkg.init (GHC.hcPkgInfo progdb) logger stdio dbPath
+    _ -> dieWithException CreatePackageDB
 
 doesPackageDBExist :: FilePath -> IO Bool
 doesPackageDBExist dbPath = do
@@ -394,35 +385,37 @@ deletePackageDB =
 -- | Run @hc-pkg@ using a given package DB stack, directly forwarding the
 -- provided command-line arguments to it.
 invokeHcPkg
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Compiler
   -> ProgramDb
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDBStack
   -> [String]
   -> IO ()
-invokeHcPkg verbosity comp progdb mbWorkDir dbStack extraArgs =
+invokeHcPkg logger stdio comp progdb mbWorkDir dbStack extraArgs =
   withHcPkg
-    verbosity
+    logger
     "invokeHcPkg"
     comp
     progdb
-    (\hpi -> HcPkg.invoke hpi verbosity mbWorkDir dbStack extraArgs)
+    (\hpi -> HcPkg.invoke hpi logger stdio mbWorkDir dbStack extraArgs)
 
 withHcPkg
-  :: Verbosity
+  :: Logger
   -> String
   -> Compiler
   -> ProgramDb
   -> (HcPkg.ConfiguredProgram -> IO a)
   -> IO a
-withHcPkg verbosity name comp progdb f =
+withHcPkg _logger name comp progdb f =
   case compilerFlavor comp of
     GHC -> f (GHC.hcPkgInfo progdb)
-    _ -> dieWithException verbosity $ WithHcPkg name
+    _ -> dieWithException $ WithHcPkg name
 
 registerPackage
-  :: Verbosity
+  :: Logger
+  -> Stdio
   -> Compiler
   -> ProgramDb
   -> Maybe (SymbolicPath CWD (Dir from))
@@ -430,27 +423,27 @@ registerPackage
   -> InstalledPackageInfo
   -> HcPkg.RegisterOptions
   -> IO ()
-registerPackage verbosity comp progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
+registerPackage logger stdio comp progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
   case compilerFlavor comp of
-    GHC -> GHC.registerPackage verbosity progdb mbWorkDir packageDbs installedPkgInfo registerOptions
+    GHC -> GHC.registerPackage logger stdio progdb mbWorkDir packageDbs installedPkgInfo registerOptions
     _
       | HcPkg.registerMultiInstance registerOptions ->
-          dieWithException verbosity RegisMultiplePkgNotSupported
-    _ -> dieWithException verbosity RegisteringNotImplemented
+          dieWithException RegisMultiplePkgNotSupported
+    _ -> dieWithException RegisteringNotImplemented
 
 writeHcPkgRegisterScript
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> [InstalledPackageInfo]
   -> PackageDBStack
   -> HcPkg.ConfiguredProgram
   -> IO ()
-writeHcPkgRegisterScript verbosity mbWorkDir ipis packageDbs hpi = do
+writeHcPkgRegisterScript logger mbWorkDir ipis packageDbs hpi = do
   let genScript installedPkgInfo =
         let invocation =
               HcPkg.registerInvocation
                 hpi
-                Verbosity.Normal
+                Normal
                 mbWorkDir
                 packageDbs
                 installedPkgInfo
@@ -461,7 +454,7 @@ writeHcPkgRegisterScript verbosity mbWorkDir ipis packageDbs hpi = do
       regScript = unlines scripts
 
   let out_file = interpretSymbolicPath mbWorkDir regScriptFileName
-  info verbosity ("Creating package registration script: " ++ out_file)
+  logDebug logger ("Creating package registration script: " ++ out_file)
   writeUTF8File out_file regScript
   setFileExecutable out_file
 
@@ -712,15 +705,10 @@ relocatableInstalledPackageInfo pkg abi_hash lib lbi clbi pkgroot =
 -- -----------------------------------------------------------------------------
 -- Unregistration
 
-unregister :: PackageDescription -> LocalBuildInfo -> RegisterFlags -> IO ()
-unregister = unregisterWithHandles defaultVerbosityHandles
-
-unregisterWithHandles :: VerbosityHandles -> PackageDescription -> LocalBuildInfo -> RegisterFlags -> IO ()
-unregisterWithHandles verbHandles pkg lbi regFlags = do
+unregister :: Logger -> Stdio -> PackageDescription -> LocalBuildInfo -> RegisterFlags -> IO ()
+unregister logger stdio pkg lbi regFlags = do
   let pkgid = packageId pkg
-      common = registerCommonFlags regFlags
       genScript = fromFlag (regGenScript regFlags)
-      verbosity = mkVerbosity verbHandles (fromFlag (setupVerbosity common))
       packageDb =
         fromFlagOrDefault
           (registrationPackageDB (withPackageDB lbi))
@@ -730,7 +718,7 @@ unregisterWithHandles verbHandles pkg lbi regFlags = do
         let invocation =
               HcPkg.unregisterInvocation
                 hpi
-                Verbosity.Normal
+                Normal
                 mbWorkDir
                 packageDb
                 pkgid
@@ -739,10 +727,10 @@ unregisterWithHandles verbHandles pkg lbi regFlags = do
                 writeFileAtomic
                   unregScriptFileName
                   (BS.Char8.pack $ invocationAsSystemScript buildOS invocation)
-              else runProgramInvocation verbosity invocation
-  setupMessage verbosity "Unregistering" pkgid
+              else runProgramInvocation logger stdio invocation
+  setupMessage logger "Unregistering" pkgid
   withHcPkg
-    verbosity
+    logger
     "unregistering is only implemented for GHC"
     (compiler lbi)
     (withPrograms lbi)

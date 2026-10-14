@@ -65,6 +65,7 @@ module Distribution.Simple.ShowBuildInfo
   , mkComponentInfo
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import System.FilePath
 
 import Data.Maybe (fromMaybe)
@@ -84,7 +85,6 @@ import Distribution.Text
 import Distribution.Types.TargetInfo
 import Distribution.Utils.Json
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 -- | Construct a JSON document describing the build information for a
 -- package.

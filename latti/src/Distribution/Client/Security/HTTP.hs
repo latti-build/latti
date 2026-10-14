@@ -26,9 +26,7 @@ import Distribution.Client.HttpUtils (
 import Distribution.Client.Utils (
     withTempFileName,
  )
-import Distribution.Verbosity (
-    Verbosity,
- )
+import Latti.Logger (Logger)
 
 import Control.Exception (Exception (..), IOException)
 import Data.List (intercalate)
@@ -63,42 +61,42 @@ import qualified Hackage.Security.Util.Pretty as HC
 --   is a source of inefficiency; and it means that the security library cannot
 --   insist on a minimum download rate (potential security attack).
 --   Fixing it however would require changing the 'HttpTransport'.
-transportAdapter :: Verbosity -> IO HttpTransport -> HttpLib
-transportAdapter verbosity getTransport =
+transportAdapter :: Logger -> IO HttpTransport -> HttpLib
+transportAdapter logger getTransport =
     HttpLib
         { httpGet = \headers uri callback -> do
             transport <- getTransport
-            httpGetImpl verbosity transport headers uri callback
+            httpGetImpl logger transport headers uri callback
         , httpGetRange = \headers uri range callback -> do
             transport <- getTransport
-            getRange verbosity transport headers uri range callback
+            getRange logger transport headers uri range callback
         }
 
 httpGetImpl ::
     HC.Throws HC.SomeRemoteError =>
-    Verbosity ->
+    Logger ->
     HttpTransport ->
     [HC.HttpRequestHeader] ->
     URI ->
     ([HC.HttpResponseHeader] -> HC.BodyReader -> IO a) ->
     IO a
-httpGetImpl verbosity transport reqHeaders uri callback = wrapCustomEx $ do
-    get' verbosity transport reqHeaders uri Nothing $ \code respHeaders br ->
+httpGetImpl logger transport reqHeaders uri callback = wrapCustomEx $ do
+    get' logger transport reqHeaders uri Nothing $ \code respHeaders br ->
         case code of
             200 -> callback respHeaders br
             _ -> HC.throwChecked $ UnexpectedResponse uri code
 
 getRange ::
     HC.Throws HC.SomeRemoteError =>
-    Verbosity ->
+    Logger ->
     HttpTransport ->
     [HC.HttpRequestHeader] ->
     URI ->
     (Int, Int) ->
     (HC.HttpStatus -> [HC.HttpResponseHeader] -> HC.BodyReader -> IO a) ->
     IO a
-getRange verbosity transport reqHeaders uri range callback = wrapCustomEx $ do
-    get' verbosity transport reqHeaders uri (Just range) $ \code respHeaders br ->
+getRange logger transport reqHeaders uri range callback = wrapCustomEx $ do
+    get' logger transport reqHeaders uri (Just range) $ \code respHeaders br ->
         case code of
             200 -> callback HC.HttpStatus200OK respHeaders br
             206 -> callback HC.HttpStatus206PartialContent respHeaders br
@@ -106,17 +104,17 @@ getRange verbosity transport reqHeaders uri range callback = wrapCustomEx $ do
 
 -- | Internal generalization of 'get' and 'getRange'
 get' ::
-    Verbosity ->
+    Logger ->
     HttpTransport ->
     [HC.HttpRequestHeader] ->
     URI ->
     Maybe (Int, Int) ->
     (HttpCode -> [HC.HttpResponseHeader] -> HC.BodyReader -> IO a) ->
     IO a
-get' verbosity transport reqHeaders uri mRange callback = do
+get' logger transport reqHeaders uri mRange callback = do
     tempDir <- getTemporaryDirectory
     withTempFileName tempDir "transportAdapterGet" $ \temp -> do
-        (code, _etag) <- getHttp transport verbosity uri Nothing temp reqHeaders'
+        (code, _etag) <- getHttp transport logger uri Nothing temp reqHeaders'
         br <- HC.bodyReaderFromBS =<< BS.L.readFile temp
         callback code [HC.HttpResponseAcceptRangesBytes] br
   where

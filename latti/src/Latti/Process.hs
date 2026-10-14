@@ -18,6 +18,7 @@ module Latti.Process (
     -- * Where a child's streams go
     Stdio (..),
     detached,
+    terminal,
     inherit,
 
     -- * Running
@@ -54,6 +55,11 @@ data Stdio = Stdio
 -- process writes them. For every process a build starts.
 detached :: Handle -> Stdio
 detached h = Stdio{stdioIn = NoStream, stdioOut = UseHandle h, stdioErr = UseHandle h}
+
+-- | No stdin; stdout and stderr as latti has them. For a process whose
+-- output is the user's to read, such as a test suite.
+terminal :: Stdio
+terminal = Stdio{stdioIn = NoStream, stdioOut = Inherit, stdioErr = Inherit}
 
 -- | The terminal, as latti has it. For @latti run@ and nothing else.
 inherit :: Stdio

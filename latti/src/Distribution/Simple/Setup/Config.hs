@@ -44,6 +44,7 @@ module Distribution.Simple.Setup.Config
   , installDirsOptions
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Binary (Binary)
 import Data.Function (on)
 import Distribution.Utils.Structured (Structured)
@@ -51,7 +52,6 @@ import GHC.Generics (Generic, Generically (..))
 
 import Data.Semigroup (Last (..))
 import qualified Distribution.Compat.CharParsing as P
-import GHC.Stack (HasCallStack)
 import Distribution.Compiler
 import Distribution.ModuleName
 import Distribution.PackageDescription
@@ -73,7 +73,6 @@ import Distribution.Types.PackageVersionConstraint
 import Distribution.Types.UnitId
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Distribution.Verbosity
 
 import qualified Text.PrettyPrint as Disp
 
@@ -243,7 +242,7 @@ data ConfigFlags = ConfigFlags
   deriving (Generic, Read, Show)
 
 pattern ConfigCommonFlags
-  :: Flag VerbosityFlags
+  :: Flag VerbosityLevel
   -> Flag (SymbolicPath Pkg (Dir Dist))
   -> Flag (SymbolicPath CWD (Dir Pkg))
   -> Flag (SymbolicPath Pkg File)
@@ -271,7 +270,7 @@ instance Structured ConfigFlags
 
 -- | More convenient version of 'configPrograms'. Results in an
 -- 'error' if internal invariant is violated.
-configPrograms :: HasCallStack => ConfigFlags -> ProgramDb
+configPrograms :: ConfigFlags -> ProgramDb
 configPrograms =
   maybe (error "FIXME: remove configPrograms") getLast . configPrograms_
 

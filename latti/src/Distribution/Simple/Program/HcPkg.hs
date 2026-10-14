@@ -42,6 +42,8 @@ module Distribution.Simple.Program.HcPkg
   , listInvocation
   ) where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Process (Stdio (..))
 import Prelude hiding (init)
 import Control.Applicative (Alternative((<|>)))
 import Control.Exception (Exception(displayException), IOException, catch)
@@ -85,7 +87,7 @@ import Distribution.Utils.Path
   , interpretSymbolicPath
   , interpretSymbolicPathCWD
   )
-import Distribution.Verbosity (Verbosity, VerbosityLevel (..), verbosityLevel)
+import Latti.Logger (Logger)
 
 import Data.List (stripPrefix)
 import System.FilePath as FilePath
@@ -103,21 +105,22 @@ import qualified System.FilePath.Posix as FilePath.Posix
 -- | Call @hc-pkg@ to initialise a package database at the location {path}.
 --
 -- > hc-pkg init {path}
-init :: ConfiguredProgram -> Verbosity -> FilePath -> IO ()
-init hpi verbosity path =
-  runProgramInvocation verbosity (initInvocation hpi verbosity path)
+init :: ConfiguredProgram -> Logger -> Stdio -> FilePath -> IO ()
+init hpi logger stdio path =
+  runProgramInvocation logger stdio (initInvocation hpi Normal path)
 
 -- | Run @hc-pkg@ using a given package DB stack, directly forwarding the
 -- provided command-line arguments to it.
 invoke
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDBStack
   -> [String]
   -> IO ()
-invoke ghcProg verbosity mbWorkDir dbStack extraArgs =
-  runProgramInvocation verbosity invocation
+invoke ghcProg logger stdio mbWorkDir dbStack extraArgs =
+  runProgramInvocation logger stdio invocation
   where
     args = packageDbStackOpts dbStack ++ extraArgs
     invocation = programInvocationCwd mbWorkDir ghcProg args
@@ -150,30 +153,30 @@ defaultRegisterOptions =
 -- > hc-pkg register {filename | -} [--user | --global | --package-db]
 register
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBStackS from
   -> InstalledPackageInfo
   -> RegisterOptions
   -> IO ()
-register hpi verbosity mbWorkDir packagedbs pkgInfo registerOptions
+register hpi logger stdio mbWorkDir packagedbs pkgInfo registerOptions
   | registerMultiInstance registerOptions =
       do
         let pkgdb = registrationPackageDB packagedbs
-        writeRegistrationFileDirectly verbosity mbWorkDir pkgdb pkgInfo
-        recache hpi verbosity mbWorkDir pkgdb
+        writeRegistrationFileDirectly logger mbWorkDir pkgdb pkgInfo
+        recache hpi logger stdio mbWorkDir pkgdb
   | otherwise =
-      runProgramInvocation
-        verbosity
-        (registerInvocation hpi (verbosityLevel verbosity) mbWorkDir packagedbs pkgInfo registerOptions)
+      runProgramInvocation logger stdio
+        (registerInvocation hpi Normal mbWorkDir packagedbs pkgInfo registerOptions)
 
 writeRegistrationFileDirectly
-  :: Verbosity
+  :: Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBS from
   -> InstalledPackageInfo
   -> IO ()
-writeRegistrationFileDirectly verbosity mbWorkDir package pkgInfo =
+writeRegistrationFileDirectly _logger mbWorkDir package pkgInfo =
   case package of
     (SpecificPackageDB dir) -> do
       let pkgfile = interpretSymbolicPath mbWorkDir dir </> prettyShow (installedUnitId pkgInfo) <.> "conf"
@@ -181,96 +184,94 @@ writeRegistrationFileDirectly verbosity mbWorkDir package pkgInfo =
     _ -> do
       -- We don't know here what the dir for the global or user dbs are,
       -- if that's needed it'll require a bit more plumbing to support.
-      dieWithException verbosity OnlySupportSpecificPackageDb
+      dieWithException OnlySupportSpecificPackageDb
 
 -- | Call @hc-pkg@ to unregister a package
 --
 -- > hc-pkg unregister [pkgid] [--user | --global | --package-db]
-unregister :: ConfiguredProgram -> Verbosity -> Maybe (SymbolicPath CWD (Dir Pkg)) -> PackageDB -> PackageId -> IO ()
-unregister hpi verbosity mbWorkDir packagedb pkgid =
-  runProgramInvocation
-    verbosity
-    (unregisterInvocation hpi (verbosityLevel verbosity) mbWorkDir packagedb pkgid)
+unregister :: ConfiguredProgram -> Logger -> Stdio -> Maybe (SymbolicPath CWD (Dir Pkg)) -> PackageDB -> PackageId -> IO ()
+unregister hpi logger stdio mbWorkDir packagedb pkgid =
+  runProgramInvocation logger stdio
+    (unregisterInvocation hpi Normal mbWorkDir packagedb pkgid)
 
 -- | Call @hc-pkg@ to recache the registered packages.
 --
 -- > hc-pkg recache [--user | --global | --package-db]
-recache :: ConfiguredProgram -> Verbosity -> Maybe (SymbolicPath CWD (Dir from)) -> PackageDBS from -> IO ()
-recache hpi verbosity mbWorkDir packagedb =
-  runProgramInvocation
-    verbosity
-    (recacheInvocation hpi (verbosityLevel verbosity) mbWorkDir packagedb)
+recache :: ConfiguredProgram -> Logger -> Stdio -> Maybe (SymbolicPath CWD (Dir from)) -> PackageDBS from -> IO ()
+recache hpi logger stdio mbWorkDir packagedb =
+  runProgramInvocation logger stdio
+    (recacheInvocation hpi Normal mbWorkDir packagedb)
 
 -- | Call @hc-pkg@ to expose a package.
 --
 -- > hc-pkg expose [pkgid] [--user | --global | --package-db]
 expose
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> PackageId
   -> IO ()
-expose hpi verbosity mbWorkDir packagedb pkgid =
-  runProgramInvocation
-    verbosity
-    (exposeInvocation hpi (verbosityLevel verbosity) mbWorkDir packagedb pkgid)
+expose hpi logger stdio mbWorkDir packagedb pkgid =
+  runProgramInvocation logger stdio
+    (exposeInvocation hpi Normal mbWorkDir packagedb pkgid)
 
 -- | Call @hc-pkg@ to retrieve a specific package
 --
 -- > hc-pkg describe [pkgid] [--user | --global | --package-db]
 describe
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDBStack
   -> PackageId
   -> IO [InstalledPackageInfo]
-describe ghcProg verbosity mbWorkDir packagedb pid = do
+describe ghcProg logger mbWorkDir packagedb pid = do
   output <-
     getProgramInvocationLBS
-      verbosity
-      (describeInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb pid)
+      logger
+      (describeInvocation ghcProg Normal mbWorkDir packagedb pid)
       `catch` \(_ :: IOException) -> return mempty
 
   case parsePackages output of
     Left ok -> return ok
-    _ -> dieWithException verbosity $ FailedToParseOutputDescribe (programId ghcProg) pid
+    _ -> dieWithException $ FailedToParseOutputDescribe (programId ghcProg) pid
 
 -- | Call @hc-pkg@ to hide a package.
 --
 -- > hc-pkg hide [pkgid] [--user | --global | --package-db]
 hide
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
+  -> Stdio
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> PackageId
   -> IO ()
-hide hpi verbosity mbWorkDir packagedb pkgid =
-  runProgramInvocation
-    verbosity
-    (hideInvocation hpi (verbosityLevel verbosity) mbWorkDir packagedb pkgid)
+hide hpi logger stdio mbWorkDir packagedb pkgid =
+  runProgramInvocation logger stdio
+    (hideInvocation hpi Normal mbWorkDir packagedb pkgid)
 
 -- | Call @hc-pkg@ to get all the details of all the packages in the given
 -- package database.
 dump
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBX (SymbolicPath from (Dir PkgDB))
   -> IO [InstalledPackageInfo]
-dump ghcProg verbosity mbWorkDir packagedb = do
+dump ghcProg logger mbWorkDir packagedb = do
   output <-
     getProgramInvocationLBS
-      verbosity
-      (dumpInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb)
+      logger
+      (dumpInvocation ghcProg Normal mbWorkDir packagedb)
       `catch` \(e :: IOException) ->
-        dieWithException verbosity $ DumpFailed (programId ghcProg) (displayException e)
+        dieWithException $ DumpFailed (programId ghcProg) (displayException e)
 
   case parsePackages output of
     Left ok -> return ok
-    _ -> dieWithException verbosity $ FailedToParseOutputDump (programId ghcProg)
+    _ -> dieWithException $ FailedToParseOutputDump (programId ghcProg)
 
 parsePackages :: LBS.ByteString -> Either [InstalledPackageInfo] [String]
 parsePackages lbs0 =
@@ -370,20 +371,20 @@ setUnitId pkginfo = pkginfo
 -- the source 'PackageId' which is not necessarily unique in any package db.
 list
   :: ConfiguredProgram
-  -> Verbosity
+  -> Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> IO [PackageId]
-list ghcProg verbosity mbWorkDir packagedb = do
+list ghcProg logger mbWorkDir packagedb = do
   output <-
     getProgramInvocationOutput
-      verbosity
-      (listInvocation ghcProg (verbosityLevel verbosity) mbWorkDir packagedb)
-      `catch` \(_ :: IOException) -> dieWithException verbosity $ ListFailed (programId ghcProg)
+      logger
+      (listInvocation ghcProg Normal mbWorkDir packagedb)
+      `catch` \(_ :: IOException) -> dieWithException $ ListFailed (programId ghcProg)
 
   case parsePackageIds output of
     Just ok -> return ok
-    _ -> dieWithException verbosity $ FailedToParseOutputList (programId ghcProg)
+    _ -> dieWithException $ FailedToParseOutputList (programId ghcProg)
   where
     parsePackageIds = traverse simpleParsec . words
 
@@ -391,13 +392,13 @@ list ghcProg verbosity mbWorkDir packagedb = do
 -- The program invocations
 --
 
-initInvocation :: ConfiguredProgram -> Verbosity -> FilePath -> ProgramInvocation
+initInvocation :: ConfiguredProgram -> VerbosityLevel -> FilePath -> ProgramInvocation
 initInvocation ghcProg verbosity path =
   programInvocation ghcProg args
   where
     args =
       ["init", path]
-        ++ verbosityOpts (verbosityLevel verbosity)
+        ++ verbosityOpts verbosity
 
 registerInvocation
   :: ConfiguredProgram
@@ -495,7 +496,7 @@ dumpInvocation
   -> Maybe (SymbolicPath CWD (Dir from))
   -> PackageDBX (SymbolicPath from (Dir PkgDB))
   -> ProgramInvocation
-dumpInvocation ghcProg _verbosity mbWorkDir packagedb =
+dumpInvocation ghcProg _logger mbWorkDir packagedb =
   (programInvocationCwd mbWorkDir ghcProg args)
     { progInvokeOutputEncoding = IOEncodingUTF8
     }
@@ -513,7 +514,7 @@ listInvocation
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> PackageDB
   -> ProgramInvocation
-listInvocation ghcProg _verbosity mbWorkDir packagedb =
+listInvocation ghcProg _logger mbWorkDir packagedb =
   (programInvocationCwd mbWorkDir ghcProg args)
     { progInvokeOutputEncoding = IOEncodingUTF8
     }

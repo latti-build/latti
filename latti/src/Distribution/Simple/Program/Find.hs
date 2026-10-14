@@ -42,7 +42,7 @@ import Distribution.Simple.Program.Run (getEnvironment)
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Verbosity
+import Latti.Logger (Logger, logDebug)
 
 import System.Directory
   ( findExecutable
@@ -64,20 +64,20 @@ defaultProgramSearchPath :: ProgramSearchPath
 defaultProgramSearchPath = [ProgramSearchPathDefault]
 
 logExtraProgramSearchPath
-  :: Verbosity
+  :: Logger
   -> [FilePath]
   -> IO ()
-logExtraProgramSearchPath verbosity extraPaths =
-  info verbosity . unlines $
+logExtraProgramSearchPath logger extraPaths =
+  logDebug logger . unlines $
     "Including the following directories in PATH:"
       : map ("- " ++) extraPaths
 
 logExtraProgramOverrideEnv
-  :: Verbosity
+  :: Logger
   -> [(String, Maybe String)]
   -> IO ()
-logExtraProgramOverrideEnv verbosity extraEnv =
-  info verbosity . unlines $
+logExtraProgramOverrideEnv logger extraEnv =
+  logDebug logger . unlines $
     "Including the following environment variable overrides:"
       : [ "- " ++ case mbVal of
           Nothing -> "unset " ++ var
@@ -86,16 +86,16 @@ logExtraProgramOverrideEnv verbosity extraEnv =
         ]
 
 findProgramOnSearchPath
-  :: Verbosity
+  :: Logger
   -> ProgramSearchPath
   -> FilePath
   -> IO (Maybe (FilePath, [FilePath]))
-findProgramOnSearchPath verbosity searchpath prog = do
-  debug verbosity $ "Searching for " ++ prog ++ " in path."
+findProgramOnSearchPath logger searchpath prog = do
+  logDebug logger $ "Searching for " ++ prog ++ " in path."
   res <- tryPathElems [] searchpath
   case res of
-    Nothing -> debug verbosity ("Cannot find " ++ prog ++ " on the path")
-    Just (path, _) -> debug verbosity ("Found " ++ prog ++ " at " ++ path)
+    Nothing -> logDebug logger ("Cannot find " ++ prog ++ " on the path")
+    Just (path, _) -> logDebug logger ("Found " ++ prog ++ " at " ++ path)
   return res
   where
     tryPathElems
@@ -158,16 +158,16 @@ findProgramOnSearchPath verbosity searchpath prog = do
 -- | Adds some paths to the "PATH" entry in the key-value environment provided
 -- or if there is none, looks up @$PATH@ in the real environment.
 getExtraPathEnv
-  :: Verbosity
+  :: Logger
   -> [(String, Maybe String)]
   -> [FilePath]
   -> IO [(String, Maybe String)]
 getExtraPathEnv _ _ [] = return []
-getExtraPathEnv verbosity env extras = do
+getExtraPathEnv logger env extras = do
   mb_path <- case lookup "PATH" env of
     Just x -> return x
     Nothing -> lookupEnv "PATH"
-  logExtraProgramSearchPath verbosity extras
+  logExtraProgramSearchPath logger extras
   let extra = intercalate [searchPathSeparator] extras
       path' = case mb_path of
         Nothing -> extra

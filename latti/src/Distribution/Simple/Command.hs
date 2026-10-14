@@ -760,7 +760,7 @@ editDistance xs ys = table Array.! (m, n)
 noExtraFlags :: [String] -> IO ()
 noExtraFlags [] = return ()
 noExtraFlags extraFlags =
-  dieNoVerbosity $ "Unrecognised flags: " ++ intercalate ", " extraFlags
+  die' $ "Unrecognised flags: " ++ intercalate ", " extraFlags
 
 -- TODO: eliminate this function and turn it into a variant on commandAddAction
 --      instead like commandAddActionNoArgs that doesn't supply the [String]

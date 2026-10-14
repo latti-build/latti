@@ -6,6 +6,8 @@
 
 module Distribution.Simple.GHC.Build.ExtraSources where
 
+import Distribution.Verbosity (VerbosityLevel (..))
+import Latti.Process (Stdio (..))
 import Control.Monad
 import Data.Foldable
 import Distribution.Simple.Flag
@@ -27,7 +29,7 @@ import Distribution.Simple.Setup.Common (commonSetupTempFileOptions)
 import Distribution.System (Arch (JavaScript), Platform (..))
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Utils.Path
-import Distribution.Verbosity (VerbosityHandles, VerbosityLevel, mkVerbosity, verbosityLevel)
+import Latti.Logger (Logger, logDebug)
 
 -- | An action that builds all the extra build sources of a component, i.e. C,
 -- C++, Js, Asm, C-- sources.
@@ -40,7 +42,7 @@ buildAllExtraSources
   -- ^ The build directory for this target
   -> (Bool -> [BuildWay], Bool -> BuildWay, BuildWay)
   -- ^ Needed build ways
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -- ^ Logging handles
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
@@ -68,7 +70,7 @@ buildCSources
     -- ^ The build directory for this target
     -> (Bool -> [BuildWay], Bool -> BuildWay, BuildWay)
     -- ^ Needed build ways
-    -> VerbosityHandles
+    -> Logger -> Stdio
     -- ^ Logging handles
     -> PreBuildComponentInputs
     -- ^ The context and component being built in it.
@@ -100,7 +102,7 @@ buildCxxSources mbMainFile =
                 cxxFiles ++ [main]
           _otherwise -> cxxFiles
     )
-buildJsSources _mbMainFile ghcProg buildTargetDir neededWays verbHandles = do
+buildJsSources _mbMainFile ghcProg buildTargetDir neededWays logger stdio = do
   Platform hostArch _ <- hostPlatform <$> localBuildInfo
   let hasJsSupport = hostArch == JavaScript
   buildExtraSources
@@ -118,7 +120,7 @@ buildJsSources _mbMainFile ghcProg buildTargetDir neededWays verbHandles = do
     ghcProg
     buildTargetDir
     neededWays
-    verbHandles
+    logger stdio
 buildAsmSources _mbMainFile =
   buildExtraSources
     "Assembler Sources"
@@ -158,7 +160,7 @@ buildExtraSources
   -- ^ The build directory for this target
   -> (Bool -> [BuildWay], Bool -> BuildWay, BuildWay)
   -- ^ Needed build ways
-  -> VerbosityHandles
+  -> Logger -> Stdio
   -- ^ Handles for logging
   -> PreBuildComponentInputs
   -- ^ The context and component being built in it.
@@ -171,11 +173,10 @@ buildExtraSources
   ghcProg
   buildTargetDir
   (neededLibWays, neededFLibWay, neededExeWay)
-  verbHandles =
+  logger stdio =
     \PreBuildComponentInputs{buildingWhat, localBuildInfo = lbi, targetInfo} -> do
       let
         bi = componentBuildInfo (targetComponent targetInfo)
-        verbosity = mkVerbosity verbHandles $ buildingWhatVerbosity buildingWhat
         clbi = targetCLBI targetInfo
         isIndef = componentIsIndefinite clbi
         mbWorkDir = mbWorkDirLBI lbi
@@ -189,7 +190,8 @@ buildExtraSources
             "ghc.rsp"
             Nothing
             tempFileOptions
-            verbosity
+            logger
+            stdio
             ghcProg
             comp
             platform
@@ -199,7 +201,7 @@ buildExtraSources
         buildAction sourceFile = do
           let baseSrcOpts =
                 componentSourceGhcOptions
-                  (verbosityLevel verbosity)
+                  (toolVerbosity lbi)
                   lbi
                   bi
                   clbi
@@ -238,7 +240,7 @@ buildExtraSources
                 needsRecomp <- checkNeedsRecompilation mbWorkDir sourceFile opts
                 when needsRecomp $ runGhcProg opts
 
-          createDirectoryIfMissingVerbose verbosity True (i odir)
+          createDirectoryIfMissingVerbose logger True (i odir)
           case targetComponent targetInfo of
             -- For libraries, we compile extra objects in the four ways: vanilla, shared, profiled and profiled shared.
             -- We suffix shared objects with `.dyn_o`, profiled ones with `.p_o` and profiled shared ones with `.p_dyn_o`.
@@ -273,6 +275,6 @@ buildExtraSources
       if null sources || componentIsIndefinite clbi
         then return mempty
         else do
-          info verbosity ("Building " ++ description ++ "...")
+          logDebug logger ("Building " ++ description ++ "...")
           traverse_ buildAction sources
           return (toNubListR sources)

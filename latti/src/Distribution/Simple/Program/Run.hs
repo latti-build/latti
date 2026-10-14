@@ -33,6 +33,7 @@ module Distribution.Simple.Program.Run
   , getEnvironment
   ) where
 
+import Latti.Process (Stdio (..))
 import Control.Monad (when)
 import Data.List (unfoldr)
 import Data.List.NonEmpty (NonEmpty((:|)))
@@ -43,7 +44,7 @@ import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
 import Distribution.Utils.Generic
 import Distribution.Utils.Path
-import Distribution.Verbosity
+import Latti.Logger (Logger)
 
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map as Map
@@ -127,18 +128,16 @@ programInvocationCwd mbWorkDir prog args =
     { progInvokeCwd = fmap getSymbolicPath mbWorkDir
     }
 
-runProgramInvocation :: Verbosity -> ProgramInvocation -> IO ()
-runProgramInvocation
-  verbosity
+runProgramInvocation :: Logger -> Stdio -> ProgramInvocation -> IO ()
+runProgramInvocation logger stdio
   ProgramInvocation
     { progInvokePath = path
     , progInvokeArgs = args
     , progInvokeEnv = []
     , progInvokeCwd = Nothing
     , progInvokeInput = Nothing
-    } = rawSystemExit verbosity Nothing path args
-runProgramInvocation
-  verbosity
+    } = rawSystemExit logger stdio Nothing path args
+runProgramInvocation logger stdio
   ProgramInvocation
     { progInvokePath = path
     , progInvokeArgs = args
@@ -148,17 +147,12 @@ runProgramInvocation
     } = do
     menv <- getEffectiveEnvironment envOverrides
     maybeExit $
-      rawSystemIOWithEnv
-        verbosity
+      rawSystemIOWithEnv logger stdio
         path
         args
         mcwd
         menv
-        Nothing
-        Nothing
-        Nothing
-runProgramInvocation
-  verbosity
+runProgramInvocation logger _stdio
   ProgramInvocation
     { progInvokePath = path
     , progInvokeArgs = args
@@ -170,7 +164,7 @@ runProgramInvocation
     menv <- getEffectiveEnvironment envOverrides
     (_, errors, exitCode) <-
       rawSystemStdInOut
-        verbosity
+        logger
         path
         args
         mcwd
@@ -178,54 +172,54 @@ runProgramInvocation
         (Just input)
         IODataModeBinary
     when (exitCode /= ExitSuccess) $
-      dieWithException verbosity $
+      dieWithException $
         RunProgramInvocationException path errors
     where
       input = encodeToIOData encoding inputStr
 
-getProgramInvocationOutput :: Verbosity -> ProgramInvocation -> IO String
-getProgramInvocationOutput verbosity inv = do
-  (output, errors, exitCode) <- getProgramInvocationOutputAndErrors verbosity inv
+getProgramInvocationOutput :: Logger -> ProgramInvocation -> IO String
+getProgramInvocationOutput logger inv = do
+  (output, errors, exitCode) <- getProgramInvocationOutputAndErrors logger inv
   when (exitCode /= ExitSuccess) $
-    die' verbosity $
+    die' $
       "'" ++ progInvokePath inv ++ "' exited with an error:\n" ++ errors
   return output
 
-getProgramInvocationLBS :: Verbosity -> ProgramInvocation -> IO LBS.ByteString
-getProgramInvocationLBS verbosity inv = do
-  (output, errors, exitCode) <- getProgramInvocationIODataAndErrors verbosity inv IODataModeBinary
+getProgramInvocationLBS :: Logger -> ProgramInvocation -> IO LBS.ByteString
+getProgramInvocationLBS logger inv = do
+  (output, errors, exitCode) <- getProgramInvocationIODataAndErrors logger inv IODataModeBinary
   when (exitCode /= ExitSuccess) $
-    dieWithException verbosity $
+    dieWithException $
       GetProgramInvocationLBSException (progInvokePath inv) errors
   return output
 
 getProgramInvocationOutputAndErrors
-  :: Verbosity
+  :: Logger
   -> ProgramInvocation
   -> IO (String, String, ExitCode)
-getProgramInvocationOutputAndErrors verbosity inv = case progInvokeOutputEncoding inv of
+getProgramInvocationOutputAndErrors logger inv = case progInvokeOutputEncoding inv of
   IOEncodingText -> do
-    (output, errors, exitCode) <- getProgramInvocationIODataAndErrors verbosity inv IODataModeText
+    (output, errors, exitCode) <- getProgramInvocationIODataAndErrors logger inv IODataModeText
     return (output, errors, exitCode)
   IOEncodingUTF8 -> do
-    (output', errors, exitCode) <- getProgramInvocationIODataAndErrors verbosity inv IODataModeBinary
+    (output', errors, exitCode) <- getProgramInvocationIODataAndErrors logger inv IODataModeBinary
     return (normaliseLineEndings (fromUTF8LBS output'), errors, exitCode)
 
 getProgramInvocationLBSAndErrors
-  :: Verbosity
+  :: Logger
   -> ProgramInvocation
   -> IO (LBS.ByteString, String, ExitCode)
-getProgramInvocationLBSAndErrors verbosity inv =
-  getProgramInvocationIODataAndErrors verbosity inv IODataModeBinary
+getProgramInvocationLBSAndErrors logger inv =
+  getProgramInvocationIODataAndErrors logger inv IODataModeBinary
 
 getProgramInvocationIODataAndErrors
   :: KnownIODataMode mode
-  => Verbosity
+  => Logger
   -> ProgramInvocation
   -> IODataMode mode
   -> IO (mode, String, ExitCode)
 getProgramInvocationIODataAndErrors
-  verbosity
+  logger
   ProgramInvocation
     { progInvokePath = path
     , progInvokeArgs = args
@@ -236,7 +230,7 @@ getProgramInvocationIODataAndErrors
     }
   mode = do
     menv <- getEffectiveEnvironment envOverrides
-    rawSystemStdInOut verbosity path args mcwd menv input mode
+    rawSystemStdInOut logger path args mcwd menv input mode
     where
       input = encodeToIOData encoding <$> minputStr
 
