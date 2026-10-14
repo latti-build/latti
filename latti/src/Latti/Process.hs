@@ -1,0 +1,127 @@
+{-# LANGUAGE CPP #-}
+{-# LANGUAGE NamedFieldPuns #-}
+
+-- | Child processes (@DESIGN.md@ §13).
+--
+-- Every process latti starts goes through 'runProcess' or
+-- 'runProcessWith'. Where the process's streams go is a 'Stdio', a value
+-- passed beside the 'Logger' and never kept inside it: the logger says what
+-- latti has to say, the 'Stdio' says where the child's output lands. A
+-- process started during a build is 'detached': it never inherits stdin,
+-- and its stdout and stderr go to one handle, so a log keeps the order the
+-- process wrote in. Only @latti run@ hands a process the terminal.
+--
+-- The spawn site never closes a handle it was given. The caller that
+-- opened the handle closes it, which is what lets one build log receive
+-- every process of a package's build.
+module Latti.Process (
+    -- * Where a child's streams go
+    Stdio (..),
+    detached,
+    inherit,
+
+    -- * Running
+    runProcess,
+    runProcessWith,
+
+    -- * Build logs
+    withBuildLog,
+) where
+
+import Control.Exception (bracket)
+import System.Exit (ExitCode (..))
+import System.IO (Handle, IOMode (AppendMode), hFlush, withFile)
+import System.Process (
+    CmdSpec (..),
+    CreateProcess (..),
+    StdStream (..),
+    cleanupProcess,
+    createProcess_,
+    showCommandForUser,
+    waitForProcess,
+ )
+
+import Latti.Logger
+
+-- | The three streams of a child process.
+data Stdio = Stdio
+    { stdioIn :: StdStream
+    , stdioOut :: StdStream
+    , stdioErr :: StdStream
+    }
+
+-- | No stdin; stdout and stderr both to the handle, in the order the
+-- process writes them. For every process a build starts.
+detached :: Handle -> Stdio
+detached h = Stdio{stdioIn = NoStream, stdioOut = UseHandle h, stdioErr = UseHandle h}
+
+-- | The terminal, as latti has it. For @latti run@ and nothing else.
+inherit :: Stdio
+inherit = Stdio{stdioIn = Inherit, stdioOut = Inherit, stdioErr = Inherit}
+
+-- | Run a process with its streams as the 'Stdio' says, and wait for it.
+-- The command is logged at 'Debug', and so is a failing exit code; the
+-- caller decides what a failure means.
+runProcess :: Logger -> Stdio -> CreateProcess -> IO ExitCode
+runProcess logger Stdio{stdioIn, stdioOut, stdioErr} cp =
+    fst <$> runProcessWith logger cp{std_in = stdioIn, std_out = stdioOut, std_err = stdioErr} (\_ _ _ -> pure ())
+
+-- | Run a process with the streams the 'CreateProcess' asks for, and run
+-- the body while it runs, with whatever pipes were asked for; then wait.
+-- For the callers that talk to the process, such as capturing its output.
+runProcessWith ::
+    Logger ->
+    CreateProcess ->
+    (Maybe Handle -> Maybe Handle -> Maybe Handle -> IO a) ->
+    IO (ExitCode, a)
+runProcessWith logger cp body = do
+    logDebug logger (describe cp)
+    -- What latti wrote to a handle must be in the file before the child
+    -- writes to the same file through its own descriptor.
+    flushGiven (std_out cp)
+    flushGiven (std_err cp)
+    -- 'createProcess_', not 'createProcess': the latter closes the handles
+    -- it was given, and they are the caller's.
+    (code, a) <- bracket (createProcess_ "latti" (withJob cp)) cleanupProcess $ \(mIn, mOut, mErr, ph) -> do
+        a <- body mIn mOut mErr
+        code <- waitForProcess ph
+        pure (code, a)
+    case code of
+        ExitFailure n -> logDebug logger (command cp ++ " exited with " ++ show n)
+        ExitSuccess -> pure ()
+    pure (code, a)
+  where
+    flushGiven (UseHandle h) = hFlush h
+    flushGiven _ = pure ()
+
+describe :: CreateProcess -> String
+describe cp =
+    "Running: " ++ shown ++ maybe "" (\d -> " (in " ++ d ++ ")") (cwd cp)
+  where
+    shown = case cmdspec cp of
+        ShellCommand sh -> sh
+        RawCommand path args -> showCommandForUser path args
+
+command :: CreateProcess -> String
+command cp = case cmdspec cp of
+    ShellCommand sh -> sh
+    RawCommand path _ -> path
+
+-- | On Windows, put the child in a job, so that ending it ends what it
+-- started too (GHC starts the linker, Setup starts GHC). Elsewhere a
+-- process group does this already.
+withJob :: CreateProcess -> CreateProcess
+#if defined(mingw32_HOST_OS)
+withJob cp = cp{use_process_jobs = True}
+#else
+withJob = id
+#endif
+
+-- | Run the body with the logger fanned out to the file as well, and a
+-- 'Stdio' that sends child processes to the same file. The file is opened
+-- for appending and closed when the body ends.
+withBuildLog :: Logger -> FilePath -> (Logger -> Stdio -> IO a) -> IO a
+withBuildLog logger path body =
+    withFile path AppendMode $ \h -> do
+        fileLogger <- handleLogger h
+        body (logger <> fileLogger) (detached h)

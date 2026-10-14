@@ -36,7 +36,9 @@ library
         Latti.Lock
         Latti.LockedPlan
         Latti.Locking
+        Latti.Logger
         Latti.Orchestration
+        Latti.Process
         Latti.ProjectFile
         Latti.Provider
         Latti.Targets
@@ -278,6 +280,7 @@ library
       , base16-bytestring >= 1.0 && < 1.1
       , binary     >= 0.7.3    && < 0.9
       , bytestring >= 0.10.6.0 && < 0.13
+      , co-log-core ^>= 0.3.2
       , containers >= 0.5.6.2  && < 0.9
       , cryptohash-sha256 >= 0.11 && < 0.12
       , deepseq

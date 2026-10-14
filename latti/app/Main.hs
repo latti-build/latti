@@ -31,10 +31,11 @@ import Distribution.Simple.Flag (pattern Flag)
 import Distribution.Simple.Utils (topHandler)
 import Distribution.Verbosity (
     VerbosityFlags,
+    deafening,
     defaultVerbosityHandles,
-    intToVerbosity,
     mkVerbosity,
     normal,
+    silent,
     verbose,
  )
 
@@ -45,7 +46,9 @@ import Latti.Update (updateIndex)
 -- Options
 
 data Flags = Flags
-    { flagVerbosity :: VerbosityFlags
+    { flagQuiet :: Bool
+    , flagVerbose :: Int
+    -- ^ How many times @-v@ was given.
     , flagJobs :: Maybe (Maybe Int)
     -- ^ @Nothing@: not given (one job). @Just Nothing@: @-j@ alone, one job
     -- per CPU.
@@ -61,7 +64,8 @@ data Flags = Flags
 defaultFlags :: Flags
 defaultFlags =
     Flags
-        { flagVerbosity = normal
+        { flagQuiet = False
+        , flagVerbose = 0
         , flagJobs = Nothing
         , flagCompiler = Nothing
         , flagDryRun = False
@@ -79,8 +83,13 @@ options =
     [ Option
         "v"
         ["verbose"]
-        (OptArg setVerbosity "N")
-        "Verbosity from 0 (silent) to 3 (deafening). -v alone is 2; the default is 1."
+        (NoArg (\f -> Right f{flagVerbose = flagVerbose f + 1}))
+        "Say what latti is doing. -vv also makes the tools it runs verbose."
+    , Option
+        "q"
+        ["quiet"]
+        (NoArg (\f -> Right f{flagQuiet = True}))
+        "Say nothing but warnings and errors."
     , Option
         "j"
         ["jobs"]
@@ -123,10 +132,6 @@ options =
         "Show the version."
     ]
   where
-    setVerbosity Nothing f = Right f{flagVerbosity = verbose}
-    setVerbosity (Just s) f = case readMaybe s >>= intToVerbosity of
-        Just v -> Right f{flagVerbosity = v}
-        Nothing -> Left ("bad verbosity '" ++ s ++ "': expected 0, 1, 2 or 3")
     setJobs Nothing f = Right f{flagJobs = Just Nothing}
     setJobs (Just s) f = case readMaybe s of
         Just n | n >= 1 -> Right f{flagJobs = Just (Just n)}
@@ -193,7 +198,7 @@ runCmd cmd args = do
     when (flagHelp flags) $ putStr usage >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow cabalInstallVersion) >> exitSuccess
 
-    let verbosity = mkVerbosity defaultVerbosityHandles (flagVerbosity flags)
+    let verbosity = mkVerbosity defaultVerbosityHandles (verbosityOf flags)
     defaults <- defaultProjectConfig
     let cliConfig = defaults <> flagsToConfig flags
 
@@ -220,6 +225,15 @@ runCmd cmd args = do
                     _ -> Build
             runCommand verbosity ctx command Options{optDryRun = flagDryRun flags, optLocked = flagLocked flags, optTargets = targets}
 
+-- | Until the inherited code takes a logger (PLAN.md, "Before M0: logging"),
+-- the flags are mapped onto cabal's levels.
+verbosityOf :: Flags -> VerbosityFlags
+verbosityOf flags
+    | flagQuiet flags = silent
+    | flagVerbose flags == 0 = normal
+    | flagVerbose flags == 1 = verbose
+    | otherwise = deafening
+
 -- | The command-line layer of the configuration. It goes on top of the
 -- project file, which goes on top of 'defaultProjectConfig'.
 flagsToConfig :: Flags -> ProjectConfig
@@ -231,7 +245,7 @@ flagsToConfig flags =
                 }
         , projectConfigBuildOnly =
             mempty
-                { projectConfigVerbosity = Flag (flagVerbosity flags)
+                { projectConfigVerbosity = Flag (verbosityOf flags)
                 , projectConfigNumJobs = maybe mempty Flag (flagJobs flags)
                 , projectConfigKeepGoing = if flagKeepGoing flags then Flag True else mempty
                 , projectConfigOfflineMode = if flagOffline flags then Flag True else mempty
