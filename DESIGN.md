@@ -840,6 +840,160 @@ analysis registers first-order actions with declared inputs and outputs,
 prints the commands without running them. Lattice wants Buck2's shape
 and Go's `-n`.
 
+**The action vocabulary (2026-10-14).** The node kinds a unit's analysis
+may yield, each with what it runs, what it reads and what it writes,
+taken from a pass over every spawn and file write in the inherited build
+path; `latti/README.md` ("The build path, enumerated") maps each
+inherited function to a kind. A key is (unit, component, kind, way), and
+the source file as well for the per-file kinds. "Record" means the unit's
+provider rendered as a package db entry (above); "closure" means the
+records of the unit's dependency closure.
+
+Per unit, before its components:
+
+- *fetch*: download the pinned tarball and the pinned revision's `.cabal`
+  file. Reads the URLs and the SHA-256s from the lock; writes the two
+  files. A node only in the portable export (§13); `latti build` fetches
+  in-process (§5).
+- *unpack*: extract the tarball, write the revision's `.cabal` file over
+  the one in it, and move a shipped `dist/` of preprocessed sources into
+  the build directory. Reads the tarball and the revision text; writes
+  the source tree.
+- *configure*: Configure units, main library and executables only (§3).
+  Runs `sh configure` in the build directory with the toolchain's C
+  compiler and its flags as `CC`, `CFLAGS`, `CXX` and `CXXFLAGS`,
+  `--host` when cross-compiling, the flag assignment as `CABAL_FLAG_*`
+  variables and `extra-prog-path` on `PATH`. Reads the script and
+  whatever the script reads; writes `<pkg>.buildinfo`, a second input
+  of the unit's compile, link and register nodes.
+- *setup compile*: Custom and Hooks units. Writes `setup.hs` (a copy of
+  `Setup.hs`, `Setup.lhs` unlit, or the generated Hooks main beside a
+  copy of `SetupHooks.hs`) and `setup_macros.h`; runs `ghc --make
+  -threaded` against the setup closure's records and nothing else.
+  Writes the `setup` executable.
+- *setup phase*: Custom and Hooks units: one opaque node per Setup phase
+  (configure, build, copy, register, test), the executable with its
+  flags, build tools and `extra-prog-path` on `PATH`, data directories
+  in the environment. The register phase writes the record file that the
+  register node below takes in place of the provider.
+
+Per component, in the package's component order:
+
+- *autogen*: write `Paths_<pkg>.hs`, `PackageInfo_<pkg>.hs`,
+  `cabal_macros.h`, and an empty `.hsig` per Backpack requirement, into
+  the component's autogen directory. A pure function of the plan; the
+  exporter writes them at export time (§13).
+- *preprocess*: per module, and the main file, whose source is a `.hsc`,
+  `.chs`, `.x`, `.y`, `.ly` or `.cpphs` file: `hsc2hs` (the C compiler
+  as `--cc` and `--ld`, the include and library directories, libraries
+  and options of the component and of the closure, `cabal_macros.h`
+  force-included, through a response file), `c2hs` (the C compiler as
+  its cpp), `alex -g`, `happy -agc` or cpphs. Reads the source and the
+  headers it includes; writes `<Module>.hs` into the component build
+  directory, with the module's `.hs-boot` copied beside it. `hsc2hs` may
+  also write `<Module>_hsc.c` and `c2hs` `<Module>.chs.c`: the one
+  dynamic output of this vocabulary today, a C source that did not exist
+  when the graph was built, compiled by an extra-source node of its own.
+  A test suite's `test-code-generators` are a node of this kind that
+  runs a build tool over the suite's modules and adds what it writes.
+- *compile*: per needed way, or per dynamic-too pair, one `ghc --make`
+  (`-no-link` for anything but a library) over the component's modules
+  and main file, with the closure's records as `-package-id`, the
+  per-way interface and object suffixes, `-dynamic-too`, `-prof`,
+  `-fPIC`, `-fhpc`, bytecode beside objects when wanted, the extensions,
+  options, CPP includes, and the build tools' directories on GHC's own
+  `PATH`, through a response file. Reads the sources, the autogen and
+  preprocessed files, the `.hs-boot` files, the headers, the closure's
+  interfaces; writes per module and way the interface and object, the
+  dynamic twins, `.gbc` bytecode, `<Module>_stub.h` for a foreign
+  export, and the HPC `.mix` files. The compiler's own way goes first
+  when Template Haskell is used. After a dynamic-too pair with coverage
+  on, the `.mix` directory is copied from the dynamic way to the vanilla
+  one: a *copy* node. M0 replaces this node by one module-graph node and
+  one compile node per module and way (§10); nothing above it changes.
+- *compile extra source*: per C, C++, assembler, C-- or JavaScript
+  source (JavaScript only for that backend), plus a non-Haskell main
+  file; per needed way for a library, with the way's object suffix, and
+  for the one wanted way otherwise: `ghc -c` with the C options and
+  include directories of the component and of the closure, `-fPIC`,
+  `-prof`, `-dynamic`. Reads the source and its headers, the stub headers
+  of the compile node among them; writes the object.
+- *link*: a library, per wanted way: the archive `libHS<unit>.a` through
+  `ar` over every Haskell and extra object, with `HS<unit>.o` through
+  `ld -r` beside it for GHCi when wanted, `-staticlib` through GHC when
+  wanted, and the bytecode library through GHC when wanted; the profiled
+  archive the same way; the shared library through `ghc -shared` over
+  the dynamic objects, with the closure as `-package-id`, the
+  component's libraries, library directories and frameworks, and rpaths
+  from the closure's library directories, `$ORIGIN`-relative when
+  relocatable; the profiled shared library the same way. An executable,
+  test suite or benchmark: one `ghc --make` over the inputs of its
+  compile node plus the linker options, the extra objects, `-no-hs-main`
+  when there is no Haskell input and `-static` when fully static; writes
+  `<builddir>/<name>/<name>`. A foreign library: `ghc -shared -fPIC
+  -no-hs-main -flink-rts`, with `.def` files on Windows, written under a
+  build name and renamed to its target name: a *rename* node.
+- *register inplace*: per-package builds only (§3: a Custom package, or
+  any package under a Cabal older than 2.0): a library's record with the
+  ABI hash `inplace` written into the package's internal db, then
+  `ghc-pkg recache`, so that the package's later components see it. A
+  per-component build has no such node; the dependent unit's compile
+  node names the record.
+
+Per unit, after its components:
+
+- *copy*: store units only, and gone once outputs land in place (§13).
+  Per library: the interfaces per way, `extra-compilation-artifacts`, the
+  archives, the shared libraries per flavour and per
+  `extra-bundled-libraries` entry, the bytecode library, the
+  `install-includes` headers. Per executable: the binary into `bin/`
+  with its prefix and suffix. Per foreign library: the file, with
+  versioned symlinks off Windows. Per package: `data-files` by glob into
+  the data directory, license files into the doc directory. Then
+  `cabal-hash.txt`, and the move of the image into the store under a
+  lock. What survives when nothing is copied: *strip*, a node of its
+  own over a binary or a shared library when stripping is on; and
+  `data-files` and `install-includes`, planning queries (a glob, a
+  lookup) whose results are inputs of the environment (§9), not of any
+  compile.
+- *abi hash*: store units: `ghc --abi-hash` over the library's modules,
+  reading its interfaces; writes a string into the record. No dependent
+  reads it (above), so the node is a candidate for deletion, not export.
+- *register*: write the record, `${pkgroot}`-relative when relocatable,
+  into the unit's package db (§9) and `ghc-pkg recache`. Today: `ghc-pkg
+  register` into a shared db, serialised by a lock, or the `.conf`
+  written directly and recached when multi-instance. Reads the record,
+  the ABI hash and a Configure unit's `.buildinfo`; writes `<unit>.conf`
+  and `package.cache`.
+- *test*: per enabled test suite: run `<builddir>/<name>/<name>` with the
+  build tools on `PATH`, data directories in the environment,
+  `HPCTIXFILE` when coverage is on, and the closure's library directories
+  on the loader path for a dynamic executable; capture the output into
+  `<dist>/test/<name>.log` and a package log; with coverage, `hpc sum`
+  and `hpc markup` into `hpc/<way>/html`. Not a build node: `latti
+  test`'s run step, a phony target in the export, whose outputs no node
+  reads. The `detailed-0.9` interface is a non-goal (§15).
+
+Not actions, and never nodes:
+
+- *Toolchain probes*, run once when the build environment is made (§17,
+  2026-10-12): `ghc --info`, `ghc --supported-languages`, `ghc-pkg dump`
+  of the global db, the `ld -x` probe, which compiles and links a C file,
+  the version probe of every known program, and the `pkg-config` queries
+  (above).
+- *Planning queries*, answered before the graph is built and recorded as
+  plan fields: the main file and whether it is Haskell or C; which module
+  has a preprocessor source, and which has an `.hs-boot`; which programs
+  the unit's search path yields; whether an `extra-lib-dirs` entry
+  exists; the `data-files` globs and the `install-includes` lookups.
+- *The rebuilder's files*: the package file monitors, `setup.version`,
+  the modification-time comparisons that the preprocessors and the
+  extra-source compiles make, and GHC's own recompilation check. These
+  wrap a node; none is inside one.
+- *The executor's bookkeeping*: `plan.json`, build logs, the store commit
+  under its lock, the serialisation of registrations, and the creation
+  of package dbs (`ghc-pkg init`) and of build directories.
+
 **Proposed.** Keep an *unconfigured* target graph as a first stage, answering
 "what packages are in this workspace" without solving, for `latti add` and
 `latti new`.

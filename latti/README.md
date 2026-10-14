@@ -461,6 +461,42 @@ repository's three packages) and compared after every step. All three were
 byte identical throughout, so every unit hash is the same as cabal-install's
 planner computes.
 
+## The build path, enumerated
+
+`DESIGN.md` §8 ("The action vocabulary", 2026-10-14) names the node kinds
+a unit's analysis yields. This table maps every inherited function on the
+build path to its kind, and says what becomes of it under `PLAN.md`
+("Before M0: the action graph and self-hosting"). Taken from a pass over
+every spawn and file write from `buildSelected` down to `runGHC` on
+2026-10-14.
+
+| inherited function | kind | what becomes of it |
+|---|---|---|
+| `ProjectBuilding.rebuildTargets`, `InstallPlan.execute` | the executor, unit level | stays: the topological walk over units, `-j` wide |
+| `ProjectBuilding.rebuildTargetsDryRun`, `PackageFileMonitor` | the rebuilder | stays, wrapped around the unit's nodes from outside (step 4) |
+| `ProjectBuilding.rebuildTarget`, `asyncDownloadPackages`, `withTarballLocalDirectory`, `unpackPackageTarball`, `moveTarballShippedDistDirectory` | fetch, unpack | the unit record's source step (step 2); fetch nodes only in the export (step 7) |
+| `ProjectBuilding.createPackageDBIfMissing` | executor bookkeeping | goes with per-unit dbs (step 5): a register node owns its db |
+| `UnpackedPackage.buildAndRegisterUnpackedPackage`, `PackageBuildingPhase` | the unit record | its `IO` fields become data; `rebuildTarget` interprets (step 2) |
+| `InLibrary.configureAction`, `ConfigureScript.runConfigureScript` | configure | a node; `.buildinfo` an input of the unit's later nodes (step 2) |
+| `UnpackedPackage.compileSetupExecutable`, `updateSetupScript`, `compileSetupScript` | setup compile | a node (step 2) |
+| `UnpackedPackage.runSetupExecutable`, `SetupFlags`, `SetupCompat` | setup phase | one opaque node per phase (step 2) |
+| `InLibrary.build`, `Build.build_setupHooks`, `buildComponent`, `preBuildComponent` | the component action list | replaced by a function to a list of actions and one `execute` (step 3) |
+| `Build.writeBuiltinAutogenFiles`, `PathsModule`, `PackageInfoModule`, `Macros` | autogen | content stays; written at export time, an input of the compile node (step 3) |
+| `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | go with per-unit dbs and the plan's build-tool paths (step 5) |
+| `PreProcess.preprocessComponent`, `preprocessFile`, `ppHsc2hs`, `ppC2hs`, `ppAlex`, `ppHappy`, `ppCpp` | preprocess | one node per source; the suffix lookup is a planning query (step 4) |
+| `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | the dynamic output | the one dynamic node, with a named continuation (step 4) |
+| `Build.generateCode` | preprocess | a node running the `test-code-generators` tool (step 3) |
+| `GHC.Build.build`, `Modules.componentInputs`, `findExecutableMain` | planning query | the main file becomes a plan field (step 4) |
+| `Modules.buildHaskellModules` | compile | keeps `buildOpts :: BuildWay -> GhcOptions`, loses `runGhcProg` (step 3) |
+| `ExtraSources.buildAllExtraSources`, `GHC.Build.Utils.checkNeedsRecompilation` | compile extra source; rebuilder | one node per source and way; the check wraps it (step 3) |
+| `Link.linkOrLoadComponent`, `linkLibrary`, `linkExecutable`, `linkFLib`, `Ar.createArLibArchive`, `Ld.combineObjectFiles` | link | one node per way; `getRPaths`, `depLibraryPaths` and `getHaskellObjects` are functions of the records and the module list; the `extra-lib-dirs` existence filter is a planning query (step 3, 4) |
+| `Build.buildComponent`, the `CLib` inplace registration | register inplace | a node of the per-package build only (step 3) |
+| `Install.install_setupHooks`, `copyPackage`, `copyComponent`, `installDataFiles`, `installIncludeFiles`, `GHC.installLib`, `installExe`, `installFLib` | copy | gone once outputs land in place; `data-files` and `install-includes` become planning queries, `Strip` a node (step 6) |
+| `UnpackedPackage.copyPkgFiles`, `Store.newStoreEntry` | executor bookkeeping | the store commit (step 6) |
+| `Register.register`, `generateRegistrationInfo`, `GHC.libAbiHash`, `HcPkg.register`, `recache` | abi hash, register | a register node per unit into its own db; the hash a candidate for deletion (step 5, 6) |
+| `Test.test`, `ExeV10.runTest`, `Hpc.markupPackage` | test | `latti test`'s run step; a phony target in the export (step 6) |
+| `UnpackedPackage.unitProgramDb`, `ConcretePlan.buildEnvironment`, `queryPkgConfig`, `GHC.configure`, `Internal.configureLd`, `getGhcInfo`, `getExtensions` | toolchain probes, planning queries | the environment; the per-unit program lookup becomes a plan field (step 4) |
+
 ## What has been checked
 
 Each of these was run, not inferred, on Linux with GHC 9.12.4 on 2026-10-07:

@@ -250,12 +250,11 @@ one or more commits that build and pass `cabal test all` and
 `latti-projects`; nothing changes what `latti build` produces until
 step 5.
 
-1. **Vocabulary.** Every spawn and file write in the in-library build
-   path, with inputs and outputs, written down in `DESIGN.md` §8 before
-   code: autogen files, preprocessors, one `ghc --make` per way or a
-   dynamic-too pair, one `ghc -c` per extra source per way, link per
-   way, inplace registration, copy, ABI hash, register, test, plus the
-   configure action and the Setup phases.
+1. **Vocabulary** (done 2026-10-14). Every spawn and file write in the
+   build path, with inputs and outputs, written down before code: the
+   node kinds in `DESIGN.md` §8 ("The action vocabulary"), and every
+   inherited function mapped to its kind and to the step that replaces
+   it in `latti/README.md` ("The build path, enumerated").
 2. **The unit record.** The IO fields of `PackageBuildingPhase` become
    data: source, optional configure, build, install and test steps, each
    in-library with its pure inputs or a Setup invocation.
