@@ -167,6 +167,46 @@ Brought forward from M3, since the lock's contents are decided (`DESIGN.md`
 M3 then replaces the solver and widens the declared platforms; the format,
 and planning from a lock, stay.
 
+### Before M0: logging in `latti/` (2026-10-14)
+
+Decided in `DESIGN.md` §13 and §17: contravariant logging on `co-log-core`,
+errors as plain exceptions rendered once, and a child process's streams as
+a value of their own. Each step is one commit that builds and passes
+`cabal test all` and `latti-projects`; the output captured before the
+first step, at every verbosity, is the regression check.
+
+1. **Decisions and plan** (done 2026-10-14). This section and the §13 and
+   §17 entries.
+2. **`Latti.Logger` and `Latti.Process`.** The logger, its sinks and the
+   `log*` helpers; `Stdio`, `runProcess`, `captureProcess` and
+   `withBuildLog`; `co-log-core` as a dependency. `Main` reads `-q`, `-v`
+   and `-vv`.
+3. **Replace `Distribution.Verbosity`.** Delete it; every `Verbosity`
+   becomes a `Logger`; `notice`, `info`, `debug` and `warn` become the
+   `log*` helpers; the formatting flags and the metadata code go.
+   `VerbosityLevel` survives only as the tool-chattiness value in the
+   setup flags, which removes `verbosityHack` and the `SetupCompat`
+   scrubbing.
+4. **Errors.** No `VerboseException`; `dieWithException` and `die'` lose
+   their logger; `annotateIO`, `exceptionWithMetadata` and both
+   `dieNoWrap`s go; `Main`'s handler renders through the logger.
+5. **The sites that read the level.** `lessVerbose` becomes a local
+   `cfilter`; `>= Verbose` tests become an explicit flag or two messages at
+   two severities; `silent` becomes the null logger; tool-flag sites read
+   the level from the configure flags; `LogProgress` and the solver fold
+   write to the logger.
+6. **`Stdio`.** `VerbosityHandles` becomes `Stdio` where it is already
+   explicit; the `rawSystem*` family and `compatWithCreateProcess` collapse
+   into `runProcess` and `captureProcess`; `withLogging` becomes
+   `withBuildLog`; build-time spawns are detached from stdin.
+7. **Rename the `*Verbose` helpers**, which now take a logger.
+8. **Compare with the captured output** and fix every difference that is
+   not an intended one (stream, wrapping, dropped dumps).
+9. **Typed events.** `Message` gains constructors for what `Latti.*`
+   reports; `--message-format json` becomes a second sink.
+
+Steps 3 to 5 land as one commit, since nothing compiles between them.
+
 ### M3. Solver and lock
 
 **Proves** resolution, `latti.lock`, and explanations.

@@ -944,6 +944,34 @@ from cabal's default. Leaning yes.
   `GenericPackageDescription`, which `add` and `remove` need, is a separate
   step built on top of it.
 
+- **Logging is contravariant; errors are values; a child process's streams
+  are a value of their own (2026-10-14).** Code that has something to say
+  takes a logger and emits a message; it never decides whether, where or
+  how the message is shown. The logger is `co-log-core`'s `LogAction IO
+  Message`, passed as an argument, and the sink is built once from the
+  command line: it filters by severity and formats. The severities are
+  `co-log-core`'s four, Debug, Info, Warning and Error. `-q`/`--quiet`
+  shows Warning and Error, the default shows Info and up, `-v`/`--verbose`
+  shows Debug and up, and `-vv` also makes the tools Lattice runs verbose
+  (`ghc -v`, `ghc-pkg -v2`, `Setup -v3`); that tool chattiness is a plain
+  configuration value and is never read off the logger. Messages go to
+  stderr, one per line, unwrapped, with no timestamps, call stacks or
+  output markers; colour and progress are the terminal sink's business, as
+  above. An error is a plain exception that carries neither logger nor
+  formatting: thrown where it happens, rendered once at the top, through
+  the same sink, at Error. The streams of a child process are a separate
+  value (`Stdio`), passed beside the logger and consumed by one spawn
+  site. A process started during a build never inherits stdin, and its
+  stdout and stderr go to one sink, so the log keeps the order the process
+  wrote in; only `latti run` inherits the terminal. A build log is the
+  logger fanned out to a file plus that file as the process sink. Holding
+  a package's output in memory to show it only on failure, and
+  `--message-format json` (below), are further sinks and change nothing
+  upstream. Reason: cabal's `Verbosity` makes the producer decide
+  threshold, format and destination at once, writes notices to stdout,
+  stores the verbosity inside its exceptions, and shares its handles
+  between messages and child output. The prototype inherited all of that
+  (§17), and every rule in this bullet was blocked by it.
 **Proposed (not yet reviewed as a whole).** `bench`, `repl` (multiple home
 units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 `clean` (workspace environment only, never the store), `doc` (`--open`),
@@ -1111,6 +1139,16 @@ builder reads the concrete plan and the environment and nothing else. This
 is cargo's `Unit`/`CompilationFiles` split and the static target graph of
 §8; it is what the per-module build graph will take as input.
 `latti/README.md`, "The plan node", has the details.
+
+**Decided (2026-10-14).** The prototype's logging is rebuilt as §13
+says, not bridged: `Distribution.Verbosity` is deleted, `Latti.Logger` and
+`Latti.Process` replace it, and every inherited function that took a
+`Verbosity` takes a logger, a `Stdio`, or the tool verbosity level,
+whichever it actually used. `PLAN.md` ("Before M0: logging") has the
+steps. Reason: the record threaded through 405 signatures was the one
+piece of inherited code that every new `Latti.*` module had to take on, and
+the first piece whose replacement touches nothing in the design of §8 to
+§11.
 
 **Decided (2026-10-13).** The prototype's in-library build has no
 configure step (§8). A unit's `LocalBuildInfo` is projected from its plan
