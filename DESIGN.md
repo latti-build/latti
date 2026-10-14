@@ -539,6 +539,52 @@ on GHC 9.12.4.
 alongside a universal lock, proposed earlier: no package on Hackage needs
 one.
 
+**Decided (2026-10-14): one solve per namespace, linked by preference.**
+The solver sees one namespace at a time: one version per name and one
+automatic flag assignment, which is the lock's model, and it answers with
+a map from variable to value that becomes lock entries; `Latti.LockedPlan`
+turns those into the plan, as it does for a lock today.
+
+- **The main plan** is one solve: the local packages as roots, their
+  `build-depends` and the `constraints:` of the project.
+- **Setup dependencies and build tools are not solver goals of the main
+  plan.** Each distinct `setup-depends` or `build-tool-depends` requirement
+  set is its own solve, run only when the compiler's installed packages do
+  not satisfy it. Its provider *prefers* the versions and flags the main
+  plan chose, then installed instances, then the newest; a preference is
+  the provider's choice of value, never an incompatibility, so it cannot
+  make a solve fail, and a Setup or tool that genuinely needs another
+  version gets it without touching the project's resolution. Every closure
+  joins the lock as ordinary entries; the lock is keyed by package id, so
+  two versions of one name across namespaces are representable, and
+  `--locked` stays offline and reproducible. Resolution errors and `latti
+  why` are per namespace.
+- **Why no interaction beyond preference.** cabal-install solves every
+  scope in one run with qualified goals and then links instances across
+  scopes so one build serves both; that is the most intricate part of its
+  solver, and it exists because its instances are keyed by scope. In
+  Lattice a unit is content-addressed (§9): when two solves pick the same
+  version, flags and dependencies, it is one unit and one build with no
+  solver cooperation. Nothing needs identity across scopes: a `Setup.hs`
+  never links against the project's libraries, a build tool's dependencies
+  never reach the code it generates, and what does need one instance,
+  Template Haskell and plugins, is `build-depends` in the main namespace.
+  What a joint solve would add is coupling: a Setup wanting `Cabal >=
+  3.14` or a tool pinned to an old `text` would constrain or fail the
+  project for no reason, the cycle §8 recorded (2026-10-13) in another
+  guise. cargo solves build-dependencies with the rest at one version per
+  name and users meet exactly that friction; uv solves build dependencies
+  apart and does not lock them at all, which is not reproducible. Lattice
+  takes the separation and keeps the lock.
+- **Installed packages.** The compiler's whole global package db is
+  visible: the non-reinstallable packages are installed-only, every other
+  installed package is preferred over a source build of a version that
+  also fits, and an installed choice is not a lock entry, since the lock
+  records sources only and the compiler id in its header implies the rest.
+- **Platforms.** The first landing resolves for the host platform, as the
+  prototype does; universal resolution (above) follows by passing the
+  declared platforms to the same reduction.
+
 **Decided (2026-10-13): HTTP is in-process.** Lattice fetches the index,
 tarballs and URL sources with one HTTP client in its own process,
 `http-client` with `http-client-tls`, and runs no external program to do
@@ -581,26 +627,6 @@ it. There is no `http-transport` setting.
   source, so nothing is thrown away when the solver lands.
 - `latti update` (refresh the index), `latti upgrade` (move locked
   versions).
-- **How the PubGrub integration meets the decisions above (proposed
-  2026-10-14, for M3).** The solver sees one namespace, one version per
-  name and one automatic flag assignment, which is the lock's model, and
-  answers with a map from variable to value that becomes lock entries;
-  `Latti.LockedPlan` turns those into the plan, as it does for a lock
-  today. Setup dependencies are not solver goals: each Setup namespace
-  (§8) is a second solve, seeded by the package's `setup-depends`, run
-  only when the compiler's installed packages do not satisfy them, holding
-  the main plan's versions where that still solves; its closure joins the
-  lock as ordinary entries, two versions of one name across namespaces
-  being allowed. `build-tool-depends` resolve in the one namespace, as
-  cargo's and uv's locks do; a tool that ships with the compiler is taken
-  from there. The compiler's whole global package db is visible: the
-  non-reinstallable packages are installed-only, every other installed
-  package is preferred over a source build of a version that also fits,
-  and an installed choice is not a lock entry, since the lock records
-  sources only and the compiler id in its header implies the rest. The
-  first landing resolves for the host platform, as the prototype does;
-  universal resolution follows by passing the declared platforms to the
-  same reduction.
 
 ## 6. Tests and benchmarks
 
