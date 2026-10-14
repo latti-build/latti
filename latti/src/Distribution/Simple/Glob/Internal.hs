@@ -8,7 +8,6 @@
 -- License     :  BSD3
 --                portions Copyright (c) 2007, Galois Inc.
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Internal module for simple file globbing.

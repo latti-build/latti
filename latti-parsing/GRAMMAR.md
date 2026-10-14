@@ -3,12 +3,12 @@
 This document describes the grammar of the **cabal file format** — the lexical and
 syntactic structure shared by `.cabal` package descriptions and `cabal.project` files — in
 enough detail to reimplement a compatible parser from scratch. The reference implementation is
-the `Cabal-fields` package (`Cabal-fields/src/Distribution/Fields/`).
+the field layer of the `Cabal-syntax` package (`Cabal-syntax/src/Distribution/Fields/`).
 
 The format is parsed in two layers:
 
 * This document covers the **field layer**: turning bytes into a list of *fields* and
-  *sections* (`[Field Position]`). That is the whole of `Cabal-fields`, and the function
+  *sections* (`[Field Position]`). That is the field layer of `Cabal-syntax`, and the function
   `readFields` is its entry point.
 * It does **not** cover the *value* layer — how the contents of a particular field (a version
   range, a dependency list, a condition in an `if`) are interpreted. That is the job of higher
@@ -16,7 +16,7 @@ The format is parsed in two layers:
   conditional-expression grammar is summarised in an appendix for orientation only.
 
 Sections 1–4 are **implementation-independent**: they specify the language. Sections 5–6
-describe **how `Cabal-fields` implements it** (Alex + Parsec) and the design choices involved.
+describe **how `Cabal-syntax` implements it** (Alex + Parsec) and the design choices involved.
 
 ---
 
@@ -69,7 +69,7 @@ an explicit, layout-insensitive alternative and the two may be mixed.
 
 ## Abstract syntax tree
 
-Source: `Cabal-fields/src/Distribution/Fields/Field.hs`.
+Source: `Cabal-syntax/src/Distribution/Fields/Field.hs`.
 
 ```
 CabalFile      ::=  [Field ann]
@@ -90,7 +90,7 @@ Name ann       ::=  Name ann ByteString
 ```
 
 The type parameter `ann` is an annotation; `readFields` instantiates it to `Position` (a
-1-indexed `row`/`column` pair, `Distribution.Fields.Position`).
+1-indexed `row`/`column` pair, `Distribution.Parsec.Position`).
 
 Key points a reimplementation must reproduce:
 
@@ -406,8 +406,8 @@ The parser threads a current **indentation level** `ilevel` (a character count).
 
 ## Implementation: lexer
 
-Source: `Cabal-fields/src/Distribution/Fields/Lexer.x` (an Alex specification) and
-`Cabal-fields/src/Distribution/Fields/LexerMonad.hs`.
+Source: `Cabal-syntax/src/Distribution/Fields/Lexer.x` (an Alex specification) and
+`Cabal-syntax/src/Distribution/Fields/LexerMonad.hs`.
 
 * **Alex, `%encoding "latin1"`.** Declaring latin1 makes Alex treat the input as a stream of raw
   bytes, which is why the lexer is byte-oriented and UTF-8-agnostic.
@@ -431,7 +431,7 @@ Source: `Cabal-fields/src/Distribution/Fields/Lexer.x` (an Alex specification) a
 
 ## Implementation: parser
 
-Source: `Cabal-fields/src/Distribution/Fields/Parser.hs`, built on Parsec.
+Source: `Cabal-syntax/src/Distribution/Fields/Parser.hs`, built on Parsec.
 
 * **Tokens as a Parsec `Stream`.** `LexState'` (note the prime) is a lazy, co-inductive stream
   wrapping the lexer's `LexState`:
@@ -646,9 +646,9 @@ own line is handled the same way (`spacetab* "}"` → `CloseBrace`, no `Indent`)
 
 ---
 
-## Appendix: conditional-expression grammar (Cabal-syntax layer)
+## Appendix: conditional-expression grammar (package-description layer)
 
-This grammar is **not** part of `Cabal-fields`. Once `Cabal-fields` has produced
+This grammar is **not** part of the field layer. Once the field layer has produced
 `[Field Position]`, a higher layer interprets the `SectionArg`s of an `if`/`elif` section as a
 boolean condition. The reference for this lives in `Cabal-syntax`
 (`Distribution.Fields.ConfVar`), which runs a second Parsec pass over the `[SectionArg Position]`
@@ -669,5 +669,5 @@ Cond       ::= 'true' | 'false'                       -- case-insensitive
 
 Operator precedence, tightest to loosest: unary `!` > `&&` > `||`. The leaf names (`OsName`,
 `FlagName`, version ranges, …) are parsed with the `Parsec` type-class parsers of the wider Cabal
-library, again over the opaque bytes that `Cabal-fields` produced. See `Cabal-syntax` for the
+library, again over the opaque bytes that the field layer produced. See `Cabal-syntax` for the
 authoritative definition.

@@ -6,8 +6,8 @@ to a `GenericPackageDescription`, checked against the originals file by file.
 ### [`latti-parsing/`](latti-parsing/README.md)
 
 The field layer: the lexer and parser for the `.cabal` / `cabal.project`
-format, up to fields and sections. A reimplementation of
-[`Cabal-fields`][cabal-fields] on vendored `flatparse`-style combinators in
+format, up to fields and sections. A reimplementation of the field layer of
+[`Cabal-syntax`][cabal-syntax] on vendored `flatparse`-style combinators in
 place of Alex and Parsec. Needs nothing outside GHC's boot libraries.
 
 ### [`cabal-parsing-description/`](cabal-parsing-description/README.md)
@@ -18,9 +18,9 @@ it.
 
 ### [`differential/`](differential/)
 
-Runs this repository's field parser and `Cabal-fields` side by side over a
-corpus and reports every disagreement. Kept in its own project, because it
-needs the reference implementation.
+Runs this repository's field parser and `Cabal-syntax`'s side by side over a
+corpus and reports every disagreement. Also holds the field-layer benchmark.
+It has its own `cabal.project`, which says how to run it.
 
 ### [`latti/`](latti/README.md)
 
@@ -35,21 +35,12 @@ to reproduce it.
 
 ## Building
 
-`Cabal-syntax` 3.17 is not on Hackage yet, so it and the `Cabal-fields` it
-depends on come from a sibling checkout of the cabal repository:
-
-```
-<parent>/latti           (this repository)
-<parent>/cabal-fields    (a checkout of haskell/cabal)
-```
-
-cabal solves a project as a whole, so that checkout is needed to build anything
-here -- `latti-parsing` included, even though on its own it needs nothing
-outside GHC's boot libraries.
+`Cabal-syntax` 3.18 comes from Hackage, so nothing outside the repository is
+needed to build it.
 
 ```console
 $ cabal build all
 $ cabal test all
 ```
 
-[cabal-fields]: https://github.com/haskell/cabal/tree/master/Cabal-fields
+[cabal-syntax]: https://hackage.haskell.org/package/Cabal-syntax

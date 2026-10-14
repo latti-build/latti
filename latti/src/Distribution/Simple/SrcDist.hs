@@ -13,7 +13,6 @@
 -- Copyright   :  Simon Marlow 2004
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- In Cabal this module implements the @sdist@ command. latti keeps only the

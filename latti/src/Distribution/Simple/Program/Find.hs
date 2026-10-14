@@ -8,7 +8,6 @@
 -- Module      :  Distribution.Simple.Program.Find
 -- Copyright   :  Duncan Coutts 2013
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- A somewhat extended notion of the normal program search path concept.

@@ -1,18 +1,17 @@
--- The differential test and the benchmark are kept out of the repository's own
--- project: they need the reference implementation, which lives in a sibling
--- checkout of the cabal repository.
+-- The differential test and the benchmark. The reference implementation is
+-- Cabal-syntax's field parser, from Hackage. The second corpus is a sibling
+-- checkout of the cabal repository:
 --
---     <parent>/latti           (this repository)
---     <parent>/cabal-fields    (a checkout of haskell/cabal)
+--     <parent>/latti   (this repository)
+--     <parent>/cabal   (a checkout of haskell/cabal)
 --
 -- Run from this directory:
 --
 --     cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
---     cabal run differential -- ../../cabal-fields    # the cabal repo's own corpus
---     cabal run differential -- --fuzz 200000         # random bytes
+--     cabal run differential -- ../../cabal        # the cabal repo's own corpus
+--     cabal run differential -- --fuzz 200000      # random bytes
 --     cabal run differential -- --fuzz-lines 500000   # random lines
---     cabal run bench -- ../../cabal-fields           # benchmark
+--     cabal run bench -- ../../cabal               # benchmark
 packages:
   .
   ../latti-parsing
-  ../../cabal-fields/Cabal-fields

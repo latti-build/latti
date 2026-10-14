@@ -15,8 +15,8 @@
 -- Any other field, and any section, is an error naming it and its line.
 --
 -- The module works on the field layer of @latti-parsing@ only. (latti also
--- sees @Cabal-syntax@'s re-exports of @Cabal-fields@, whose modules have the
--- same names; hence the package-qualified imports.) Values that
+-- depends on @Cabal-syntax@, which has a field layer of its own; the
+-- package-qualified imports say which one is meant.) Values that
 -- need @Cabal-syntax@'s value parsers (constraints, version ranges) are
 -- returned as strings for a later step to interpret; this module does not
 -- depend on @Cabal@, @Cabal-syntax@ or the solver.

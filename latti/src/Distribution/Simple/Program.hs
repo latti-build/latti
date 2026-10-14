@@ -15,7 +15,6 @@
 -- Module      :  Distribution.Simple.Program
 -- Copyright   :  Isaac Jones 2006, Duncan Coutts 2007-2009
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This provides an abstraction which deals with configuring and running

@@ -5,7 +5,7 @@
 --
 -- These types are parameterized by an annotation (in practice a source 'Position').
 -- They are the output of 'Latti.Fields.Parser.readFields'; see
--- @Cabal-fields\/GRAMMAR.md@ for the full grammar and the invariants these types carry
+-- @GRAMMAR.md@ for the full grammar and the invariants these types carry
 -- (e.g. lower-cased names, newline-free field lines).
 module Latti.Fields.Field
   ( -- * Cabal file

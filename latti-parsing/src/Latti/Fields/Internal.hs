@@ -1,5 +1,5 @@
 -- | Internal helpers copied from Distribution.Pretty and Distribution.Utils.Generic,
--- so that Cabal-fields does not depend on those heavy modules.
+-- so that this package does not depend on Cabal-syntax.
 module Latti.Fields.Internal
   ( showToken
   , showTokenStr

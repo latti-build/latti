@@ -173,30 +173,22 @@ cases =
       Case "bare name is a section" ["packages: .", "tests"] (Left [(2, "section 'tests' is not supported")])
     , Case "parse error hides other errors" ["tests: True", "packages: {"] (Left [(2, "parse error at column 12: unexpected \"\", expecting \"}\"")])
     , -- A realistic file: this repository's own cabal.project, verbatim.
-      Case "repository cabal.project" latticeCabalProject (packages (local ["latti-parsing", "cabal-parsing-description", "../cabal-fields/Cabal-syntax", "../cabal-fields/Cabal-fields"]))
+      Case "repository cabal.project" latticeCabalProject (packages (local ["latti-parsing", "cabal-parsing-description", "latti"]))
     , Case "typical cabal-install project in the subset" typicalProject (Right typicalExpected)
     ]
 
 -- | @latti/cabal.project@ at the time of writing.
 latticeCabalProject :: [String]
 latticeCabalProject =
-    [ "-- Both packages of this repository, in one project."
+    [ "-- Three of the four packages of this repository, in one project."
+    , "-- Cabal-syntax comes from Hackage, so nothing outside the repository is"
+    , "-- needed to build these."
     , "--"
-    , "-- cabal-parsing-description needs Cabal-syntax 3.17, which is not on Hackage"
-    , "-- yet; it, and the Cabal-fields it depends on, come from a sibling checkout of"
-    , "-- the cabal repository:"
-    , "--"
-    , "--     <parent>/latti           (this repository)"
-    , "--     <parent>/cabal-fields    (a checkout of haskell/cabal)"
-    , "--"
-    , "-- cabal solves a project as a whole, so that checkout is needed to build"
-    , "-- anything here -- latti-parsing included, even though on its own it needs"
-    , "-- nothing outside GHC's boot libraries."
+    , "-- differential/ has its own cabal.project, which says how to run it."
     , "packages:"
     , "  latti-parsing"
     , "  cabal-parsing-description"
-    , "  ../cabal-fields/Cabal-syntax"
-    , "  ../cabal-fields/Cabal-fields"
+    , "  latti"
     ]
 
 typicalProject :: [String]

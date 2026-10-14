@@ -8,7 +8,6 @@
 -- Copyright   :  Thomas Tuegel 2010
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module defines the detailed test suite interface which makes it

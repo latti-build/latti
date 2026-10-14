@@ -74,14 +74,13 @@ this repository:
 ## Repository layout
 
 Four Haskell packages. Three form one cabal project (`cabal.project` at the
-root). `differential/` has its own project because it needs `Cabal-fields`,
-which is unreleased and comes from the sibling `cabal-fields` checkout.
+root). `differential/` has its own `cabal.project`.
 
 | directory | what it is |
 |---|---|
-| `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-fields` on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
+| `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
-| `differential/` | Runs `latti-parsing` and `Cabal-fields` side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
+| `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
 | `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and all of `cabal-install-solver` as source, cut down the same way; depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
 
 Each package has a README that explains what changed relative to the original
@@ -94,22 +93,20 @@ inputs. Paths are relative to the parent of this repository.
 
 | directory | what it is |
 |---|---|
-| `cabal-fields/` | A checkout of `haskell/cabal`. Supplies `Cabal-fields`, the unreleased reference field parser that `differential/` runs against, and the corpus of `.cabal` files the differential tests take as an argument. Not needed to build the root project. |
+| `cabal/` | A checkout of `haskell/cabal`. Its `.cabal` and `.project` files are the corpus the differential tests take as an argument. Not needed to build anything. |
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. This is how Lattice will obtain module graphs. |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
 
 ## Building and testing
 
-`Cabal-syntax` 3.18 comes from Hackage, so the root project builds on its
-own. `Cabal-fields` has never been
-released: `differential/` takes it from the sibling `cabal-fields` checkout,
-which also serves as a corpus for the differential tests. That layout is
-fixed:
+`Cabal-syntax` 3.18 comes from Hackage, so both projects build on their own.
+The differential tests also take the cabal repository's own files as a
+corpus, from a sibling checkout. That layout is fixed:
 
 ```
-<parent>/latti          (this repository)
-<parent>/cabal-fields   (a checkout of haskell/cabal)
+<parent>/latti   (this repository)
+<parent>/cabal   (a checkout of haskell/cabal)
 ```
 
 Toolchain: GHC 9.12.4 and cabal from ghcup. `mise.toml` only sets an
@@ -123,10 +120,10 @@ cabal test all                 # golden suites and latti's project-file suite; n
 # field-layer differential tests and benchmark
 cd differential
 cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-cabal run differential -- ../../cabal-fields
+cabal run differential -- ../../cabal
 cabal run differential -- --fuzz 200000
 cabal run differential -- --fuzz-lines 500000
-cabal run bench -- ../../cabal-fields
+cabal run bench -- ../../cabal
 
 # the latti prototype, from the repository root
 cabal build latti
@@ -138,7 +135,7 @@ cabal run latti-projects         # end-to-end: builds latti/test/projects agains
 # GenericPackageDescription differential test
 cd cabal-parsing-description
 cabal run gpd-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-cabal run gpd-differential -- ../../cabal-fields
+cabal run gpd-differential -- ../../cabal
 
 # how often Hackage would force a universal lock to fork (DESIGN.md §5)
 cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar

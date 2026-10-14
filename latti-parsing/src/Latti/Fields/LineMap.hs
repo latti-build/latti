@@ -4,7 +4,7 @@
 --
 -- The parser reports an error at a raw byte offset, and this module resolves
 -- it. Rows are a matter of counting line terminators, and columns count
--- __bytes__, exactly as @Cabal-fields@' Alex lexer does — so a multi-byte
+-- __bytes__, exactly as @Cabal-syntax@'s Alex lexer does — so a multi-byte
 -- UTF-8 character makes every later column on its line too large, in both
 -- implementations. The one exception in the original, a UTF-8 non-breaking
 -- space used as indentation counting as a single column, depends on the

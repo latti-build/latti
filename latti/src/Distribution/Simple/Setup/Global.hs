@@ -11,7 +11,6 @@
 --                Duncan Coutts 2007
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Definition of the global command-line options.

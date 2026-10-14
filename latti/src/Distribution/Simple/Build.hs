@@ -15,7 +15,6 @@
 --                Duncan Coutts 2007-2008, 2012
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This is the entry point to actually building the modules in a package. It

@@ -3,7 +3,6 @@
 -- |
 -- Module      :  Distribution.Simple.Program.Internal
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Internal utilities used by Distribution.Simple.Program.*.

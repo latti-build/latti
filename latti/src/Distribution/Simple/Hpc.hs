@@ -10,7 +10,6 @@
 -- Copyright   :  Thomas Tuegel 2011
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module provides functions for locating various HPC-related paths and

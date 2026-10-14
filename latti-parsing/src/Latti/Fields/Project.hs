@@ -5,7 +5,7 @@
 -- Module      :  Latti.Fields.Project
 -- License     :  BSD3
 --
--- The projection of the lossless tree to what @Cabal-fields@ returns:
+-- The projection of the lossless tree to what @Cabal-syntax@ returns:
 -- @['Field' 'Position']@, and the lexer warnings.
 --
 -- The parser records nothing on the side; both come from the tree. Positions
@@ -16,7 +16,7 @@
 -- lines with non-breaking spaces, and the open braces.
 --
 -- What counts, and where it is reported, follows the Alex rules exactly
--- (see "Latti.Fields.Lexer"); the differential test against @Cabal-fields@
+-- (see "Latti.Fields.Lexer"); the differential test against @Cabal-syntax@
 -- is what keeps it so. In particular, the original reports nothing for the
 -- whitespace after the last token of a file, because it only ever lexes
 -- that in a lookahead it then discards.

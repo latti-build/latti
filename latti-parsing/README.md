@@ -1,15 +1,16 @@
 # latti-parsing
 
-A reimplementation of [`Cabal-fields`][cabal-fields] — the lexer and parser for
-the `.cabal` / `cabal.project` file format, up to fields and sections — on top of
-[`flatparse`][flatparse]-style parser combinators instead of Alex and Parsec.
+A reimplementation of the field layer of [`Cabal-syntax`][cabal-syntax] — the
+lexer and parser for the `.cabal` / `cabal.project` file format, up to fields and
+sections — on top of [`flatparse`][flatparse]-style parser combinators instead of
+Alex and Parsec.
 
-The combinators are *vendored*, not depended on: `Cabal-fields` is a candidate
-GHC boot package, and boot packages may only depend on boot packages. See
-[Vendored, not depended on](#vendored-not-depended-on).
+The combinators are *vendored*, not depended on: the field layer is part of
+`Cabal-syntax`, a GHC boot package, and boot packages may only depend on boot
+packages. See [Vendored, not depended on](#vendored-not-depended-on).
 
-The grammar is unchanged. `GRAMMAR.md` (copied from `Cabal-fields`) is the
-specification both implementations follow.
+The grammar is unchanged. `GRAMMAR.md` is the specification both
+implementations follow.
 
 ```haskell
 readFields  :: ByteString -> Either ParseError [Field Position]
@@ -18,7 +19,7 @@ readFields' :: ByteString -> Either ParseError ([Field Position], [LexWarning])
 
 ## What changed
 
-`Cabal-fields` parses in two passes: an Alex lexer produces located tokens, and a
+`Cabal-syntax` parses in two passes: an Alex lexer produces located tokens, and a
 Parsec parser consumes them through a lazy, co-inductive stream — a design forced
 by the fact that the *parser* has to drive the *lexer's* mode when it reaches a
 field value.
@@ -43,31 +44,32 @@ materialised. Three things follow:
   refuses to backtrack an alternative that consumed input. Every point where the
   original relied on that is marked with an explicit `expect` (a `flatparse`
   `cut`). Without them this parser would be *more permissive* than
-  `Cabal-fields`: an unterminated `{` in a field value, for instance, would
+  `Cabal-syntax`: an unterminated `{` in a field value, for instance, would
   quietly re-parse as literal field text.
 
 Warnings come from the same walk. The lexer records nothing on the side, so
 the parser is pure; the tabs, non-breaking spaces, blank lines and braces
-that `Cabal-fields` warns about are all in the tree, and the walk replays the
+that `Cabal-syntax` warns about are all in the tree, and the walk replays the
 lexer's start-of-line rules over the trivia to find them. One subtlety is
-reproduced on purpose: `Cabal-fields` never reports a warning from a token it
+reproduced on purpose: `Cabal-syntax` never reports a warning from a token it
 lexed but did not consume (the end-of-file lookahead, most often), so nothing
 after the last syntax token of a file is warned about here either.
 
 ## API differences
 
-| | `Cabal-fields` | here |
+| | `Cabal-syntax` | here |
 |---|---|---|
-| module names | `Distribution.Fields.*` | `Latti.Fields.*` |
+| module names | `Distribution.Fields.*`, and `Distribution.Parsec.Position` | `Latti.Fields.*` |
 | `ParseError` | Parsec's `Text.Parsec.Error.ParseError` | a local record: position, what was expected, what was found |
 | `.LexerMonad` | the `Lex` state monad, the warning types, and `toPWarnings` | gone; `.Parser` exports the warning types (`LexWarning`, `LexWarningType`) |
-| `.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
+| `Distribution.Parsec.Warning`, `.Source` | `PWarning`, its 27-way classification, and warning provenance | gone — see below |
+| `.ConfVar`, `.ParseResult` | the condition parser and the package-description parser's monad | not here: they belong to the package-description layer |
 | `.Lexer` | exposed; Alex-generated, `lexToken :: Lex LToken` | not exposed — see below |
 | `.Syntax`, `.Edit`, `.Optics`, `.Style`; `parseDocument` in `.Parser` | — | new: the lossless syntax tree the parser builds, exact printing and editing; see [Exact printing](#exact-printing) |
 | `.Cursor` | — | new: a zipper over that tree, with XPath-style paths; see [Cursors and paths](#cursors-and-paths) |
 
-Code moving over from `Cabal-fields` renames its imports from
-`Distribution.Fields.*` to `Latti.Fields.*`. Beyond that, code that only
+Code moving over from `Cabal-syntax`'s field layer renames its imports from
+`Distribution.Fields.*` and `Distribution.Parsec.Position` to `Latti.Fields.*`. Beyond that, code that only
 rendered a `ParseError` with `show` needs no change; code that took it apart
 with `Text.Parsec.Error` does. `Latti.Fields.Field`, `.Position`, `.Pretty`,
 the warning types, and the `readFields` / `readFields'` entry points are
@@ -75,8 +77,8 @@ unchanged; the warning types are imported from `Latti.Fields.Parser`, next to
 the `readFields'` that returns them, because once the `Lex` monad and
 `toPWarnings` are gone they are all `.LexerMonad` would hold.
 
-`Distribution.Fields.Warning` and `Distribution.Fields.Source` go away, and so
-does `toPWarnings`. They are the package-description layer's warning
+`Distribution.Parsec.Warning` and `Distribution.Parsec.Source` have no
+counterpart here, and neither does `toPWarnings`. They are the package-description layer's warning
 machinery: `PWarnType` classifies 27 kinds of warning, of which the field
 layer can produce four, and `PSource` records which file a warning came from.
 The field layer reports what it saw as `LexWarning`s; classifying and wording
@@ -84,25 +86,26 @@ them is done by the layer that defines `PWarning`. In this repository that is
 `cabal-parsing-description`, whose `toCabalWarnings` builds `Cabal-syntax`'s
 `PWarning`s with the same coalescing and wording `toPWarnings` used.
 
-`Distribution.Fields.Lexer` goes away too. `Cabal-fields` exposes it, but nothing outside that package imports it — within the cabal
-tree, only `Cabal-fields`' own `Distribution.Fields.Parser` does. Exposing it
+`Distribution.Fields.Lexer` goes away too. `Cabal-syntax` exposes it, but
+nothing outside that package imports it — within the cabal tree, only
+`Cabal-syntax`'s own `Distribution.Fields.Parser` does. Exposing it
 here would mean exposing a good deal more than the reference does, because
 there is no separate lexer pass to hide behind: `lexToken :: P s e LToken`
 cannot be named without also exposing the parser monad, its reader
 environment, the event log the warnings accumulate in, and the mode type. The
-exposed modules are therefore the counterparts of the four `Cabal-fields`
+exposed modules are therefore the counterparts of the four `Cabal-syntax`
 modules that describe the fields format — enough to parse a cabal file and
 read the result, and nothing else.
 
 Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
-them, and `filepath` went with `.Warning`; the rest of the dependency set is
-unchanged.
+them. `directory`, `filepath`, `mtl`, `time` and `transformers`, which the
+rest of `Cabal-syntax` needs, are not needed here either.
 
 ## Vendored, not depended on
 
-`Cabal-fields` is a candidate GHC boot package, and a boot package may only
-depend on other boot packages — so it cannot depend on `flatparse`, however
-small `flatparse` is.
+The field layer is part of `Cabal-syntax`, a GHC boot package, and a boot
+package may only depend on other boot packages — so a replacement for it
+cannot depend on `flatparse`, however small `flatparse` is.
 
 `Latti.Fields.FlatParse` is therefore an internal module carrying just
 the slice of `flatparse` that the lexer and the parser use: the
@@ -139,11 +142,12 @@ not paying for itself in speed, but it is not costing anything either.
 
 `differential/` runs both implementations side by side and compares the parsed
 fields and the warning lists exactly (via `Show`, which is derived and identical
-on both sides). It needs a checkout of the cabal repository next to this one:
+on both sides). The reference is `Cabal-syntax` 3.18.1.0, from Hackage; the
+second corpus is a checkout of the cabal repository next to this one:
 
 ```
-<parent>/latti           (this repository)
-<parent>/cabal-fields    (a checkout of haskell/cabal)
+<parent>/latti   (this repository)
+<parent>/cabal   (a checkout of haskell/cabal)
 ```
 
 ```console
@@ -151,14 +155,14 @@ $ cd differential
 
 # Every version of every package ever published to Hackage.
 $ cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-checked 199633 entries, 0 disagreements
+checked 201135 entries, 0 disagreements
 
 # Every .cabal/.project in the cabal repository, including its ParserTests
 # directories of deliberately broken and warning-provoking files.
-$ cabal run differential -- ../../cabal-fields
-checking 1327 files
+$ cabal run differential -- ../../cabal
+checking 1363 files
 
-same: 1327
+same: 1363
 
 # Random bytes over an alphabet chosen to hit the lexical corners.
 $ cabal run differential -- --fuzz 200000
@@ -172,7 +176,7 @@ $ cabal run differential -- --fuzz-lines 500000
 fuzzed 500000 inputs, 0 disagreements
 ```
 
-The `--tar` corpus is the strongest of these: 199,633 real `.cabal` files,
+The `--tar` corpus is the strongest of these: 201,135 real `.cabal` files,
 spanning every quirk two decades of Hackage has accumulated. The byte fuzzer
 covers what real files do not — braces, quoted strings and their escapes, both
 halves of a UTF-8 non-breaking space, tabs, all three line terminators, and a
@@ -180,7 +184,7 @@ control byte no rule accepts — and about 80% of its inputs are rejected by bot
 implementations, so it exercises the error paths too.
 
 `test/Spec.hs` is a golden suite that runs without the reference installed; its
-expectations were generated from `Cabal-fields` by `differential/gen/Gen.hs`.
+expectations were generated from `Cabal-syntax` by `differential/gen/Gen.hs`.
 Two thirds of it is a hand-written list of awkward inputs; the rest is one case
 per byte value, each putting that byte between two name characters at the start
 of a line in section context.
@@ -189,7 +193,7 @@ Those 256 cases exist because none of the corpora above caught a real bug:
 `\+` was missing from the transcription of Alex's `$symbol'` class, so `foo+`
 lexed as one name here and as `foo` followed by the operator `+` in the
 reference — different parses for `a+b`, and this parser *accepting* files like
-`x+y: 1` that `Cabal-fields` rejects. No `.cabal` file on Hackage puts a `+` in
+`x+y: 1` that `Cabal-syntax` rejects. No `.cabal` file on Hackage puts a `+` in
 a field or section name, and the fuzzer's alphabet did not include one, so
 199,633 files and 700k fuzzed inputs all agreed. A character class is a set,
 and the only honest way to test a set is to enumerate it.
@@ -200,7 +204,7 @@ On the 200 largest `.cabal` files in the cabal repository (375 KB), building the
 full `[Field Position]`:
 
 ```
-Cabal-fields (alex + parsec)   7.8 ms
+Cabal-syntax (alex + parsec)   7.8 ms
 latti-parsing (vendored fp)    7.2 ms
 ```
 
@@ -210,9 +214,12 @@ only the fields, was 1.9× faster (3.9 ms). The difference is the tree:
 hundred thousand tokens for this corpus where the fields alone were a third
 of that, and then projects the fields out of it. The parse is 5.3 ms of the
 7.2 and the projection the rest. Reproduce with
-`cd differential && cabal run bench -- ../../cabal-fields`; the numbers above
+`cd differential && cabal run bench -- ../../cabal`; the numbers above
 are one run, back to back, on a machine with a load average of 4, and the
-run-to-run noise is about 10%.
+run-to-run noise is about 10%. Re-measured against `Cabal-syntax` 3.18.1.0 on
+2026-10-14, on the same 200 files, the two came out at 7.5 ms and 7.3 ms in
+one run; with a load average of 3, other runs that day scattered by a third,
+so the rest of the figures here were not replaced.
 
 ## Exact printing
 
@@ -259,9 +266,9 @@ case select (Path [Step Child (Named "library") [], Step Child (Named "build-dep
 
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
 `differential/` makes. On all 201,135 `.cabal` files in today's Hackage index,
-the cabal repository's 1,327 files, and 700k fuzzed inputs, rendering the
+the cabal repository's 1,363 files, and 700k fuzzed inputs, rendering the
 parsed document gives back the input exactly, the fields and warnings are
-those of `Cabal-fields`, and the placement rules are a fixed point. The same
+those of `Cabal-syntax`, and the placement rules are a fixed point. The same
 runs check the cursor laws of §15 on every item: zipping a cursor up after
 any move gives the document back, a child-axis path agrees with its
 traversal, and every item's offset finds it again.
@@ -274,8 +281,8 @@ it also checks that the cursor edits are the container edits at that index.
 
 ```console
 $ cd differential
-$ cabal run differential -- --edits ../../cabal-fields
-checked 31671 edits on 1327 files (3 not expressible in the layout), 0 files breaking a law
+$ cabal run differential -- --edits ../../cabal
+checked 32224 edits on 1363 files (3 not expressible in the layout), 0 files breaking a law
 $ cabal run differential -- --edits --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 checked 16894013 edits on 201135 files (54997 not expressible in the layout), 0 files breaking a law
 ```
@@ -313,5 +320,5 @@ the finished description. It parses all 199,633 Hackage
 `.cabal` files to a description identical to `Cabal-syntax`'s own parser, with
 identical warnings and errors. See [its README](../cabal-parsing-description/README.md).
 
-[cabal-fields]: https://github.com/haskell/cabal/tree/master/Cabal-fields
+[cabal-syntax]: https://hackage.haskell.org/package/Cabal-syntax
 [flatparse]: https://hackage.haskell.org/package/flatparse

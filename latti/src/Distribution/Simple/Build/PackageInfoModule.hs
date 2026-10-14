@@ -4,7 +4,6 @@
 -- Module      :  Distribution.Simple.Build.PackageInfoModule
 -- Copyright   :
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Generating the PackageInfo_pkgname module.

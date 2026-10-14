@@ -5,7 +5,6 @@
 -- Copyright   :  (c) Iñaki García Etxebarria 2016
 -- License     :  BSD-like
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Read the list of packages available to pkg-config.

@@ -9,13 +9,12 @@
 -- Module      :  Latti.Fields.Grammar
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- The grammar of cabal-style files, as @flatparse@ parsers building the
 -- lossless tree of "Latti.Fields.Syntax".
 --
--- This is a @flatparse@ reimplementation of @Cabal-fields@' Parsec parser. The
+-- This is a @flatparse@ reimplementation of @Cabal-syntax@'s Parsec parser. The
 -- grammar is unchanged — it is reproduced in "Latti.Fields.Parser", and
 -- specified in full in @GRAMMAR.md@ — and so is the shape of the code: each
 -- grammar function here corresponds to the like-named function in the
@@ -41,7 +40,7 @@
 --   alternative that has not consumed input. Every point at which the original
 --   was committed by having consumed a token is therefore marked here with an
 --   explicit 'expect' (a @flatparse@ @cut@). Without them the parser would be
---   more permissive than @Cabal-fields@ — an unterminated @{@ in a field value,
+--   more permissive than @Cabal-syntax@ — an unterminated @{@ in a field value,
 --   for instance, would quietly re-parse as literal field text.
 --
 -- * Errors are 'ParseError' values from this module, not Parsec's. Parsec is
@@ -70,11 +69,12 @@ import Latti.Fields.Syntax
 
 -- | A parse error.
 --
--- @Cabal-fields@ returns Parsec's @ParseError@ here. This implementation does
+-- @Cabal-syntax@ returns Parsec's @ParseError@ here. This implementation does
 -- not depend on Parsec, so it has its own: the position at which the parse got
 -- stuck, what the grammar wanted there, and what it found instead. Code that
--- only rendered the error with 'show' (as @Cabal-syntax@ does) needs no change;
--- code that inspected it with @Text.Parsec.Error@ does.
+-- only rendered the error with 'show' (as @Cabal-syntax@'s package-description
+-- parser does) needs no change; code that inspected it with
+-- @Text.Parsec.Error@ does.
 data ParseError = ParseError
   { errorPosition :: !Position
   -- ^ where the parse failed

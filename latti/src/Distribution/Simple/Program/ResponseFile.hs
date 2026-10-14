@@ -11,7 +11,6 @@
 -- Copyright   :  (c) Sergey Vinokurov 2017
 -- License     :  BSD3-style
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Created     :  23 July 2017
 module Distribution.Simple.Program.ResponseFile (withResponseFile) where
 

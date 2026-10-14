@@ -12,7 +12,6 @@
 -- Copyright   :  Isaac Jones 2003-2005
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 module Distribution.Simple.ConfigureScript
   ( runConfigureScript

@@ -123,7 +123,7 @@ indentWidth bs = B.length bs - B.count 0xC2 bs
 --
 -- The grammar calls this once the trivia after an item has been lexed by
 -- whatever follows, so that nothing is consumed out of turn and error
--- positions stay those of @Cabal-fields@; 'normalise' calls it on the trivia
+-- positions stay those of @Cabal-syntax@; 'normalise' calls it on the trivia
 -- an edit left behind.
 absorbTrailing :: Item Token -> [Token] -> (Item Token, [Token])
 absorbTrailing item run = case absorb item run of

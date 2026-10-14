@@ -6,7 +6,6 @@
 -- Module      :  Distribution.Simple.Program.Builtin
 -- Copyright   :  Isaac Jones 2006, Duncan Coutts 2007-2009
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- The module defines all the known built-in 'Program's.

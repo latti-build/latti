@@ -9,7 +9,6 @@
 -- Copyright   :  (c) 2003-2005, Isaac Jones, Malcolm Wallace
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module defines 'PPSuffixHandler', which is a combination of a file

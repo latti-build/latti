@@ -15,7 +15,6 @@
 -- Copyright   :  (c) Duncan Coutts 2012
 -- License     :  BSD-like
 --
--- Maintainer  :  duncan@community.haskell.org
 --
 -- Handling for user-specified build targets
 module Distribution.Simple.BuildTarget

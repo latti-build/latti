@@ -3,7 +3,6 @@
 -- Module      :  Distribution.Simple.Errors
 -- Copyright   :  Suganya Arun
 -- License     :  BSD3
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- A collection of Exception Types in the Cabal library package

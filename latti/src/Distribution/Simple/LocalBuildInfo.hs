@@ -10,7 +10,6 @@
 -- Copyright   :  Isaac Jones 2003-2004
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Once a package has been configured we have resolved conditionals and

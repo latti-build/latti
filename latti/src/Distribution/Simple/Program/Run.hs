@@ -11,7 +11,6 @@
 -- Module      :  Distribution.Simple.Program.Run
 -- Copyright   :  Duncan Coutts 2009
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module provides a data type for program invocations and functions to

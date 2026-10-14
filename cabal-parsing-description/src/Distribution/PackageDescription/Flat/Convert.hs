@@ -2,9 +2,10 @@
 
 -- | The boundary between this repository's field parser and @Cabal-syntax@.
 --
--- @latti-parsing@ and @Cabal-fields@ define structurally identical AST types in
--- identically named modules, and @Cabal-syntax@'s field grammars are written
--- against @Cabal-fields@'. So somebody has to translate, once, at the seam.
+-- @latti-parsing@ and @Cabal-syntax@ define structurally identical AST types
+-- (in "Latti.Fields.Field" and "Distribution.Fields.Field"), and
+-- @Cabal-syntax@'s field grammars are written against its own. So somebody has
+-- to translate, once, at the seam.
 -- This module is that seam, and it is the only place in this package that
 -- mentions both sets of types.
 module Distribution.PackageDescription.Flat.Convert
@@ -51,7 +52,7 @@ toCabalPosition :: Flat.Position -> Position
 toCabalPosition (Flat.Position row col) = Position row col
 
 -- | Turn the lexer's warnings into @Cabal-syntax@ 'PWarning's, as
--- @Cabal-fields@' @toPWarnings@ does. Warnings of the same type are coalesced
+-- @Cabal-syntax@'s @toPWarnings@ does. Warnings of the same type are coalesced
 -- into a single 'PWarning' listing all positions, in the order of
 -- 'Flat.LexWarningType'; 'Flat.LexBraces' is dropped entirely, because it is
 -- informational only.

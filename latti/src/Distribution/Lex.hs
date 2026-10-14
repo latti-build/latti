@@ -4,7 +4,6 @@
 -- Module      :  Distribution.Lex
 -- Copyright   :  Ben Gamari 2015-2019
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module contains a simple lexer supporting quoted strings

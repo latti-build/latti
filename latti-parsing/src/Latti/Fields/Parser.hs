@@ -5,12 +5,11 @@
 -- Module      :  Latti.Fields.Parser
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Parse a cabal-style file into @['Field' 'Position']@.
 --
--- This is a @flatparse@ reimplementation of @Cabal-fields@' Parsec parser. The
+-- This is a @flatparse@ reimplementation of @Cabal-syntax@'s Parsec parser. The
 -- grammar is unchanged — it is reproduced in the @\$grammar@ section below, and
 -- specified in full in @GRAMMAR.md@. The parser itself is in the internal
 -- module "Latti.Fields.Grammar", which says what changed underneath. It

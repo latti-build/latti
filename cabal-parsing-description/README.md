@@ -83,10 +83,10 @@ checked 199633 entries
 
   same: 199633
 
-$ cabal run gpd-differential -- ../../cabal-fields
-checking 958 files
+$ cabal run gpd-differential -- ../../cabal
+checking 977 files
 
-  same: 957
+  same: 976
   same verdict, different error message: 1
 ```
 
@@ -133,11 +133,5 @@ $ cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-ind
 
 ## Building
 
-Needs a sibling checkout of the cabal repository for `Cabal-syntax`:
-
-```
-<parent>/latti           (this repository)
-<parent>/cabal-fields    (a checkout of haskell/cabal)
-```
-
-Then `cabal build cabal-parsing-description`, from anywhere in the project.
+`Cabal-syntax` 3.18 comes from Hackage, so `cabal build
+cabal-parsing-description`, from anywhere in the project, needs nothing else.

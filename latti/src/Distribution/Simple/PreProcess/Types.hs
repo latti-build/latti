@@ -11,7 +11,6 @@
 -- Copyright   :  (c) 2003-2005, Isaac Jones, Malcolm Wallace
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This defines a 'PreProcessor' abstraction which represents a pre-processor

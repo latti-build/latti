@@ -8,7 +8,6 @@
 -- Copyright   :
 -- License     :
 --
--- Maintainer  :
 -- Portability :
 --
 -- Exceptions for the Hooks build-type.

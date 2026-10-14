@@ -8,7 +8,6 @@
 -- Copyright   :  (c) Sven Panne 2002-2005
 -- License     :  BSD-style (see the file libraries/base/LICENSE)
 --
--- Maintainer  :  libraries@haskell.org
 -- Portability :  portable
 --
 -- This is a fork of "System.Console.GetOpt" with the following changes:

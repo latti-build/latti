@@ -406,8 +406,8 @@ Each of these was run, not inferred, on Linux with GHC 9.12.4 on 2026-10-07:
   unit, and target, project-file and constraint errors are reported.
 - `latti-parsing` under `latti test`: its golden suite passes, 293 cases.
 - **latti builds itself.** The project was this package, `latti-parsing`,
-  `cabal-parsing-description` and the sibling `Cabal`, `Cabal-syntax`,
-  `Cabal-fields` and `cabal-install-solver`, with about 95 Hackage
+  `cabal-parsing-description` and the sibling `Cabal`, `Cabal-syntax` and
+  `cabal-install-solver`, with about 95 Hackage
   dependencies. Among them is `network`, which is `build-type: Configure`.
   The resulting binary then ran `latti test` on the same project: the
   `projectfile`, `spec` and `cabal-install-solver` `unit-tests` suites pass.

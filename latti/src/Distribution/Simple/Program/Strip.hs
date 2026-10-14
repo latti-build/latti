@@ -6,7 +6,6 @@
 -- |
 -- Module      :  Distribution.Simple.Program.Strip
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module provides an library interface to the @strip@ program.

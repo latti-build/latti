@@ -1,21 +1,21 @@
 cabal-version:   3.6
 name:            latti-parsing
 version:         0.1.0.0
-synopsis:        A flatparse-style reimplementation of Cabal-fields
+synopsis:        A flatparse-style reimplementation of Cabal-syntax's field parser
 description:
-    A drop-in reimplementation of the @Cabal-fields@ package — the lexer and
+    A reimplementation of the field layer of @Cabal-syntax@ — the lexer and
     parser for the @.cabal@ / @cabal.project@ file format, up to fields and
     sections — on top of @flatparse@-style parser combinators instead of Alex
     and Parsec.
 
-    The combinators are vendored, not depended on: @Cabal-fields@ is a
-    candidate GHC boot package, and boot packages may only depend on boot
-    packages. Only @base@ and @bytestring@ are needed at the parsing layer.
+    The combinators are vendored, not depended on: the field layer is part of
+    @Cabal-syntax@, a GHC boot package, and boot packages may only depend on
+    boot packages. Only @base@ and @bytestring@ are needed at the parsing layer.
 
     The grammar is unchanged; see @GRAMMAR.md@.
 
--- Four modules (Field, Internal, Position, Pretty) and GRAMMAR.md are taken
--- from Cabal-fields, with little more than the module names changed, so this
+-- Four modules (Field, Internal, Position, Pretty) are taken from
+-- Cabal-syntax, with little more than the module names changed, so this
 -- package carries the Cabal project's licence and copyright alongside its
 -- own.
 --
@@ -45,12 +45,12 @@ library
     ghc-options:      -O2
     hs-source-dirs:   src
     default-language: Haskell2010
-    -- The counterparts of the Cabal-fields modules that describe the fields
+    -- The counterparts of the Cabal-syntax modules that describe the fields
     -- format itself: everything needed to parse a cabal file and read the
-    -- result. Cabal-fields also exposes Distribution.Fields.Lexer, which here
+    -- result. Cabal-syntax also exposes Distribution.Fields.Lexer, which here
     -- would leak the parser's internals; .LexerMonad, whose warning types
-    -- .Parser exports here; and .Warning and .Source, which belong to the
-    -- package-description layer.
+    -- .Parser exports here; and .ConfVar, .ParseResult and the rest of
+    -- Distribution.Parsec, which belong to the package-description layer.
     exposed-modules:
         Latti.Fields.Cursor
         Latti.Fields.Edit

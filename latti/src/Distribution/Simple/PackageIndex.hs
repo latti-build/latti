@@ -10,7 +10,6 @@
 --                    Bjorn Bringert 2007,
 --                    Duncan Coutts 2008-2009
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- An index of packages whose primary key is 'UnitId'.  Public libraries

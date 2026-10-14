@@ -62,7 +62,7 @@ belong to that step, not to this document.
   tabs, non-breaking spaces, comments, blank lines, trailing whitespace, the
   original case of field names, and quotes around section arguments.
 - **One tree.** The parser builds the lossless tree and nothing else.
-  `readFields`, which `Cabal-fields` code expects, is a projection of it.
+  `readFields`, which `Cabal-syntax` code expects, is a projection of it.
 - **Local edits.** An edit changes only the lines it is about. Everything
   else, comments included, is untouched.
 - **Structural edits.** Fields and sections can be added and removed, not just
@@ -293,9 +293,9 @@ and `FieldLine`, so both modules can be imported together.
 Why each shape:
 
 - **Colon, braces and quotes are tokens.** Deleting or replacing a neighbour
-  can therefore never take them along. The experiment in
-  `cabal-fields-experiments` showed that it does otherwise: deleting a field
-  with an empty value moved its colon onto the previous field's value.
+  can therefore never take them along. An earlier experiment showed that it
+  does otherwise: deleting a field with an empty value moved its colon onto
+  the previous field's value.
 - **Sequences are lists of children.** A block, a value and a header are
   each one list, trivia and syntax in source order. Where only tokens occur
   the list is `[tok]` and the kind tells them apart; where nodes occur it is
@@ -810,7 +810,7 @@ The laws, each checked by the test plan below:
    two accept and reject the same inputs with the same error by
    construction. What is checked is that `documentFields` equals `map void`
    of `readFields`, and that the fields and warnings of `readFields'` are
-   those of `Cabal-fields`.
+   those of `Cabal-syntax`.
 3. **Canonical form.** For any document `d` obtained from `parseDocument`
    followed by any sequence of edits, `parseDocument (render d) ==
    Right (normalise d)`. In words: what an edit builds is what you get back
@@ -879,7 +879,7 @@ in `test/ExactSpec.hs`.
 3. **Trailing trivia is placed after the fact, by the enclosing block.** The
    trivia after an item is lexed by whatever follows the item, as in the
    original, so that nothing is consumed out of turn and error positions
-   stay those of `Cabal-fields`: a parse that fails later fails at the same
+   stay those of `Cabal-syntax`: a parse that fails later fails at the same
    place. Once a block's children are collected, `absorbAll` hands each item
    the trivia after it, as far as Rule 1 (the rest of its header line) and
    Rule 2 (the comment lines indented past its name) say it is the item's,
@@ -918,7 +918,7 @@ passes.
 
 All are `Haskell2010` with the extensions spelled out (`RankNTypes` for the
 optics). `Latti.Fields.Field`, `.Position` and `.Pretty` mirror
-`Cabal-fields` and are unchanged. The README's "API differences" table has a
+`Cabal-syntax` and are unchanged. The README's "API differences" table has a
 row for the additions.
 
 ## Cursors and paths

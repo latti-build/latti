@@ -33,7 +33,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. -}
 -- Module      :  Distribution.Simple.CCompiler
 -- Copyright   :  2011, Dan Knapp
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This simple package provides types and functions for interacting with

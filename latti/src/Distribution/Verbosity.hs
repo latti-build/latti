@@ -10,7 +10,6 @@
 -- Copyright   :  Ian Lynagh 2007
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- A 'Verbosity' type with associated utilities.

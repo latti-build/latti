@@ -8,7 +8,7 @@
 -- 'P.Field') whose values are already-rendered 'PP.Doc's. Build one from a parsed
 -- @['P.Field' ann]@ with 'fromParsecFields' (or 'genericFromParsecFields' for
 -- custom rendering), then turn it into text with 'showFields'. See
--- @Cabal-fields/GRAMMAR.md@ for the underlying grammar.
+-- @GRAMMAR.md@ for the underlying grammar.
 module Latti.Fields.Pretty
   ( -- * Fields
     CommentPosition (..)

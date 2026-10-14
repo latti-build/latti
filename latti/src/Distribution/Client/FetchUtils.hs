@@ -11,7 +11,6 @@
 --                    Duncan Coutts 2011
 -- License     :  BSD-like
 --
--- Maintainer  :  cabal-devel@gmail.com
 -- Stability   :  provisional
 -- Portability :  portable
 --

@@ -14,7 +14,6 @@
 -- Copyright   :  Isaac Jones 2003-2007
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This is a fairly large module. It contains most of the GHC-specific code for

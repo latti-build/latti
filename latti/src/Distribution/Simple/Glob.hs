@@ -11,7 +11,6 @@
 -- License     :  BSD3
 --                portions Copyright (c) 2007, Galois Inc.
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Simple file globbing.

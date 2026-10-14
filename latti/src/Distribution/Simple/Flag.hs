@@ -9,7 +9,6 @@
 --                Duncan Coutts 2007
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Defines the 'Flag' type and it's 'Monoid' instance,  see

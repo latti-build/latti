@@ -13,7 +13,6 @@
 -- Copyright   :  Thomas Tuegel 2010
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This is the entry point into testing a built package. It performs the

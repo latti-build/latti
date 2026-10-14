@@ -1,7 +1,7 @@
 cabal-version: 3.6
 name:          differential
 version:       0
-synopsis:      Differential test of latti-parsing against Cabal-fields
+synopsis:      Differential test of latti-parsing against Cabal-syntax
 build-type:    Simple
 
 executable differential
@@ -13,7 +13,7 @@ executable differential
     build-depends:
         , base
         , bytestring
-        , Cabal-fields
+        , Cabal-syntax
         , latti-parsing
         , directory
         , filepath
@@ -28,7 +28,7 @@ benchmark bench
     build-depends:
         , base
         , bytestring
-        , Cabal-fields
+        , Cabal-syntax
         , latti-parsing
         , criterion
         , deepseq

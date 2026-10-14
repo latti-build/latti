@@ -9,7 +9,6 @@
 -- Copyright   :  Isaac Jones 2003-2004
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This should be a much more sophisticated abstraction than it is. Currently

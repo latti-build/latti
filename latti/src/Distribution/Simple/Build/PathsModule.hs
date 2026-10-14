@@ -6,7 +6,6 @@
 --                Ross Paterson 2006,
 --                Duncan Coutts 2007-2008
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Generating the Paths_pkgname module.

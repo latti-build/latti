@@ -10,7 +10,6 @@
 -- Module      :  Latti.Fields.Lexer
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- The cabal-file tokeniser, written directly as @flatparse@ parsers.
@@ -19,7 +18,7 @@
 -- subset of the @flatparse@ package; see that module for why it is vendored
 -- rather than depended on.
 --
--- This is a transcription of the Alex specification that @Cabal-fields@ uses
+-- This is a transcription of the Alex specification that @Cabal-syntax@ uses
 -- (@Distribution/Fields/Lexer.x@); the lexical grammar it implements is
 -- specified, implementation-independently, in @GRAMMAR.md@. The transcription
 -- is deliberately literal: each @lex*@ function below corresponds to one Alex
@@ -104,7 +103,7 @@ data Lexeme
   deriving (Eq, Show)
 
 -- | A human-readable description of a lexeme, used in parse errors. Worded
--- as @Cabal-fields@ words its tokens.
+-- as @Cabal-syntax@ words its tokens.
 describeLexeme :: Lexeme -> String
 describeLexeme l = case l of
   LToken (Token k s) -> case k of

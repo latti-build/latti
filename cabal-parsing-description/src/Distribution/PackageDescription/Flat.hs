@@ -6,7 +6,7 @@
 --
 -- This is a drop-in replacement for @Distribution.PackageDescription.Parsec@
 -- that reads its fields with this repository's @flatparse@ parser instead of
--- @Cabal-fields@, and reimplements everything between the field list and the
+-- @Cabal-syntax@'s, and reimplements everything between the field list and the
 -- finished package description. The field grammars themselves come from
 -- @Cabal-syntax@ and are used exactly as they are.
 --

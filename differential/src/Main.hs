@@ -2,7 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PackageImports #-}
 
--- | Run both the reference @Cabal-fields@ parser and the @flatparse@
+-- | Run both the reference parser (@Cabal-syntax@'s) and the @flatparse@
 -- reimplementation over a corpus of files and report every disagreement.
 --
 -- Every input is also checked against the laws of exact printing
@@ -29,7 +29,7 @@ import System.IO (BufferMode (..), hSetBuffering, stdout)
 import Text.Printf (printf)
 import System.FilePath ((</>))
 
-import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
+import qualified "Cabal-syntax" Distribution.Fields.Parser as Ref
 import Edits (EditStats (..), addStats, editViolations, noStats)
 import Exact (exactViolations)
 import qualified "latti-parsing" Latti.Fields.Parser as New

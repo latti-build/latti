@@ -12,9 +12,9 @@ import System.Directory (doesDirectoryExist, listDirectory)
 import System.Environment (getArgs, withArgs)
 import System.FilePath ((</>))
 
-import qualified "Cabal-fields" Distribution.Fields.Field as RefF
-import qualified "Cabal-fields" Distribution.Fields.Parser as Ref
-import qualified "Cabal-fields" Distribution.Fields.Position as RefP
+import qualified "Cabal-syntax" Distribution.Fields.Field as RefF
+import qualified "Cabal-syntax" Distribution.Fields.Parser as Ref
+import qualified "Cabal-syntax" Distribution.Parsec.Position as RefP
 import Data.Foldable (toList)
 import qualified "latti-parsing" Latti.Fields.Syntax as Exact
 import qualified "latti-parsing" Latti.Fields.Field as NewF
@@ -57,7 +57,7 @@ main = do
   putStrLn ("corpus: " ++ show (length corpus) ++ " files, " ++ show (sum (map B.length corpus)) ++ " bytes")
   withArgs rest $
     defaultMain
-      [ bench "Cabal-fields (alex + parsec)" $
+      [ bench "Cabal-syntax (alex + parsec)" $
           nf (map (either (const 0) refSize . Ref.readFields)) corpus
       , bench "latti-parsing (flatparse)" $
           nf (map (either (const 0) newSize . New.readFields)) corpus

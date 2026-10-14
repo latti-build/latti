@@ -7,7 +7,6 @@
 --                    Bjorn Bringert 2007,
 --                    Duncan Coutts 2008
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- An index of packages.

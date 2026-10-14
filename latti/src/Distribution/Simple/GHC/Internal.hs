@@ -9,7 +9,6 @@
 -- Module      :  Distribution.Simple.GHC.Internal
 -- Copyright   :  Isaac Jones 2003-2007
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module contains functions shared by GHC (Distribution.Simple.GHC)

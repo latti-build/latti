@@ -2,9 +2,7 @@
 -- Cabal-syntax comes from Hackage, so nothing outside the repository is
 -- needed to build these.
 --
--- differential/ is kept apart: it needs Cabal-fields, which is unreleased and
--- comes from a sibling checkout of the cabal repository (see its own
--- cabal.project).
+-- differential/ has its own cabal.project, which says how to run it.
 packages:
   latti-parsing
   cabal-parsing-description

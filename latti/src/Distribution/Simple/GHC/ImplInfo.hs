@@ -3,7 +3,6 @@
 -- |
 -- Module      :  Distribution.Simple.GHC.ImplInfo
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- This module contains the data structure describing invocation

@@ -4,7 +4,6 @@
 -- Module      :  Distribution.Simple.Build.Macros
 -- Copyright   :  Simon Marlow 2008
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Generate cabal_macros.h - CPP macros for package version testing

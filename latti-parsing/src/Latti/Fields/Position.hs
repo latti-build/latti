@@ -4,7 +4,7 @@
 --
 -- Positions are 1-indexed @(row, column)@ pairs. The lexer counts columns in
 -- bytes (with a correction for leading non-breaking spaces), so for non-ASCII
--- input columns can be approximate — see @Cabal-fields/GRAMMAR.md@.
+-- input columns can be approximate — see @GRAMMAR.md@.
 module Latti.Fields.Position
   ( Position (..)
   , incPos

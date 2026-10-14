@@ -7,7 +7,6 @@
 -- Copyright   :  Jose Iborra 2008
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Simple parsing with failure

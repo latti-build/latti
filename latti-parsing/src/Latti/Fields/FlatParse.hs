@@ -12,7 +12,6 @@
 -- Module      :  Latti.Fields.FlatParse
 -- License     :  BSD3 (this module also MIT; see below)
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  non-portable (GHC extensions)
 --
 -- A minimal, self-contained reimplementation of the part of the @flatparse@
@@ -20,10 +19,11 @@
 -- use — specifically the @FlatParse.Stateful@ parser and the two dozen
 -- combinators those modules import from it.
 --
--- Why: @Cabal-fields@ is a candidate GHC boot package, and boot packages can
--- only depend on other boot packages. The subset of @flatparse@ that this
--- parser needs is small enough to carry around, so it is carried around; the
--- only dependencies here are @base@ and @bytestring@.
+-- Why: the field layer this package replaces is part of @Cabal-syntax@, a GHC
+-- boot package, and boot packages can only depend on other boot packages. The
+-- subset of @flatparse@ that this parser needs is small enough to carry around,
+-- so it is carried around; the only dependencies here are @base@ and
+-- @bytestring@.
 --
 -- This is a transcription of @flatparse-0.5.4.4@ (© 2021 András Kovács, MIT
 -- licence), narrowed to what is used, and the semantics of everything below

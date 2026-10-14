@@ -10,7 +10,6 @@
 -- Copyright   :  (c) Edward Z. Yang 2016
 -- License     :  BSD3
 --
--- Maintainer  :  cabal-dev@haskell.org
 -- Stability   :  experimental
 -- Portability :  portable
 --

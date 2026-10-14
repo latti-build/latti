@@ -11,7 +11,6 @@
 --                    2008-2009 Duncan Coutts
 -- License     :  BSD3
 --
--- Maintainer  :  duncan@community.haskell.org
 -- Portability :  portable
 --
 -- Reading, writing and manipulating \"@.tar@\" archive files.

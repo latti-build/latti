@@ -8,7 +8,6 @@
 -- Module      :  Distribution.Simple.PreProcess.Unlit
 -- Copyright   :  ...
 --
--- Maintainer  :  cabal-devel@haskell.org
 -- Portability :  portable
 --
 -- Remove the \"literal\" markups from a Haskell source file, including
