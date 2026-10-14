@@ -255,10 +255,16 @@ step 5.
    node kinds in `DESIGN.md` §8 ("The action vocabulary"), and every
    inherited function mapped to its kind and to the step that replaces
    it in `latti/README.md` ("The build path, enumerated").
-2. **The unit record.** The IO fields of `PackageBuildingPhase` become
-   data: source, optional configure, build, install and test steps, each
-   in-library with its pure inputs or a Setup invocation.
-   `rebuildTarget` is the interpreter; `--dry-run` prints the record.
+2. **The unit record** (done 2026-10-14). `Latti.Analysis.UnitBuild`:
+   source, setup mode, configure, build, install and test steps, each
+   holding what the phase is given; `analysePlan` makes one per unit
+   after the dry run; `rebuildTarget` and the two style functions in
+   `UnpackedPackage` interpret it, through one `Runner`; `--dry-run -v`
+   and `--message-format json` print each unit's steps. The default
+   output is unchanged, checked against the previous binary. Two
+   differences: a store unit unpacks under `tmp/src-<unit id>/` rather
+   than a random directory, and a Hooks package whose setup closure
+   lacks Cabal is refused by the analysis, so by a dry run too.
 3. **The component actions.** `InLibrary.build` stops calling Cabal's
    build driver; a function from the projected `LocalBuildInfo` and the
    target to a list of actions, with inputs and outputs as paths, and

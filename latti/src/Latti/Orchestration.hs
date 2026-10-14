@@ -52,6 +52,8 @@ import Data.Foldable (Foldable (..), traverse_)
 import Data.List (intercalate, partition)
 import Data.Map (Map)
 import qualified Data.Map as Map
+import Latti.Analysis (UnitBuild, analysePlan)
+import qualified Latti.Analysis as A
 import Data.Set (Set)
 import qualified Data.Set as Set
 import System.Directory (makeAbsolute)
@@ -309,9 +311,11 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
     let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
     logDebug logger (InstallPlan.showInstallPlan planToExecute)
 
-    -- Phase 4: say what will happen.
+    -- Phase 4: the analysis of what is left, what building each unit
+    -- consists of (DESIGN.md §8), and say what will happen.
+    builds <- analysePlan env ctxBuildSettings planToExecute
     unless (not reportUpToDate && null (InstallPlan.executionOrder planToExecute)) $
-        printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute pkgsBuildStatus
+        printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute builds pkgsBuildStatus
 
     -- Phase 5: do it.
     unless optDryRun $ do
@@ -321,6 +325,7 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
                 ctxProjectConfig
                 env
                 planToExecute
+                builds
                 pkgsBuildStatus
                 ctxBuildSettings
         reportBuildFailures optVerbose planToExecute buildOutcomes
@@ -389,9 +394,10 @@ printPlan ::
     Bool ->
     ElaboratedSharedConfig ->
     ConcreteInstallPlan ->
+    Map UnitId UnitBuild ->
     BuildStatusMap ->
     IO ()
-printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan pkgsBuildStatus =
+printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan builds pkgsBuildStatus =
     logger
         <& PlanEvent
             PlanReport
@@ -423,6 +429,7 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
                 _ -> ""
             , unitFlags = showFlagAssignment (nonDefaultFlags elab)
             , unitReason = maybe "unknown status" showBuildStatus (Map.lookup (installedUnitId elab) pkgsBuildStatus)
+            , unitSteps = maybe [] A.unitSteps (Map.lookup (installedUnitId elab) builds)
             }
 
     nonDefaultFlags :: ElaboratedConfiguredPackage -> FlagAssignment

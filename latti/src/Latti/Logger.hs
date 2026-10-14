@@ -96,6 +96,10 @@ data PlanUnit = PlanUnit
     -- ^ The flags that differ from their defaults, as rendered, or empty.
     , unitReason :: String
     -- ^ Why it is built: @first run@, @file X changed@, ...
+    , unitSteps :: [String]
+    -- ^ What building it consists of, by step name, in order
+    -- ("Latti.Analysis"): @unpack@, @configure@, @build@, @copy@,
+    -- @register@, @test@, ...
     }
     deriving (Eq, Show)
 
@@ -141,7 +145,7 @@ render (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planVer
                 : map unit planUnits
   where
     hint = if planVerbose then "" else " (use -v for more details)"
-    unit PlanUnit{unitPackage, unitComponent, unitTargets, unitStanzas, unitFlags, unitReason} =
+    unit PlanUnit{unitPackage, unitComponent, unitTargets, unitStanzas, unitFlags, unitReason, unitSteps} =
         unwords $
             filter
                 (not . null)
@@ -152,6 +156,7 @@ render (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planVer
                     Nothing -> targets ++ unitStanzas
                 , unitFlags
                 , "(" ++ unitReason ++ ")"
+                , if planVerbose && not (null unitSteps) then "[" ++ intercalate ", " unitSteps ++ "]" else ""
                 ]
       where
         targets
@@ -186,7 +191,7 @@ json (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planUnits
         , "units" .= map unit planUnits
         ]
   where
-    unit PlanUnit{unitPackage, unitComponent, unitTargets, unitStanzas, unitFlags, unitReason} =
+    unit PlanUnit{unitPackage, unitComponent, unitTargets, unitStanzas, unitFlags, unitReason, unitSteps} =
         object
             [ "package" .= String unitPackage
             , "component" .= maybe Null String unitComponent
@@ -194,6 +199,7 @@ json (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planUnits
             , "stanzas" .= String unitStanzas
             , "flags" .= String unitFlags
             , "reason" .= String unitReason
+            , "steps" .= map String unitSteps
             ]
 json (LockEvent LockReport{lockReportFile, lockReportOutcome, lockReportPackages, lockReportChanges}) =
     object

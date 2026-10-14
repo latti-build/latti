@@ -31,6 +31,7 @@ library
     autogen-modules:  Paths_latti
     other-modules:    Paths_latti
     exposed-modules:
+        Latti.Analysis
         Latti.ConcretePlan
         Latti.Directories
         Latti.Lock

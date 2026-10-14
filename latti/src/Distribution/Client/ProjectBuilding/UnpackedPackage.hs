@@ -1,40 +1,32 @@
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# OPTIONS_GHC -Wno-redundant-constraints #-}
 
--- | This module exposes functions to build and register unpacked packages.
+-- | The interpreter of a unit's build record ("Latti.Analysis"): given a
+-- 'UnitBuild' and where the unit's sources are, run its phases.
 --
--- Mainly, unpacked packages are either:
---  * Built and registered in-place
---  * Built and installed
---
--- The two cases differ significantly for there to be a distinction.
--- For instance, we only care about file monitoring and re-building when dealing
--- with "inplace" registered packages, whereas for installed packages we don't.
---
--- Each phase of a package's build runs through Cabal's Setup interface, in
--- one of two ways the planner chose for the package ('SetupScriptStyle'):
--- directly in the Cabal library latti links, for Simple and Configure
--- packages, and otherwise through a Setup executable compiled against
--- the Cabal the solver picked. This module reads that choice once, at
--- configure, and runs the phases either way. The in-library path has no
--- configure step: its 'Cabal.LocalBuildInfo' is projected from the plan
--- node by "Latti.Provider", and all this module adds to it is the unit's
--- programs ('unitProgramDb') and, for a Configure unit, what its
--- configure script says ('InLibrary.configureAction').
+-- Unpacked packages are either built and registered in place, or built
+-- and installed into the store. The two differ enough for a distinction:
+-- only an inplace build has file monitors and a rebuild to resume, only a
+-- store build has a copy phase and a log file. 'buildInplaceUnpackedPackage'
+-- and 'buildAndInstallUnpackedPackage' are the two, and share the
+-- 'Runner', which knows how to run each step of the record in one of the
+-- two ways the record names ('SetupMode'): in the Cabal library latti
+-- carries, on the 'Cabal.LocalBuildInfo' projected from the plan node by
+-- "Latti.Provider" plus the unit's programs ('unitProgramDb') and, for a
+-- Configure unit, what its configure script says
+-- ('InLibrary.configureAction'); or through a Setup executable this
+-- module compiles and runs, against the Cabal the planner chose.
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     buildInplaceUnpackedPackage,
     buildAndInstallUnpackedPackage,
 
-    -- ** Auxiliary definitions
-    buildAndRegisterUnpackedPackage,
-    PackageBuildingPhase,
+    -- ** Setup executables
+    hooksSetupScript,
 
     -- ** Utilities
     annotateFailure,
@@ -59,7 +51,6 @@ import Latti.ConcretePlan
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo)
 
 import Distribution.Client.FileMonitor
-import qualified Distribution.Client.InstallPlan as InstallPlan
 import qualified Distribution.Client.InLibrary as InLibrary
 import Distribution.Client.SetupCompat (
     filterBuildFlags,
@@ -71,8 +62,6 @@ import Distribution.Client.SetupCompat (
 import Distribution.Client.SourceFiles
 import Distribution.Client.SrcDist (allPackageSourceFiles)
 import Distribution.Client.Types.BuildResults ( DocsResult(..), TestsResult(..) )
-import Distribution.Client.Types.ConfiguredId ( ConfiguredId(..) )
-import Distribution.Client.Types.ReadyPackage ( GenericReadyPackage(ReadyPackage) )
 import Distribution.Client.Utils (
     ProgressPhase (..),
     makeRelativeToDirS,
@@ -104,10 +93,8 @@ import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Types.BuildType
-import Distribution.Types.ComponentName ( ComponentName(..) )
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
-import Distribution.Types.LibraryName ( LibraryName(..) )
 import Distribution.Types.ModuleRenaming (defaultRenaming)
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.LogProgress (runLogProgress)
@@ -124,7 +111,6 @@ import qualified Distribution.Utils.Path as Cabal.Path
 import Distribution.Version
 
 import Distribution.Client.ProjectBuilding.PackageFileMonitor
-import qualified Distribution.Solver.Types.ComponentDeps as CD
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
@@ -140,356 +126,531 @@ import System.IO (stderr)
 import qualified System.Process as Process
 
 import Control.Monad (unless, when)
-import Data.Foldable (traverse_)
+import Data.Foldable (for_, traverse_)
 import Data.Functor (void)
 import Data.List (isPrefixOf)
 import Data.Maybe (isNothing)
 import Text.PrettyPrint (render)
 import Data.Traversable (for)
 
--- | The phases of a package's build after configure, as the configure
--- phase hands them over. When the package runs in-library they close
--- over the 'Cabal.LocalBuildInfo' configure produced; when it runs
--- through a Setup executable, over that executable. The phases do not
--- know which.
-data ConfiguredSetup = ConfiguredSetup
-    { setupBuild :: IO [MonitorFilePath]
-    -- ^ Build. Returns the files the build read, when it can tell: the
-    -- in-library build does, a Setup executable does not.
-    , setupCopy :: FilePath -> IO ()
-    -- ^ Copy into this destination directory.
-    , setupRegister :: FilePath -> IO ()
-    -- ^ Write the package's registration file there.
-    , setupTest :: IO ()
+import Latti.Analysis
+
+--------------------------------------------------------------------------------
+
+-- * Running a unit's record
+
+--------------------------------------------------------------------------------
+
+-- | What every step of a unit's build is run with: the record, the unit,
+-- and the environment it runs in. One per unit build.
+data Runner = Runner
+    { runnerLogger :: Logger
+    , runnerEnv :: BuildEnvironment
+    , runnerSettings :: BuildTimeSettings
+    , runnerPlan :: ConcreteInstallPlan
+    , runnerProviders :: Providers
+    , runnerUnit :: ConcreteUnit
+    , runnerBuild :: UnitBuild
+    , runnerRegisterLock :: MVar ()
+    -- ^ Serialises registration.
+    , runnerLogFile :: Maybe FilePath
+    -- ^ The build log, initialised, of a store build; an inplace build has
+    -- none.
     }
 
--- | Each unpacked package is processed in the following phases:
---
--- * Configure phase
--- * Build phase
--- * Install phase (copy + register)
--- * Register phase
--- * Test phase
---
--- Depending on whether we are installing the package or building it inplace,
--- the phases will be carried out differently. For example, when installing,
--- the test and benchmark phases are ignored.
-data PackageBuildingPhase r where
-    PBConfigurePhase ::
-        { runConfigure :: IO ConfiguredSetup
-        , skipConfigure :: IO ConfiguredSetup
-        -- ^ Pick up the previous configure instead of running one. Only an
-        -- inplace build does this, when the package's configuration has
-        -- not changed.
-        } ->
-        PackageBuildingPhase ConfiguredSetup
-    PBBuildPhase :: {runBuild :: IO [MonitorFilePath]} -> PackageBuildingPhase ()
-    PBInstallPhase ::
-        { runCopy :: FilePath -> IO ()
-        , runRegister ::
-            PackageDBStackCWD ->
-            Cabal.RegisterOptions ->
-            IO InstalledPackageInfo
-        } ->
-        PackageBuildingPhase ()
-    PBTestPhase :: {runTest :: IO ()} -> PackageBuildingPhase ()
+-- | What the configure phase hands the phases after it: how the unit's
+-- 'SetupMode' was realised.
+data Configured
+    = -- | The in-library phases run on this.
+      ConfiguredInLibrary Cabal.LocalBuildInfo
+    | -- | The Setup executable the phases run through.
+      ConfiguredSetup FilePath
 
--- | Structures the phases of building and registering a package amongst others
--- (see t'PackageBuildingPhase'). Delegates logic specific to a certain
--- building style (notably, inplace vs install) to the delegate function that
--- receives as an argument t'PackageBuildingPhase')
-buildAndRegisterUnpackedPackage ::
+-- | The configure phase. With 'True' a Configure unit's script runs again,
+-- or a Setup executable's @configure@ runs; with 'False' only the
+-- projection is made, or only the executable is brought up to date,
+-- which an inplace build does when the unit's configuration has not
+-- changed. In-library the two are the same computation, since the
+-- 'Cabal.LocalBuildInfo' is a function of the plan, except that a
+-- skipped configure reads the @.buildinfo@ of the script's last run
+-- instead of running it again.
+runConfigure :: Runner -> Bool -> IO Configured
+runConfigure runner@Runner{runnerBuild = UnitBuild{unitSetup, unitConfigure}, runnerLogFile} rerun =
+    annotateFailure runnerLogFile ConfigureFailed $
+        case unitSetup of
+            InLibrary -> ConfiguredInLibrary <$> projectInLibrary runner rerun
+            SetupExecutable{} -> do
+                exe <- compileSetup runner
+                case unitConfigure of
+                    SetupConfigure flags args
+                        | rerun ->
+                            runSetup runner (detached stderr) exe (Cabal.configureCommand defaultProgramDb) Cabal.configCommonFlags
+                                (filterConfigureFlags flags (setupCabalVersion unitSetup))
+                                args
+                    _ -> return ()
+                return (ConfiguredSetup exe)
+
+-- | The build phase. Returns the files the build read, when it can tell:
+-- the in-library build does, a Setup executable does not.
+runBuild :: Runner -> Configured -> BuildStep -> IO [MonitorFilePath]
+runBuild runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured BuildStep{buildFlags, buildArgs} =
+    annotateFailure runnerLogFile BuildFailed $
+        case configured of
+            ConfiguredInLibrary lbi -> withLogging runner (detached stderr) $ \l s ->
+                InLibrary.build l s buildFlags lbi buildArgs
+            ConfiguredSetup exe ->
+                [] <$ runSetup runner (detached stderr) exe (Cabal.buildCommand defaultProgramDb) Cabal.buildCommonFlags
+                    (filterBuildFlags buildFlags (setupCabalVersion unitSetup))
+                    buildArgs
+
+-- | The copy phase, into this destination directory.
+runCopy :: Runner -> Configured -> CopyStep -> FilePath -> IO ()
+runCopy runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured CopyStep{copyCommonFlags, copyArgs} destdir =
+    annotateFailure runnerLogFile InstallFailed $
+        case configured of
+            ConfiguredInLibrary lbi -> withLogging runner (detached stderr) $ \l s ->
+                InLibrary.copy l s flags lbi copyArgs
+            ConfiguredSetup exe ->
+                runSetup runner (detached stderr) exe Cabal.copyCommand Cabal.copyCommonFlags
+                    (filterCopyFlags flags (setupCabalVersion unitSetup))
+                    copyArgs
+  where
+    flags = setupHsCopyFlags copyCommonFlags destdir
+
+-- | The register phase: have the unit's registration file written, read it
+-- back, and register it. We decide what the installed unit id is, not the
+-- build system, and we register ourselves rather than through Setup.
+runRegister :: Runner -> Configured -> RegisterStep -> IO InstalledPackageInfo
+runRegister
+    runner@Runner
+        { runnerLogger = logger
+        , runnerEnv = BuildEnvironment{envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler}, envPrograms = progdb, envTempDirectory}
+        , runnerUnit = unit
+        , runnerBuild = UnitBuild{unitSetup}
+        , runnerRegisterLock
+        , runnerLogFile
+        }
+    configured
+    RegisterStep{registerCommonFlags, registerDBs, registerOptions} =
+        annotateFailure runnerLogFile InstallFailed $ do
+            ipkg0 <- withTempInstalledPackageInfoFile logger envTempDirectory $ \pkgConfDest -> do
+                let flags = setupHsRegisterFlags (unitPlan unit) registerCommonFlags pkgConfDest
+                case configured of
+                    ConfiguredInLibrary lbi -> withLogging runner (detached stderr) $ \l s ->
+                        InLibrary.register l s flags lbi []
+                    ConfiguredSetup exe ->
+                        runSetup runner (detached stderr) exe Cabal.registerCommand Cabal.registerCommonFlags
+                            (filterRegisterFlags flags (setupCabalVersion unitSetup))
+                            []
+            let ipkg = ipkg0{Installed.installedUnitId = installedUnitId unit}
+            withMVar runnerRegisterLock $ \() ->
+                Cabal.registerPackage
+                    logger
+                    (detached stderr)
+                    compiler
+                    progdb
+                    Nothing
+                    (coercePackageDBStack registerDBs)
+                    ipkg
+                    registerOptions
+            return ipkg
+
+-- | The test phase. A test suite writes to the terminal.
+runTest :: Runner -> Configured -> TestStep -> IO ()
+runTest runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured TestStep{testFlags, testArgs} =
+    annotateFailure runnerLogFile TestsFailed $
+        case configured of
+            ConfiguredInLibrary lbi -> withLogging runner terminal $ \l s ->
+                InLibrary.test l s testFlags lbi testArgs
+            ConfiguredSetup exe ->
+                runSetup runner terminal exe Cabal.testCommand Cabal.testCommonFlags
+                    (filterTestFlags testFlags (setupCabalVersion unitSetup))
+                    testArgs
+
+-- | Every phase appends to the build log, when there is one, and its
+-- processes write there too. Without one they write where the phase
+-- says: our stderr, or the terminal for a test suite.
+withLogging :: Runner -> Stdio -> (Logger -> Stdio -> IO r) -> IO r
+withLogging Runner{runnerLogger = logger, runnerLogFile} stdio action =
+    case runnerLogFile of
+        Nothing -> action logger stdio
+        Just logFile -> withBuildLog logger logFile action
+
+-- | The unit's 'Cabal.LocalBuildInfo': the projection of its plan node
+-- ("Latti.Provider"), given the one thing that is found on this machine
+-- rather than read off the plan, its programs; then, for a Configure
+-- unit, its configure action, run again or not.
+projectInLibrary :: Runner -> Bool -> IO Cabal.LocalBuildInfo
+projectInLibrary
+    runner@Runner
+        { runnerEnv = env
+        , runnerSettings = BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
+        , runnerPlan = plan
+        , runnerProviders = provs
+        , runnerUnit = unit
+        , runnerBuild = UnitBuild{unitConfigure, unitWorkDir, unitDistDir}
+        }
+    rerunScript = withLogging runner (detached stderr) $ \l s -> do
+        logDebug l $ "Using the in-library build for " ++ prettyShow (packageId unit)
+        unitProgs <- unitProgramDb l env plan unit
+        index <-
+            either (die' . render) return $
+                dependencyIndex provs plan unit
+        lbi <-
+            runLogProgress l $
+                localBuildInfo
+                    l
+                    buildSettingToolVerbosity
+                    env
+                    plan
+                    index
+                    unit
+                    unitWorkDir
+                    unitDistDir
+                    unitProgs
+                    buildSettingKeepTempFiles
+        case unitConfigure of
+            ConfigureScript -> InLibrary.configureAction l s rerunScript lbi
+            _ -> return lbi
+
+-- | The unit's Setup executable, compiled if out of date.
+compileSetup :: Runner -> IO FilePath
+compileSetup runner@Runner{runnerUnit = unit, runnerBuild = UnitBuild{unitSetup}} =
+    withLogging runner (detached stderr) $ \l s ->
+        case unitSetup of
+            SetupExecutable{setupBuildType, setupPackages} ->
+                compileSetupExecutable l s (scriptOptions runner) setupPackages (packageId unit) setupBuildType
+            InLibrary -> error "compileSetup: the unit runs in-library"
+
+runSetup ::
+    Runner ->
+    Stdio ->
+    FilePath ->
+    CommandUI flags ->
+    (flags -> Cabal.CommonSetupFlags) ->
+    flags ->
+    [String] ->
+    IO ()
+runSetup runner stdio exe cmd getCommonFlags flags args = withLogging runner stdio $ \l s ->
+    runSetupExecutable l s (scriptOptions runner) exe cmd getCommonFlags flags args
+
+-- | What compiling and running the unit's Setup executable needs, read off
+-- the record and the environment.
+scriptOptions :: Runner -> SetupScriptOptions
+scriptOptions
+    Runner
+        { runnerEnv =
+            BuildEnvironment
+                { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler, pkgConfigPlatform = platform}
+                , envPrograms = progdb
+                }
+        , runnerPlan = plan
+        , runnerUnit = unit@ConcreteUnit{unitPlan = pkg}
+        , runnerBuild = UnitBuild{unitSetup, unitWorkDir, unitDistDir}
+        } =
+        SetupScriptOptions
+            { useCabalLibVersion = case unitSetup of
+                SetupExecutable{setupCabalVersion} -> setupCabalVersion
+                InLibrary -> elabSetupScriptCliVersion pkg
+            , useCompiler = compiler
+            , usePlatform = platform
+            , usePackageDB = unitPackageDBStack unit
+            , useProgramDb = progdb
+            , useDistPref = unitDistDir
+            , useWorkingDir = unitWorkDir
+            , -- The build tools the plan provides go on the PATH of every
+              -- Setup phase, ahead of extra-prog-path: that one overrides
+              -- the normal PATH but not them. Their data directories go in
+              -- the environment.
+              useExtraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
+            , useExtraEnvOverrides = dataDirsEnvironment plan
+            }
+
+--------------------------------------------------------------------------------
+
+-- * Build Inplace
+
+--------------------------------------------------------------------------------
+
+-- | Build an inplace unit, resuming from the phase the dry run found
+-- necessary, and keep its file monitors up to date.
+buildInplaceUnpackedPackage ::
     Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
-    -- | Serialises registration
     MVar () ->
     ConcreteInstallPlan ->
-    ConcreteReadyPackage ->
-    -- | The providers of the plan's units, for the in-library build.
     Providers ->
-    SymbolicPath CWD (Dir Pkg) ->
-    SymbolicPath Pkg (Dir Dist) ->
-    -- | The path to an /initialized/ log file
-    Maybe FilePath ->
-    (forall r. PackageBuildingPhase r -> IO r) ->
-    IO ()
-buildAndRegisterUnpackedPackage
+    ConcreteUnit ->
+    UnitBuild ->
+    BuildStatusRebuild ->
+    IO BuildResult
+buildInplaceUnpackedPackage
+    logger
+    env
+    buildSettings
+    registerLock
+    plan
+    provs
+    unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory}
+    build@UnitBuild{unitWorkDir, unitDistDir, unitBuildStep, unitInstall, unitTest}
+    buildStatus = do
+        -- TODO: [code cleanup] there is duplication between the
+        --      unit's build directory and the builddir here: builddir is not
+        --      enough, we also need the per-package cachedir
+        createDirectoryIfMissing True $ interpretSymbolicPath (Just unitWorkDir) unitDistDir
+        createDirectoryIfMissing True unitCacheDirectory
+
+        let runner =
+                Runner
+                    { runnerLogger = logger
+                    , runnerEnv = env
+                    , runnerSettings = buildSettings
+                    , runnerPlan = plan
+                    , runnerProviders = provs
+                    , runnerUnit = unit
+                    , runnerBuild = build
+                    , runnerRegisterLock = registerLock
+                    , runnerLogFile = Nothing -- no log file for inplace builds!
+                    }
+
+        -- Configure phase
+        configured <- case buildStatus of
+            BuildStatusConfigure _ -> do
+                configured <- runConfigure runner True
+                invalidatePackageRegFileMonitor packageFileMonitor
+                updatePackageConfigFileMonitor packageFileMonitor srcdir pkg
+                return configured
+            _ -> runConfigure runner False
+
+        -- Build phase
+        for_ unitBuildStep $ \step ->
+            withFileMonitor (runBuild runner configured step)
+
+        -- Install phase: PURPOSELY no copy; register locally.
+        case unitInstall of
+            RegisterInplace mregister ->
+                whenReRegister $ do
+                    mipkg <- traverse (runRegister runner configured) mregister
+                    updatePackageRegFileMonitor packageFileMonitor srcdir mipkg
+            InstallIntoStore{} -> error "buildInplaceUnpackedPackage: a store unit"
+
+        -- Test phase
+        for_ unitTest (runTest runner configured)
+
+        return
+            BuildResult
+                { buildResultDocs = docsResult
+                , buildResultTests = testsResult
+                , buildResultLogFile = Nothing
+                }
+      where
+        srcdir = getSymbolicPath unitWorkDir
+
+        docsResult = DocsNotTried
+        testsResult = TestsNotTried
+        buildResult :: BuildResultMisc
+        buildResult = (docsResult, testsResult)
+
+        packageFileMonitor = newPackageFileMonitor unitCacheDirectory
+
+        withFileMonitor :: IO [MonitorFilePath] -> IO ()
+        withFileMonitor runAction = do
+            timestamp <- beginUpdateFileMonitor
+            monitors' <-
+                runAction
+                    -- Be sure to invalidate the cache if building throws an exception!
+                    -- If not, we'll abort execution with a stale recompilation cache.
+                    -- See ghc#24926 for an example of how this can go wrong.
+                    `onException` invalidatePackageRegFileMonitor packageFileMonitor
+            let listSimple =
+                    execRebuild srcdir (needElaboratedConfiguredPackage pkg)
+                listSdist =
+                    fmap (map monitorFileHashed) $
+                        allPackageSourceFiles logger srcdir
+                ifNullThen m m' = do
+                    xs <- m
+                    if null xs then m' else return xs
+            monitors <- case PD.buildType (elabPkgDescription pkg) of
+                Simple -> listSimple
+                Hooks -> listSdist `ifNullThen` listSimple
+                _
+                    | elabSetupScriptCliVersion pkg >= mkVersion [1, 17] ->
+                        listSdist `ifNullThen` listSimple
+                    | otherwise ->
+                        listSimple
+
+            let dep_monitors =
+                    map monitorFileHashed (unitInplaceDependencyBuildCacheFiles unit)
+            updatePackageBuildFileMonitor
+                packageFileMonitor
+                srcdir
+                timestamp
+                pkg
+                buildStatus
+                (monitors ++ monitors' ++ dep_monitors)
+                buildResult
+
+        whenReRegister :: IO () -> IO ()
+        whenReRegister action =
+            case buildStatus of
+                -- We registered the package already.
+                BuildStatusBuild (Just _) _ ->
+                    logDebug logger "whenReRegister: previously registered"
+                -- There is nothing to register
+                _
+                    | null (elabBuildTargets pkg) ->
+                        logDebug logger "whenReRegister: nothing to register"
+                    | otherwise -> action
+
+--------------------------------------------------------------------------------
+
+-- * Build and Install
+
+--------------------------------------------------------------------------------
+
+-- | Build a store unit from scratch and commit it to the store.
+buildAndInstallUnpackedPackage ::
+    Logger ->
+    BuildEnvironment ->
+    BuildTimeSettings ->
+    MVar () ->
+    ConcreteInstallPlan ->
+    Providers ->
+    ConcreteUnit ->
+    UnitBuild ->
+    IO BuildResult
+buildAndInstallUnpackedPackage
     logger
     env@BuildEnvironment
         { envShared =
-            ElaboratedSharedConfig
+            pkgshared@ElaboratedSharedConfig
                 { pkgConfigCompiler = compiler
                 , pkgConfigPlatform = platform
                 }
-        , envPrograms = progdb
-        , envTempDirectory
+        , envStoreDirLayout = storeDirLayout
+        , envStorePackageDBs = storePackageDBs
         }
-    BuildTimeSettings{buildSettingKeepTempFiles, buildSettingToolVerbosity}
+    buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
     registerLock
     plan
-    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
     provs
-    srcdir
-    builddir
-    mlogFile
-    delegate = do
-        -- Configure phase. How this package's Setup runs is the planner's
-        -- decision, 'elabSetupScriptStyle', and this is the one place
-        -- that reads it: in-library for a Simple or Configure package,
-        -- through a Setup executable for the rest. The phases after
-        -- configure are the same either way. In-library there is nothing
-        -- to configure: the 'Cabal.LocalBuildInfo' is a function of the
-        -- plan, so skipping configure and running it are the same
-        -- computation, except that a skipped configure does not run a
-        -- Configure unit's script again.
-        configured <-
-            delegate $ case elabSetupScriptStyle pkg of
-                SetupNonCustomInternalLib ->
-                    PBConfigurePhase
-                        { runConfigure =
-                            annotateFailure mlogFile ConfigureFailed $
-                                inLibrary <$> projectInLibrary True
-                        , skipConfigure =
-                            annotateFailure mlogFile ConfigureFailed $
-                                inLibrary <$> projectInLibrary False
-                        }
-                _ ->
-                    PBConfigurePhase
-                        { runConfigure =
-                            annotateFailure mlogFile ConfigureFailed $ do
-                                exe <- compileSetup
-                                flags <- configureFlags
-                                runSetup
-                                    (detached stderr)
-                                    exe
-                                    configureCommand
-                                    Cabal.configCommonFlags
-                                    (filterConfigureFlags flags cabalLibVersion)
-                                    configureArgs
-                                return (external exe)
-                        , skipConfigure =
-                            annotateFailure mlogFile ConfigureFailed $
-                                external <$> compileSetup
-                        }
+    unit@ConcreteUnit{unitPlan = pkg}
+    build@UnitBuild{unitWorkDir, unitDistDir, unitBuildStep, unitInstall} = do
+        createDirectoryIfMissing True (interpretSymbolicPath (Just unitWorkDir) unitDistDir)
+
+        -- TODO: [required feature] docs and tests
+        -- TODO: [required feature] sudo re-exec
+
+        initLogFile
+
+        let runner =
+                Runner
+                    { runnerLogger = logger
+                    , runnerEnv = env
+                    , runnerSettings = buildSettings
+                    , runnerPlan = plan
+                    , runnerProviders = provs
+                    , runnerUnit = unit
+                    , runnerBuild = build
+                    , runnerRegisterLock = registerLock
+                    , runnerLogFile = mlogFile
+                    }
+
+        -- Configure phase
+        noticeProgress ProgressStarting
+        configured <- runConfigure runner True
 
         -- Build phase
-        delegate $
-            PBBuildPhase $
-                annotateFailure mlogFile BuildFailed $
-                    setupBuild configured
+        noticeProgress ProgressBuilding
+        for_ unitBuildStep $ \step ->
+            void (runBuild runner configured step)
 
         -- Install phase
-        let getIpkg = do
-                -- Grab and modify the InstalledPackageInfo. We decide what
-                -- the installed package id is, not the build system.
-                ipkg0 <-
-                    withTempInstalledPackageInfoFile
+        noticeProgress ProgressInstalling
+        case unitInstall of
+            InstallIntoStore copyStep mregister -> do
+                let registerPkg = case mregister of
+                        Nothing ->
+                            logDebug logger $
+                                "registerPkg: elab does NOT require registration for "
+                                    ++ prettyShow uid
+                        Just step -> do
+                            assert (registerDBs step == storePackageDBs) (return ())
+                            void (runRegister runner configured step)
+
+                -- Actual installation
+                void $
+                    newStoreEntry
                         logger
-                        envTempDirectory
-                        (setupRegister configured)
-                return ipkg0{Installed.installedUnitId = uid}
-        delegate $
-            PBInstallPhase
-                { runCopy = \destdir ->
-                    annotateFailure mlogFile InstallFailed $
-                        setupCopy configured destdir
-                , runRegister = \pkgDBStack registerOpts ->
-                    annotateFailure mlogFile InstallFailed $ do
-                        -- We register ourselves, rather than via Setup.hs.
-                        ipkg <- getIpkg
-                        withMVar registerLock $ \() ->
-                            Cabal.registerPackage
-                                logger
-                                (detached stderr)
-                                compiler
-                                progdb
-                                Nothing
-                                (coercePackageDBStack pkgDBStack)
-                                ipkg
-                                registerOpts
-                        return ipkg
+                        storeDirLayout
+                        compiler
+                        uid
+                        (copyPkgFiles logger pkgshared unit (runCopy runner configured copyStep))
+                        registerPkg
+            RegisterInplace{} -> error "buildAndInstallUnpackedPackage: an inplace unit"
+
+        -- No tests on install
+
+        -- TODO: [nice to have] we currently rely on Setup.hs copy to do the right
+        -- thing. Although we do copy into an image dir and do the move into the
+        -- final location ourselves, perhaps we ought to do some sanity checks on
+        -- the image dir first.
+
+        -- TODO: [required eventually] note that for nix-style
+        -- installations it is not necessary to do the
+        -- 'withWin32SelfUpgrade' dance, but it would be necessary for a
+        -- shared bin dir.
+
+        -- TODO: [required feature] docs and test phases
+        let docsResult = DocsNotTried
+            testsResult = TestsNotTried
+
+        noticeProgress ProgressCompleted
+
+        return
+            BuildResult
+                { buildResultDocs = docsResult
+                , buildResultTests = testsResult
+                , buildResultLogFile = mlogFile
                 }
-
-        -- Test phase
-        whenTest
-            $ delegate
-            $ PBTestPhase
-            $ annotateFailure mlogFile TestsFailed
-            $ setupTest configured
-
-        return ()
       where
-        uid = installedUnitId rpkg
-        pkgid = packageId rpkg
+        uid = installedUnitId unit
+        pkgid = packageId unit
 
-        whenTest action
-            | null (elabTestTargets pkg) = return ()
-            | otherwise = action
+        dispname :: String
+        dispname = case elabPkgOrComp pkg of
+            -- Packages built altogether, instead of per component
+            ElabPackage ElaboratedPackage{pkgWhyNotPerComponent} ->
+                prettyShow pkgid
+                    ++ " (all, legacy fallback: "
+                    ++ unwords (map whyNotPerComponent $ NE.toList pkgWhyNotPerComponent)
+                    ++ ")"
+            -- Packages built per component
+            ElabComponent comp ->
+                prettyShow pkgid
+                    ++ " ("
+                    ++ maybe "custom" prettyShow (compComponentName comp)
+                    ++ ")"
 
-        -- The Cabal the planner chose for this package's Setup: the one
-        -- latti links when it runs in-library, the solver's pick otherwise
-        -- ('packageSetupScriptSpecVersion'). It fixes the Setup command
-        -- line, so the flags of an external Setup are filtered for it.
-        cabalLibVersion = elabSetupScriptCliVersion pkg
+        noticeProgress :: ProgressPhase -> IO ()
+        noticeProgress phase =
+            when (buildSettingNumJobs > 1) $
+                progressMessage logger phase dispname
 
-        buildType = PD.buildType (elabPkgDescription pkg)
+        mlogFile :: Maybe FilePath
+        mlogFile =
+            case buildSettingLogFile of
+                Nothing -> Nothing
+                Just mkLogFile -> Just (mkLogFile compiler platform pkgid uid)
 
-        -- Configure's configure script can only affect the main library
-        -- and the executables, through their .buildinfo files, so only
-        -- those units run it: the other components of a Configure
-        -- package are built as Simple. Each of those units runs it in its
-        -- own build directory, as cabal-install's per-component build
-        -- does; DESIGN.md §3 has it run once per package.
-        runsConfigureScript = buildType == Configure && isMainLibOrExeComponent
-        isMainLibOrExeComponent = case elabPkgOrComp pkg of
-            -- A package built all together has at least a library or an
-            -- executable.
-            ElabPackage _ -> True
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentLib} -> True
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentExe _} -> True
-            -- SubLib, FLib, Test, Bench or Setup.
-            ElabComponent _ -> False
-
-        -- The build tools the plan provides go on the PATH of every Setup
-        -- phase, ahead of extra-prog-path: that one overrides the normal
-        -- PATH but not them. Their data directories go in the environment.
-        extraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
-        extraEnvOverrides = dataDirsEnvironment plan
-
-        mbWorkDir = Just srcdir
-        commonFlags targets =
-            setupHsCommonFlags buildSettingToolVerbosity mbWorkDir builddir targets buildSettingKeepTempFiles
-
-        configureCommand = Cabal.configureCommand defaultProgramDb
-        configureFlags =
-            setupHsConfigureFlags
-                (fmap makeSymbolicPath . canonicalizePath)
-                env
-                plan
-                unit
-                (commonFlags configureArgs)
-        configureArgs = setupHsConfigureArgs pkg
-
-        buildCommand = Cabal.buildCommand defaultProgramDb
-        buildFlags = setupHsBuildFlags (commonFlags buildArgs)
-        buildArgs = setupHsBuildArgs pkg
-
-        copyFlags destdir = setupHsCopyFlags (commonFlags copyArgs) destdir
-        -- In theory, we could want to copy less things than those that were
-        -- built, but instead, we simply copy the targets that were built.
-        copyArgs = buildArgs
-
-        registerFlags pkgConfDest =
-            setupHsRegisterFlags pkg (commonFlags []) pkgConfDest
-
-        testCommand = Cabal.testCommand
-        testFlags = setupHsTestFlags pkg (commonFlags testArgs)
-        testArgs = setupHsTestArgs pkg
-
-        -- Every phase appends to the build log, when there is one, and
-        -- its processes write there too. Without one they write where the
-        -- phase says: our stderr, or the terminal for a test suite.
-        withLogging :: Stdio -> (Logger -> Stdio -> IO r) -> IO r
-        withLogging stdio action =
+        initLogFile :: IO ()
+        initLogFile =
             case mlogFile of
-                Nothing -> action logger stdio
-                Just logFile -> withBuildLog logger logFile action
-
-        -- In-library ---------------------------------------------------
-
-        inLibrary :: Cabal.LocalBuildInfo -> ConfiguredSetup
-        inLibrary lbi =
-            ConfiguredSetup
-                { setupBuild = withLogging (detached stderr) $ \l s ->
-                    InLibrary.build l s buildFlags lbi buildArgs
-                , setupCopy = \destdir -> withLogging (detached stderr) $ \l s ->
-                    InLibrary.copy l s (copyFlags destdir) lbi copyArgs
-                , setupRegister = \pkgConfDest -> withLogging (detached stderr) $ \l s ->
-                    InLibrary.register l s (registerFlags pkgConfDest) lbi []
-                , setupTest = withLogging terminal $ \l s ->
-                    InLibrary.test l s testFlags lbi testArgs
-                }
-
-        -- The unit's 'Cabal.LocalBuildInfo': the projection of its plan
-        -- node ("Latti.Provider"), given the one thing that is found on
-        -- this machine rather than read off the plan, its programs; then,
-        -- for a Configure unit, its configure action, run again or not.
-        projectInLibrary :: Bool -> IO Cabal.LocalBuildInfo
-        projectInLibrary rerunScript = withLogging (detached stderr) $ \l s -> do
-            logDebug l $ "Using the in-library build for " ++ prettyShow pkgid
-            unitProgs <- unitProgramDb l env plan unit
-            index <-
-                either (die' . render) return $
-                    dependencyIndex provs plan unit
-            lbi <-
-                runLogProgress l $
-                    localBuildInfo
-                        l
-                        buildSettingToolVerbosity
-                        env
-                        plan
-                        index
-                        unit
-                        srcdir
-                        builddir
-                        unitProgs
-                        buildSettingKeepTempFiles
-            if runsConfigureScript
-                then InLibrary.configureAction l s rerunScript lbi
-                else return lbi
-
-        -- Setup executable ---------------------------------------------
-
-        external :: FilePath -> ConfiguredSetup
-        external exe =
-            ConfiguredSetup
-                { setupBuild =
-                    [] <$ runSetup (detached stderr) exe buildCommand Cabal.buildCommonFlags
-                        (filterBuildFlags buildFlags cabalLibVersion)
-                        buildArgs
-                , setupCopy = \destdir ->
-                    runSetup (detached stderr) exe Cabal.copyCommand Cabal.copyCommonFlags
-                        (filterCopyFlags (copyFlags destdir) cabalLibVersion)
-                        copyArgs
-                , setupRegister = \pkgConfDest ->
-                    runSetup (detached stderr) exe Cabal.registerCommand Cabal.registerCommonFlags
-                        (filterRegisterFlags (registerFlags pkgConfDest) cabalLibVersion)
-                        []
-                , setupTest =
-                    runSetup terminal exe testCommand Cabal.testCommonFlags
-                        (filterTestFlags testFlags cabalLibVersion)
-                        testArgs
-                }
-
-        compileSetup :: IO FilePath
-        compileSetup = withLogging (detached stderr) $ \l s -> do
-            deps <- either die' return (setupDependencies plan pkg)
-            compileSetupExecutable l s scriptOptions deps pkgid buildType
-
-        runSetup ::
-            Stdio ->
-            FilePath ->
-            CommandUI flags ->
-            (flags -> Cabal.CommonSetupFlags) ->
-            flags ->
-            [String] ->
-            IO ()
-        runSetup stdio exe cmd getCommonFlags flags args = withLogging stdio $ \l s ->
-            runSetupExecutable l s scriptOptions exe cmd getCommonFlags flags args
-
-        scriptOptions =
-            SetupScriptOptions
-                { useCabalLibVersion = cabalLibVersion
-                , useCompiler = compiler
-                , usePlatform = platform
-                , usePackageDB = unitPackageDBStack unit
-                , useProgramDb = progdb
-                , useDistPref = builddir
-                , useWorkingDir = srcdir
-                , useExtraPathEnv = extraPathEnv
-                , useExtraEnvOverrides = extraEnvOverrides
-                }
+                Nothing -> return ()
+                Just logFile -> do
+                    createDirectoryIfMissing True (takeDirectory logFile)
+                    removeFileForcibly logFile
 
 -- | The programs a unit builds with: the one input of its
 -- 'Cabal.LocalBuildInfo' that is found on this machine at build time
@@ -551,7 +712,7 @@ unitProgramDb logger BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPl
 --------------------------------------------------------------------------------
 
 -- | What compiling and running a package's Setup executable needs, read
--- off the plan node in 'buildAndRegisterUnpackedPackage'. Every field
+-- off the unit's record and the environment ('scriptOptions'). Every field
 -- that cabal-install left optional for its other commands is plain here:
 -- the compiler, the platform and the working directory are always known.
 -- Only Custom and Hooks packages have a Setup executable, and each is the
@@ -714,50 +875,6 @@ hooksSetupScript =
     "{-# LANGUAGE NoImplicitPrelude #-}\n"
         <> "import Distribution.Simple; import SetupHooks; main = defaultMainWithSetupHooks setupHooks\n"
 
--- | The packages a Setup executable is compiled against, and the only ones
--- it sees: other packages in the environment are hidden, so the Setup
--- has no access to the rest of the store or the local package dbs. They
--- are the package's own @setup-depends@, as the solver resolved them,
--- and, for a Hooks package, the @Cabal@ library that its @Cabal-hooks@
--- brings into the setup closure: the generated @Setup.hs@
--- ('hooksSetupScript') imports it, and @setup-depends@ need not name it.
--- That is a dependency of code latti writes, not a guess about the
--- author's, so it is added here rather than to the solver's input
--- (DESIGN.md §17).
-setupDependencies :: ConcreteInstallPlan -> ElaboratedConfiguredPackage -> Either String [(ComponentId, PackageId)]
-setupDependencies plan pkg
-    | PD.buildType (elabPkgDescription pkg) /= Hooks = Right direct
-    | any ((== cabalName) . pkgName . snd) direct = Right direct
-    | c : _ <- closureCabal = Right (direct ++ [c])
-    | otherwise =
-        Left $
-            prettyShow (packageId pkg)
-                ++ " has build-type: Hooks, but nothing in its setup-depends brings in Cabal,"
-                ++ " which the Setup.hs latti generates for it imports. Add Cabal-hooks to its setup-depends."
-  where
-    cabalName = mkPackageName "Cabal"
-    direct =
-        [ (cid, srcid)
-        | ConfiguredId srcid (Just (CLibName LMainLibName)) cid <- elabSetupDependencies pkg
-        ]
-    closureCabal =
-        [ (cid, packageId node)
-        | node <- InstallPlan.dependencyClosure plan [newSimpleUnitId cid | (cid, _) <- direct]
-        , packageName node == cabalName
-        , Just cid <- [mainLibrary node]
-        ]
-    mainLibrary :: ConcretePlanPackage -> Maybe ComponentId
-    mainLibrary (InstallPlan.PreExisting ipi)
-        | Installed.sourceLibName ipi == LMainLibName = Just (Installed.installedComponentId ipi)
-        | otherwise = Nothing
-    mainLibrary (InstallPlan.Configured unit) = unitMainLibrary unit
-    mainLibrary (InstallPlan.Installed unit) = unitMainLibrary unit
-    unitMainLibrary ConcreteUnit{unitPlan = elab} =
-        case elabPkgOrComp elab of
-            ElabPackage _ -> Just (elabComponentId elab)
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentLib} -> Just (elabComponentId elab)
-            ElabComponent _ -> Nothing
-
 setupDir :: SetupScriptOptions -> SymbolicPath Pkg (Dir setup)
 setupDir opts = useDistPref opts Cabal.Path.</> makeRelativePathEx "setup"
 setupVersionFile :: SetupScriptOptions -> SymbolicPath Pkg File
@@ -838,317 +955,6 @@ compileSetupScript logger stdio pkgId bt options deps = do
 isBasePkgId :: PackageIdentifier -> Bool
 isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"
 
---------------------------------------------------------------------------------
-
--- * Build Inplace
-
---------------------------------------------------------------------------------
-
-buildInplaceUnpackedPackage ::
-    Logger ->
-    BuildEnvironment ->
-    BuildTimeSettings ->
-    MVar () ->
-    ConcreteInstallPlan ->
-    ConcreteReadyPackage ->
-    Providers ->
-    BuildStatusRebuild ->
-    SymbolicPath CWD (Dir Pkg) ->
-    SymbolicPath Pkg (Dir Dist) ->
-    IO BuildResult
-buildInplaceUnpackedPackage
-    logger
-    env
-    buildSettings
-    registerLock
-    plan
-    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory})
-    provs
-    buildStatus
-    srcdir
-    builddir = do
-        -- TODO: [code cleanup] there is duplication between the
-        --      unit's build directory and the builddir here: builddir is not
-        --      enough, we also need the per-package cachedir
-        createDirectoryIfMissing True $ interpretSymbolicPath (Just srcdir) builddir
-        createDirectoryIfMissing True unitCacheDirectory
-
-        buildAndRegisterUnpackedPackage
-            logger
-            env
-            buildSettings
-            registerLock
-            plan
-            rpkg
-            provs
-            srcdir
-            builddir
-            Nothing -- no log file for inplace builds!
-            $ \case
-                PBConfigurePhase{runConfigure, skipConfigure} ->
-                    case buildStatus of
-                        BuildStatusConfigure _ -> do
-                            configured <- runConfigure
-                            invalidatePackageRegFileMonitor packageFileMonitor
-                            updatePackageConfigFileMonitor packageFileMonitor (getSymbolicPath srcdir) pkg
-                            return configured
-                        _ -> skipConfigure
-                PBBuildPhase{runBuild} ->
-                    whenRebuild $ withFileMonitor runBuild
-                PBInstallPhase{runCopy = _runCopy, runRegister} -> do
-                    -- PURPOSELY omitted: no copy!
-
-                    whenReRegister $ do
-                        -- Register locally
-                        mipkg <-
-                            if elabRequiresRegistration pkg
-                                then do
-                                    ipkg <-
-                                        runRegister
-                                            (unitPackageDBStack unit)
-                                            Cabal.defaultRegisterOptions
-                                    return (Just ipkg)
-                                else return Nothing
-
-                        updatePackageRegFileMonitor packageFileMonitor (getSymbolicPath srcdir) mipkg
-                PBTestPhase{runTest} -> runTest
-
-        return
-            BuildResult
-                { buildResultDocs = docsResult
-                , buildResultTests = testsResult
-                , buildResultLogFile = Nothing
-                }
-      where
-        docsResult = DocsNotTried
-        testsResult = TestsNotTried
-        buildResult :: BuildResultMisc
-        buildResult = (docsResult, testsResult)
-
-        packageFileMonitor = newPackageFileMonitor unitCacheDirectory
-
-        withFileMonitor :: IO [MonitorFilePath] -> IO ()
-        withFileMonitor runAction = do
-            timestamp <- beginUpdateFileMonitor
-            monitors' <-
-                runAction
-                    -- Be sure to invalidate the cache if building throws an exception!
-                    -- If not, we'll abort execution with a stale recompilation cache.
-                    -- See ghc#24926 for an example of how this can go wrong.
-                    `onException` invalidatePackageRegFileMonitor packageFileMonitor
-            let listSimple =
-                    execRebuild (getSymbolicPath srcdir) (needElaboratedConfiguredPackage pkg)
-                listSdist =
-                    fmap (map monitorFileHashed) $
-                        allPackageSourceFiles logger (getSymbolicPath srcdir)
-                ifNullThen m m' = do
-                    xs <- m
-                    if null xs then m' else return xs
-            monitors <- case PD.buildType (elabPkgDescription pkg) of
-                Simple -> listSimple
-                Hooks -> listSdist `ifNullThen` listSimple
-                _
-                    | elabSetupScriptCliVersion pkg >= mkVersion [1, 17] ->
-                        listSdist `ifNullThen` listSimple
-                    | otherwise ->
-                        listSimple
-
-            let dep_monitors =
-                    map monitorFileHashed (unitInplaceDependencyBuildCacheFiles unit)
-            updatePackageBuildFileMonitor
-                packageFileMonitor
-                (getSymbolicPath srcdir)
-                timestamp
-                pkg
-                buildStatus
-                (monitors ++ monitors' ++ dep_monitors)
-                buildResult
-
-        whenRebuild, whenReRegister :: IO () -> IO ()
-        whenRebuild action
-            | null (elabBuildTargets pkg)
-            , -- NB: we have to build the test/bench suite!
-              null (elabTestTargets pkg)
-            , null (elabBenchTargets pkg) =
-                return ()
-            | otherwise = action
-
-        whenReRegister action =
-            case buildStatus of
-                -- We registered the package already.
-                -- No need to update ipiTVar: the InstalledPackageInfo for this package
-                -- was picked up at startup.
-                -- See Note [Per-project InstalledPackageIndex] in Distribution.Client.ProjectBuilding.
-                BuildStatusBuild (Just _) _ ->
-                    logDebug logger "whenReRegister: previously registered"
-                -- There is nothing to register
-                _
-                    | null (elabBuildTargets pkg) ->
-                        logDebug logger "whenReRegister: nothing to register"
-                    | otherwise -> action
-
---------------------------------------------------------------------------------
-
--- * Build and Install
-
---------------------------------------------------------------------------------
-
-buildAndInstallUnpackedPackage ::
-    Logger ->
-    BuildEnvironment ->
-    BuildTimeSettings ->
-    MVar () ->
-    ConcreteInstallPlan ->
-    ConcreteReadyPackage ->
-    Providers ->
-    SymbolicPath CWD (Dir Pkg) ->
-    SymbolicPath Pkg (Dir Dist) ->
-    IO BuildResult
-buildAndInstallUnpackedPackage
-    logger
-    env@BuildEnvironment
-        { envShared =
-            pkgshared@ElaboratedSharedConfig
-                { pkgConfigCompiler = compiler
-                , pkgConfigPlatform = platform
-                }
-        , envStoreDirLayout = storeDirLayout
-        , envStorePackageDBs = storePackageDBs
-        }
-    buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
-    registerLock
-    plan
-    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
-    provs
-    srcdir
-    builddir = do
-        createDirectoryIfMissing True (interpretSymbolicPath (Just srcdir) builddir)
-
-        -- TODO: [code cleanup] deal consistently with talking to older
-        --      Setup.hs versions, much like we do for ghc, with a proper
-        --      options type and rendering step which will also let us
-        --      call directly into the lib, rather than always going via
-        --      the lib's command line interface, which would also allow
-        --      passing data like installed packages, compiler, and
-        --      program db for a quicker configure.
-
-        -- TODO: [required feature] docs and tests
-        -- TODO: [required feature] sudo re-exec
-
-        initLogFile
-
-        buildAndRegisterUnpackedPackage
-            logger
-            env
-            buildSettings
-            registerLock
-            plan
-            rpkg
-            provs
-            srcdir
-            builddir
-            mlogFile
-            $ \case
-                PBConfigurePhase{runConfigure} -> do
-                    noticeProgress ProgressStarting
-                    runConfigure
-                PBBuildPhase{runBuild} -> do
-                    noticeProgress ProgressBuilding
-                    _monitors <- runBuild
-                    return ()
-                PBInstallPhase{runCopy, runRegister} -> do
-                    noticeProgress ProgressInstalling
-
-                    let registerPkg
-                            | not (elabRequiresRegistration pkg) =
-                                logDebug logger $
-                                    "registerPkg: elab does NOT require registration for "
-                                        ++ prettyShow uid
-                            | otherwise = do
-                                assert
-                                    (unitPackageDBStack unit == storePackageDBs)
-                                    (return ())
-                                void $
-                                    runRegister
-                                        (unitPackageDBStack unit)
-                                        Cabal.defaultRegisterOptions
-                                            { Cabal.registerMultiInstance = True
-                                            , Cabal.registerSuppressFilesCheck = True
-                                            }
-
-                    -- Actual installation
-                    void $
-                        newStoreEntry
-                            logger
-                            storeDirLayout
-                            compiler
-                            uid
-                            (copyPkgFiles logger pkgshared unit runCopy)
-                            registerPkg
-
-                -- No tests on install
-                PBTestPhase{} -> return ()
-
-        -- TODO: [nice to have] we currently rely on Setup.hs copy to do the right
-        -- thing. Although we do copy into an image dir and do the move into the
-        -- final location ourselves, perhaps we ought to do some sanity checks on
-        -- the image dir first.
-
-        -- TODO: [required eventually] note that for nix-style
-        -- installations it is not necessary to do the
-        -- 'withWin32SelfUpgrade' dance, but it would be necessary for a
-        -- shared bin dir.
-
-        -- TODO: [required feature] docs and test phases
-        let docsResult = DocsNotTried
-            testsResult = TestsNotTried
-
-        noticeProgress ProgressCompleted
-
-        return
-            BuildResult
-                { buildResultDocs = docsResult
-                , buildResultTests = testsResult
-                , buildResultLogFile = mlogFile
-                }
-      where
-        uid = installedUnitId rpkg
-        pkgid = packageId rpkg
-
-        dispname :: String
-        dispname = case elabPkgOrComp pkg of
-            -- Packages built altogether, instead of per component
-            ElabPackage ElaboratedPackage{pkgWhyNotPerComponent} ->
-                prettyShow pkgid
-                    ++ " (all, legacy fallback: "
-                    ++ unwords (map whyNotPerComponent $ NE.toList pkgWhyNotPerComponent)
-                    ++ ")"
-            -- Packages built per component
-            ElabComponent comp ->
-                prettyShow pkgid
-                    ++ " ("
-                    ++ maybe "custom" prettyShow (compComponentName comp)
-                    ++ ")"
-
-        noticeProgress :: ProgressPhase -> IO ()
-        noticeProgress phase =
-            when (buildSettingNumJobs > 1) $
-                progressMessage logger phase dispname
-
-        mlogFile :: Maybe FilePath
-        mlogFile =
-            case buildSettingLogFile of
-                Nothing -> Nothing
-                Just mkLogFile -> Just (mkLogFile compiler platform pkgid uid)
-
-        initLogFile :: IO ()
-        initLogFile =
-            case mlogFile of
-                Nothing -> return ()
-                Just logFile -> do
-                    createDirectoryIfMissing True (takeDirectory logFile)
-                    removeFileForcibly logFile
-
 -- | The copy part of the installation phase when doing build-and-install
 copyPkgFiles ::
     Logger ->
@@ -1160,9 +966,9 @@ copyPkgFiles ::
     -- | The temporary dir file path
     FilePath ->
     IO (FilePath, [FilePath])
-copyPkgFiles logger pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} runCopy tmpDir = do
+copyPkgFiles logger pkgshared ConcreteUnit{unitPlan = pkg, unitInstallDirs} copy tmpDir = do
     let tmpDirNormalised = normalise tmpDir
-    runCopy tmpDirNormalised
+    copy tmpDirNormalised
     -- Note that the copy command has put the files into
     -- @$tmpDir/$prefix@ so we need to return this dir so
     -- the store knows which dir will be the final store entry.

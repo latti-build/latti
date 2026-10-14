@@ -84,10 +84,11 @@ import qualified Data.Set as Set
 import qualified Text.PrettyPrint as Disp
 
 import Control.Concurrent.MVar (MVar, newMVar)
-import Control.Exception (assert, handle, throwIO)
+import Control.Exception (assert, bracket_, handle, throwIO)
+import Latti.Analysis (Install (..), Source (..), UnitBuild (..))
 import Latti.Provider (Providers, providers)
-import System.Directory (doesDirectoryExist, doesFileExist, renameDirectory)
-import System.FilePath (makeRelative, normalise, takeDirectory, (<.>), (</>))
+import System.Directory (doesDirectoryExist, doesFileExist, removePathForcibly, renameDirectory)
+import System.FilePath (takeDirectory, (<.>), (</>))
 
 import Distribution.Client.Errors
 import Distribution.Simple.Flag (fromFlagOrDefault)
@@ -316,6 +317,8 @@ rebuildTargets ::
     ProjectConfig ->
     BuildEnvironment ->
     ConcreteInstallPlan ->
+    -- | The record of every unit in the plan ('analysePlan').
+    Map UnitId UnitBuild ->
     BuildStatusMap ->
     BuildTimeSettings ->
     IO BuildOutcomes
@@ -330,6 +333,7 @@ rebuildTargets
         , envTempDirectory
         }
     installPlan
+    builds
     pkgsBuildStatus
     buildSettings@BuildTimeSettings
         { buildSettingNumJobs
@@ -377,6 +381,7 @@ rebuildTargets
                             handle (\(e :: BuildFailure) -> return (Left e)) $ fmap Right $ do
                                 let uid = installedUnitId pkg
                                     pkgBuildStatus = Map.findWithDefault (error "rebuildTargets") uid pkgsBuildStatus
+                                    build = Map.findWithDefault (error "rebuildTargets: no record") uid builds
 
                                 rebuildTarget
                                     logger
@@ -387,6 +392,7 @@ rebuildTargets
                                     installPlan
                                     provs
                                     pkg
+                                    build
                                     pkgBuildStatus
       where
         keepGoing = buildSettingKeepGoing
@@ -456,7 +462,9 @@ createPackageDBIfMissing
             Cabal.createPackageDB logger (detached stderr) compiler progdb dbPath
 createPackageDBIfMissing _ _ _ _ = return ()
 
--- | Given all the context and resources, (re)build an individual package.
+-- | Given all the context and resources, (re)build an individual package:
+-- interpret its record ("Latti.Analysis") from the phase the dry run
+-- found necessary.
 rebuildTarget ::
     Logger ->
     BuildEnvironment ->
@@ -466,23 +474,25 @@ rebuildTarget ::
     ConcreteInstallPlan ->
     Providers ->
     ConcreteReadyPackage ->
+    UnitBuild ->
     BuildStatus ->
     IO BuildResult
 rebuildTarget
     logger
-    env@BuildEnvironment{envTempDirectory}
+    env
     buildSettings
     downloadMap
     registerLock
     plan
     provs
-    rpkg@(ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
+    (ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
+    build
     pkgBuildStatus =
             -- We rely on the 'BuildStatus' to decide which phase to start from:
             case pkgBuildStatus of
                 BuildStatusDownload -> downloadPhase
                 BuildStatusUnpack tarball -> unpackTarballPhase tarball
-                BuildStatusRebuild srcdir status -> rebuildPhase status (makeSymbolicPath srcdir)
+                BuildStatusRebuild _srcdir status -> rebuildPhase status
                 -- TODO: perhaps re-nest the types to make these impossible
                 BuildStatusPreExisting{} -> unexpectedState
                 BuildStatusInstalled{} -> unexpectedState
@@ -522,62 +532,45 @@ rebuildTarget
                                     ++ prettyShow (packageId pkg)
                                     ++ "."
                         }
-            withTarballLocalDirectory
-                logger
-                envTempDirectory
-                unit
-                tarball
-                $ case elabBuildStyle pkg of
-                    BuildAndInstall -> buildAndInstall
-                    BuildInplaceOnly{} -> buildInplace buildStatus
-                      where
-                        buildStatus = BuildStatusConfigure MonitorFirstRun
+            withUnpackedSources logger unit build tarball $
+                case unitInstall build of
+                    InstallIntoStore{} -> buildAndInstall
+                    RegisterInplace{} -> buildInplace (BuildStatusConfigure MonitorFirstRun)
 
         -- Note that this really is rebuild, not build. It can only happen for
         -- 'BuildInplaceOnly' style packages. 'BuildAndInstall' style packages
         -- would only start from download or unpack phases.
-        --
-        rebuildPhase :: BuildStatusRebuild -> SymbolicPath CWD (Dir Pkg) -> IO BuildResult
-        rebuildPhase buildStatus srcdir =
+        rebuildPhase :: BuildStatusRebuild -> IO BuildResult
+        rebuildPhase buildStatus =
             assert
                 (isInplaceBuildStyle $ elabBuildStyle pkg)
                 buildInplace
                 buildStatus
-                srcdir
-                builddir
-          where
-            builddir =
-                makeSymbolicPath $
-                    makeRelative (normalise $ getSymbolicPath srcdir) (unitBuildDirectory unit)
-        -- TODO: [nice to have] ^^ do this relative stuff better
 
-        buildAndInstall :: SymbolicPath CWD (Dir Pkg) -> SymbolicPath Pkg (Dir Dist) -> IO BuildResult
-        buildAndInstall srcdir builddir =
+        buildAndInstall :: IO BuildResult
+        buildAndInstall =
             buildAndInstallUnpackedPackage
                 logger
                 env
                 buildSettings
                 registerLock
                 plan
-                rpkg
                 provs
-                srcdir
-                builddir
+                unit
+                build
 
-        buildInplace :: BuildStatusRebuild -> SymbolicPath CWD (Dir Pkg) -> SymbolicPath Pkg (Dir Dist) -> IO BuildResult
-        buildInplace buildStatus srcdir builddir =
-            -- TODO: [nice to have] use a relative build dir rather than absolute
+        buildInplace :: BuildStatusRebuild -> IO BuildResult
+        buildInplace buildStatus =
             buildInplaceUnpackedPackage
                 logger
                 env
                 buildSettings
                 registerLock
                 plan
-                rpkg
                 provs
+                unit
+                build
                 buildStatus
-                srcdir
-                builddir
 
 -- TODO: [nice to have] do we need to use a with-style for the temp
 -- files for downloading http packages, or are we going to cache them
@@ -618,79 +611,68 @@ asyncDownloadPackages logger withRepoCtx installPlan pkgsBuildStatus body
             , BuildStatusDownload <- [pkgBuildStatus]
             ]
 
--- | Ensure that the package is unpacked in an appropriate directory: a
--- fresh one under the scratch directory for a store unit, or the unit's
--- persistent source directory under the project's build directory for an
--- inplace one.
-withTarballLocalDirectory ::
+-- | Ensure that the unit's sources are unpacked where its record says
+-- ('unitWorkDir'): under the scratch directory for a store unit, which
+-- is removed again after the build, or under the project's build
+-- directory for an inplace tarball, once.
+withUnpackedSources ::
     Logger ->
-    -- | The scratch directory
-    FilePath ->
     ConcreteUnit ->
+    UnitBuild ->
     -- | The tarball
     FilePath ->
-    ( SymbolicPath CWD (Dir Pkg) -> -- Source directory
-      SymbolicPath Pkg (Dir Dist) -> -- Build directory
-      IO a
-    ) ->
+    IO a ->
     IO a
-withTarballLocalDirectory
-    logger
-    tmpdir
-    unit@ConcreteUnit{unitPlan = pkg}
-    tarball
-    buildPkg =
-        case unitSourceDirectory unit of
-            -- In this case we make a temp dir (e.g. tmp/src2345/), unpack
-            -- the tarball to it (e.g. tmp/src2345/foo-1.0/), and for
-            -- compatibility we put the dist dir within it
-            -- (i.e. tmp/src2345/foo-1.0/dist/).
-            --
-            -- Unfortunately, a few custom Setup.hs scripts do not respect
-            -- the --builddir flag and always look for it at ./dist/ so
-            -- this way we avoid breaking those packages
-            Nothing ->
-                let builddir = relativeSymbolicPath $ makeRelativePathEx "dist"
-                 in withTempDirectory tmpdir "src" $ \unpackdir -> do
-                        let srcdir = makeSymbolicPath $ unpackdir </> prettyShow pkgid
+withUnpackedSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitSource, unitWorkDir} tarball buildPkg =
+    case unitSource of
+        LocalSource -> error "withUnpackedSources: a local package has no tarball"
+        -- In this case we make a scratch dir (e.g. tmp/src-foo-1.0-<hash>/),
+        -- unpack the tarball to it (e.g. tmp/src-foo-1.0-<hash>/foo-1.0/),
+        -- and for compatibility we put the dist dir within it
+        -- (i.e. tmp/src-foo-1.0-<hash>/foo-1.0/dist/).
+        --
+        -- Unfortunately, a few custom Setup.hs scripts do not respect
+        -- the --builddir flag and always look for it at ./dist/ so
+        -- this way we avoid breaking those packages
+        TarballSource{sourceScratch = True} ->
+            let unpackdir = takeDirectory srcdir
+             in bracket_
+                    (removePathForcibly unpackdir >> createDirectoryIfMissing True unpackdir)
+                    (removePathForcibly unpackdir)
+                    $ do
                         unpackPackageTarball
                             logger
                             tarball
                             unpackdir
                             pkgid
                             pkgTextOverride
-                        buildPkg srcdir builddir
-
-            -- In this case we make sure the tarball has been unpacked to the
-            -- appropriate location under the shared dist dir, and then build it
-            -- inplace there
-            Just srcdir -> do
-                let srcrootdir = takeDirectory srcdir
-                    builddir =
-                        makeSymbolicPath
-                            $ makeRelative (normalise srcdir)
-                            $ unitBuildDirectory unit
-                -- TODO: [nice to have] ^^ do this relative stuff better
-                exists <- doesDirectoryExist srcdir
-                -- TODO: [nice to have] use a proper file monitor rather
-                -- than this dir exists test
-                unless exists $ do
-                    createDirectoryIfMissing True srcrootdir
-                    unpackPackageTarball
-                        logger
-                        tarball
-                        srcrootdir
-                        pkgid
-                        pkgTextOverride
-                    moveTarballShippedDistDirectory
-                        logger
-                        srcrootdir
-                        pkgid
-                        (unitBuildDirectory unit)
-                buildPkg (makeSymbolicPath srcdir) builddir
-      where
-        pkgid = packageId pkg
-        pkgTextOverride = elabPkgDescriptionOverride pkg
+                        buildPkg
+        -- In this case we make sure the tarball has been unpacked to the
+        -- appropriate location under the shared dist dir, and then build it
+        -- inplace there
+        TarballSource{sourceScratch = False} -> do
+            let srcrootdir = takeDirectory srcdir
+            -- TODO: [nice to have] use a proper file monitor rather
+            -- than this dir exists test
+            exists <- doesDirectoryExist srcdir
+            unless exists $ do
+                createDirectoryIfMissing True srcrootdir
+                unpackPackageTarball
+                    logger
+                    tarball
+                    srcrootdir
+                    pkgid
+                    pkgTextOverride
+                moveTarballShippedDistDirectory
+                    logger
+                    srcrootdir
+                    pkgid
+                    (unitBuildDirectory unit)
+            buildPkg
+  where
+    srcdir = getSymbolicPath unitWorkDir
+    pkgid = packageId pkg
+    pkgTextOverride = elabPkgDescriptionOverride pkg
 
 unpackPackageTarball ::
     Logger ->
