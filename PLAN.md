@@ -265,9 +265,11 @@ step 5.
    one `execute`. `buildHaskellModules`, the extra sources and the link
    keep their option computation and lose their spawns.
 4. **The impure sites.** The main-file and preprocessor lookups become
-   plan fields; the ABI hash becomes a node; the hsc2hs extras become
-   the one dynamic node with a named continuation; the `extra-lib-dirs`
-   filter goes. The file monitors wrap the build step from outside.
+   plan fields; the ABI hash becomes a node; the hsc2hs and c2hs extras
+   become a compile node per `.hsc` and `.chs` module plus a discovery
+   node that adds the edges after preprocessing; `test-code-generators`
+   run at analysis time; the `extra-lib-dirs` filter goes. The file
+   monitors wrap the build step from outside.
 5. **Per-unit package dbs** (`DESIGN.md` §9), in `Latti.ConcretePlan`
    and the register phase. The one step that changes what `latti build`
    does.

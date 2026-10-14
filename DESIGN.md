@@ -791,13 +791,24 @@ invocation as data rather than as argv (a GHC action keeps its options
 record, from which its inputs and outputs are derived); inputs and
 outputs as paths; and no closures anywhere, so that a plan can be
 printed, compared, hashed and exported without being run. A Setup-mode
-unit yields one opaque action per phase (§3). A dynamic output (the
-module graph; today, the C sources `hsc2hs` writes) is a node of its own
-whose continuation is a named constructor of the planner, not a function
-value: Reynolds's defunctionalisation applied to the continuation as
-well as to the actions. Ordering that is not a data dependency (Template
-Haskell needs the compiler's own way built first) is an edge, never the
-order of a list.
+unit yields one opaque action per phase (§3). A dynamic output adds
+edges, never nodes (revised later the same day; the first text gave it a
+node kind with a named continuation). The module graph adds edges
+between the per-module compile nodes. The C source `hsc2hs` or `c2hs`
+may write for a module has a fixed name, so the node that compiles it
+exists from the start, one per `.hsc` or `.chs` module, ordered after
+that module's preprocess node, and is demanded only if the link node
+gains its object as an input. The edges come from a *discovery* node: a
+node that runs after its producers and writes a file of edges the
+executor reads before scheduling what follows, Ninja's `dyndep`
+(below). The module-graph plugin is the discovery node of M0; a scan of
+the preprocessed sources is the one the prototype needs today. So the
+graph has no dynamic node kind. Where nodes do come from running a
+program, a test suite's `test-code-generators`, whose output lists
+module names, and a Hooks unit's rules (§3), that program runs at
+analysis time, before the graph exists, never during the build.
+Ordering that is not a data dependency (Template Haskell needs the
+compiler's own way built first) is an edge, never the order of a list.
 
 The planner is a plain function of the concrete plan and the build
 environment; it is not incremental. The plan is cheap to recompute, and
@@ -830,9 +841,15 @@ dependencies of C sources use Ninja's other mechanism, a dependency file
 the C compiler writes. A stub header from a foreign export is an
 implicit output of the module's compile edge, reported by the module
 graph, which replaces Cabal's rule that every C file is compiled after
-every Haskell module. What does not fit is a `.hsc` file that uses
-`#def`, whose extra C sources are new statements; that is a stated
-limitation of the export, or an export-time scan. The references: cabal
+every Haskell module. The C source `hsc2hs` may write fits the same way:
+its compile statement exists per `.hsc` module, with the source as an
+input that no statement declares and an order-only dependency on the
+preprocessed module, and the unit's discovery statement, run after
+preprocessing, writes the dyndep file that gives the link statement the
+object as an input, so the compile runs only when the source was
+written. A statement cannot name as its dyndep a file produced after it
+runs, which is why the preprocess statement does not declare the source
+itself. The references: cabal
 has no such value (`build-info.json` is a dump after the fact); cargo's
 jobs are closures, with a serialised `--build-plan` on the side; Buck2's
 analysis registers first-order actions with declared inputs and outputs,
@@ -891,11 +908,18 @@ Per component, in the package's component order:
   its cpp), `alex -g`, `happy -agc` or cpphs. Reads the source and the
   headers it includes; writes `<Module>.hs` into the component build
   directory, with the module's `.hs-boot` copied beside it. `hsc2hs` may
-  also write `<Module>_hsc.c` and `c2hs` `<Module>.chs.c`: the one
-  dynamic output of this vocabulary today, a C source that did not exist
-  when the graph was built, compiled by an extra-source node of its own.
-  A test suite's `test-code-generators` are a node of this kind that
-  runs a build tool over the suite's modules and adds what it writes.
+  also write `<Module>_hsc.c` and `c2hs` `<Module>.chs.c`; each `.hsc`
+  and `.chs` module therefore has an extra-source node for that file
+  from the start, and the discover node below says whether it is
+  demanded. A test suite's `test-code-generators` run a build tool
+  whose output names modules, so they run at analysis time (above),
+  and the modules they write are ordinary inputs of the compile node.
+- *discover*: per unit, after its preprocess nodes: which of the
+  candidate C sources exist. Reads the component build directory;
+  writes the edges, the candidate's object as an input of the link
+  node, for the executor to read before it schedules the rest. The one
+  discovery of this vocabulary today; the module-graph node of M0 is
+  the second, and the same kind.
 - *compile*: per needed way, or per dynamic-too pair, one `ghc --make`
   (`-no-link` for anything but a library) over the component's modules
   and main file, with the closure's records as `-package-id`, the

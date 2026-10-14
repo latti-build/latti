@@ -484,8 +484,8 @@ every spawn and file write from `buildSelected` down to `runGHC` on
 | `Build.writeBuiltinAutogenFiles`, `PathsModule`, `PackageInfoModule`, `Macros` | autogen | content stays; written at export time, an input of the compile node (step 3) |
 | `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | go with per-unit dbs and the plan's build-tool paths (step 5) |
 | `PreProcess.preprocessComponent`, `preprocessFile`, `ppHsc2hs`, `ppC2hs`, `ppAlex`, `ppHappy`, `ppCpp` | preprocess | one node per source; the suffix lookup is a planning query (step 4) |
-| `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | the dynamic output | the one dynamic node, with a named continuation (step 4) |
-| `Build.generateCode` | preprocess | a node running the `test-code-generators` tool (step 3) |
+| `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | discover | the discovery node: a static compile node per `.hsc` and `.chs` module, and edges found after preprocessing (step 4) |
+| `Build.generateCode` | analysis | runs the `test-code-generators` tool before the graph is built, since its output names modules (step 4) |
 | `GHC.Build.build`, `Modules.componentInputs`, `findExecutableMain` | planning query | the main file becomes a plan field (step 4) |
 | `Modules.buildHaskellModules` | compile | keeps `buildOpts :: BuildWay -> GhcOptions`, loses `runGhcProg` (step 3) |
 | `ExtraSources.buildAllExtraSources`, `GHC.Build.Utils.checkNeedsRecompilation` | compile extra source; rebuilder | one node per source and way; the check wraps it (step 3) |
