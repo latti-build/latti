@@ -581,6 +581,26 @@ it. There is no `http-transport` setting.
   source, so nothing is thrown away when the solver lands.
 - `latti update` (refresh the index), `latti upgrade` (move locked
   versions).
+- **How the PubGrub integration meets the decisions above (proposed
+  2026-10-14, for M3).** The solver sees one namespace, one version per
+  name and one automatic flag assignment, which is the lock's model, and
+  answers with a map from variable to value that becomes lock entries;
+  `Latti.LockedPlan` turns those into the plan, as it does for a lock
+  today. Setup dependencies are not solver goals: each Setup namespace
+  (§8) is a second solve, seeded by the package's `setup-depends`, run
+  only when the compiler's installed packages do not satisfy them, holding
+  the main plan's versions where that still solves; its closure joins the
+  lock as ordinary entries, two versions of one name across namespaces
+  being allowed. `build-tool-depends` resolve in the one namespace, as
+  cargo's and uv's locks do; a tool that ships with the compiler is taken
+  from there. The compiler's whole global package db is visible: the
+  non-reinstallable packages are installed-only, every other installed
+  package is preferred over a source build of a version that also fits,
+  and an installed choice is not a lock entry, since the lock records
+  sources only and the compiler id in its header implies the rest. The
+  first landing resolves for the host platform, as the prototype does;
+  universal resolution follows by passing the declared platforms to the
+  same reduction.
 
 ## 6. Tests and benchmarks
 
