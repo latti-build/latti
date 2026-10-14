@@ -313,7 +313,7 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
 
     -- Phase 4: the analysis of what is left, what building each unit
     -- consists of (DESIGN.md §8), and say what will happen.
-    builds <- analysePlan env ctxBuildSettings planToExecute
+    builds <- either die' return (analysePlan env ctxBuildSettings planToExecute)
     unless (not reportUpToDate && null (InstallPlan.executionOrder planToExecute)) $
         printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute builds pkgsBuildStatus
 

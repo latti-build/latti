@@ -30,15 +30,17 @@ import Latti.Action (Step (..))
 
 -- | The compile actions of the component's extra sources, and the
 -- sources themselves, candidates apart, in the order their objects go to
--- the link. The candidates are compiled first among the C sources, as
--- Cabal compiled the extras it found in front of @c-sources@. An
--- indefinite component has none.
+-- the link. The C sources the preprocessors write come first among the
+-- C sources, as Cabal compiled the extras it found in front of
+-- @c-sources@. An indefinite component has none.
 extraSourceSteps
   :: Maybe (SymbolicPath Pkg File)
   -- ^ An optional non-Haskell Main file
   -> [SymbolicPath Pkg File]
-  -- ^ The candidate C sources: what @hsc2hs@ or @c2hs@ may write beside
-  -- the preprocessed modules
+  -- ^ The C sources @hsc2hs@ writes beside the preprocessed modules
+  -> Maybe (SymbolicPath Pkg File, [SymbolicPath Pkg File])
+  -- ^ The candidate C sources @c2hs@ may write, and the 'Discover'
+  -- output that says which it did
   -> SymbolicPath Pkg (Dir Artifacts)
   -- ^ The build directory for this target
   -> (Bool -> [BuildWay], Bool -> BuildWay, BuildWay)
@@ -47,7 +49,7 @@ extraSourceSteps
   -> TargetInfo
   -- ^ The component as built
   -> ([Step], [SymbolicPath Pkg File])
-extraSourceSteps mbMainFile candidates buildTargetDir (neededLibWays, neededFLibWay, neededExeWay) lbi target
+extraSourceSteps mbMainFile written candidates buildTargetDir (neededLibWays, neededFLibWay, neededExeWay) lbi target
   | componentIsIndefinite clbi = ([], [])
   | otherwise =
       ( concat
@@ -57,7 +59,7 @@ extraSourceSteps mbMainFile candidates buildTargetDir (neededLibWays, neededFLib
           , steps Internal.sourcesGhcOptions (asmSources bi)
           , steps Internal.sourcesGhcOptions (cmmSources bi)
           ]
-      , concat [cSources bi ++ mainIf isC, cxxSourcesWithMain, jsSourcesIfSupported, asmSources bi, cmmSources bi]
+      , concat [written ++ cSources bi ++ mainIf isC, cxxSourcesWithMain, jsSourcesIfSupported, asmSources bi, cmmSources bi]
       )
   where
     component = targetComponent target
@@ -67,7 +69,8 @@ extraSourceSteps mbMainFile candidates buildTargetDir (neededLibWays, neededFLib
 
     -- An executable's main file is compiled as one of the extra sources
     -- when it is C or C++.
-    cSourcesWithMain = candidates ++ cSources bi ++ mainIf isC
+    cSourcesWithMain = candidateSources ++ written ++ cSources bi ++ mainIf isC
+    candidateSources = maybe [] snd candidates
     cxxSourcesWithMain = cxxSources bi ++ mainIf isCxx
     mainIf isKind = case component of
       CExe{}
@@ -87,7 +90,9 @@ extraSourceSteps mbMainFile candidates buildTargetDir (neededLibWays, neededFLib
       [ CompileExtra
           { extraSource = sourceFile
           , extraWay = way
-          , extraCandidate = sourceFile `elem` candidates
+          , extraCandidate = case candidates of
+              Just (discovered, candidateSrcs) | sourceFile `elem` candidateSrcs -> Just discovered
+              _ -> Nothing
           , extraOptions = opts
           }
       | sourceFile <- sources

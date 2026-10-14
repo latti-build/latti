@@ -108,10 +108,6 @@ import Distribution.Simple.Utils
 import Distribution.Utils.Path
 
 import Data.List (stripPrefix)
-import qualified System.Directory as Directory
-  ( canonicalizePath
-  , doesDirectoryExist
-  )
 
 -- -----------------------------------------------------------------------------
 -- Configuration information of buildable components
@@ -266,7 +262,7 @@ depLibraryPaths
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -- ^ Component that is being built
-  -> IO [FilePath]
+  -> [FilePath]
 depLibraryPaths
   inplace
   relative
@@ -275,7 +271,7 @@ depLibraryPaths
           , installedPkgs = installed
           }
         )
-  clbi = do
+  clbi =
     let installDirs = absoluteComponentInstallDirs pkgDescr lbi (componentUnitId clbi) NoCopyDest
         executable = case clbi of
           ExeComponentLocalBuildInfo{} -> True
@@ -284,24 +280,23 @@ depLibraryPaths
           | executable = bindir installDirs
           | otherwise = libdir installDirs
 
-    let
-      -- TODO: this is kind of inefficient
-      internalDeps =
-        [ uid
-        | (uid, _) <- componentPackageDeps clbi
-        , -- Test that it's internal
-        sub_target <- allTargetsInBuildOrder' pkgDescr lbi
-        , componentUnitId (targetCLBI sub_target) == uid
-        ]
-      internalLibs =
-        [ getLibDir (targetCLBI sub_target)
-        | sub_target <-
-            neededTargetsInBuildOrder'
-              pkgDescr
-              lbi
-              internalDeps
-        ]
-      {-
+        -- TODO: this is kind of inefficient
+        internalDeps =
+          [ uid
+          | (uid, _) <- componentPackageDeps clbi
+          , -- Test that it's internal
+          sub_target <- allTargetsInBuildOrder' pkgDescr lbi
+          , componentUnitId (targetCLBI sub_target) == uid
+          ]
+        internalLibs =
+          [ getLibDir (targetCLBI sub_target)
+          | sub_target <-
+              neededTargetsInBuildOrder'
+                pkgDescr
+                lbi
+                internalDeps
+          ]
+        {-
       -- This is better, but it doesn't work, because we may be passed a
       -- CLBI which doesn't actually exist, and was faked up when we
       -- were building a test suite/benchmark.  See #3599 for proposal
@@ -311,20 +306,20 @@ depLibraryPaths
                         $ neededTargetsInBuildOrder lbi [componentUnitId clbi]
           internalLibs = map getLibDir internalCLBIs
       -}
-      getLibDir sub_clbi
-        | inplace = interpretSymbolicPathLBI lbi $ componentBuildDir lbi sub_clbi
-        | otherwise = dynlibdir (absoluteComponentInstallDirs pkgDescr lbi (componentUnitId sub_clbi) NoCopyDest)
+        getLibDir sub_clbi
+          | inplace = interpretSymbolicPathLBI lbi $ componentBuildDir lbi sub_clbi
+          | otherwise = dynlibdir (absoluteComponentInstallDirs pkgDescr lbi (componentUnitId sub_clbi) NoCopyDest)
 
-    -- Why do we go through all the trouble of a hand-crafting
-    -- internalLibs, when 'installedPkgs' actually contains the
-    -- internal libraries?  The trouble is that 'installedPkgs'
-    -- may contain *inplace* entries, which we must NOT use for
-    -- not inplace 'depLibraryPaths' (e.g., for RPATH calculation).
-    -- See #4025 for more details. This is all horrible but it
-    -- is a moot point if you are using a per-component build,
-    -- because you never have any internal libraries in this case;
-    -- they're all external.
-    let external_ipkgs = filter is_external (allPackages installed)
+        -- Why do we go through all the trouble of a hand-crafting
+        -- internalLibs, when 'installedPkgs' actually contains the
+        -- internal libraries?  The trouble is that 'installedPkgs'
+        -- may contain *inplace* entries, which we must NOT use for
+        -- not inplace 'depLibraryPaths' (e.g., for RPATH calculation).
+        -- See #4025 for more details. This is all horrible but it
+        -- is a moot point if you are using a per-component build,
+        -- because you never have any internal libraries in this case;
+        -- they're all external.
+        external_ipkgs = filter is_external (allPackages installed)
         is_external ipkg = installedUnitId ipkg `notElem` internalDeps
         -- First look for dynamic libraries in `dynamic-library-dirs`, and use
         -- `library-dirs` as a fall back.
@@ -333,10 +328,11 @@ depLibraryPaths
           d -> d
         allDepLibDirs = concatMap getDynDir external_ipkgs
 
-        allDepLibDirs' = internalLibs ++ allDepLibDirs
-    allDepLibDirsC <- traverse canonicalizePathNoFail allDepLibDirs'
+        -- Cabal canonicalised these here, which reads the file system;
+        -- the records' paths are used as they are (PLAN.md, step 4).
+        allDepLibDirsC = internalLibs ++ allDepLibDirs
 
-    let p = prefix installDirs
+        p = prefix installDirs
         prefixRelative l = isJust (stripPrefix p l)
         libPaths
           | relative
@@ -350,18 +346,10 @@ depLibraryPaths
                 allDepLibDirsC
           | otherwise = allDepLibDirsC
 
-    -- For some reason, this function returns lots of duplicates. Avoid
-    -- exceeding `ARG_MAX` (the result of this function is used to populate
-    -- `LD_LIBRARY_PATH`) by deduplicating the list.
-    return $ ordNub libPaths
-    where
-      -- 'canonicalizePath' fails on UNIX when the directory does not exists.
-      -- So just don't canonicalize when it doesn't exist.
-      canonicalizePathNoFail p = do
-        exists <- Directory.doesDirectoryExist p
-        if exists
-          then Directory.canonicalizePath p
-          else return p
+     in -- For some reason, this function returns lots of duplicates. Avoid
+        -- exceeding `ARG_MAX` (the result of this function is used to populate
+        -- `LD_LIBRARY_PATH`) by deduplicating the list.
+        ordNub libPaths
 
 -- | Get all module names that needed to be built by GHC; i.e., all
 -- of these 'ModuleName's have interface files associated with them

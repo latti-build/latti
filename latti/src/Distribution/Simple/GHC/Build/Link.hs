@@ -9,16 +9,16 @@
 -- library's archives and shared libraries per wanted way, an executable,
 -- or a foreign library. The repl is gone with it: latti has no @repl@.
 --
--- Two of its inputs are found rather than computed and are passed in:
--- the @extra-lib-dirs@ that exist, and the runtime paths
--- ('getRPaths', which reads the dependencies' library directories).
--- Step 4 of the plan makes both plan fields.
+-- Everything here is a function of the configuration: the runtime paths
+-- ('getRPaths') are the dependencies' library directories as their
+-- records give them, and the @extra-lib-dirs@ go to the linker as
+-- written (Cabal dropped the ones that did not exist, and canonicalised
+-- the former; step 4 of the plan took both out).
 module Distribution.Simple.GHC.Build.Link
   ( linkSteps
   , getRPaths
   ) where
 
-import Control.Monad.IO.Class
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as InstalledPackageInfo
 import qualified Distribution.ModuleName as ModuleName
@@ -48,7 +48,7 @@ import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
 import Distribution.Version
-import Latti.Action (Step (..))
+import Latti.Action (Candidates (..), Step (..))
 
 import System.FilePath
   ( isRelative
@@ -62,8 +62,9 @@ linkSteps
   -> [SymbolicPath Pkg File]
   -- ^ The full list of extra build sources (all C, C++, Js,
   -- Asm, and Cmm sources), which are compiled to object files
-  -> [SymbolicPath Pkg File]
-  -- ^ The candidate C sources, whose objects are inputs if they exist
+  -> Maybe (SymbolicPath Pkg File, [SymbolicPath Pkg File])
+  -- ^ The candidate C sources, whose objects are inputs if they were
+  -- written, and the 'Discover' output that says which were
   -> (SymbolicPath Pkg (Dir Artifacts), SymbolicPath Pkg (Dir Build))
   -- ^ The build target dir, and the target dir.
   -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component
@@ -72,7 +73,7 @@ linkSteps
   -- convert a build way into the set of ghc options that were used to build
   -- that way.
   -> ([SymbolicPath Pkg (Dir Lib)], [SymbolicPath Pkg (Dir Lib)])
-  -- ^ The @extra-lib-dirs@ and @extra-lib-dirs-static@ that exist
+  -- ^ The @extra-lib-dirs@ and @extra-lib-dirs-static@
   -> NubListR FilePath
   -- ^ The runtime paths, empty unless linking dynamically
   -> [Step]
@@ -88,7 +89,7 @@ linkSteps
     | componentIsIndefinite clbi = []
     | otherwise = case component of
         CLib lib -> linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candidates rpaths (wantedLibWays isIndef)
-        CFLib flib -> linkFLib flib bi lbi linkerOpts (wantedFLibWay (withDynFLib flib), buildOpts) targetDir candidateObjs
+        CFLib flib -> linkFLib flib bi lbi linkerOpts (wantedFLibWay (withDynFLib flib), buildOpts) targetDir (candidatesIn objExtension)
         CExe exe -> linkExeLike (exeName exe)
         CTest test -> linkExeLike (testName test)
         CBench bench -> linkExeLike (benchmarkName bench)
@@ -103,7 +104,18 @@ linkSteps
         [ objectFilePath buildTargetDir objExtension src
         | src <- extraSources
         ]
-      candidateObjs = map (objectFilePath buildTargetDir objExtension) candidates
+      -- The candidates' objects with this extension, and the file that
+      -- says which were written.
+      candidatesIn :: String -> Maybe Candidates
+      candidatesIn ext =
+        fmap
+          ( \(discovered, sources) ->
+              Candidates
+                { candidatesDiscovered = discovered
+                , candidateObjects = [(src, objectFilePath buildTargetDir ext src) | src <- sources]
+                }
+          )
+          candidates
 
       -- TODO: Shouldn't we use withStaticLib for libraries and something else
       -- for foreign libs in the three cases where we use `withFullyStaticExe` below?
@@ -136,7 +148,7 @@ linkSteps
           }
 
       linkExeLike name =
-        [linkExecutable linkerOpts (wantedExeWay, buildOpts) targetDir name lbi candidateObjs]
+        [linkExecutable linkerOpts (wantedExeWay, buildOpts) targetDir name lbi (candidatesIn objExtension)]
 
 -- | Link a library component
 linkLibrary
@@ -149,8 +161,8 @@ linkLibrary
   -> ComponentLocalBuildInfo
   -> [SymbolicPath Pkg File]
   -- ^ Extra build sources (that are compiled to objects)
-  -> [SymbolicPath Pkg File]
-  -- ^ Candidate C sources
+  -> Maybe (SymbolicPath Pkg File, [SymbolicPath Pkg File])
+  -- ^ Candidate C sources, and the 'Discover' output
   -> NubListR FilePath
   -- ^ A list with the runtime-paths (rpaths), or empty if not linking dynamically
   -> [BuildWay]
@@ -189,9 +201,18 @@ linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candida
     -- the candidates'. Cabal's @getHaskellObjects@ listed the
     -- @-split-objs@ directories here; latti never sets @-split-objs@,
     -- which GHC dropped in 9.0.
-    objectsOf, candidatesOf :: BuildWay -> [SymbolicPath Pkg File]
+    objectsOf :: BuildWay -> [SymbolicPath Pkg File]
     objectsOf w = haskellObjects (buildWayObjectExtension objExtension w) ++ map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension w)) extraSources
-    candidatesOf w = map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension w)) candidates
+    candidatesOf :: BuildWay -> Maybe Candidates
+    candidatesOf w =
+      fmap
+        ( \(discovered, sources) ->
+            Candidates
+              { candidatesDiscovered = discovered
+              , candidateObjects = [(src, objectFilePath buildTargetDir (buildWayObjectExtension objExtension w) src) | src <- sources]
+              }
+        )
+        candidates
 
     bytecodeObjectsOf :: BuildWay -> [SymbolicPath Pkg File]
     bytecodeObjectsOf companion_way = haskellObjects "gbc" ++ map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension companion_way)) extraSources
@@ -322,7 +343,7 @@ linkExecutable
   -> UnqualComponentName
   -- ^ Name of executable-like target
   -> LocalBuildInfo
-  -> [SymbolicPath Pkg File]
+  -> Maybe Candidates
   -- ^ Candidate objects
   -> Step
 linkExecutable linkerOpts (way, buildOpts) targetDir targetName lbi candidateObjs =
@@ -355,7 +376,7 @@ linkFLib
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
   -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
-  -> [SymbolicPath Pkg File]
+  -> Maybe Candidates
   -- ^ Candidate objects
   -> [Step]
 linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir candidateObjs =
@@ -425,8 +446,8 @@ getRPaths
   :: LocalBuildInfo
   -> TargetInfo
   -- ^ The component as built
-  -> IO (NubListR FilePath)
-getRPaths lbi target = do
+  -> NubListR FilePath
+getRPaths lbi target =
   let
     bi = componentBuildInfo (targetComponent target)
     clbi = targetCLBI target
@@ -466,18 +487,16 @@ getRPaths lbi target = do
   -- Do _not_ add a default case so that we get a warning here when a new OS
   -- is added.
 
-  if supportRPaths hostOS
-    then do
-      libraryPaths <- liftIO $ depLibraryPaths False (relocatable lbi) lbi clbi
-      let hostPref = case hostOS of
-            OSX -> "@loader_path"
-            _ -> "$ORIGIN"
-          relPath p = if isRelative p then hostPref </> p else p
-          rpaths =
-            toNubListR (map relPath libraryPaths)
-              <> toNubListR (map getSymbolicPath $ extraLibDirs bi)
-      return rpaths
-    else return mempty
+   in if supportRPaths hostOS
+        then
+          let libraryPaths = depLibraryPaths False (relocatable lbi) lbi clbi
+              hostPref = case hostOS of
+                OSX -> "@loader_path"
+                _ -> "$ORIGIN"
+              relPath p = if isRelative p then hostPref </> p else p
+           in toNubListR (map relPath libraryPaths)
+                <> toNubListR (map getSymbolicPath $ extraLibDirs bi)
+        else mempty
 
 data DynamicRtsInfo = DynamicRtsInfo
   { dynRtsVanillaLib :: FilePath

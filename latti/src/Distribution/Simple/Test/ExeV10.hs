@@ -111,7 +111,7 @@ runTest logger stdio pkg_descr lbi clbi hpcMarkupInfo flags suite = do
     if LBI.withDynExe lbi
       then do
         let (Platform _ os) = LBI.hostPlatform lbi
-        paths <- LBI.depLibraryPaths True False lbi clbi
+        let paths = LBI.depLibraryPaths True False lbi clbi
         return (addLibraryPath os paths shellEnv)
       else return shellEnv
 

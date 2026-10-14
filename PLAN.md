@@ -287,12 +287,29 @@ step 5.
    objects; `build-info.json` is never written; "Building" is logged
    before "Preprocessing". Checked: `cabal test latti`, all six
    `latti-projects`, and latti building itself.
-4. **The impure sites.** The main-file and preprocessor lookups become
-   plan fields; the ABI hash becomes a node; the hsc2hs and c2hs extras
-   become a compile node per `.hsc` and `.chs` module plus a discovery
-   node that adds the edges after preprocessing; `test-code-generators`
-   run at analysis time; the `extra-lib-dirs` filter goes. The file
-   monitors wrap the build step from outside.
+4. **The impure sites** (done 2026-10-15). `Latti.Analysis.Sources`:
+   the inventory of a component's sources, the one function that reads
+   the source tree before building: the main file, the modules with a
+   preprocessable source and which preprocessor, an `.hs-boot` beside
+   it, whether an `.hsc` has a `#def`, and the `test-code-generators`,
+   run there. `componentActions` is a pure function of it. Preprocessing
+   is one `Preprocess` action per source, its invocation as data
+   (`Latti.Invocation`; `Distribution.Simple.PreProcess` keeps the
+   argument computation and loses its closures and its driver), with
+   `CopyFile` for the hs-boot; the rebuilder's "output newer than
+   source" check is the executor's. `hsc2hs`'s C file is a declared
+   output, since hsc2hs writes it exactly when the source has a `#def`
+   (DESIGN.md §8, refined 2026-10-15); `c2hs`'s is a candidate, settled
+   by one `Discover` action per component that writes which were
+   written, named and read by the candidate's compile and by the links.
+   The ABI hash is an `AbiHash` action of a store unit's library,
+   writing `abi-hash` in the build directory, which the registration
+   reads. The `extra-lib-dirs` existence filter and the rpath
+   canonicalisation are gone; `Latti.Analysis` is pure, the Setup db
+   paths being absolute already. Untested paths: `c2hs`, `happy` and
+   `cpphs` (not on this machine; `alex` and `hsc2hs` are exercised by
+   the self-host build). Left to step 5 with the build-tool paths: the
+   per-unit program lookup (`unitProgramDb`).
 5. **Per-unit package dbs** (`DESIGN.md` §9), in `Latti.ConcretePlan`
    and the register phase. The one step that changes what `latti build`
    does.

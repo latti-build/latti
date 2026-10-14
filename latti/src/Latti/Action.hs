@@ -8,28 +8,32 @@
 --
 -- An action holds its invocation as data. A GHC action keeps its
 -- 'GhcOptions', from which the command line is rendered when it runs or
--- is exported; the others name the program by what it does and hold its
--- inputs. Nothing in an action is a closure, so a component's list can be
--- printed and compared without being run. Its key is the component, the
--- kind, the way, and the source file for the per-file kinds.
+-- is exported; a preprocessor keeps an 'Invocation'; the others name the
+-- program by what it does and hold its inputs. Nothing in an action is a
+-- closure, so a component's list can be printed and compared without
+-- being run. Its key is the component, the kind, the way, and the source
+-- file for the per-file kinds.
 --
--- Two kinds are not yet what §8 names, and step 4 of the plan makes them
--- so. 'Preprocess' is one opaque action per component, running Cabal's
--- preprocessor driver; splitting it per source needs the suffix lookup
--- as a plan field. And the C source that @hsc2hs@ or @c2hs@ may write
--- for a module is a 'CompileExtra' marked a candidate: its action exists
--- from the start, and whether it has anything to compile is found after
--- preprocessing, by the executor today, by a discovery node's edges
--- later. The link actions list a candidate's object apart from the
--- objects they always have, for the same reason.
+-- The one thing not known until the build runs is whether @c2hs@ wrote a
+-- C file beside a module. Its compile action exists from the start, a
+-- candidate, and the component's 'Discover' action, run after the
+-- preprocessing, writes which candidates were written; the actions that
+-- would read a candidate's object name that file and read it (§8:
+-- dynamic outputs add edges, never nodes). @hsc2hs@ needs none of this:
+-- it writes its C file exactly when the source has a @#def@, which the
+-- inventory reads off the source (2026-10-15).
 module Latti.Action (
     Action (..),
     Step (..),
+    Candidates (..),
+    Invocation (..),
     actionName,
     autogenFileName,
     actionInputs,
     actionOutputs,
 ) where
+
+import Latti.Invocation (Invocation (..))
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -40,10 +44,9 @@ import Distribution.Simple.Build (AutogenFile (..), AutogenFileContents)
 import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
 import Distribution.Simple.Flag (flagToList, fromFlagOrDefault, pattern Flag)
 import Distribution.Simple.GHC.Build.Utils (objectFilePath)
-import Distribution.Simple.PreProcess.Types (Suffix (..))
+import Distribution.Simple.PreProcess.Types (Preprocessor (..), Suffix (..))
 import Distribution.Simple.Program.GHC (GhcOptions (..))
 import Distribution.Types.ComponentName (ComponentName, showComponentName)
-import Distribution.Types.TargetInfo (TargetInfo)
 import Distribution.Utils.NubList (fromNubListR)
 import Distribution.Utils.Path
 import Distribution.Utils.ShortText (fromShortText)
@@ -58,6 +61,15 @@ data Action = Action
     , actionStep :: Step
     }
 
+-- | The candidate objects an action may read: those of the C sources
+-- @c2hs@ may have written, and the 'Discover' output that says which it
+-- did.
+data Candidates = Candidates
+    { candidatesDiscovered :: SymbolicPath Pkg File
+    , candidateObjects :: [(SymbolicPath Pkg File, SymbolicPath Pkg File)]
+    -- ^ Each candidate source and its object.
+    }
+
 -- | What an action does. The vocabulary of DESIGN.md §8, per component;
 -- the per-unit kinds are the unit record's ("Latti.Analysis").
 data Step
@@ -67,9 +79,30 @@ data Step
         { autogenDir :: SymbolicPath Pkg (Dir Source)
         , autogenFiles :: Map AutogenFile AutogenFileContents
         }
-    | -- | Run the preprocessors over the component's sources. Opaque: one
-      -- per component, through Cabal's driver, until step 4 of the plan.
-      Preprocess TargetInfo
+    | -- | Run one preprocessor over one source, writing the module into
+      -- the component's build directory.
+      Preprocess
+        { ppPreprocessor :: Preprocessor
+        , ppSource :: SymbolicPath Pkg File
+        , ppOutput :: SymbolicPath Pkg File
+        , ppExtraOutputs :: [SymbolicPath Pkg File]
+        -- ^ What else it is known to write: @hsc2hs@'s C file and header
+        -- when the source has a @#def@.
+        , ppInvocation :: Invocation
+        }
+    | -- | Copy one file: a module's @.hs-boot@ beside its preprocessed
+      -- module, where GHC wants it.
+      CopyFile
+        { copyFileFrom :: SymbolicPath Pkg File
+        , copyFileTo :: SymbolicPath Pkg File
+        }
+    | -- | After the preprocessing: which of the candidate C sources were
+      -- written. Writes their paths, one per line, for the actions that
+      -- name the file.
+      Discover
+        { discoverCandidates :: [SymbolicPath Pkg File]
+        , discoverOutput :: SymbolicPath Pkg File
+        }
     | -- | One @ghc --make@ over the component's modules and Haskell main
       -- file, in one way or a dynamic-too pair.
       Compile
@@ -92,25 +125,23 @@ data Step
       CompileExtra
         { extraSource :: SymbolicPath Pkg File
         , extraWay :: BuildWay
-        , extraCandidate :: Bool
-        -- ^ The source may not exist: it is what @hsc2hs@ or @c2hs@
-        -- writes beside a preprocessed module, when the module has C
-        -- in it. The action runs only if it does.
+        , extraCandidate :: Maybe (SymbolicPath Pkg File)
+        -- ^ For a candidate source, the 'Discover' output that says
+        -- whether it was written; the action runs only if it was.
         , extraOptions :: GhcOptions
         }
     | -- | The archive of a library's objects in one way, through @ar@.
       Archive
         { archiveTarget :: SymbolicPath Pkg File
         , archiveObjects :: [SymbolicPath Pkg File]
-        , archiveCandidates :: [SymbolicPath Pkg File]
-        -- ^ The objects of candidate sources, members if they exist.
+        , archiveCandidates :: Maybe Candidates
         }
     | -- | A library's objects combined into one for GHCi, through
       -- @ld -r@.
       CombineObjects
         { combineTarget :: SymbolicPath Pkg File
         , combineObjects :: [SymbolicPath Pkg File]
-        , combineCandidates :: [SymbolicPath Pkg File]
+        , combineCandidates :: Maybe Candidates
         }
     | -- | A link through GHC: a shared, static or bytecode library over
       -- the objects, an executable through @ghc --make@ over the inputs
@@ -119,14 +150,20 @@ data Step
       Link
         { linkWay :: BuildWay
         , linkOptions :: GhcOptions
-        , linkCandidates :: [SymbolicPath Pkg File]
-        -- ^ The objects of candidate sources, inputs if they exist.
+        , linkCandidates :: Maybe Candidates
         }
     | -- | A foreign library is linked under the name that gives it its
       -- soname and renamed to its target name.
       Rename
         { renameFrom :: SymbolicPath Pkg File
         , renameTo :: SymbolicPath Pkg File
+        }
+    | -- | @ghc --abi-hash@ over a library's exposed modules, reading its
+      -- interfaces; writes the hash into a file the registration reads.
+      -- Store units only.
+      AbiHash
+        { abiHashOptions :: GhcOptions
+        , abiHashOutput :: SymbolicPath Pkg File
         }
     | -- | A per-package build registers each library into the package's
       -- internal db, so that the components after it see it.
@@ -137,51 +174,66 @@ actionName :: Action -> String
 actionName Action{actionComponent, actionStep} =
     showComponentName actionComponent ++ ": " ++ case actionStep of
         Autogen{autogenFiles} -> "autogen " ++ unwords (map autogenFileName (Map.keys autogenFiles))
-        Preprocess _ -> "preprocess"
+        Preprocess{ppPreprocessor, ppSource} -> "preprocess " ++ getSymbolicPath ppSource ++ " with " ++ preprocessorName ppPreprocessor
+        CopyFile{copyFileFrom, copyFileTo} -> "copy " ++ getSymbolicPath copyFileFrom ++ " to " ++ getSymbolicPath copyFileTo
+        Discover{discoverOutput} -> "discover the C sources written by preprocessing, into " ++ getSymbolicPath discoverOutput
         Compile{compileWays} -> "compile " ++ intercalate "+" (map way compileWays)
         CopyDirectory{copyFrom, copyTo} -> "copy " ++ getSymbolicPath copyFrom ++ " to " ++ getSymbolicPath copyTo
         CompileExtra{extraSource, extraWay, extraCandidate} ->
-            "compile " ++ way extraWay ++ " " ++ getSymbolicPath extraSource ++ (if extraCandidate then " (if it exists)" else "")
+            "compile " ++ way extraWay ++ " " ++ getSymbolicPath extraSource ++ maybe "" (const " (if it was written)") extraCandidate
         Archive{archiveTarget} -> "archive " ++ getSymbolicPath archiveTarget
         CombineObjects{combineTarget} -> "combine objects into " ++ getSymbolicPath combineTarget
         Link{linkWay, linkOptions} ->
             "link " ++ way linkWay ++ " " ++ concatMap getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
         Rename{renameFrom, renameTo} -> "rename " ++ getSymbolicPath renameFrom ++ " to " ++ getSymbolicPath renameTo
+        AbiHash{abiHashOutput} -> "abi hash into " ++ getSymbolicPath abiHashOutput
         RegisterInplace ipi -> "register inplace " ++ prettyShow (IPI.installedUnitId ipi)
   where
     way StaticWay = "static"
     way DynWay = "dynamic"
     way ProfWay = "profiled"
     way ProfDynWay = "profiled dynamic"
+    preprocessorName Hsc2hs = "hsc2hs"
+    preprocessorName C2hs = "c2hs"
+    preprocessorName Alex = "alex"
+    preprocessorName Happy = "happy"
+    preprocessorName Cpphs = "cpp"
 
 -- | The files an action reads, as far as its data says: a @--make@ finds
--- its sources itself, and the opaque 'Preprocess' reads the source
--- directories. Relative to the package directory unless absolute.
+-- its sources itself, and a candidate's object counts when its source
+-- was written. Relative to the package directory unless absolute.
 actionInputs :: Step -> [FilePath]
 actionInputs step = case step of
     Autogen{} -> []
-    Preprocess _ -> []
+    Preprocess{ppSource} -> [getSymbolicPath ppSource]
+    CopyFile{copyFileFrom} -> [getSymbolicPath copyFileFrom]
+    Discover{discoverCandidates} -> map getSymbolicPath discoverCandidates
     Compile{compileOptions} -> ghcInputs compileOptions
     CopyDirectory{copyFrom} -> [getSymbolicPath copyFrom]
-    CompileExtra{extraSource} -> [getSymbolicPath extraSource]
-    Archive{archiveObjects, archiveCandidates} -> map getSymbolicPath (archiveObjects ++ archiveCandidates)
-    CombineObjects{combineObjects, combineCandidates} -> map getSymbolicPath (combineObjects ++ combineCandidates)
-    Link{linkOptions, linkCandidates} -> ghcInputs linkOptions ++ map getSymbolicPath linkCandidates
+    CompileExtra{extraSource, extraCandidate} -> getSymbolicPath extraSource : maybe [] (pure . getSymbolicPath) extraCandidate
+    Archive{archiveObjects, archiveCandidates} -> map getSymbolicPath archiveObjects ++ candidates archiveCandidates
+    CombineObjects{combineObjects, combineCandidates} -> map getSymbolicPath combineObjects ++ candidates combineCandidates
+    Link{linkOptions, linkCandidates} -> ghcInputs linkOptions ++ candidates linkCandidates
     Rename{renameFrom} -> [getSymbolicPath renameFrom]
+    AbiHash{} -> []
     RegisterInplace _ -> []
   where
     ghcInputs opts = map getSymbolicPath (fromNubListR (ghcOptInputFiles opts))
+    candidates Nothing = []
+    candidates (Just Candidates{candidatesDiscovered, candidateObjects}) =
+        getSymbolicPath candidatesDiscovered : map (getSymbolicPath . snd) candidateObjects
 
 -- | The files an action writes. A compile's are its modules' objects and
 -- interfaces per way; the stub headers and the HPC files it may also
--- write are not listed. The opaque 'Preprocess' writes into the build
--- directory, and the register writes into the internal package db;
--- neither names its files.
+-- write are not listed. The register writes into the internal package
+-- db and names no file.
 actionOutputs :: Step -> [FilePath]
 actionOutputs step = case step of
     Autogen{autogenDir, autogenFiles} ->
         [getSymbolicPath autogenDir </> autogenFileName file | file <- Map.keys autogenFiles]
-    Preprocess _ -> []
+    Preprocess{ppOutput, ppExtraOutputs} -> map getSymbolicPath (ppOutput : ppExtraOutputs)
+    CopyFile{copyFileTo} -> [getSymbolicPath copyFileTo]
+    Discover{discoverOutput} -> [getSymbolicPath discoverOutput]
     Compile{compileWays, compileModules, compileOptions} ->
         [ getSymbolicPath (odir </> makeRelativePathEx (ModuleName.toFilePath m <.> ext))
         | Flag odir <- [ghcOptObjDir compileOptions]
@@ -198,6 +250,7 @@ actionOutputs step = case step of
     CombineObjects{combineTarget} -> [getSymbolicPath combineTarget]
     Link{linkOptions} -> map getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
     Rename{renameTo} -> [getSymbolicPath renameTo]
+    AbiHash{abiHashOutput} -> [getSymbolicPath abiHashOutput]
     RegisterInplace _ -> []
 
 autogenFileName :: AutogenFile -> FilePath

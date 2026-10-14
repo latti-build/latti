@@ -26,6 +26,7 @@ module Distribution.Client.InLibrary (
 where
 
 import Latti.Analysis.Component (componentActions)
+import Latti.Analysis.Sources (inventory)
 import Latti.Execute (execute)
 import Latti.Process (Stdio (..))
 
@@ -112,14 +113,16 @@ sanityCheckHookedBuildInfo _ _ = return ()
 -- of actions its analysis yields, run in that order. Between components
 -- the package's internal package db and its internal build tools are
 -- carried along, as Cabal's driver did; they go with per-unit package
--- dbs (PLAN.md, step 5).
+-- dbs (PLAN.md, step 5). The flag says whether the libraries' ABI hashes
+-- are wanted, which a store unit's registration reads.
 build ::
     Logger ->
     Stdio ->
+    Bool ->
     Cabal.BuildFlags ->
     LocalBuildInfo ->
     IO ()
-build logger stdio flags lbi = do
+build logger stdio wantAbiHash flags lbi = do
     let pkg = localPkgDescr lbi
         distPref = fromFlag (Cabal.buildDistPref flags)
 
@@ -154,7 +157,10 @@ build logger stdio flags lbi = do
                         , withPackageDB = withPackageDB lbi ++ [internalPackageDB]
                         , installedPkgs = index
                         }
-            (actions, registered) <- componentActions logger numJobs distPref lbi' target
+            sources <- inventory logger lbi' target
+            (actions, registered) <-
+                either dieWithException return $
+                    componentActions numJobs curDir distPref wantAbiHash target lbi' sources
             setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
             mapM_ (execute logger stdio lbi') actions
             return (maybe index (`Index.insert` index) registered)

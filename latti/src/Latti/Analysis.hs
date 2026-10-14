@@ -11,8 +11,8 @@
 --
 -- This is the unit record of @PLAN.md@ ("Before M0: the action graph and
 -- self-hosting", step 2): the phases cabal-install's builder ran as @IO@
--- closures, as values. Step 3 replaces the build phase's one value with
--- the list of actions it runs.
+-- closures, as values. The build phase's value is interpreted as the list
+-- of the components' actions ("Latti.Analysis.Component", step 3).
 module Latti.Analysis (
     -- * The unit record
     UnitBuild (..),
@@ -48,7 +48,6 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (PackageDBStackCWD)
 import qualified Distribution.Simple.Program.HcPkg as HcPkg
 import qualified Distribution.Simple.Setup as Cabal
-import Distribution.Simple.Utils (die')
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.ComponentName (ComponentName (..))
@@ -59,7 +58,7 @@ import Latti.ConcretePlan
 
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import System.Directory (canonicalizePath)
+import Data.Functor.Identity (Identity (..))
 import System.FilePath (makeRelative, normalise, (</>))
 
 --------------------------------------------------------------------------------
@@ -171,12 +170,13 @@ data TestStep = TestStep
 --------------------------------------------------------------------------------
 -- Analysis
 
--- | The record of every unit the plan builds, keyed by unit id.
+-- | The record of every unit the plan builds, keyed by unit id, or why
+-- one cannot be built.
 analysePlan ::
     BuildEnvironment ->
     BuildTimeSettings ->
     ConcreteInstallPlan ->
-    IO (Map UnitId UnitBuild)
+    Either String (Map UnitId UnitBuild)
 analysePlan env settings plan =
     fmap Map.fromList $
         sequence
@@ -184,17 +184,17 @@ analysePlan env settings plan =
             | InstallPlan.Configured unit <- InstallPlan.toList plan
             ]
 
--- | The record of one unit. In @IO@ for two reasons that step 4 of the
--- plan removes: the package db paths a Setup executable is given are made
--- absolute here, because the executable runs in the package's directory;
--- and a Hooks package whose setup closure lacks Cabal is refused here,
--- with 'die'', as the Setup compile did.
+-- | The record of one unit: a pure function of the plan, the environment
+-- and the settings. A Hooks package whose setup closure lacks Cabal is
+-- refused here, as the Setup compile used to. The package db paths a
+-- Setup executable is given are absolute already: the store's are, and
+-- the project's are under its root, which is found absolute.
 analyseUnit ::
     BuildEnvironment ->
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     ConcreteUnit ->
-    IO UnitBuild
+    Either String UnitBuild
 analyseUnit
     env@BuildEnvironment{envTempDirectory}
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
@@ -203,26 +203,28 @@ analyseUnit
         unitSetup <- case elabSetupScriptStyle pkg of
             SetupNonCustomInternalLib -> return InLibrary
             _ -> do
-                deps <- either die' return (setupDependencies plan pkg)
+                deps <- setupDependencies plan pkg
                 return
                     SetupExecutable
                         { setupBuildType = buildType
                         , setupCabalVersion = elabSetupScriptCliVersion pkg
                         , setupPackages = deps
                         }
-        unitConfigure <- case unitSetup of
-            InLibrary
-                | runsConfigureScript -> return ConfigureScript
-                | otherwise -> return NoConfigure
-            SetupExecutable{} -> do
-                flags <-
-                    setupHsConfigureFlags
-                        (fmap makeSymbolicPath . canonicalizePath)
-                        env
-                        plan
-                        unit
-                        (commonFlags configureArgs)
-                return (SetupConfigure flags configureArgs)
+        let unitConfigure = case unitSetup of
+                InLibrary
+                    | runsConfigureScript -> ConfigureScript
+                    | otherwise -> NoConfigure
+                SetupExecutable{} ->
+                    SetupConfigure
+                        ( runIdentity $
+                            setupHsConfigureFlags
+                                (Identity . makeSymbolicPath)
+                                env
+                                plan
+                                unit
+                                (commonFlags configureArgs)
+                        )
+                        configureArgs
         return
             UnitBuild
                 { unitSource

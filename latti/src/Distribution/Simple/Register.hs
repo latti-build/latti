@@ -41,13 +41,15 @@ module Distribution.Simple.Register
   , HcPkg.defaultRegisterOptions
   , generateRegistrationInfo
   , inplaceInstalledPackageInfo
+  , abiHashFile
   , absoluteInstalledPackageInfo
   , generalInstalledPackageInfo
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Process (Stdio (..))
-import Control.Monad (when)
+import Data.Char (isSpace)
+import Control.Monad (when, unless)
 import Data.Foldable (for_)
 import Data.List (partition)
 import Data.Maybe (catMaybes, fromMaybe, isJust, maybeToList)
@@ -303,7 +305,9 @@ generateRegistrationInfo logger pkg lib lbi clbi inplace reloc distPref packageD
 
   return installedPkgInfo
 
--- | Compute the 'AbiHash' of a library that we built inplace.
+-- | The 'AbiHash' of a library that we built inplace: what the build's
+-- 'Latti.Action.AbiHash' action wrote into 'abiHashFile' (PLAN.md,
+-- action graph step 4); Cabal ran @ghc --abi-hash@ here.
 abiHash
   :: Logger
   -> PackageDescription
@@ -312,19 +316,16 @@ abiHash
   -> Library
   -> ComponentLocalBuildInfo
   -> IO AbiHash
-abiHash logger pkg distPref lbi lib clbi =
-  case compilerFlavor comp of
-    GHC -> do
-      fmap mkAbiHash $ GHC.libAbiHash logger pkg lbi' lib clbi
-    _ -> return (mkAbiHash "")
-  where
-    comp = compiler lbi
-    lbi' =
-      lbi
-        { withPackageDB =
-            withPackageDB lbi
-              ++ [SpecificPackageDB (internalPackageDBPath lbi distPref)]
-        }
+abiHash _logger _pkg _distPref lbi _lib clbi = do
+  let file = interpretSymbolicPathLBI lbi (abiHashFile lbi clbi)
+  exists <- doesFileExist file
+  unless exists $
+    die' ("The ABI hash of the library was not written by its build: " ++ file)
+  mkAbiHash . takeWhile (not . isSpace) <$> readFile file
+
+-- | Where a library's build writes its ABI hash, for the registration.
+abiHashFile :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg File
+abiHashFile lbi clbi = componentBuildDir lbi clbi </> makeRelativePathEx "abi-hash"
 
 relocRegistrationInfo
   :: Logger

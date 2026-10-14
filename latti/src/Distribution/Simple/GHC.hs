@@ -49,7 +49,7 @@ module Distribution.Simple.GHC
   , installLib
   , installFLib
   , installExe
-  , libAbiHash
+  , libAbiHashOptions
   , hcPkgInfo
   , registerPackage
   , Internal.componentGhcOptions
@@ -624,21 +624,25 @@ getInstalledPackagesMonitorFiles logger mbWorkDir platform progdb =
 
     ghcProg = fromMaybe (error "GHC.toPackageIndex: no ghc program") $ lookupProgram ghcProgram progdb
 
--- | Extracts a String representing a hash of the ABI of a built
--- library.  It can fail if the library has not yet been built.
-libAbiHash
-  :: Logger
-  -> PackageDescription
-  -> LocalBuildInfo
+-- | The @ghc --abi-hash@ invocation over a built library's exposed
+-- modules, in the first of its wanted ways. The hash is a store unit's
+-- 'Latti.Action.AbiHash' action; its output file is what the
+-- registration reads.
+libAbiHashOptions
+  :: LocalBuildInfo
   -> Library
   -> ComponentLocalBuildInfo
-  -> IO String
-libAbiHash logger _pkg_descr lbi lib clbi = do
-  let
+  -> GhcOptions
+libAbiHashOptions lbi lib clbi =
+  let (libWays, _, _) = buildWays lbi
+   in case libWays (componentIsIndefinite clbi) of
+        (ProfDynWay : _) -> profDynArgs
+        (ProfWay : _) -> profArgs
+        (StaticWay : _) -> vanillaArgs
+        (DynWay : _) -> sharedArgs
+        _ -> error "libAbiHashOptions: Can't find an enabled library way"
+  where
     libBi = libBuildInfo lib
-    comp = compiler lbi
-    platform = hostPlatform lbi
-    mbWorkDir = mbWorkDirLBI lbi
     vanillaArgs =
       Internal.componentGhcOptions (toolVerbosity lbi) lbi libBi clbi (componentBuildDir lbi clbi)
         `mappend` mempty
@@ -680,23 +684,6 @@ libAbiHash logger _pkg_descr lbi lib clbi = do
           , ghcOptObjSuffix = toFlag "p_dyn_o"
           , ghcOptExtra = hcProfSharedOptions GHC libBi
           }
-    ghcArgs =
-      let (libWays, _, _) = buildWays lbi
-       in case libWays (componentIsIndefinite clbi) of
-            (ProfDynWay : _) -> profDynArgs
-            (ProfWay : _) -> profArgs
-            (StaticWay : _) -> vanillaArgs
-            (DynWay : _) -> sharedArgs
-            _ -> error "libAbiHash: Can't find an enabled library way"
-
-  (ghcProg, _) <- requireProgram logger ghcProgram (withPrograms lbi)
-
-  hash <-
-    getProgramInvocationOutput
-      logger
-      =<< ghcInvocation logger ghcProg comp platform mbWorkDir ghcArgs
-
-  return (takeWhile (not . isSpace) hash)
 
 -- -----------------------------------------------------------------------------
 -- Installing

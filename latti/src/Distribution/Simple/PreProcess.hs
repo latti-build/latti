@@ -11,55 +11,34 @@
 --
 -- Portability :  portable
 --
--- This module defines 'PPSuffixHandler', which is a combination of a file
--- extension and a function for configuring a 'PreProcessor'. It also defines
--- a bunch of known built-in preprocessors like @cpp@, @cpphs@, @c2hs@,
--- @hsc2hs@, @happy@, @alex@ etc and lists them in 'knownSuffixHandlers'.
--- On top of this it provides a function for actually preprocessing some sources
--- given a bunch of known suffix handlers.
--- This module is not as good as it could be, it could really do with a rewrite
--- to address some of the problems we have with pre-processors.
+-- The preprocessors, as data: which suffix each takes, and the
+-- invocation that turns one source into a Haskell module
+-- ('preprocessorInvocation'), a pure function of the configuration.
+-- Cabal's driver over a component's sources (@preprocessComponent@,
+-- @preprocessFile@) and its 'PreProcessor' closures are gone: the
+-- inventory ("Latti.Analysis.Sources") finds the sources, the analysis
+-- ("Latti.Analysis.Component") makes one action per source, and the
+-- executor runs it (PLAN.md, action graph step 4).
 module Distribution.Simple.PreProcess
-  ( preprocessComponent
-  , preprocessExtras
-  , preprocessFile
+  ( Preprocessor (..)
+  , PPSuffixHandler
   , knownSuffixHandlers
   , ppSuffixes
-  , PPSuffixHandler
   , Suffix (..)
   , builtinHaskellSuffixes
   , builtinHaskellBootSuffixes
-  , PreProcessor (..)
-  , mkSimplePreProcessor
-  , runSimplePreProcessor
-  , ppCpp
-  , ppCpp'
-  , ppC2hs
-  , ppHsc2hs
-  , ppHappy
-  , ppAlex
-  , ppUnlit
+  , preprocessorInvocation
+  , unlitFile
   , platformDefines
-  , unsorted
   )
 where
 
-import System.Directory (copyFile)
-import System.Directory (createDirectoryIfMissing)
-import Latti.Process (Stdio (..))
-import Control.Monad (foldM, when)
-import Data.Foldable (for_)
-import Data.List (isPrefixOf, isSuffixOf)
-import Data.Maybe (fromMaybe, mapMaybe)
-import Data.Traversable (for)
+import Data.Maybe (mapMaybe)
 
-import Distribution.Backpack.DescribeUnitId
 import qualified Distribution.InstalledPackageInfo as Installed
-import Distribution.ModuleName (ModuleName)
 import Distribution.Package
 import Distribution.PackageDescription as PD
 import Distribution.Simple.BuildPaths
-import Distribution.Simple.CCompiler
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors
 import Distribution.Simple.LocalBuildInfo
@@ -67,463 +46,113 @@ import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess.Types
 import Distribution.Simple.PreProcess.Unlit
 import Distribution.Simple.Program
-import Distribution.Simple.Program.ResponseFile
-import Distribution.Simple.Test.LibV09
 import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Utils.Path
-import Latti.Logger (Logger)
 import Distribution.Version
+import Latti.Invocation (Invocation (..))
 
-import System.Directory (doesDirectoryExist, doesFileExist)
-import System.FilePath
-  ( normalise
-  , replaceExtension
-  , splitExtension
-  , takeDirectory
-  , takeExtensions
-  )
+import System.FilePath (normalise)
 import System.Info (arch, os)
 
--- | Just present the modules in the order given; this is the default and it is
--- appropriate for preprocessors which do not have any sort of dependencies
--- between modules.
-unsorted
-  :: Logger
-  -> [path]
-  -> [ModuleName]
-  -> IO [ModuleName]
-unsorted _ _ ms = pure ms
+-- | A preprocessor and the suffix of the sources it takes.
+type PPSuffixHandler = (Suffix, Preprocessor)
 
--- | Function to determine paths to possible extra C sources for a
--- preprocessor: just takes the path to the build directory and uses
--- this to search for C sources with names that match the
--- preprocessor's output name format.
-type PreProcessorExtras =
-  Maybe (SymbolicPath CWD (Dir Pkg))
-  -> SymbolicPath Pkg (Dir Source)
-  -> IO [RelativePath Source File]
+-- | Standard preprocessors: GreenCard, c2hs, hsc2hs, happy, alex and cpphs.
+knownSuffixHandlers :: [PPSuffixHandler]
+knownSuffixHandlers =
+  [ (Suffix "chs", C2hs)
+  , (Suffix "hsc", Hsc2hs)
+  , (Suffix "x", Alex)
+  , (Suffix "y", Happy)
+  , (Suffix "ly", Happy)
+  , (Suffix "cpphs", Cpphs)
+  ]
 
-mkSimplePreProcessor
-  :: (FilePath -> FilePath -> Logger -> Stdio -> IO ())
-  -> (FilePath, FilePath)
-  -> (FilePath, FilePath)
-  -> Logger
-  -> Stdio
-  -> IO ()
-mkSimplePreProcessor
-  simplePP
-  (inBaseDir, inRelativeFile)
-  (outBaseDir, outRelativeFile)
-  logger
-  stdio = simplePP inFile outFile logger stdio
-    where
-      inFile = normalise (inBaseDir </> inRelativeFile)
-      outFile = normalise (outBaseDir </> outRelativeFile)
+-- | Convenience function; get the suffixes of these preprocessors.
+ppSuffixes :: [PPSuffixHandler] -> [Suffix]
+ppSuffixes = map fst
 
-runSimplePreProcessor
-  :: PreProcessor
-  -> FilePath
-  -> FilePath
-  -> Logger
-  -> Stdio
-  -> IO ()
-runSimplePreProcessor pp inFile outFile logger stdio =
-  runPreProcessor pp (".", inFile) (".", outFile) logger stdio
+-- | Unlit a literate Haskell file into another: how a @Setup.lhs@ becomes
+-- the Setup executable's source.
+unlitFile :: FilePath -> FilePath -> IO ()
+unlitFile inFile outFile =
+  withUTF8FileContents inFile $ \contents ->
+    either (writeUTF8File outFile) dieWithException (unlit inFile contents)
 
--- | A preprocessor for turning non-Haskell files with the given 'Suffix'
--- (i.e. file extension) into plain Haskell source files.
-type PPSuffixHandler =
-  (Suffix, BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor)
-
--- | Apply preprocessors to the sources from 'hsSourceDirs' for a given
--- component (lib, exe, or test suite).
---
--- XXX: This is terrible
-preprocessComponent
-  :: PackageDescription
-  -> Component
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> Bool
-  -> Logger
-  -> Stdio
-  -> [PPSuffixHandler]
-  -> IO ()
-preprocessComponent pd comp lbi clbi isSrcDist logger stdio handlers = do
-  -- NB: never report instantiation here; we'll report it properly when
-  -- building.
-  setupMessage'
-    logger
-    "Preprocessing"
-    (packageId pd)
-    (componentLocalName clbi)
-    (Nothing :: Maybe [(ModuleName, Module)])
-  case comp of
-    (CLib lib@Library{libBuildInfo = bi}) -> do
-      let dirs =
-            hsSourceDirs bi
-              ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
-      let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers logger dirs hndlrs (allLibModules lib clbi)
-      for_ (map moduleNameSymbolicPath mods) $
-        pre dirs (componentBuildDir lbi clbi) hndlrs
-    (CFLib flib@ForeignLib{foreignLibBuildInfo = bi}) -> do
-      let flibDir = flibBuildDir lbi flib
-          dirs =
-            hsSourceDirs bi
-              ++ [ autogenComponentModulesDir lbi clbi
-                 , autogenPackageModulesDir lbi
-                 ]
-      let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers logger dirs hndlrs (foreignLibModules flib)
-      for_ (map moduleNameSymbolicPath mods) $
-        pre dirs flibDir hndlrs
-    (CExe exe@Executable{buildInfo = bi}) -> do
-      let exeDir = exeBuildDir lbi exe
-          dirs =
-            hsSourceDirs bi
-              ++ [ autogenComponentModulesDir lbi clbi
-                 , autogenPackageModulesDir lbi
-                 ]
-      let hndlrs = localHandlers bi
-      mods <- orderingFromHandlers logger dirs hndlrs (otherModules bi)
-      for_ (map moduleNameSymbolicPath mods) $
-        pre dirs exeDir hndlrs
-      pre (hsSourceDirs bi) exeDir (localHandlers bi) $
-        dropExtensionsSymbolicPath (modulePath exe)
-    CTest test@TestSuite{} -> do
-      let testDir = testBuildDir lbi test
-      case testInterface test of
-        TestSuiteExeV10 _ f ->
-          preProcessTest test f testDir
-        TestSuiteLibV09 _ _ -> do
-          writeSimpleTestStub test (i testDir)
-          preProcessTest test (makeRelativePathEx $ stubFilePath test) testDir
-        TestSuiteUnsupported tt ->
-          dieWithException $ NoSupportForPreProcessingTest tt
-    CBench bm@Benchmark{} -> do
-      let benchDir = benchmarkBuildDir lbi bm
-      case benchmarkInterface bm of
-        BenchmarkExeV10 _ f ->
-          preProcessBench bm f benchDir
-        BenchmarkUnsupported tt ->
-          dieWithException $ NoSupportForPreProcessingBenchmark tt
-  where
-    orderingFromHandlers v d hndlrs mods =
-      foldM (\acc (_, pp) -> ppOrdering pp v d acc) mods hndlrs
-    builtinCSuffixes = map Suffix cSourceExtensions
-    builtinSuffixes = builtinHaskellSuffixes ++ builtinCSuffixes
-    localHandlers bi = [(ext, h bi lbi clbi) | (ext, h) <- handlers]
-    mbWorkDir = mbWorkDirLBI lbi
-    i = interpretSymbolicPathLBI lbi -- See Note [Symbolic paths] in Distribution.Utils.Path
-    pre dirs dir lhndlrs fp =
-      preprocessFile mbWorkDir dirs dir isSrcDist fp logger stdio builtinSuffixes lhndlrs True
-    preProcessTest test =
-      preProcessComponent
-        (testBuildInfo test)
-        (testModules test)
-    preProcessBench bm =
-      preProcessComponent
-        (benchmarkBuildInfo bm)
-        (benchmarkModules bm)
-
-    preProcessComponent
-      :: BuildInfo
-      -> [ModuleName]
-      -> RelativePath Source File
-      -> SymbolicPath Pkg (Dir Build)
-      -> IO ()
-    preProcessComponent bi modules exePath outputDir = do
-      let biHandlers = localHandlers bi
-          sourceDirs =
-            hsSourceDirs bi
-              ++ [ autogenComponentModulesDir lbi clbi
-                 , autogenPackageModulesDir lbi
-                 ]
-      sequence_
-        [ preprocessFile
-          mbWorkDir
-          sourceDirs
-          outputDir
-          isSrcDist
-          (moduleNameSymbolicPath modu)
-          logger
-          stdio
-          builtinSuffixes
-          biHandlers
-          False
-        | modu <- modules
-        ]
-      -- Note we don't fail on missing in this case, because the main file
-      -- may be generated later (i.e. by a test code generator)
-      preprocessFile
-        mbWorkDir
-        (coerceSymbolicPath outputDir : hsSourceDirs bi)
-        outputDir
-        isSrcDist
-        (dropExtensionsSymbolicPath exePath)
-        logger
-        stdio
-        builtinSuffixes
-        biHandlers
-        False
-
--- TODO: try to list all the modules that could not be found
---      not just the first one. It's annoying and slow due to the need
---      to reconfigure after editing the .cabal file each time.
-
--- | Find the first extension of the file that exists, and preprocess it
--- if required.
-preprocessFile
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ package directory location
-  -> [SymbolicPath Pkg (Dir Source)]
-  -- ^ source directories
-  -> SymbolicPath Pkg (Dir Build)
-  -- ^ build directory
-  -> Bool
-  -- ^ preprocess for sdist
-  -> RelativePath Source File
-  -- ^ module file name
-  -> Logger
-  -- ^ logger
-  -> Stdio
-  -- ^ where the preprocessors' output goes
-  -> [Suffix]
-  -- ^ builtin suffixes
-  -> [(Suffix, PreProcessor)]
-  -- ^ possible preprocessors
-  -> Bool
-  -- ^ fail on missing file
-  -> IO ()
-preprocessFile mbWorkDir searchLoc buildLoc forSDist baseFile logger stdio builtinSuffixes handlers failOnMissing = do
-  -- look for files in the various source dirs with this module name
-  -- and a file extension of a known preprocessor
-  psrcFiles <- findFileCwdWithExtension' mbWorkDir (map fst handlers) searchLoc baseFile
-  case psrcFiles of
-    -- no preprocessor file exists, look for an ordinary source file
-    -- just to make sure one actually exists at all for this module.
-
-    -- Note [Dodgy build dirs for preprocessors]
-    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    -- By looking in the target/output build dir too, we allow
-    -- source files to appear magically in the target build dir without
-    -- any corresponding "real" source file. This lets custom Setup.hs
-    -- files generate source modules directly into the build dir without
-    -- the rest of the build system being aware of it (somewhat dodgy)
-    Nothing -> do
-      bsrcFiles <- findFileCwdWithExtension mbWorkDir builtinSuffixes (buildAsSrcLoc : searchLoc) baseFile
-      case (bsrcFiles, failOnMissing) of
-        (Nothing, True) ->
-          dieWithException $
-            CantFindSourceForPreProcessFile $
-              "can't find source for "
-                ++ getSymbolicPath baseFile
-                ++ " in "
-                ++ intercalate ", " (map getSymbolicPath searchLoc)
-        _ -> return ()
-    -- found a pre-processable file in one of the source dirs
-    Just (psrcLoc, psrcRelFile) -> do
-      let (srcStem, ext) = splitExtension $ getSymbolicPath psrcRelFile
-          psrcFile = psrcLoc </> psrcRelFile
-          pp =
-            fromMaybe
-              (error "Distribution.Simple.PreProcess: Just expected")
-              (lookup (Suffix $ safeTail ext) handlers)
-      -- Preprocessing files for 'sdist' is different from preprocessing
-      -- for 'build'.  When preprocessing for sdist we preprocess to
-      -- avoid that the user has to have the preprocessors available.
-      -- ATM, we don't have a way to specify which files are to be
-      -- preprocessed and which not, so for sdist we only process
-      -- platform independent files and put them into the 'buildLoc'
-      -- (which we assume is set to the temp. directory that will become
-      -- the tarball).
-      -- TODO: eliminate sdist variant, just supply different handlers
-      when (not forSDist || forSDist && platformIndependent pp) $ do
-        -- look for existing pre-processed source file in the dest dir to
-        -- see if we really have to re-run the preprocessor.
-        ppsrcFiles <- findFileCwdWithExtension mbWorkDir builtinSuffixes [buildAsSrcLoc] baseFile
-        recomp <- case ppsrcFiles of
-          Nothing -> return True
-          Just ppsrcFile ->
-            i psrcFile `moreRecentFile` i ppsrcFile
-        when recomp $ do
-          let destDir = i buildLoc </> takeDirectory srcStem
-          createDirectoryIfMissing True destDir
-          runPreProcessorWithHsBootHack
-            pp
-            (psrcLoc, getSymbolicPath psrcRelFile)
-            (buildLoc, srcStem <.> "hs")
-  where
-    i = interpretSymbolicPath mbWorkDir -- See Note [Symbolic paths] in Distribution.Utils.Path
-    buildAsSrcLoc :: SymbolicPath Pkg (Dir Source)
-    buildAsSrcLoc = coerceSymbolicPath buildLoc
-
-    -- FIXME: This is a somewhat nasty hack. GHC requires that hs-boot files
-    -- be in the same place as the hs files, so if we put the hs file in dist/
-    -- then we need to copy the hs-boot file there too. This should probably be
-    -- done another way. Possibly we should also be looking for .lhs-boot
-    -- files, but I think that preprocessors only produce .hs files.
-    runPreProcessorWithHsBootHack
-      pp
-      (inBaseDir, inRelativeFile)
-      (outBaseDir, outRelativeFile) = do
-        -- Preprocessors are expected to take into account the working
-        -- directory, e.g. using runProgramCwd with a working directory
-        -- computed with mbWorkDirLBI.
-        -- Hence the use of 'getSymbolicPath' here.
-        runPreProcessor
-          pp
-          (getSymbolicPath inBaseDir, inRelativeFile)
-          (getSymbolicPath outBaseDir, outRelativeFile)
-          logger
-          stdio
-
-        -- Here we interact directly with the file system, so we must
-        -- interpret symbolic paths with respect to the working directory.
-        let
-          inFile = normalise (i inBaseDir </> inRelativeFile)
-          outFile = normalise (i outBaseDir </> outRelativeFile)
-          inBoot = replaceExtension inFile "hs-boot"
-          outBoot = replaceExtension outFile "hs-boot"
-        exists <- doesFileExist inBoot
-        when exists $ copyFile inBoot outBoot
-
--- ------------------------------------------------------------
-
--- * known preprocessors
-
--- ------------------------------------------------------------
-
--- This one is useful for preprocessors that can't handle literate source.
--- We also need a way to chain preprocessors.
-ppUnlit :: PreProcessor
-ppUnlit =
-  PreProcessor
-    { platformIndependent = True
-    , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile _logger _stdio ->
-        withUTF8FileContents inFile $ \contents ->
-          either (writeUTF8File outFile) dieWithException (unlit inFile contents)
-    }
-
-ppCpp :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppCpp = ppCpp' []
-
-ppCpp' :: [String] -> BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppCpp' extraArgs bi lbi clbi =
-  case compilerFlavor (compiler lbi) of
-    GHC -> ppGhcCpp ghcProgram (const True) args bi lbi clbi
-    GHCJS -> ppGhcCpp ghcjsProgram (const True) args bi lbi clbi
-    _ -> ppCpphs args bi lbi clbi
-  where
-    cppArgs = getCppOptions bi lbi
-    args = cppArgs ++ extraArgs
-
-ppGhcCpp
-  :: Program
-  -> (Version -> Bool)
-  -> [String]
+-- | The invocation of a preprocessor on one source. The input is a source
+-- directory and the file under it; the output is the build directory and
+-- the file under it. Both are relative to the package directory, where
+-- the program runs. Fails when the program, or the version of it the
+-- preprocessor needs, is not configured.
+preprocessorInvocation
+  :: Preprocessor
   -> BuildInfo
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
-  -> PreProcessor
-ppGhcCpp program xHs extraArgs _bi lbi clbi =
-  PreProcessor
-    { platformIndependent = False
-    , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
-        (prog, version, _) <-
-          requireProgramVersion
-            logger
-            program
-            anyVersion
-            (withPrograms lbi)
-        runProgramCwd logger stdio (mbWorkDirLBI lbi) prog $
+  -> (SymbolicPath Pkg (Dir Source), RelativePath Source File)
+  -> (SymbolicPath Pkg (Dir Build), FilePath)
+  -> Either CabalException Invocation
+preprocessorInvocation pp bi lbi clbi (inBaseDir, inRelativeFile) (outBaseDir, outRelativeFile) =
+  case pp of
+    Hsc2hs -> hsc2hs
+    C2hs -> c2hs
+    Alex -> standard alexProgram ["-g"]
+    Happy -> standard happyProgram ["-agc"]
+    Cpphs -> ghcCpp
+  where
+    inFile = normalise (getSymbolicPath inBaseDir </> getSymbolicPath inRelativeFile)
+    outFile = normalise (getSymbolicPath outBaseDir </> outRelativeFile)
+    progdb = withPrograms lbi
+    -- See Note [Symbolic paths] in Distribution.Utils.Path
+    u :: SymbolicPathX allowAbs Pkg to -> FilePath
+    u = interpretSymbolicPathCWD
+
+    simple prog args = Invocation{invocationProgram = prog, invocationArgs = args, invocationResponseFile = Nothing}
+
+    -- alex and happy: the program with its flags, the output and the input.
+    standard program args = do
+      prog <- configured program
+      return (simple prog (args ++ ["-o", outFile, inFile]))
+
+    -- cpphs sources go through GHC's own preprocessor.
+    ghcCpp = do
+      prog <- configured ghcProgram
+      return $
+        simple prog $
           ["-E", "-cpp"]
             -- This is a bit of an ugly hack. We're going to
             -- unlit the file ourselves later on if appropriate,
             -- so we need GHC not to unlit it now or it'll get
             -- double-unlitted. In the future we might switch to
             -- using cpphs --unlit instead.
-            ++ (if xHs version then ["-x", "hs"] else [])
+            ++ ["-x", "hs"]
             ++ ["-optP-include", "-optP" ++ u (autogenComponentModulesDir lbi clbi </> makeRelativePathEx cppHeaderName)]
             ++ ["-o", outFile, inFile]
-            ++ extraArgs
-    }
-  where
-    -- See Note [Symbolic paths] in Distribution.Utils.Path
-    u :: SymbolicPath Pkg to -> FilePath
-    u = interpretSymbolicPathCWD
+            ++ getCppOptions bi lbi
 
-ppCpphs :: [String] -> BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppCpphs extraArgs _bi lbi clbi =
-  PreProcessor
-    { platformIndependent = False
-    , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
-        (cpphsProg, cpphsVersion, _) <-
-          requireProgramVersion
-            logger
-            cpphsProgram
-            anyVersion
-            (withPrograms lbi)
-        runProgramCwd logger stdio (mbWorkDirLBI lbi) cpphsProg $
-          ("-O" ++ outFile)
-            : inFile
-            : "--noline"
-            : "--strip"
-            : ["--include=" ++ u (autogenComponentModulesDir lbi clbi </> makeRelativePathEx cppHeaderName) | cpphsVersion >= mkVersion [1, 6]]
-            ++ extraArgs
-    }
-  where
-    -- See Note [Symbolic paths] in Distribution.Utils.Path
-    u :: SymbolicPath Pkg to -> FilePath
-    u = interpretSymbolicPathCWD
-
-ppHsc2hs :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppHsc2hs bi lbi clbi =
-  PreProcessor
-    { platformIndependent = False
-    , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio -> do
-        (gccProg, _) <- requireProgram logger gccProgram (withPrograms lbi)
-        (hsc2hsProg, hsc2hsVersion, _) <-
-          requireProgramVersion
-            logger
-            hsc2hsProgram
-            anyVersion
-            (withPrograms lbi)
-        let runHsc2hs = runProgramCwd logger stdio mbWorkDir hsc2hsProg
-        -- See Trac #13896 and https://github.com/haskell/cabal/issues/3122.
-        let isCross = hostPlatform lbi /= buildPlatform
-            prependCrossFlags = if isCross then ("-x" :) else id
-        let hsc2hsSupportsResponseFiles = hsc2hsVersion >= mkVersion [0, 68, 4]
-            pureArgs = genPureArgs hsc2hsVersion gccProg inFile outFile
+    hsc2hs = do
+      gccProg <- configured gccProgram
+      (hsc2hsProg, hsc2hsVersion) <- configuredVersion hsc2hsProgram anyVersion
+      -- See Trac #13896 and https://github.com/haskell/cabal/issues/3122.
+      let isCross = hostPlatform lbi /= buildPlatform
+          crossFlags = ["-x" | isCross]
+          hsc2hsSupportsResponseFiles = hsc2hsVersion >= mkVersion [0, 68, 4]
+          pureArgs = hsc2hsArgs hsc2hsVersion gccProg
+      return $
         if hsc2hsSupportsResponseFiles
           then
-            withResponseFile
-              logger
-              defaultTempFileOptions
-              "hsc2hs-response.txt"
-              Nothing
-              pureArgs
-              ( \responseFileName ->
-                  runHsc2hs (prependCrossFlags ["@" ++ responseFileName])
-              )
-          else runHsc2hs (prependCrossFlags pureArgs)
-    }
-  where
-    -- See Note [Symbolic paths] in Distribution.Utils.Path
-    u :: SymbolicPathX allowAbs Pkg to -> FilePath
-    u = interpretSymbolicPathCWD
-    mbWorkDir = mbWorkDirLBI lbi
+            Invocation
+              { invocationProgram = hsc2hsProg
+              , invocationArgs = crossFlags
+              , invocationResponseFile = Just ("hsc2hs-response.txt", pureArgs)
+              }
+          else simple hsc2hsProg (crossFlags ++ pureArgs)
 
     -- Returns a list of command line arguments that can either be passed
     -- directly, or via a response file.
-    genPureArgs :: Version -> ConfiguredProgram -> String -> String -> [String]
-    genPureArgs hsc2hsVersion gccProg inFile outFile =
+    hsc2hsArgs :: Version -> ConfiguredProgram -> [String]
+    hsc2hsArgs hsc2hsVersion gccProg =
       cflags
         ++ ldflags
         ++ preccldFlags
@@ -635,102 +264,87 @@ ppHsc2hs bi lbi clbi =
           | hsc2hsVersion >= mkVersion [0, 68, 8] = (ccldFlags, [])
           | otherwise = ([], ccldFlags)
 
-    hacked_index = packageHacks (installedPkgs lbi)
-    -- Look only at the dependencies of the current component
-    -- being built!  This relies on 'installedPkgs' maintaining
-    -- 'InstalledPackageInfo' for internal deps too; see #2971.
-    pkgs = PackageIndex.topologicalOrder $
-      case PackageIndex.dependencyClosure
-        hacked_index
-        (map fst (componentPackageDeps clbi)) of
-        Left index' -> index'
-        Right inf ->
-          error ("ppHsc2hs: broken closure: " ++ show inf)
-    isOSX = case buildOS of OSX -> True; _ -> False
-    isELF = case buildOS of OSX -> False; Windows -> False; AIX -> False; _ -> True
-    packageHacks = case compilerFlavor (compiler lbi) of
-      GHC -> hackRtsPackage
-      GHCJS -> hackRtsPackage
-      _ -> id
-    -- We don't link in the actual Haskell libraries of our dependencies, so
-    -- the -u flags in the ldOptions of the rts package mean linking fails on
-    -- OS X (its ld is a tad stricter than gnu ld). Thus we remove the
-    -- ldOptions for GHC's rts package:
-    hackRtsPackage index =
-      case PackageIndex.lookupPackageName index (mkPackageName "rts") of
-        [(_, [rts])] ->
-          PackageIndex.insert rts{Installed.ldOptions = []} index
-        _ -> error "No (or multiple) ghc rts package is registered!!"
+        hacked_index = packageHacks (installedPkgs lbi)
+        -- Look only at the dependencies of the current component
+        -- being built!  This relies on 'installedPkgs' maintaining
+        -- 'InstalledPackageInfo' for internal deps too; see #2971.
+        pkgs = PackageIndex.topologicalOrder $
+          case PackageIndex.dependencyClosure
+            hacked_index
+            (map fst (componentPackageDeps clbi)) of
+            Left index' -> index'
+            Right inf ->
+              error ("ppHsc2hs: broken closure: " ++ show inf)
+        isOSX = case buildOS of OSX -> True; _ -> False
+        isELF = case buildOS of OSX -> False; Windows -> False; AIX -> False; _ -> True
+        packageHacks = case compilerFlavor (compiler lbi) of
+          GHC -> hackRtsPackage
+          GHCJS -> hackRtsPackage
+          _ -> id
+        -- We don't link in the actual Haskell libraries of our dependencies, so
+        -- the -u flags in the ldOptions of the rts package mean linking fails on
+        -- OS X (its ld is a tad stricter than gnu ld). Thus we remove the
+        -- ldOptions for GHC's rts package:
+        hackRtsPackage index =
+          case PackageIndex.lookupPackageName index (mkPackageName "rts") of
+            [(_, [rts])] ->
+              PackageIndex.insert rts{Installed.ldOptions = []} index
+            _ -> error "No (or multiple) ghc rts package is registered!!"
 
-ppHsc2hsExtras :: PreProcessorExtras
-ppHsc2hsExtras mbWorkDir buildBaseDir = do
-  fs <- getDirectoryContentsRecursive $ interpretSymbolicPath mbWorkDir buildBaseDir
-  let hscCFiles = filter ("_hsc.c" `isSuffixOf`) fs
-  return $ map makeRelativePathEx hscCFiles
+    c2hs = do
+      c2hsProg <- fst <$> configuredVersion c2hsProgram (orLaterVersion (mkVersion [0, 15]))
+      gccProg <- configured gccProgram
+      let pkgs = PackageIndex.topologicalOrder (installedPkgs lbi)
+      return $
+        simple c2hsProg $
+          -- Options from the current package:
+          ["--cpp=" ++ programPath gccProg, "--cppopts=-E"]
+            ++ ["--cppopts=" ++ opt | opt <- getCppOptions bi lbi]
+            ++ ["--cppopts=-include" ++ u (autogenComponentModulesDir lbi clbi </> makeRelativePathEx cppHeaderName)]
+            ++ ["--include=" ++ getSymbolicPath outBaseDir]
+            -- Options from dependent packages
+            ++ [ "--cppopts=" ++ opt
+               | pkg <- pkgs
+               , opt <-
+                  ["-I" ++ opt | opt <- Installed.includeDirs pkg]
+                    ++ [ opt | opt@('-' : c : _) <- Installed.ccOptions pkg,
+                       -- c2hs uses the C ABI
+                       -- We assume that there are only C sources
+                       -- and C++ functions are exported via a C
+                       -- interface and wrapped in a C source file.
+                       -- Therefore we do not supply C++ flags
+                       -- because there will not be C++ sources.
+                       --
+                       --
+                       -- DO NOT add Installed.cxxOptions unless this changes!
+                       c `elem` "DIU"
+                       ]
+               ]
+            -- TODO: install .chi files for packages, so we can --include
+            -- those dirs here, for the dependencies
 
-ppC2hs :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppC2hs bi lbi clbi =
-  PreProcessor
-    { platformIndependent = False
-    , ppOrdering = unsorted
-    , runPreProcessor =
-        \(inBaseDir, inRelativeFile)
-         (outBaseDir, outRelativeFile)
-         logger
-         stdio -> do
-            (c2hsProg, _, _) <-
-              requireProgramVersion
-                logger
-                c2hsProgram
-                (orLaterVersion (mkVersion [0, 15]))
-                (withPrograms lbi)
-            (gccProg, _) <- requireProgram logger gccProgram (withPrograms lbi)
-            runProgramCwd logger stdio mbWorkDir c2hsProg $
-              -- Options from the current package:
-              ["--cpp=" ++ programPath gccProg, "--cppopts=-E"]
-                ++ ["--cppopts=" ++ opt | opt <- getCppOptions bi lbi]
-                ++ ["--cppopts=-include" ++ u (autogenComponentModulesDir lbi clbi </> makeRelativePathEx cppHeaderName)]
-                ++ ["--include=" ++ outBaseDir]
-                -- Options from dependent packages
-                ++ [ "--cppopts=" ++ opt
-                   | pkg <- pkgs
-                   , opt <-
-                      ["-I" ++ opt | opt <- Installed.includeDirs pkg]
-                        ++ [ opt | opt@('-' : c : _) <- Installed.ccOptions pkg,
-                           -- c2hs uses the C ABI
-                           -- We assume that there are only C sources
-                           -- and C++ functions are exported via a C
-                           -- interface and wrapped in a C source file.
-                           -- Therefore we do not supply C++ flags
-                           -- because there will not be C++ sources.
-                           --
-                           --
-                           -- DO NOT add Installed.cxxOptions unless this changes!
-                           c `elem` "DIU"
-                           ]
-                   ]
-                -- TODO: install .chi files for packages, so we can --include
-                -- those dirs here, for the dependencies
+            -- input and output files
+            ++ [ "--output-dir=" ++ getSymbolicPath outBaseDir
+               , "--output=" ++ outRelativeFile
+               , inFile
+               ]
 
-                -- input and output files
-                ++ [ "--output-dir=" ++ outBaseDir
-                   , "--output=" ++ outRelativeFile
-                   , inBaseDir </> inRelativeFile
-                   ]
-    }
-  where
-    pkgs = PackageIndex.topologicalOrder (installedPkgs lbi)
-    mbWorkDir = mbWorkDirLBI lbi
-    -- See Note [Symbolic paths] in Distribution.Utils.Path
-    u :: SymbolicPath Pkg to -> FilePath
-    u = interpretSymbolicPathCWD
+    -- The program, as configured; Cabal looked it up again on the search
+    -- path here, which the environment did once.
+    configured :: Program -> Either CabalException ConfiguredProgram
+    configured program =
+      maybe (Left (RequireProgram (programName program))) Right (lookupProgram program progdb)
 
-ppC2hsExtras :: PreProcessorExtras
-ppC2hsExtras mbWorkDir buildBaseDir = do
-  fs <- getDirectoryContentsRecursive $ interpretSymbolicPath mbWorkDir buildBaseDir
-  return $
-    map makeRelativePathEx $
-      filter (\p -> takeExtensions p == ".chs.c") fs
+    configuredVersion :: Program -> VersionRange -> Either CabalException (ConfiguredProgram, Version)
+    configuredVersion program range =
+      case lookupProgram program progdb of
+        Nothing -> Left (NoProgramFound (programName program) range)
+        Just prog@ConfiguredProgram{programLocation = location} ->
+          case programVersion prog of
+            Just version
+              | withinRange version range -> Right (prog, version)
+              | otherwise -> Left (BadVersionDb (programName program) version range (locationPath location))
+            Nothing -> Left (UnknownVersionDb (programName program) range (locationPath location))
 
 -- TODO: perhaps use this with hsc2hs too
 -- TODO: remove cc-options from cpphs for cabal-version: >= 1.10
@@ -832,109 +446,3 @@ platformDefines lbi =
       JavaScript -> ["javascript"]
       Wasm32 -> ["wasm32"]
       OtherArch _ -> []
-
-ppHappy :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppHappy _ lbi _ = pp{platformIndependent = True}
-  where
-    pp = standardPP lbi happyProgram (hcFlags hc)
-    hc = compilerFlavor (compiler lbi)
-    hcFlags GHC = ["-agc"]
-    hcFlags GHCJS = ["-agc"]
-    hcFlags _ = []
-
-ppAlex :: BuildInfo -> LocalBuildInfo -> ComponentLocalBuildInfo -> PreProcessor
-ppAlex _ lbi _ = pp{platformIndependent = True}
-  where
-    pp = standardPP lbi alexProgram (hcFlags hc)
-    hc = compilerFlavor (compiler lbi)
-    hcFlags GHC = ["-g"]
-    hcFlags GHCJS = ["-g"]
-    hcFlags _ = []
-
-standardPP :: LocalBuildInfo -> Program -> [String] -> PreProcessor
-standardPP lbi prog args =
-  PreProcessor
-    { platformIndependent = False
-    , ppOrdering = unsorted
-    , runPreProcessor = mkSimplePreProcessor $ \inFile outFile logger stdio ->
-        runDbProgramCwd logger stdio
-          (mbWorkDirLBI lbi)
-          prog
-          (withPrograms lbi)
-          (args ++ ["-o", outFile, inFile])
-    }
-
--- | Convenience function; get the suffixes of these preprocessors.
-ppSuffixes :: [PPSuffixHandler] -> [Suffix]
-ppSuffixes = map fst
-
--- | Standard preprocessors: c2hs, hsc2hs, happy, alex and cpphs.
-knownSuffixHandlers :: [PPSuffixHandler]
-knownSuffixHandlers =
-  [ (Suffix "chs", ppC2hs)
-  , (Suffix "hsc", ppHsc2hs)
-  , (Suffix "x", ppAlex)
-  , (Suffix "y", ppHappy)
-  , (Suffix "ly", ppHappy)
-  , (Suffix "cpphs", ppCpp)
-  ]
-
--- | Standard preprocessors with possible extra C sources: c2hs, hsc2hs.
-knownExtrasHandlers :: [PreProcessorExtras]
-knownExtrasHandlers = [ppC2hsExtras, ppHsc2hsExtras]
-
--- | Find any extra C sources generated by preprocessing that need to
--- be added to the component (addresses issue #238).
-preprocessExtras
-  :: Component
-  -> LocalBuildInfo
-  -> IO [SymbolicPath Pkg File]
-preprocessExtras comp lbi = case comp of
-  CLib _ -> pp $ buildDir lbi
-  (CExe exe@Executable{}) -> pp $ exeBuildDir lbi exe
-  (CFLib flib@ForeignLib{}) -> pp $ flibBuildDir lbi flib
-  CTest test ->
-    case testInterface test of
-      TestSuiteUnsupported tt ->
-        dieWithException $ NoSupportPreProcessingTestExtras tt
-      _ -> pp $ testBuildDir lbi test
-  CBench bm ->
-    case benchmarkInterface bm of
-      BenchmarkUnsupported tt ->
-        dieWithException $ NoSupportPreProcessingBenchmarkExtras tt
-      _ -> pp $ benchmarkBuildDir lbi bm
-  where
-    pp :: SymbolicPath Pkg (Dir Build) -> IO [SymbolicPath Pkg File]
-    pp builddir = do
-      -- Use the build dir as a source dir.
-      let dir :: SymbolicPath Pkg (Dir Source)
-          dir = coerceSymbolicPath builddir
-          mbWorkDir = mbWorkDirLBI lbi
-      b <- doesDirectoryExist (interpretSymbolicPathLBI lbi dir)
-      if b
-        then do
-          xs <- for knownExtrasHandlers $ \f -> f mbWorkDir dir
-          let not_subs =
-                map (dir </>) $
-                  filter (not_sub . getSymbolicPath) $
-                    concat xs
-          return not_subs
-        else pure []
-    -- TODO: This is a terrible hack to work around #3545 while we don't
-    -- reorganize the directory layout.  Basically, for the main
-    -- library, we might accidentally pick up autogenerated sources for
-    -- our subcomponents, because they are all stored as subdirectories
-    -- in dist/build.  This is a cheap and cheerful check to prevent
-    -- this from happening.  It is not particularly correct; for example
-    -- if a user has a test suite named foobar and puts their C file in
-    -- foobar/foo.c, this test will incorrectly exclude it.  But I
-    -- didn't want to break BC...
-    not_sub p = and [not (pre `isPrefixOf` p) | pre <- component_dirs]
-    component_dirs = component_names (localPkgDescr lbi)
-    -- TODO: libify me
-    component_names pkg_descr =
-      fmap unUnqualComponentName $
-        mapMaybe (libraryNameString . libName) (subLibraries pkg_descr)
-          ++ map exeName (executables pkg_descr)
-          ++ map testName (testSuites pkg_descr)
-          ++ map benchmarkName (benchmarks pkg_descr)

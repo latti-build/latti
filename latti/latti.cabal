@@ -34,9 +34,11 @@ library
         Latti.Action
         Latti.Analysis
         Latti.Analysis.Component
+        Latti.Analysis.Sources
         Latti.ConcretePlan
         Latti.Directories
         Latti.Execute
+        Latti.Invocation
         Latti.Lock
         Latti.LockedPlan
         Latti.Locking

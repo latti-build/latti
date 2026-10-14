@@ -83,7 +83,7 @@ import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
-import Distribution.Simple.PreProcess ( ppUnlit, runSimplePreProcessor )
+import Distribution.Simple.PreProcess ( unlitFile )
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
 import Distribution.Simple.Program.Find ( programSearchPathAsPATHVar )
@@ -194,15 +194,20 @@ runConfigure runner@Runner{runnerBuild = UnitBuild{unitSetup, unitConfigure}, ru
 -- sources: none, since latti runs no hooks; the type is the file
 -- monitor's.
 runBuild :: Runner -> Configured -> BuildStep -> IO [MonitorFilePath]
-runBuild runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured BuildStep{buildFlags, buildArgs} =
+runBuild runner@Runner{runnerBuild = UnitBuild{unitSetup, unitInstall}, runnerLogFile} configured BuildStep{buildFlags, buildArgs} =
     annotateFailure runnerLogFile BuildFailed $
         case configured of
             ConfiguredInLibrary lbi -> withLogging runner (detached stderr) $ \l s ->
-                [] <$ InLibrary.build l s buildFlags lbi
+                [] <$ InLibrary.build l s wantAbiHash buildFlags lbi
             ConfiguredSetup exe ->
                 [] <$ runSetup runner (detached stderr) exe (Cabal.buildCommand defaultProgramDb) Cabal.buildCommonFlags
                     (filterBuildFlags buildFlags (setupCabalVersion unitSetup))
                     buildArgs
+  where
+    -- A store unit's registration carries the library's ABI hash.
+    wantAbiHash = case unitInstall of
+        InstallIntoStore{} -> True
+        RegisterInplace{} -> False
 
 -- | The copy phase, into this destination directory.
 runCopy :: Runner -> Configured -> CopyStep -> FilePath -> IO ()
@@ -836,7 +841,7 @@ compileSetupExecutable logger stdio options deps pkgId bt = do
 
 -- | Update a Setup.hs script, creating it if necessary.
 updateSetupScript :: Logger -> Stdio -> SetupScriptOptions -> Version -> BuildType -> IO ()
-updateSetupScript logger stdio options _ Custom = do
+updateSetupScript _logger _stdio options _ Custom = do
     useHs <- doesFileExist customSetupHs
     useLhs <- doesFileExist customSetupLhs
     unless (useHs || useLhs) $
@@ -846,7 +851,7 @@ updateSetupScript logger stdio options _ Custom = do
     when srcNewer $
         if useHs
             then copyFile src (i (setupHs options))
-            else runSimplePreProcessor ppUnlit src (i (setupHs options)) logger stdio
+            else unlitFile src (i (setupHs options))
   where
     customSetupHs = workingDir options </> "Setup.hs"
     customSetupLhs = workingDir options </> "Setup.lhs"
