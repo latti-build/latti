@@ -68,7 +68,8 @@ Numbered for reference; the order here is not the build order (see §3).
 9. **Environment and `latti run`.** Environments as store outputs named
    by their contents (`DESIGN.md` §9, 2026-10-14): a package database
    pointing into the store, a GHC environment file exposing the workspace
-   libraries, `dependencies:` and `--with` packages, hard-linked binaries.
+   libraries, the direct dependencies of every workspace component,
+   `dependencies:` and `--with` packages, hard-linked binaries.
    One per invocation shape (an executable's closure, the whole
    workspace, plus `--with`). Command resolution, PATH and variable
    assembly, spawn with a lease, exit status (`DESIGN.md` §13).

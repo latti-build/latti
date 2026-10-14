@@ -936,18 +936,31 @@ from cabal's default. Leaning yes.
 - **`latti run` builds what the command needs, and no more (2026-10-14).**
   For a workspace executable: that executable's closure, including its
   `build-tool-depends`, whose executables also go on the PATH (cargo's
-  latency). For any other command: the whole environment, meaning every
-  workspace library and executable and the `dependencies:` entries (§4),
-  but no test suites or benchmarks (uv's sync). Each is its own
-  environment in the store (§9).
-- **The environment exposes the workspace libraries, the `dependencies:`
-  entries (§4) and the `--with` packages (2026-10-14)**, the project's own
-  libraries and what the project declares directly. Everything else in
-  their closures is registered but hidden, including the workspace
-  packages' own `build-depends`. Wanting `text` in ghci means listing it in
-  `dependencies:` or passing `--with text`. Exposing the direct
-  dependencies of every component would bring back ambiguous-module errors
-  between components. This is the virtual-package reading of §4.
+  latency). For any other command: the whole environment (uv's sync),
+  meaning every workspace library and executable, the libraries every
+  workspace component depends on, test suites and benchmarks included, and
+  the `dependencies:` entries (§4). Test suites and benchmarks themselves
+  are not built. Each is its own environment in the store (§9).
+- **The environment exposes the workspace libraries, the direct library
+  dependencies of every component of every workspace package, the
+  `dependencies:` entries (§4) and the `--with` packages (2026-10-14).**
+  Everything else in the closure is registered but hidden. For a workspace
+  executable, whose environment is its closure, this means the workspace
+  components in that closure. A dependency added to a package (`latti add
+  text`) can then be imported in `latti run ghci`, whichever component it
+  went to, which is what users expect. uv agrees: `uv add` then `uv run
+  python -c "import pkg"` works, and `uv run` syncs the dev group, so test
+  dependencies are importable too. uv goes further and exposes everything
+  installed, transitive dependencies included, since Python has no package
+  visibility; Lattice keeps GHC's discipline and stops at direct
+  dependencies. Exposing fewer does not work: a GHC environment file hides
+  every package it does not list, so without the direct dependencies even
+  `base` is hidden and ghci has no Prelude. Accepted costs: two components
+  depending on packages that export the same module make that module
+  ambiguous in ghci, an error GHC reports only on import; and the
+  environment builds the libraries test suites and benchmarks depend on,
+  which §6 resolves and locks anyway and `latti build` has normally built
+  already.
 - Script header blocks (`cabal run script.hs` style) are a non-goal (§15,
   2026-10-13); `latti run runghc Foo.hs` inside a project covers the case.
 - `latti build` and `latti test` as in §6.

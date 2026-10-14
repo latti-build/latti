@@ -17,11 +17,13 @@
 --
 -- What is built follows from that: a component and its closure, or, for
 -- any other program, the libraries and executables of every project
--- package. The program then runs with three things set: the PATH, with the
--- built executables first; @GHC_ENVIRONMENT@, a GHC package environment
--- that exposes the project's libraries; and a @<pkg>_datadir@ variable for
--- every package built in place, pointing at its sources, so that data files
--- are read live.
+-- package and the libraries its test suites and benchmarks depend on. The
+-- program then runs with three things set: the PATH, with the built
+-- executables first; @GHC_ENVIRONMENT@, a GHC package environment that
+-- exposes the project's libraries and the direct dependencies of its
+-- components; and
+-- a @<pkg>_datadir@ variable for every package built in place, pointing at
+-- its sources, so that data files are read live.
 --
 -- latti spawns the program and waits for it, rather than replacing itself
 -- (DESIGN.md §13): Ctrl-C goes to the program alone, and latti exits with
@@ -68,7 +70,7 @@ import System.FilePath (
 import System.Info (os)
 import System.Process (CreateProcess (..), proc)
 
-import Distribution.Package (HasUnitId (..), PackageName, UnitId, packageName)
+import Distribution.Package (HasUnitId (..), PackageName, UnitId, newSimpleUnitId, packageName)
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (PackageDBX (..), compilerId)
@@ -87,10 +89,12 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedInstallPlan,
     ElaboratedPackageOrComponent (..),
     ElaboratedSharedConfig (..),
+    elabLibDependencies,
     elabLocalToProject,
     elabPkgDescription,
     elabPkgSourceLocation,
  )
+import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 
 import Distribution.Simple.Utils (die')
@@ -155,7 +159,13 @@ runRun logger ctx opts command = do
                                 ++ maybe [] unitExeDependencyPaths (Map.lookup (runnableUnit r) units)
                         _ -> []
 
-    envFile <- writeGhcEnvironment layout env (visibleLibraries named (Map.elems units))
+    -- The project components whose dependencies the environment exposes:
+    -- for a component, those in its closure; otherwise all of them, test
+    -- suites and benchmarks included, which were not built themselves.
+    let scope = case program of
+            RunComponent _ -> map unitPlan (Map.elems units)
+            _ -> [elab | node <- InstallPlan.toList plan, elab <- InstallPlan.foldPlanPackage (const []) pure node]
+    envFile <- writeGhcEnvironment layout env (visibleLibraries named scope)
     inherited <- getEnvironment
     let systemPath = maybe [] splitSearchPath (lookupVariable "PATH" inherited)
         overrides =
@@ -225,17 +235,20 @@ defaultRunnable named plan = do
 
     contains dir path = splitDirectories (normalise dir) `isPrefixOf` splitDirectories (normalise path)
 
--- | The libraries the environment exposes: those of the project packages,
--- public sublibraries included (DESIGN.md §13). Everything else stays
--- registered but hidden.
-visibleLibraries :: Set PackageName -> [ConcreteUnit] -> [UnitId]
+-- | The libraries the environment exposes (DESIGN.md §13): those of the
+-- project packages among these units, public sublibraries included, and the
+-- direct library dependencies of every project component among them, test
+-- suites and benchmarks included, so that a dependency added to a package
+-- can be imported in @latti run ghci@. Everything else stays registered but
+-- hidden.
+visibleLibraries :: Set PackageName -> [ElaboratedConfiguredPackage] -> [UnitId]
 visibleLibraries named units =
-    [ installedUnitId elab
-    | ConcreteUnit{unitPlan = elab} <- units
-    , elabLocalToProject elab || packageName elab `Set.member` named
-    , exposesLibrary elab
-    ]
+    nub $
+        [installedUnitId elab | elab <- projectUnits, exposesLibrary elab]
+            ++ [newSimpleUnitId (confInstId dep) | elab <- projectUnits, dep <- elabLibDependencies elab]
   where
+    projectUnits = [elab | elab <- units, elabLocalToProject elab || packageName elab `Set.member` named]
+
     exposesLibrary elab = case elabPkgOrComp elab of
         ElabComponent comp -> case compComponentName comp of
             Just (CLibName LMainLibName) -> True

@@ -53,6 +53,7 @@ import qualified Data.Set as Set
 import Distribution.Package (
     PackageName,
     UnitId,
+    newSimpleUnitId,
     packageName,
  )
 import Distribution.Parsec (eitherParsec)
@@ -76,9 +77,14 @@ import Distribution.Client.ProjectPlanning (
     availableTargets,
  )
 import Distribution.Client.ProjectPlanning.Types (
+    ElaboratedComponent (..),
     ElaboratedInstallPlan,
+    ElaboratedPackageOrComponent (..),
+    elabLibDependencies,
     elabLocalToProject,
+    elabPkgOrComp,
  )
+import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 
 ------------------------------------------------------------------------------
 -- Syntax
@@ -471,15 +477,31 @@ runnableSelection :: Runnable -> TargetSelection
 runnableSelection r = mkSelection [([(runnableUnit r, runnableComponent r)], [])]
 
 -- | Selection for @latti run@ with a command that is not a project
--- executable: the libraries and executables of every project package, and
--- no test suites or benchmarks (DESIGN.md §13). Unlike 'selectBuildTargets'
--- it may be empty.
+-- executable (DESIGN.md §13): the libraries and executables of every
+-- project package, and the libraries the test suites and benchmarks
+-- depend on, since the environment exposes them, but not the test suites
+-- and benchmarks themselves. Unlike 'selectBuildTargets' it may be empty.
 selectEnvironmentTargets :: Set PackageName -> ElaboratedInstallPlan -> Either [String] TargetSelection
 selectEnvironmentTargets named plan = do
     groups <- resolveAll (indexPlan named plan) []
-    picked <- pickAll (inEnvironment . componentName) (concatMap snd groups)
-    pure (mkSelection [picked])
+    let resolved = concatMap snd groups
+    picked <- pickAll (inEnvironment . componentName) resolved
+    (testOnly, _) <- pickAll (not . inEnvironment . componentName) resolved
+    let dependencies =
+            [ (uid, cname)
+            | (testUid, _) <- testOnly
+            , Just (InstallPlan.Configured elab) <- [InstallPlan.lookup plan testUid]
+            , dep <- elabLibDependencies elab
+            , let uid = newSimpleUnitId (confInstId dep)
+            , Just node <- [InstallPlan.lookup plan uid]
+            , cname <- InstallPlan.foldPlanPackage (const []) libraryComponent node
+            ]
+    pure (mkSelection [picked, (dependencies, [])])
   where
     inEnvironment CLibName{} = True
     inEnvironment CExeName{} = True
     inEnvironment _ = False
+
+    libraryComponent elab = case elabPkgOrComp elab of
+        ElabComponent comp -> maybe [] pure (compComponentName comp)
+        ElabPackage _ -> [CLibName LMainLibName]

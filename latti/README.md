@@ -44,12 +44,14 @@ everything after it is the program's. A program with a path separator runs
 as it is; a name of a project executable, or a target naming an executable
 or a test suite (`PKG:exe:NAME`, `PKG:test:NAME`), is that component, built
 with its closure; anything else is looked up on the PATH, after building
-the libraries and executables of every project package. With no program,
-the only executable of the package in the current directory runs, or else
-the only one of the project. The program runs with the built executables
-first on the PATH, `GHC_ENVIRONMENT` naming a package environment that
-exposes the project packages' libraries and nothing else, and a
-`<pkg>_datadir` variable per package built in place. latti's messages go
+the libraries and executables of every project package and the libraries
+their test suites and benchmarks depend on. With no program, the only
+executable of the package in the current directory runs, or else the only
+one of the project. The program runs with the built executables first on
+the PATH, `GHC_ENVIRONMENT` naming a package environment that exposes the
+project packages' libraries and the direct dependencies of their
+components and nothing else, and a `<pkg>_datadir` variable per package
+built in place. latti's messages go
 to standard error, none when there is nothing to build, and latti exits
 with the program's status (128+N if signal N killed it). Departures from
 `DESIGN.md`, until the store exists: the environment file is written under

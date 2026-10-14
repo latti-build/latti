@@ -71,6 +71,8 @@ projects =
         , Runs ["with-split", "3"] (ExitFailure 3) "a b\n"
         , Runs ["with-split:test:with-split-test"] ExitSuccess ""
         , Fails ["run", "Foo.hs"] ["'latti run runghc Foo.hs'"] []
+        , -- The environment exposes the library's direct dependencies.
+          Runs ["ghc", "-e", "Data.List.Split.splitOn \",\" \"x,y\""] ExitSuccess "[\"x\",\"y\"]\n"
         , -- A change rebuilds before running, and the build's messages stay
           -- off standard output. Options go before the program.
           Edit "app/Main.hs" "parts \"a,b\"" "parts \"a,b,c\""
