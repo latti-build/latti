@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | The build phases latti runs in-library, on the 'LocalBuildInfo' that
 -- "Latti.Provider" projects from the plan node: Cabal's build, copy,
@@ -10,6 +11,11 @@
 -- merges the @.buildinfo@ it writes (DESIGN.md §3). Custom and Hooks
 -- packages go through a Setup executable, driven by
 -- "Distribution.Client.ProjectBuilding.UnpackedPackage".
+--
+-- The build phase is latti's own driver: for each component in build
+-- order, "Latti.Analysis.Component" lists its actions and
+-- "Latti.Execute" runs them (PLAN.md, action graph step 3). The copy,
+-- register and test phases are still Cabal's, until steps 5 and 6.
 module Distribution.Client.InLibrary (
     configureAction,
     build,
@@ -19,30 +25,39 @@ module Distribution.Client.InLibrary (
 )
 where
 
+import Latti.Analysis.Component (componentActions)
+import Latti.Execute (execute)
 import Latti.Process (Stdio (..))
-import Distribution.Client.FileMonitor (MonitorFilePath)
 
+import Distribution.Backpack.DescribeUnitId (setupMessage')
 import qualified Distribution.PackageDescription as PD
-import Distribution.Simple.Build (build_setupHooks, builtinPreBuildHooks)
+import Distribution.Simple.Build (addInternalBuildTools, createInternalPackageDB)
+import Distribution.Simple.BuildTarget (readTargetInfos)
 import Distribution.Simple.ConfigureScript (runConfigureScript)
 import Distribution.Simple.Errors (CabalException (..))
+import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag, toFlag)
 import Distribution.Simple.PackageDescription (readHookedBuildInfo)
-import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub)
+import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub, setupMessage)
 import Distribution.Simple.Install (install_setupHooks)
-import qualified Distribution.Simple.PreProcess as Cabal
+import qualified Distribution.Simple.PackageIndex as Index
 import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.SetupHooks.Internal (noInstallHooks)
 import qualified Distribution.Simple.Test as Cabal
-import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo)
-import Distribution.Simple.LocalBuildInfo (mbWorkDirLBI)
+import Distribution.Types.ParStrat (ParStratX (..))
+import Distribution.Types.TargetInfo (TargetInfo (..))
+import Distribution.Simple.LocalBuildInfo
 import Distribution.Types.LocalBuildInfo
+import Distribution.Types.ComponentLocalBuildInfo (maybeComponentInstantiatedWith)
+import Distribution.Utils.Graph (nodeKey)
 import Distribution.Utils.Path (getSymbolicPath, interpretSymbolicPath)
+import Distribution.Package (packageId)
+import Distribution.Pretty (prettyShow)
 import Latti.Logger (Logger, logDebug)
 
-import Control.Monad (when)
-import Data.List ((\\))
+import Control.Monad (foldM_, when)
+import Data.List ((\\), intercalate)
 import System.Directory (doesDirectoryExist)
 
 -- | The configure action of a @build-type: Configure@ unit, and the merge
@@ -93,20 +108,59 @@ sanityCheckHookedBuildInfo pkgDescr (_, hookExes)
     nonExistent = hookExeNames \\ pkgExeNames
 sanityCheckHookedBuildInfo _ _ = return ()
 
+-- | The build phase: the unit's targets, in build order, each as the list
+-- of actions its analysis yields, run in that order. Between components
+-- the package's internal package db and its internal build tools are
+-- carried along, as Cabal's driver did; they go with per-unit package
+-- dbs (PLAN.md, step 5).
 build ::
-    Logger -> Stdio ->
+    Logger ->
+    Stdio ->
     Cabal.BuildFlags ->
     LocalBuildInfo ->
-    [String] ->
-    IO [MonitorFilePath]
-build logger stdio flags lbi _args =
-    build_setupHooks
-        (builtinPreBuildHooks Simple, const (return ()))
-        logger stdio
-        (localPkgDescr lbi)
-        lbi
-        flags
-        Cabal.knownSuffixHandlers
+    IO ()
+build logger stdio flags lbi = do
+    let pkg = localPkgDescr lbi
+        distPref = fromFlag (Cabal.buildDistPref flags)
+
+    targets <- readTargetInfos logger pkg lbi (Cabal.buildTargets flags)
+    let componentsToBuild = neededTargetsInBuildOrder' pkg lbi (map nodeKey targets)
+    logDebug logger $
+        "Component build order: "
+            ++ intercalate ", " (map (prettyShow . componentLocalName . targetCLBI) componentsToBuild)
+
+    when (null targets) $
+        -- Only bother with this message if we're building the whole package
+        setupMessage logger "Building" (packageId pkg)
+
+    internalPackageDB <- createInternalPackageDB logger stdio lbi distPref
+    curDir <- absoluteWorkingDirLBI lbi
+
+    -- latti parallelises over units; a GHC job semaphore is never shared.
+    let numJobs = toFlag $ case Cabal.buildNumJobs flags of
+            Flag n -> NumJobs n
+            NoFlag -> Serial
+
+    -- A per-package build registers each library in place and adds it to
+    -- the index the components after it are analysed against.
+    foldM_
+        ( \index target -> do
+            let clbi = targetCLBI target
+                bi = componentBuildInfo (targetComponent target)
+                -- Include any build-tool-depends on build tools internal to the current package.
+                lbi' =
+                    lbi
+                        { withPrograms = addInternalBuildTools curDir pkg lbi bi (withPrograms lbi)
+                        , withPackageDB = withPackageDB lbi ++ [internalPackageDB]
+                        , installedPkgs = index
+                        }
+            (actions, registered) <- componentActions logger numJobs distPref lbi' target
+            setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
+            mapM_ (execute logger stdio lbi') actions
+            return (maybe index (`Index.insert` index) registered)
+        )
+        (installedPkgs lbi)
+        componentsToBuild
 
 copy ::
     Logger -> Stdio ->

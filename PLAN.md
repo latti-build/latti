@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the builder is still IO closures over the concrete plan, to become the first-order action graph of `DESIGN.md` §8 with a Ninja export and a bootstrap from it (2026-10-14, "Before M0" below) |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the unit record and the component actions are data (`Latti.Analysis`, `Latti.Action`, steps 2 and 3 of "Before M0" below, 2026-10-15), interpreted by `UnpackedPackage` and `Latti.Execute`; the per-unit copy, register and test phases and the preprocessing are still Cabal's, and the Ninja export and the bootstrap from it are to come |
 
 ## 2. Pieces to build
 
@@ -265,11 +265,28 @@ step 5.
    differences: a store unit unpacks under `tmp/src-<unit id>/` rather
    than a random directory, and a Hooks package whose setup closure
    lacks Cabal is refused by the analysis, so by a dry run too.
-3. **The component actions.** `InLibrary.build` stops calling Cabal's
-   build driver; a function from the projected `LocalBuildInfo` and the
-   target to a list of actions, with inputs and outputs as paths, and
-   one `execute`. `buildHaskellModules`, the extra sources and the link
-   keep their option computation and lose their spawns.
+3. **The component actions** (done 2026-10-15). `Latti.Action`: a closed
+   sum type of the per-component kinds, invocation as data (a GHC step
+   keeps its `GhcOptions`), inputs and outputs as paths.
+   `Latti.Analysis.Component.componentActions`: from the projected
+   `LocalBuildInfo` and the target to the list, autogen, preprocess,
+   compiles, extra sources, links, inplace registration; what Cabal's
+   `buildComponent` and `GHC.build` decided, as a value.
+   `Latti.Execute.execute` runs one; `InLibrary.build` is latti's driver
+   over the two. `Modules`, `ExtraSources` and `Link` are pure functions
+   to steps; Cabal's `build_setupHooks`, `buildComponent`, `GHC.Build`,
+   `Build.Inputs` and `ShowBuildInfo` are gone. Two kinds wait for
+   step 4: preprocess is one opaque step per component, and the C source
+   `hsc2hs` or `c2hs` may write is a candidate `CompileExtra` step with
+   its object listed apart in the link steps, the executor checking what
+   was written. Differences: a `detailed-0.9` test suite is refused (a
+   non-goal, `DESIGN.md` §15); `test-code-generators` run at analysis,
+   before preprocessing; the main file is looked up before preprocessing,
+   so a preprocessable `main-is` is predicted rather than found; a
+   candidate's object goes last in an archive, not first among the C
+   objects; `build-info.json` is never written; "Building" is logged
+   before "Preprocessing". Checked: `cabal test latti`, all six
+   `latti-projects`, and latti building itself.
 4. **The impure sites.** The main-file and preprocessor lookups become
    plan fields; the ABI hash becomes a node; the hsc2hs and c2hs extras
    become a compile node per `.hsc` and `.chs` module plus a discovery

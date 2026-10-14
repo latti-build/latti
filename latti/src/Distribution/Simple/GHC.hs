@@ -46,9 +46,6 @@ module Distribution.Simple.GHC
   , getInstalledPackages
   , getInstalledPackagesMonitorFiles
   , getPackageDBContents
-  , buildLib
-  , buildFLib
-  , buildExe
   , installLib
   , installFLib
   , installExe
@@ -92,13 +89,11 @@ import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
 import Distribution.PackageDescription as PD
 import Distribution.Pretty
-import Distribution.Simple.Build.Inputs (PreBuildComponentInputs (..))
 import Distribution.Simple.BuildPaths
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors
 import Distribution.Simple.Flag
-import qualified Distribution.Simple.GHC.Build as GHC
-import Distribution.Simple.GHC.Build.Modules (BuildWay (..))
+import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.GHC.Build.Utils
 import Distribution.Simple.GHC.EnvironmentParser
 import Distribution.Simple.GHC.ImplInfo
@@ -116,8 +111,6 @@ import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Types.ComponentLocalBuildInfo
-import Distribution.Types.ParStrat
-import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
 import Latti.Logger (Logger, logDebug)
@@ -146,8 +139,6 @@ import System.Directory
   )
 {- FOURMOLU_ENABLE -}
 
-import Distribution.Simple.Setup (BuildingWhat (..))
-import Distribution.Simple.Setup.Build
 
 -- -----------------------------------------------------------------------------
 -- Configuring
@@ -632,72 +623,6 @@ getInstalledPackagesMonitorFiles logger mbWorkDir platform progdb =
         else return (path </> "package.cache")
 
     ghcProg = fromMaybe (error "GHC.toPackageIndex: no ghc program") $ lookupProgram ghcProgram progdb
-
--- -----------------------------------------------------------------------------
--- Building a library
-
-buildLib
-  :: Logger -> Stdio
-  -> BuildFlags
-  -> Flag ParStrat
-  -> PackageDescription
-  -> LocalBuildInfo
-  -> Library
-  -> ComponentLocalBuildInfo
-  -> IO ()
-buildLib logger stdio flags numJobs pkg lbi lib clbi =
-  GHC.build numJobs logger stdio pkg $
-    PreBuildComponentInputs
-      { buildingWhat = BuildNormal flags
-      , localBuildInfo = lbi
-      , targetInfo = TargetInfo clbi (CLib lib)
-      }
-
--- | Build a foreign library
-buildFLib
-  :: Logger
-  -> Stdio
-  -> Flag ParStrat
-  -> PackageDescription
-  -> LocalBuildInfo
-  -> ForeignLib
-  -> ComponentLocalBuildInfo
-  -> IO ()
-buildFLib logger stdio numJobs pkg lbi flib clbi =
-  GHC.build numJobs logger stdio pkg $
-    PreBuildComponentInputs
-      { buildingWhat =
-          BuildNormal $
-            mempty
-              { buildCommonFlags =
-                  mempty{setupVerbosity = toFlag (toolVerbosity lbi)}
-              }
-      , localBuildInfo = lbi
-      , targetInfo = TargetInfo clbi (CFLib flib)
-      }
-
--- | Build an executable with GHC.
-buildExe
-  :: Logger
-  -> Stdio
-  -> Flag ParStrat
-  -> PackageDescription
-  -> LocalBuildInfo
-  -> Executable
-  -> ComponentLocalBuildInfo
-  -> IO ()
-buildExe logger stdio njobs pkg lbi exe clbi =
-  GHC.build njobs logger stdio pkg $
-    PreBuildComponentInputs
-      { buildingWhat =
-          BuildNormal $
-            mempty
-              { buildCommonFlags =
-                  mempty{setupVerbosity = toFlag (toolVerbosity lbi)}
-              }
-      , localBuildInfo = lbi
-      , targetInfo = TargetInfo clbi (CExe exe)
-      }
 
 -- | Extracts a String representing a hash of the ABI of a built
 -- library.  It can fail if the library has not yet been built.

@@ -1,30 +1,34 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RankNTypes #-}
 
-module Distribution.Simple.GHC.Build.Link where
+-- | The link actions of a component: Cabal's @linkOrLoadComponent@ with
+-- its option computation kept and its spawns gone (PLAN.md, action graph
+-- step 3). 'linkSteps' is a pure function to the 'Step's that make a
+-- library's archives and shared libraries per wanted way, an executable,
+-- or a foreign library. The repl is gone with it: latti has no @repl@.
+--
+-- Two of its inputs are found rather than computed and are passed in:
+-- the @extra-lib-dirs@ that exist, and the runtime paths
+-- ('getRPaths', which reads the dependencies' library directories).
+-- Step 4 of the plan makes both plan fields.
+module Distribution.Simple.GHC.Build.Link
+  ( linkSteps
+  , getRPaths
+  ) where
 
-import Latti.Process (Stdio (..))
-import Data.Foldable (traverse_)
-
-import Control.Monad
 import Control.Monad.IO.Class
-import qualified Data.ByteString.Lazy.Char8 as BS
-import qualified Data.Set as Set
-import Distribution.Backpack
-import Data.Binary (encode)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
-import qualified Distribution.InstalledPackageInfo as IPI
 import qualified Distribution.InstalledPackageInfo as InstalledPackageInfo
+import qualified Distribution.ModuleName as ModuleName
 import Distribution.Package
 import Distribution.PackageDescription as PD
 import Distribution.PackageDescription.Utils (cabalBug)
 import Distribution.Pretty
-import Distribution.Simple.Build.Inputs
 import Distribution.Simple.BuildPaths
+import Distribution.Simple.BuildWay
 import Distribution.Simple.Compiler
-import Distribution.Simple.Errors
-import Distribution.Simple.GHC.Build.Modules
 import Distribution.Simple.GHC.Build.Utils
   ( exeTargetName
   , flibBuildName
@@ -32,96 +36,78 @@ import Distribution.Simple.GHC.Build.Utils
   , objectFilePath
   , withDynFLib
   )
-import Distribution.Simple.GHC.ImplInfo
 import qualified Distribution.Simple.GHC.Internal as Internal
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.Program
-import qualified Distribution.Simple.Program.Ar as Ar
 import Distribution.Simple.Program.GHC
-import qualified Distribution.Simple.Program.Ld as Ld
 import Distribution.Simple.Setup.Common
-import Distribution.Simple.Setup.Config
-import Distribution.Simple.Setup.Repl
-import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Types.ComponentLocalBuildInfo
+import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Latti.Logger (Logger, logDebug, logWarn)
 import Distribution.Version
-import GHC.ResponseFile (escapeArgs)
+import Latti.Action (Step (..))
 
-import System.Directory
-  ( createDirectoryIfMissing
-  , doesDirectoryExist
-  , renameFile
-  )
 import System.FilePath
   ( isRelative
   )
 
--- | Links together the object files of the Haskell modules and extra sources
--- using the context in which the component is being built.
---
--- If the build kind is 'BuildRepl', we load the component into GHCi instead of linking.
-linkOrLoadComponent
-  :: ConfiguredProgram
-  -- ^ The configured GHC program that will be used for linking
-  -> Logger -> Stdio
-  -- ^ Handles used for logging
-  -> PackageDescription
-  -- ^ The package description containing the component being built
+-- | The link actions of the component. None for an indefinite component.
+linkSteps
+  :: LocalBuildInfo
+  -> TargetInfo
+  -- ^ The component as built
   -> [SymbolicPath Pkg File]
   -- ^ The full list of extra build sources (all C, C++, Js,
-  -- Asm, and Cmm sources), which were compiled to object
-  -- files.
+  -- Asm, and Cmm sources), which are compiled to object files
+  -> [SymbolicPath Pkg File]
+  -- ^ The candidate C sources, whose objects are inputs if they exist
   -> (SymbolicPath Pkg (Dir Artifacts), SymbolicPath Pkg (Dir Build))
   -- ^ The build target dir, and the target dir.
-  -- See Note [Build Target Dir vs Target Dir] in Distribution.Simple.GHC.Build
+  -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component
   -> ((Bool -> [BuildWay], Bool -> BuildWay, BuildWay), BuildWay -> GhcOptions)
   -- ^ The set of build ways wanted based on the user opts, and a function to
   -- convert a build way into the set of ghc options that were used to build
   -- that way.
-  -> PreBuildComponentInputs
-  -- ^ The context and component being built in it.
-  -> IO ()
-linkOrLoadComponent
-  ghcProg
-  logger stdio
-  pkg_descr
+  -> ([SymbolicPath Pkg (Dir Lib)], [SymbolicPath Pkg (Dir Lib)])
+  -- ^ The @extra-lib-dirs@ and @extra-lib-dirs-static@ that exist
+  -> NubListR FilePath
+  -- ^ The runtime paths, empty unless linking dynamically
+  -> [Step]
+linkSteps
+  lbi
+  target
   extraSources
+  candidates
   (buildTargetDir, targetDir)
   ((wantedLibWays, wantedFLibWay, wantedExeWay), buildOpts)
-  pbci = do
-    let
-      target = targetInfo pbci
-      component = buildComponent pbci
-      what = buildingWhat pbci
-      lbi = localBuildInfo pbci
-      bi = buildBI pbci
-      clbi = buildCLBI pbci
+  (cleanedExtraLibDirs, cleanedExtraLibDirsStatic)
+  rpaths
+    | componentIsIndefinite clbi = []
+    | otherwise = case component of
+        CLib lib -> linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candidates rpaths (wantedLibWays isIndef)
+        CFLib flib -> linkFLib flib bi lbi linkerOpts (wantedFLibWay (withDynFLib flib), buildOpts) targetDir candidateObjs
+        CExe exe -> linkExeLike (exeName exe)
+        CTest test -> linkExeLike (testName test)
+        CBench bench -> linkExeLike (benchmarkName bench)
+    where
+      component = targetComponent target
+      bi = componentBuildInfo component
+      clbi = targetCLBI target
       isIndef = componentIsIndefinite clbi
-      mbWorkDir = mbWorkDirLBI lbi
-      tempFileOptions = commonSetupTempFileOptions $ buildingWhatCommonFlags what
 
-      -- See Note [Symbolic paths] in Distribution.Utils.Path
-      i = interpretSymbolicPathLBI lbi
-
-    -- ensure extra lib dirs exist before passing to ghc
-    cleanedExtraLibDirs <- liftIO $ filterM (doesDirectoryExist . i) (extraLibDirs bi)
-    cleanedExtraLibDirsStatic <- liftIO $ filterM (doesDirectoryExist . i) (extraLibDirsStatic bi)
-
-    let
       extraSourcesObjs :: [SymbolicPath Pkg File]
       extraSourcesObjs =
         [ objectFilePath buildTargetDir objExtension src
         | src <- extraSources
         ]
+      candidateObjs = map (objectFilePath buildTargetDir objExtension) candidates
 
       -- TODO: Shouldn't we use withStaticLib for libraries and something else
       -- for foreign libs in the three cases where we use `withFullyStaticExe` below?
-      linkerOpts rpaths =
+      linkerOpts =
         mempty
           { ghcOptLinkOptions =
               [ "-static"
@@ -149,91 +135,8 @@ linkOrLoadComponent
           , ghcOptRPaths = rpaths
           }
 
-    case what of
-      BuildRepl replFlags -> liftIO $ do
-        let
-          -- For repl we use the vanilla (static) ghc options
-          staticOpts = buildOpts StaticWay
-          replOpts =
-            staticOpts
-              { -- Repl options use Static as the base, but doesn't need to pass -static.
-                -- However, it maybe should, for uniformity.
-                ghcOptDynLinkMode = NoFlag
-              , ghcOptExtra =
-                  Internal.filterGhciFlags
-                    (ghcOptExtra staticOpts)
-                    <> replOptionsFlags (replReplOptions replFlags)
-              }
-              -- For a normal compile we do separate invocations of ghc for
-              -- compiling as for linking. But for repl we have to do just
-              -- the one invocation, so that one has to include all the
-              -- linker stuff too, like -l flags and any .o files from C
-              -- files etc.
-              --
-              -- TODO: The repl doesn't use the runtime paths from linkerOpts
-              -- (ghcOptRPaths), which looks like a bug. After the refactor we
-              -- can fix this.
-              `mappend` linkerOpts mempty
-              `mappend` mempty
-                { ghcOptMode = toFlag GhcModeInteractive
-                , ghcOptOptimisation = toFlag GhcNoOptimisation
-                }
-          replOpts_final =
-            replOpts
-              { ghcOptInputModules = replNoLoad (replReplOptions replFlags) (ghcOptInputModules replOpts)
-              , ghcOptInputFiles = replNoLoad (replReplOptions replFlags) (ghcOptInputFiles replOpts)
-              }
-
-        -- TODO: problem here is we need the .c files built first, so we can load them
-        -- with ghci, but .c files can depend on .h files generated by ghc by ffi
-        -- exports.
-        when (case component of CLib lib -> null (allLibModules lib clbi); _ -> False) $
-          logWarn logger "No exposed modules"
-        runReplOrWriteFlags
-          ghcProg
-          logger stdio
-          lbi
-          replFlags
-          replOpts_final
-          (pkgName (PD.package pkg_descr))
-          target
-      _otherwise ->
-        let
-          runGhcProg =
-            runGHCWithResponseFile
-              "ghc.rsp"
-              Nothing
-              tempFileOptions
-              logger
-              stdio
-              ghcProg
-              comp
-              platform
-              mbWorkDir
-          platform = hostPlatform lbi
-          comp = compiler lbi
-          get_rpaths ways =
-            if DynWay `Set.member` ways then getRPaths pbci else return (toNubListR [])
-         in
-          unless (componentIsIndefinite clbi) $ do
-            -- If not building dynamically, we don't pass any runtime paths.
-            liftIO $ do
-              logDebug logger "Linking..."
-              let linkExeLike name = do
-                    rpaths <- get_rpaths (Set.singleton wantedExeWay)
-                    linkExecutable (linkerOpts rpaths) (wantedExeWay, buildOpts) targetDir name runGhcProg lbi
-              case component of
-                CLib lib -> do
-                  let libWays = wantedLibWays isIndef
-                  rpaths <- get_rpaths (Set.fromList libWays)
-                  linkLibrary buildTargetDir cleanedExtraLibDirs logger stdio runGhcProg lib lbi clbi extraSources rpaths libWays
-                CFLib flib -> do
-                  let flib_way = wantedFLibWay (withDynFLib flib)
-                  rpaths <- get_rpaths (Set.singleton flib_way)
-                  linkFLib flib bi lbi (linkerOpts rpaths) (flib_way, buildOpts) targetDir runGhcProg
-                CExe exe -> linkExeLike (exeName exe)
-                CTest test -> linkExeLike (testName test)
-                CBench bench -> linkExeLike (benchmarkName bench)
+      linkExeLike name =
+        [linkExecutable linkerOpts (wantedExeWay, buildOpts) targetDir name lbi candidateObjs]
 
 -- | Link a library component
 linkLibrary
@@ -241,25 +144,28 @@ linkLibrary
   -- ^ The library target build directory
   -> [SymbolicPath Pkg (Dir Lib)]
   -- ^ The list of extra lib dirs that exist (aka "cleaned")
-  -> Logger
-  -> Stdio
-  -> (GhcOptions -> IO ())
-  -- ^ Run the configured Ghc program
   -> Library
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -> [SymbolicPath Pkg File]
-  -- ^ Extra build sources (that were compiled to objects)
+  -- ^ Extra build sources (that are compiled to objects)
+  -> [SymbolicPath Pkg File]
+  -- ^ Candidate C sources
   -> NubListR FilePath
   -- ^ A list with the runtime-paths (rpaths), or empty if not linking dynamically
   -> [BuildWay]
-  -- ^ Wanted build ways and corresponding build options
-  -> IO ()
-linkLibrary buildTargetDir cleanedExtraLibDirs logger stdio runGhcProg lib lbi clbi extraSources rpaths wantedWays = do
-  let
+  -- ^ Wanted build ways
+  -> [Step]
+linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candidates rpaths wantedWays
+  -- ROMES: Why exactly branch on staticObjectFiles, rather than any other build
+  -- kind that we might have wanted instead?
+  -- This would be simpler by not adding every object to the invocation, and
+  -- rather using module names.
+  | null (objectsOf StaticWay) = []
+  | otherwise = concatMap linkWay wantedWays
+  where
     compiler_id = compilerId comp
     comp = compiler lbi
-    implInfo = getImplInfo comp
     uid = componentUnitId clbi
     libBi = libBuildInfo lib
     vanillaLibFilePath = buildTargetDir </> makeRelativePathEx (mkLibName uid)
@@ -279,25 +185,23 @@ linkLibrary buildTargetDir cleanedExtraLibDirs logger stdio runGhcProg lib lbi c
     ghciLibFilePath = buildTargetDir </> makeRelativePathEx (Internal.mkGHCiLibName uid)
     ghciProfLibFilePath = buildTargetDir </> makeRelativePathEx (Internal.mkGHCiProfLibName uid)
 
-    getObjWayFiles :: BuildWay -> IO [SymbolicPath Pkg File]
-    getObjWayFiles w = getObjFiles (buildWayObjectExtension objExtension w) (buildWayObjectExtension objExtension w)
+    -- The objects of a way: the modules', the extra sources', and apart
+    -- the candidates'. Cabal's @getHaskellObjects@ listed the
+    -- @-split-objs@ directories here; latti never sets @-split-objs@,
+    -- which GHC dropped in 9.0.
+    objectsOf, candidatesOf :: BuildWay -> [SymbolicPath Pkg File]
+    objectsOf w = haskellObjects (buildWayObjectExtension objExtension w) ++ map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension w)) extraSources
+    candidatesOf w = map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension w)) candidates
 
-    getObjBytecodeWayFiles :: BuildWay -> IO [SymbolicPath Pkg File]
-    getObjBytecodeWayFiles companion_way = getObjFiles "gbc" (buildWayObjectExtension objExtension companion_way)
+    bytecodeObjectsOf :: BuildWay -> [SymbolicPath Pkg File]
+    bytecodeObjectsOf companion_way = haskellObjects "gbc" ++ map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension companion_way)) extraSources
+    bytecodeCandidatesOf = candidatesOf
 
-    getObjFiles :: String -> String -> IO [SymbolicPath Pkg File]
-    getObjFiles hs_ext obj_ext =
-      mconcat
-        [ Internal.getHaskellObjects
-            implInfo
-            lib
-            lbi
-            clbi
-            buildTargetDir
-            hs_ext
-            True
-        , pure $ map (objectFilePath buildTargetDir obj_ext) extraSources
-        ]
+    haskellObjects :: String -> [SymbolicPath Pkg File]
+    haskellObjects wanted_obj_ext =
+      [ buildTargetDir </> makeRelativePathEx (ModuleName.toFilePath x <.> wanted_obj_ext)
+      | x <- allLibModules lib clbi
+      ]
 
     -- I'm fairly certain that, just like the executable, we can keep just the
     -- module input list, and point to the right sources dir (as is already
@@ -369,69 +273,40 @@ linkLibrary buildTargetDir cleanedExtraLibDirs logger stdio runGhcProg lib lbi c
         , ghcOptOutputFile = toFlag bytecodeLibFilePath
         }
 
-  staticObjectFiles <- getObjWayFiles StaticWay
-  profObjectFiles <- getObjWayFiles ProfWay
-  dynamicObjectFiles <- getObjWayFiles DynWay
-  profDynamicObjectFiles <- getObjWayFiles ProfDynWay
-
-  -- See doc/internal/bytecode-libraries.md for how the chosen companion
-  -- way determines which .gbc files get packed into the .bytecodelib.
-  let
+    -- See doc/internal/bytecode-libraries.md for how the chosen companion
+    -- way determines which .gbc files get packed into the .bytecodelib.
+    linkWay :: BuildWay -> [Step]
     linkWay = \case
-      ProfWay -> do
-        Ar.createArLibArchive logger stdio lbi profileLibFilePath profObjectFiles
-        when (withGHCiLib lbi) $ do
-          (ldProg, _) <- requireProgram logger ldProgram (withPrograms lbi)
-          Ld.combineObjectFiles
-            logger
-            stdio
-            lbi
-            ldProg
-            ghciProfLibFilePath
-            profObjectFiles
-      ProfDynWay -> do
-        runGhcProg $ ghcProfSharedLinkArgs profDynamicObjectFiles
-      DynWay -> do
-        runGhcProg $ ghcSharedLinkArgs dynamicObjectFiles
-        -- The .gbc files were built with DynWay if both are enabled.
-        when (withBytecodeLib lbi) $ do
-          bytecodeObjectFiles <- getObjBytecodeWayFiles DynWay
-          runGhcProg $ ghcBytecodeLinkArgs bytecodeObjectFiles
-      StaticWay -> do
-        when (withVanillaLib lbi) $ do
-          Ar.createArLibArchive logger stdio lbi vanillaLibFilePath staticObjectFiles
-          when (withGHCiLib lbi) $ do
-            (ldProg, _) <- requireProgram logger ldProgram (withPrograms lbi)
-            Ld.combineObjectFiles
-              logger
-              stdio
-              lbi
-              ldProg
-              ghciLibFilePath
-              staticObjectFiles
-        when (withStaticLib lbi) $ do
-          runGhcProg $ ghcStaticLinkArgs staticObjectFiles
-        -- The .gbc files were built with `DynWay` if `DynWay` is enabled. Otherwise (this case),
-        -- the files are produced alongside `StaticWay`.
-        when (withBytecodeLib lbi && (DynWay `notElem` wantedWays)) $ do
-          bytecodeObjectFiles <- getObjBytecodeWayFiles StaticWay
-          runGhcProg $ ghcBytecodeLinkArgs bytecodeObjectFiles
-
-  -- ROMES: Why exactly branch on staticObjectFiles, rather than any other build
-  -- kind that we might have wanted instead?
-  -- This would be simpler by not adding every object to the invocation, and
-  -- rather using module names.
-  unless (null staticObjectFiles) $ do
-    logDebug logger $
-      show $
-        ghcOptPackages $
-          Internal.componentGhcOptions
-            (toolVerbosity lbi)
-            lbi
-            libBi
-            clbi
-            buildTargetDir
-    traverse_ linkWay wantedWays
+      ProfWay ->
+        Archive{archiveTarget = profileLibFilePath, archiveObjects = objectsOf ProfWay, archiveCandidates = candidatesOf ProfWay}
+          : [ CombineObjects{combineTarget = ghciProfLibFilePath, combineObjects = objectsOf ProfWay, combineCandidates = candidatesOf ProfWay}
+            | withGHCiLib lbi
+            ]
+      ProfDynWay ->
+        [Link{linkWay = ProfDynWay, linkOptions = ghcProfSharedLinkArgs (objectsOf ProfDynWay), linkCandidates = candidatesOf ProfDynWay}]
+      DynWay ->
+        Link{linkWay = DynWay, linkOptions = ghcSharedLinkArgs (objectsOf DynWay), linkCandidates = candidatesOf DynWay}
+          -- The .gbc files were built with DynWay if both are enabled.
+          : [ Link{linkWay = DynWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf DynWay), linkCandidates = bytecodeCandidatesOf DynWay}
+            | withBytecodeLib lbi
+            ]
+      StaticWay ->
+        concat
+          [ [ Archive{archiveTarget = vanillaLibFilePath, archiveObjects = objectsOf StaticWay, archiveCandidates = candidatesOf StaticWay}
+            | withVanillaLib lbi
+            ]
+          , [ CombineObjects{combineTarget = ghciLibFilePath, combineObjects = objectsOf StaticWay, combineCandidates = candidatesOf StaticWay}
+            | withVanillaLib lbi && withGHCiLib lbi
+            ]
+          , [ Link{linkWay = StaticWay, linkOptions = ghcStaticLinkArgs (objectsOf StaticWay), linkCandidates = candidatesOf StaticWay}
+            | withStaticLib lbi
+            ]
+          , -- The .gbc files were built with `DynWay` if `DynWay` is enabled. Otherwise (this case),
+            -- the files are produced alongside `StaticWay`.
+            [ Link{linkWay = StaticWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf StaticWay), linkCandidates = bytecodeCandidatesOf StaticWay}
+            | withBytecodeLib lbi && (DynWay `notElem` wantedWays)
+            ]
+          ]
 
 -- | Link the executable resulting from building this component, be it an
 -- executable, test, or benchmark component.
@@ -443,29 +318,29 @@ linkExecutable
   -- used to compile the modules in that way.
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
-  -- dir, see Note [Build Target Dir vs Target Dir] in Distribution.Simple.GHC.Build)
+  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
   -> UnqualComponentName
   -- ^ Name of executable-like target
-  -> (GhcOptions -> IO ())
-  -- ^ Run the configured GHC program
   -> LocalBuildInfo
-  -> IO ()
-linkExecutable linkerOpts (way, buildOpts) targetDir targetName runGhcProg lbi = do
-  let baseOpts = buildOpts way
-      linkOpts =
-        baseOpts
-          `mappend` linkerOpts
-          `mappend` mempty
-            { -- If there are no input Haskell files we pass -no-hs-main, and
-              -- assume there is a main function in another non-haskell object
-              ghcOptLinkNoHsMain = toFlag (ghcOptInputFiles baseOpts == mempty)
-            }
+  -> [SymbolicPath Pkg File]
+  -- ^ Candidate objects
+  -> Step
+linkExecutable linkerOpts (way, buildOpts) targetDir targetName lbi candidateObjs =
+  Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag target}, linkCandidates = candidateObjs}
+  where
+    baseOpts = buildOpts way
+    linkOpts =
+      baseOpts
+        `mappend` linkerOpts
+        `mappend` mempty
+          { -- If there are no input Haskell files we pass -no-hs-main, and
+            -- assume there is a main function in another non-haskell object
+            ghcOptLinkNoHsMain = toFlag (ghcOptInputFiles baseOpts == mempty)
+          }
 
-  -- Work around old GHCs not relinking in this
-  -- situation, see #3294
-  let target =
-        targetDir </> makeRelativePathEx (exeTargetName (hostPlatform lbi) targetName)
-  runGhcProg linkOpts{ghcOptOutputFile = toFlag target}
+    -- Work around old GHCs not relinking in this
+    -- situation, see #3294
+    target = targetDir </> makeRelativePathEx (exeTargetName (hostPlatform lbi) targetName)
 
 -- | Link a foreign library component
 linkFLib
@@ -479,12 +354,15 @@ linkFLib
   -- used to compile the modules in that way.
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
-  -- dir, see Note [Build Target Dir vs Target Dir] in Distribution.Simple.GHC.Build)
-  -> (GhcOptions -> IO ())
-  -- ^ Run the configured GHC program
-  -> IO ()
-linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir runGhcProg = do
-  let
+  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
+  -> [SymbolicPath Pkg File]
+  -- ^ Candidate objects
+  -> [Step]
+linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir candidateObjs =
+  [ Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag outFile}, linkCandidates = candidateObjs}
+  , Rename{renameFrom = outFile, renameTo = targetDir </> makeRelativePathEx (flibTargetName lbi flib)}
+  ]
+  where
     comp = compiler lbi
 
     -- Instruct GHC to link against libHSrts.
@@ -534,27 +412,24 @@ linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir runGhcProg = do
         cabalBug "static libraries not yet implemented"
       ForeignLibTypeUnknown ->
         cabalBug "unknown foreign lib type"
-  -- We build under a (potentially) different filename to set a
-  -- soname on supported platforms.  See also the note for
-  -- @flibBuildName@.
-  let buildName = flibBuildName lbi flib
-  let outFile = targetDir </> makeRelativePathEx buildName
-  runGhcProg linkOpts{ghcOptOutputFile = toFlag outFile}
-  let i = interpretSymbolicPathLBI lbi
-  renameFile (i outFile) (i targetDir </> flibTargetName lbi flib)
+    -- We build under a (potentially) different filename to set a
+    -- soname on supported platforms.  See also the note for
+    -- @flibBuildName@.
+    buildName = flibBuildName lbi flib
+    outFile = targetDir </> makeRelativePathEx buildName
 
 -- | Calculate the RPATHs for the component we are building.
 --
 -- Calculates relative RPATHs when 'relocatable' is set.
 getRPaths
-  :: PreBuildComponentInputs
-  -- ^ The context and component being built in it.
+  :: LocalBuildInfo
+  -> TargetInfo
+  -- ^ The component as built
   -> IO (NubListR FilePath)
-getRPaths pbci = do
+getRPaths lbi target = do
   let
-    lbi = localBuildInfo pbci
-    bi = buildBI pbci
-    clbi = buildCLBI pbci
+    bi = componentBuildInfo (targetComponent target)
+    clbi = targetCLBI target
 
     (Platform _ hostOS) = hostPlatform lbi
     compid = compilerId . compiler $ lbi
@@ -678,85 +553,3 @@ hasThreaded :: BuildInfo -> Bool
 hasThreaded bi = "-threaded" `elem` ghc
   where
     PerCompilerFlavor ghc _ = options bi
-
--- | Load a target component into a repl, or write to disk a script which runs
--- GHCi with the GHC options Cabal elaborated to load the component interactively.
-runReplOrWriteFlags
-  :: ConfiguredProgram
-  -> Logger -> Stdio
-  -> LocalBuildInfo
-  -> ReplFlags
-  -> GhcOptions
-  -> PackageName
-  -> TargetInfo
-  -> IO ()
-runReplOrWriteFlags ghcProg logger stdio lbi rflags ghcOpts pkg_name target =
-  let bi = componentBuildInfo $ targetComponent target
-      clbi = targetCLBI target
-      cname = componentName (targetComponent target)
-      comp = compiler lbi
-      platform = hostPlatform lbi
-      common = configCommonFlags $ configFlags lbi
-      mbWorkDir = mbWorkDirLBI lbi
-      tempFileOptions = commonSetupTempFileOptions common
-   in case replOptionsFlagOutput (replReplOptions rflags) of
-        NoFlag -> do
-          -- If a specific GHC implementation is specified, use it
-          runReplProgram
-            (flagToMaybe $ replWithRepl (replReplOptions rflags))
-            tempFileOptions
-            logger
-            stdio
-            ghcProg
-            comp
-            platform
-            mbWorkDir
-            ghcOpts
-        Flag out_dir -> do
-          let uid = componentUnitId clbi
-              this_unit = prettyShow uid
-              getOpenModName (OpenModule _ mn) = Just mn
-              getOpenModName (OpenModuleVar{}) = Nothing
-              reexported_modules =
-                [ (from_mn, to_mn) | LibComponentLocalBuildInfo{componentExposedModules = exposed_mods} <- [clbi], IPI.ExposedModule to_mn (Just m) <- exposed_mods, Just from_mn <- [getOpenModName m]
-                ]
-              renderReexportedModule (from_mn, to_mn)
-                | reexportedAsSupported comp =
-                    pure $ prettyShow from_mn ++ " as " ++ prettyShow to_mn
-                | otherwise =
-                    if from_mn == to_mn
-                      then pure $ prettyShow to_mn
-                      else dieWithException (MultiReplDoesNotSupportComplexReexportedModules pkg_name cname)
-              hidden_modules = otherModules bi
-              render_extra_opts = do
-                rexp_mods <- mapM renderReexportedModule reexported_modules
-                pure $
-                  concat $
-                    [ ["-this-package-name", prettyShow pkg_name]
-                    , case mbWorkDir of
-                        Nothing -> []
-                        Just wd -> ["-working-dir", getSymbolicPath wd]
-                    ]
-                      ++ [ ["-reexported-module", m] | m <- rexp_mods
-                         ]
-                      ++ [ ["-hidden-module", prettyShow m] | m <- hidden_modules
-                         ]
-          -- Create "paths" subdirectory if it doesn't exist. This is where we write
-          -- information about how the PATH was augmented.
-          createDirectoryIfMissing False (out_dir </> "paths")
-          -- Write out the PATH information into `paths` subdirectory.
-          writeFileAtomic (out_dir </> "paths" </> this_unit) (encode ghcProg)
-          -- Write out options for this component into a file ready for loading into
-          -- the multi-repl
-          extra_opts <- render_extra_opts
-          writeFileAtomic (out_dir </> this_unit) $
-            BS.pack $
-              escapeArgs $
-                extra_opts
-                  ++ renderGhcOptions comp platform (ghcOpts{ghcOptMode = NoFlag})
-                  ++ programOverrideArgs ghcProg
-
-replNoLoad :: Ord a => ReplOptions -> NubListR a -> NubListR a
-replNoLoad replFlags l
-  | replOptionsNoLoad replFlags == Flag True = mempty
-  | otherwise = l

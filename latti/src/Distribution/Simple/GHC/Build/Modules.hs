@@ -3,25 +3,20 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RankNTypes #-}
 
+-- | The compile actions of a component: Cabal's @buildHaskellModules@
+-- with its option computation kept and its spawns gone (PLAN.md, action
+-- graph step 3). 'compileSteps' is a pure function of the configuration
+-- to the list of @ghc --make@ invocations, in order, as 'Step's.
 module Distribution.Simple.GHC.Build.Modules
-  ( buildHaskellModules
+  ( compileSteps
   , BuildWay (..)
   , buildWayObjectExtension
-  , componentInputs
   ) where
 
-import Latti.Process (Stdio (..))
-import Control.Monad.IO.Class
-import Control.Monad (unless, when)
-import Data.Maybe (isNothing, maybeToList)
-
 import Data.List (sortOn, (\\))
+import Data.Maybe (isNothing, maybeToList)
 import qualified Data.Set as Set
-import Distribution.CabalSpecVersion
 import Distribution.ModuleName (ModuleName)
-import qualified Distribution.PackageDescription as PD
-import Distribution.Pretty
-import Distribution.Simple.Build.Inputs
 import Distribution.Simple.BuildWay
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors (CabalException (StandaloneBytecodeNotSupportedYet))
@@ -30,21 +25,13 @@ import qualified Distribution.Simple.GHC.Internal as Internal
 import qualified Distribution.Simple.Hpc as Hpc
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Program.GHC
-import Distribution.Simple.Program.Types
 import Distribution.Simple.Setup.Common
-import Distribution.Simple.Utils
-import Distribution.Types.Benchmark
-import Distribution.Types.BenchmarkInterface
 import Distribution.Types.BuildInfo
-import Distribution.Types.Executable
-import Distribution.Types.ForeignLib
 import Distribution.Types.ParStrat
-import Distribution.Types.TestSuite
-import Distribution.Types.TestSuiteInterface
+import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Latti.Logger (Logger, logWarn)
-import System.FilePath ()
+import Latti.Action (Step (..))
 
 {-
 Note [Building Haskell Modules accounting for TH]
@@ -98,49 +85,42 @@ To build an executable statically, with a static by default GHC, regardless of w
 
 -}
 
--- | Compile the Haskell modules of the component being built.
-buildHaskellModules
+-- | The compile actions of the component, in order, and the options each
+-- way was, or would be, compiled with: the link of an executable starts
+-- from the latter. Fails when a bytecode library is wanted without a
+-- native way to attach it to.
+compileSteps
   :: Flag ParStrat
   -- ^ The parallelism strategy (e.g. num of jobs)
-  -> ConfiguredProgram
-  -- ^ The GHC configured program
+  -> LocalBuildInfo
+  -> TargetInfo
+  -- ^ The component as built: a test suite or benchmark as an executable
   -> Maybe (SymbolicPath Pkg File)
   -- ^ Optional path to a Haskell Main file to build
   -> [ModuleName]
   -- ^ The Haskell modules to build
   -> SymbolicPath Pkg ('Dir Artifacts)
-  -- ^ The path to the build directory for this target, which
-  -- has already been created.
+  -- ^ The path to the build directory for this target
   -> [BuildWay]
   -- ^ The set of needed build ways according to user options
-  -> Logger -> Stdio
-  -- ^ Logging handles
-  -> PreBuildComponentInputs
-  -- ^ The context and component being built in it.
-  -> IO (BuildWay -> GhcOptions)
-  -- ^ Returns a mapping from build ways to the 'GhcOptions' used in the
-  -- invocation used to compile the component in that 'BuildWay'.
-  -- This can be useful in, eg, a linker invocation, in which we want to use the
-  -- same options and list the same inputs as those used for building.
-buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neededLibWays logger stdio pbci = do
-  -- See Note [Building Haskell Modules accounting for TH]
-
-  let
-    isLib = buildIsLib pbci
-    clbi = buildCLBI pbci
-    lbi = localBuildInfo pbci
-    bi = buildBI pbci
-    what = buildingWhat pbci
-    comp = buildCompiler pbci
-    i = interpretSymbolicPathLBI lbi -- See Note [Symbolic paths] in Distribution.Utils.Path
+  -> Either CabalException ([Step], BuildWay -> GhcOptions)
+compileSteps numJobs lbi target mbMainFile inputModules buildTargetDir neededLibWays
+  | withBytecode && not (hasWay StaticWay || hasWay DynWay) =
+      Left StandaloneBytecodeNotSupportedYet
+  -- If there aren't modules, don't build.
+  | isNothing mbMainFile && null inputModules = Right ([], buildOpts)
+  | otherwise = Right (concat orderedBuilds, buildOpts)
+  where
+    -- See Note [Building Haskell Modules accounting for TH]
+    clbi = targetCLBI target
+    bi = componentBuildInfo (targetComponent target)
+    isLib = case targetComponent target of
+      CLib{} -> True
+      _ -> False
+    comp = compiler lbi
     neededLibWaysSet = Set.fromList neededLibWays
 
     withBytecode = withBytecodeLib lbi
-
-    -- If this component will be loaded into a repl, we don't compile the modules at all.
-    forRepl
-      | BuildRepl{} <- what = True
-      | otherwise = False
 
     -- TODO: do we need to put hs-boot files into place for mutually recursive
     -- modules?  FIX: what about exeName.hi-boot?
@@ -149,29 +129,16 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
     -- '-hpcdir' should be.
     isCoverageEnabled = if isLib then libCoverage lbi else exeCoverage lbi
     hpcdir way
-      | forRepl = mempty -- HPC is not supported in ghci
       | isCoverageEnabled = Flag $ Hpc.mixDir (coerceSymbolicPath $ coerceSymbolicPath buildTargetDir </> extraCompilationArtifacts) way
       | otherwise = mempty
 
-    mbWorkDir = mbWorkDirLBI lbi
-    tempFileOptions = commonSetupTempFileOptions $ buildingWhatCommonFlags what
-    runGhcProg =
-      runGHCWithResponseFile
-        "ghc.rsp"
-        Nothing
-        tempFileOptions
-        logger
-        stdio
-        ghcProg
-        comp
-        platform
-        mbWorkDir
-    platform = hostPlatform lbi
-
     hsMains = filter (isHaskell . getSymbolicPath) (maybeToList mbMainFile)
 
-    -- We define the base opts which are shared across different build ways in
-    -- 'buildHaskellModules'
+    -- The modules the invocation writes objects for: the main module too,
+    -- when the main file is Haskell.
+    modules = inputModules ++ [exeMainModuleName bi | not (null hsMains)]
+
+    -- We define the base opts which are shared across different build ways
     baseOpts way =
       Internal.componentGhcOptions (toolVerbosity lbi) lbi bi clbi buildTargetDir
         `mappend` mempty
@@ -250,7 +217,7 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
       (baseOpts ProfWay)
         { ghcOptDynLinkMode = toFlag GhcStaticAndDynamic -- use -dynamic-too
         , -- TODO: Does it hurt to set -fPIC for executables?
-          ghcOptFPic = toFlag True -- use -fPIC
+          ghcOptFPic = toFlag True
         , ghcOptProfilingMode = toFlag True
         , ghcOptProfilingAuto =
             Internal.profDetailLevelFlag
@@ -264,100 +231,82 @@ buildHaskellModules numJobs ghcProg mbMainFile inputModules buildTargetDir neede
         }
 
     -- Determines how to build for each way, also serves as the base options
-    -- for loading modules in 'linkOrLoadComponent'
+    -- for linking an executable
     buildOpts way = case way of
       StaticWay -> staticOpts
       DynWay -> dynOpts
       ProfWay -> profOpts
       ProfDynWay -> profDynOpts
 
-  when
-    ( withBytecode
-        && not (hasWay StaticWay || hasWay DynWay)
-    )
-    $ dieWithException StandaloneBytecodeNotSupportedYet
+    compileWay way = [Compile{compileWays = [way], compileModules = modules, compileOptions = buildOpts way}]
 
-  -- If there aren't modules, or if we're loading the modules in repl, don't build.
-  unless (forRepl || (isNothing mbMainFile && null inputModules)) $ liftIO $ do
     -- See Note [Building Haskell Modules accounting for TH]
-    let
-      -- If we need both static and dynamic, use dynamic-too instead of
-      -- compiling twice (if we support it)
-      useDynamicToo =
-        StaticWay `Set.member` neededLibWaysSet
-          && DynWay `Set.member` neededLibWaysSet
-          && supportsDynamicToo comp
-          && null (hcSharedOptions GHC bi)
 
-      useProfDynamicToo =
-        ProfWay `Set.member` neededLibWaysSet
-          && ProfDynWay `Set.member` neededLibWaysSet
-          && supportsDynamicToo comp
-          && null (hcSharedOptions GHC bi)
+    -- If we need both static and dynamic, use dynamic-too instead of
+    -- compiling twice (if we support it)
+    useDynamicToo =
+      StaticWay `Set.member` neededLibWaysSet
+        && DynWay `Set.member` neededLibWaysSet
+        && supportsDynamicToo comp
+        && null (hcSharedOptions GHC bi)
 
-      defaultGhcWay = compilerBuildWay comp
+    useProfDynamicToo =
+      ProfWay `Set.member` neededLibWaysSet
+        && ProfDynWay `Set.member` neededLibWaysSet
+        && supportsDynamicToo comp
+        && null (hcSharedOptions GHC bi)
 
-      order w
-        | w == defaultGhcWay = 0
-        | otherwise = fromEnum w + 1
+    defaultGhcWay = compilerBuildWay comp
 
-      -- The ways we'll build, in order
-      orderedBuilds
-        -- We need to make sure that the way which is the way the compiler is built
-        -- is built first so that Template Haskell works.
-        | useProfDynamicToo && useDynamicToo =
-            if defaultGhcWay `elem` [ProfDynWay, ProfWay]
-              then [buildProfAndProfDynamicToo, buildStaticAndDynamicToo]
-              else [buildStaticAndDynamicToo, buildProfAndProfDynamicToo]
-        | useProfDynamicToo && not useDynamicToo =
-            if defaultGhcWay `elem` [ProfDynWay, ProfWay]
-              then
-                [buildProfAndProfDynamicToo]
-                  ++ (runGhcProg . buildOpts <$> neededLibWays \\ [ProfDynWay, ProfWay])
-              else
-                (runGhcProg . buildOpts <$> neededLibWays \\ [ProfDynWay, ProfWay])
-                  ++ [buildProfAndProfDynamicToo]
-        | useDynamicToo =
-            if defaultGhcWay `elem` [StaticWay, DynWay]
-              then
-                [buildStaticAndDynamicToo]
-                  ++ (runGhcProg . buildOpts <$> neededLibWays \\ [StaticWay, DynWay])
-              else
-                (runGhcProg . buildOpts <$> neededLibWays \\ [StaticWay, DynWay])
-                  ++ [buildStaticAndDynamicToo]
-        -- Otherwise, we need to ensure the defaultGhcWay is built first
-        | otherwise =
-            runGhcProg . buildOpts <$> sortOn order neededLibWays
+    order w
+      | w == defaultGhcWay = 0
+      | otherwise = fromEnum w + 1
 
-      buildStaticAndDynamicToo = do
-        runGhcProg dynTooOpts
-        case (hpcdir Hpc.Dyn, hpcdir Hpc.Vanilla) of
-          (Flag dynDir, Flag vanillaDir) ->
-            -- When the vanilla and shared library builds are done
-            -- in one pass, only one set of HPC module interfaces
-            -- are generated. This set should suffice for both
-            -- static and dynamically linked executables. We copy
-            -- the modules interfaces so they are available under
-            -- both ways.
-            copyDirectoryRecursive logger (i dynDir) (i vanillaDir)
-          _ -> return ()
+    -- The ways we'll build, in order
+    orderedBuilds :: [[Step]]
+    orderedBuilds
+      -- We need to make sure that the way which is the way the compiler is built
+      -- is built first so that Template Haskell works.
+      | useProfDynamicToo && useDynamicToo =
+          if defaultGhcWay `elem` [ProfDynWay, ProfWay]
+            then [buildProfAndProfDynamicToo, buildStaticAndDynamicToo]
+            else [buildStaticAndDynamicToo, buildProfAndProfDynamicToo]
+      | useProfDynamicToo && not useDynamicToo =
+          if defaultGhcWay `elem` [ProfDynWay, ProfWay]
+            then
+              [buildProfAndProfDynamicToo]
+                ++ (compileWay <$> neededLibWays \\ [ProfDynWay, ProfWay])
+            else
+              (compileWay <$> neededLibWays \\ [ProfDynWay, ProfWay])
+                ++ [buildProfAndProfDynamicToo]
+      | useDynamicToo =
+          if defaultGhcWay `elem` [StaticWay, DynWay]
+            then
+              [buildStaticAndDynamicToo]
+                ++ (compileWay <$> neededLibWays \\ [StaticWay, DynWay])
+            else
+              (compileWay <$> neededLibWays \\ [StaticWay, DynWay])
+                ++ [buildStaticAndDynamicToo]
+      -- Otherwise, we need to ensure the defaultGhcWay is built first
+      | otherwise =
+          compileWay <$> sortOn order neededLibWays
 
-      buildProfAndProfDynamicToo = do
-        runGhcProg profDynTooOpts
-        case (hpcdir Hpc.ProfDyn, hpcdir Hpc.Prof) of
-          (Flag profDynDir, Flag profDir) ->
-            -- When the vanilla and shared library builds are done
-            -- in one pass, only one set of HPC module interfaces
-            -- are generated. This set should suffice for both
-            -- static and dynamically linked executables. We copy
-            -- the modules interfaces so they are available under
-            -- both ways.
-            copyDirectoryRecursive logger (i profDynDir) (i profDir)
-          _ -> return ()
-     in
-      -- REVIEW:ADD? logDebug logger "Building Haskell Sources..."
-      sequence_ orderedBuilds
-  return buildOpts
+    -- When the vanilla and shared library builds are done in one pass,
+    -- only one set of HPC module interfaces are generated. This set
+    -- should suffice for both static and dynamically linked executables.
+    -- We copy the modules interfaces so they are available under both
+    -- ways.
+    buildStaticAndDynamicToo =
+      Compile{compileWays = [StaticWay, DynWay], compileModules = modules, compileOptions = dynTooOpts}
+        : case (hpcdir Hpc.Dyn, hpcdir Hpc.Vanilla) of
+          (Flag dynDir, Flag vanillaDir) -> [CopyDirectory{copyFrom = dynDir, copyTo = vanillaDir}]
+          _ -> []
+
+    buildProfAndProfDynamicToo =
+      Compile{compileWays = [ProfWay, ProfDynWay], compileModules = modules, compileOptions = profDynTooOpts}
+        : case (hpcdir Hpc.ProfDyn, hpcdir Hpc.Prof) of
+          (Flag profDynDir, Flag profDir) -> [CopyDirectory{copyFrom = profDynDir, copyTo = profDir}]
+          _ -> []
 
 -- | Returns the corresponding 'Hpc.Way' for a 'BuildWay'
 buildWayHpcWay :: BuildWay -> Hpc.Way
@@ -375,63 +324,3 @@ buildWayExtraHcOptions = \case
   ProfWay -> hcProfOptions
   DynWay -> hcSharedOptions
   ProfDynWay -> hcProfSharedOptions
-
--- | Returns a pair of the main file and Haskell modules of the component being
--- built. The main file is not necessarily a Haskell file. It could also be
--- e.g. a C source.
---
--- The main file is Nothing if the component is not executable.
-componentInputs
-  :: SymbolicPath Pkg (Dir Artifacts)
-  -- ^ Target build dir
-  -> Logger
-  -> PD.PackageDescription
-  -> PreBuildComponentInputs
-  -- ^ The context and component being built in it.
-  -> IO (Maybe (SymbolicPath Pkg File), [ModuleName])
-  -- ^ The main input file, and the Haskell modules
-componentInputs buildTargetDir logger pkg_descr pbci =
-  case component of
-    CLib lib ->
-      pure (Nothing, allLibModules lib clbi)
-    CFLib flib ->
-      pure (Nothing, foreignLibModules flib)
-    CExe Executable{buildInfo = bi', modulePath} ->
-      exeLikeInputs bi' modulePath
-    CTest TestSuite{testBuildInfo = bi', testInterface = TestSuiteExeV10 _ mainFile} ->
-      exeLikeInputs bi' mainFile
-    CBench Benchmark{benchmarkBuildInfo = bi', benchmarkInterface = BenchmarkExeV10 _ mainFile} ->
-      exeLikeInputs bi' mainFile
-    CTest TestSuite{} -> error "testSuiteExeV10AsExe: wrong kind"
-    CBench Benchmark{} -> error "benchmarkExeV10asExe: wrong kind"
-  where
-    component = buildComponent pbci
-    clbi = buildCLBI pbci
-    mbWorkDir = mbWorkDirLBI $ localBuildInfo pbci
-    exeLikeInputs bnfo modulePath = liftIO $ do
-      main <- findExecutableMain mbWorkDir buildTargetDir (bnfo, modulePath)
-      let mainModName = exeMainModuleName bnfo
-          otherModNames = otherModules bnfo
-
-      if isHaskell (getSymbolicPath main)
-        then
-          if PD.specVersion pkg_descr < CabalSpecV2_0 && (mainModName `elem` otherModNames)
-            then do
-              -- The cabal manual clearly states that `other-modules` is
-              -- intended for non-main modules.  However, there's at least one
-              -- important package on Hackage (happy-1.19.5) which
-              -- violates this. We workaround this here so that we don't
-              -- invoke GHC with e.g.  'ghc --make Main src/Main.hs' which
-              -- would result in GHC complaining about duplicate Main
-              -- modules.
-              --
-              -- Finally, we only enable this workaround for
-              -- specVersion < 2, as 'cabal-version:>=2.0' cabal files
-              -- have no excuse anymore to keep doing it wrong... ;-)
-              logWarn logger $
-                "Enabling workaround for Main module '"
-                  ++ prettyShow mainModName
-                  ++ "' listed in 'other-modules' illegally!"
-              return (Just main, filter (/= mainModName) otherModNames)
-            else return (Just main, otherModNames)
-        else return (Just main, otherModNames)

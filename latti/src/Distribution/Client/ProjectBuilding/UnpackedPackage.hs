@@ -190,14 +190,15 @@ runConfigure runner@Runner{runnerBuild = UnitBuild{unitSetup, unitConfigure}, ru
                     _ -> return ()
                 return (ConfiguredSetup exe)
 
--- | The build phase. Returns the files the build read, when it can tell:
--- the in-library build does, a Setup executable does not.
+-- | The build phase. Returns the files the build read beyond its
+-- sources: none, since latti runs no hooks; the type is the file
+-- monitor's.
 runBuild :: Runner -> Configured -> BuildStep -> IO [MonitorFilePath]
 runBuild runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured BuildStep{buildFlags, buildArgs} =
     annotateFailure runnerLogFile BuildFailed $
         case configured of
             ConfiguredInLibrary lbi -> withLogging runner (detached stderr) $ \l s ->
-                InLibrary.build l s buildFlags lbi buildArgs
+                [] <$ InLibrary.build l s buildFlags lbi
             ConfiguredSetup exe ->
                 [] <$ runSetup runner (detached stderr) exe (Cabal.buildCommand defaultProgramDb) Cabal.buildCommonFlags
                     (filterBuildFlags buildFlags (setupCabalVersion unitSetup))

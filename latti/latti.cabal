@@ -31,9 +31,12 @@ library
     autogen-modules:  Paths_latti
     other-modules:    Paths_latti
     exposed-modules:
+        Latti.Action
         Latti.Analysis
+        Latti.Analysis.Component
         Latti.ConcretePlan
         Latti.Directories
+        Latti.Execute
         Latti.Lock
         Latti.LockedPlan
         Latti.Locking
@@ -171,7 +174,6 @@ library
         Distribution.Lex
         Distribution.ReadE
         Distribution.Simple.Build
-        Distribution.Simple.Build.Inputs
         Distribution.Simple.Build.Macros
         Distribution.Simple.Build.Macros.Z
         Distribution.Simple.Build.PackageInfoModule
@@ -191,7 +193,6 @@ library
         Distribution.Simple.FileMonitor.Types
         Distribution.Simple.Flag
         Distribution.Simple.GHC
-        Distribution.Simple.GHC.Build
         Distribution.Simple.GHC.Build.ExtraSources
         Distribution.Simple.GHC.Build.Link
         Distribution.Simple.GHC.Build.Modules
@@ -242,7 +243,6 @@ library
         Distribution.Simple.SetupHooks.Errors
         Distribution.Simple.SetupHooks.Internal
         Distribution.Simple.SetupHooks.Rule
-        Distribution.Simple.ShowBuildInfo
         Distribution.Simple.SrcDist
         Distribution.Simple.Test
         Distribution.Simple.Test.ExeV10
