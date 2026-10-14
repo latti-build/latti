@@ -109,8 +109,10 @@ corpus, from a sibling checkout. That layout is fixed:
 <parent>/cabal   (a checkout of haskell/cabal)
 ```
 
-Toolchain: GHC 9.12.4 and cabal from ghcup. `mise.toml` only sets an
-environment variable for the Hindsight memory bank.
+Toolchain: GHC 9.12.4 and cabal from ghcup. `mise.toml` is for dogfooding:
+`mise run bootstrap` builds `latti` with cabal and installs it into
+`.local/bin` (ignored), which mise puts on `PATH` inside the checkout. Rerun
+it to pick up changes; nothing rebuilds it automatically.
 
 ```console
 # from the repository root: latti-parsing, cabal-parsing-description, latti

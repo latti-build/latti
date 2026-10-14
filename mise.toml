@@ -1,2 +1,12 @@
+# Dogfooding: `mise run bootstrap` builds latti with the cabal on PATH and
+# installs it into .local/bin, which mise puts on PATH inside this checkout.
+# Run it again to pick up changes; latti does not build itself yet.
+
 [env]
-HINDSIGHT_BANK_ID = "coding-agent::{{config_root|basename}}"
+_.path = ["{{config_root}}/.local/bin"]
+
+[tasks.bootstrap]
+description = "Build latti with the system cabal and install it into .local/bin"
+dir = "{{config_root}}"
+# --install-method=copy because symlinks need extra privileges on Windows.
+run = "cabal install latti:exe:latti --installdir=.local/bin --install-method=copy --overwrite-policy=always"
