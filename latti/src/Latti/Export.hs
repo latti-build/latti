@@ -102,7 +102,7 @@ import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
-import System.Directory (doesFileExist, exeExtension)
+import System.Directory (doesFileExist)
 import System.FilePath (isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
@@ -337,19 +337,18 @@ unitGraph logger root env settings plan provs done unit build@UnitBuild{..} = do
         -- files its unit copies, which the tool reads through its
         -- @<pkg>_datadir@ variable.
         exeDependencyFiles =
-            concat
-                [ exeFile dir : dataFiles
-                | dir <- unitExeDependencyPaths unit
-                , let dataFiles =
-                        [ out
-                        | dep <- Map.elems done
-                        , dir `isUnder` unitBuildDirectory (unitGraphUnit dep)
-                        , e <- unitGraphEdges dep
-                        , edgeRule e == "copy"
-                        , out <- edgeOutputs e
-                        , out `isUnder` (unitBuildDirectory (unitGraphUnit dep) </> "data")
-                        ]
-                ]
+            [exe | (_, exe, _) <- unitExeDependencies plan unit]
+                ++ concat
+                    [ [ out
+                      | dep <- Map.elems done
+                      , dir `isUnder` unitBuildDirectory (unitGraphUnit dep)
+                      , e <- unitGraphEdges dep
+                      , edgeRule e == "copy"
+                      , out <- edgeOutputs e
+                      , out `isUnder` (unitBuildDirectory (unitGraphUnit dep) </> "data")
+                      ]
+                    | dir <- unitExeDependencyPaths unit
+                    ]
         ctx =
             Context
                 { ctxRoot = root
@@ -386,11 +385,6 @@ unpackedStamp :: ConcreteUnit -> UnitBuild -> Maybe FilePath
 unpackedStamp unit UnitBuild{unitSource, unitWorkDir} = case unitSource of
     LocalSource -> Nothing
     TarballSource{} -> Just (getSymbolicPath unitWorkDir </> prettyShow (packageName unit) <.> "cabal")
-
--- | The executable in one of 'unitExeDependencyPaths': the directory is
--- named after it.
-exeFile :: FilePath -> FilePath
-exeFile dir = dir </> takeFileName dir <.> exeExtension
 
 --------------------------------------------------------------------------------
 -- In-library units

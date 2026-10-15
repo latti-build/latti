@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/safe-exceptions-0.1.7.4/etc"
+bindir     = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/bin"
+libdir     = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/build"
+dynlibdir  = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/build"
+datadir    = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/data"
+libexecdir = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/libexec"
+sysconfdir = "dist-latti/build/safe-exceptions-0.1.7.4-6389e25ff2471b85/etc"
 
 getBinDir     = catchIO (getEnv "safe_exceptions_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "safe_exceptions_libdir")     (\_ -> return libdir)

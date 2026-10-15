@@ -37,7 +37,6 @@ import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.BuildPaths (
     buildInfoPref,
     dllExtension,
-    exeExtension,
  )
 import Distribution.Simple.Compiler
 import Distribution.Simple.Utils
@@ -251,15 +250,12 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
 
         bin_file :: ComponentDeps.Component -> [J.Pair]
         bin_file c = case c of
-            ComponentDeps.ComponentExe s -> bin_file' s
-            ComponentDeps.ComponentTest s -> bin_file' s
-            ComponentDeps.ComponentBench s -> bin_file' s
+            ComponentDeps.ComponentExe s -> bin_file' (PD.CExeName s)
+            ComponentDeps.ComponentTest s -> bin_file' (PD.CTestName s)
+            ComponentDeps.ComponentBench s -> bin_file' (PD.CBenchName s)
             ComponentDeps.ComponentFLib s -> flib_file' s
             _ -> []
-        bin_file' s =
-            ["bin-file" J..= J.String bin]
-          where
-            bin = dist_dir </> "build" </> prettyShow s </> prettyShow s <.> exeExtension plat
+        bin_file' name = ["bin-file" J..= J.String (unitExecutable unit name)]
 
         flib_file' :: Pretty a => a -> [J.Pair]
         flib_file' s =

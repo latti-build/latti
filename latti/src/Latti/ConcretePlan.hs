@@ -70,8 +70,7 @@ import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.Program (ProgramDb, getDbProgramOutput, pkgConfigProgram, programId, programPath, requireProgramVersion)
 import Distribution.Simple.Program.Db (configuredPrograms)
 import Distribution.Simple.Utils (ordNub)
-import Distribution.Types.ComponentName (componentNameString)
-import qualified Distribution.Types.LocalBuildConfig as LBC
+import Distribution.Types.ComponentName (ComponentName (..), componentNameString)
 import Distribution.Types.PkgconfigDependency (PkgconfigDependency (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
@@ -272,19 +271,19 @@ concreteUnit ::
     ElaboratedInstallPlan ->
     ElaboratedConfiguredPackage ->
     ConcreteUnit
-concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
+concreteUnit layout env@BuildEnvironment{envPrograms} plan elab =
     ConcreteUnit
         { unitPlan = elab
-        , unitInstallDirs = unitDirs (buildDirectory layout envShared elab)
-        , unitPackageDB = packageDB layout env elab
+        , unitInstallDirs = unitDirs (buildDirectory layout elab)
+        , unitPackageDB = packageDB layout elab
         , unitPackageDBStack =
             envPackageDBs env
                 ++ [ SpecificPackageDB db
                    | dep <- InstallPlan.dependencyClosure plan (nodeNeighbors elab)
-                   , Just db <- [planPackageDB layout env dep]
+                   , Just db <- [planPackageDB layout dep]
                    ]
-        , unitBuildDirectory = buildDirectory layout envShared elab
-        , unitCacheDirectory = distPackageCacheDirectory layout (distDirParams envShared elab)
+        , unitBuildDirectory = buildDirectory layout elab
+        , unitCacheDirectory = distPackageCacheDirectory layout (installedUnitId elab)
         , unitSourceDirectory = sourceDirectory layout elab
         , -- The compiler's programs were configured with the project's
           -- settings for them already, so where the two name the same
@@ -299,10 +298,10 @@ concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
             [ path
             | cid <- elabExeDependencies elab
             , Just dep <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
-            , path <- planPackageExePaths layout env dep
+            , path <- planPackageExePaths layout dep
             ]
         , unitDependencyBuildCacheFiles =
-            [ distPackageCacheFile layout (distDirParams envShared dep) "build"
+            [ distPackageCacheFile layout (installedUnitId dep) "build"
             | node <- InstallPlan.directDeps plan (nodeKey elab)
             , dep <- InstallPlan.foldPlanPackage (const []) pure node
             ]
@@ -314,9 +313,10 @@ elaboratedPlanPackage (PreExisting ipkg) = PreExisting ipkg
 elaboratedPlanPackage (Configured unit) = Configured (unitPlan unit)
 elaboratedPlanPackage (Installed unit) = Installed (unitPlan unit)
 
--- | A unit's build directory under the project's.
-buildDirectory :: DistDirLayout -> ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> FilePath
-buildDirectory layout shared = distBuildDirectory layout . distDirParams shared
+-- | A unit's directory under the project's build directory, named by
+-- its unit id; see 'distBuildDirectory'.
+buildDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
+buildDirectory layout = distBuildDirectory layout . installedUnitId
 
 -- | Where a unit's sources are, or will be unpacked to; see
 -- 'unitSourceDirectory'.
@@ -326,33 +326,23 @@ sourceDirectory layout elab =
         LocalUnpackedPackage path -> path
         RepoTarballPackage _repo pkgid -> distUnpackedSrcDirectory layout pkgid
 
--- | The directories where the executables of a plan package end up: one
--- directory per executable under its build directory. Pre-existing
--- packages contribute nothing; their executables are assumed to be on
--- the PATH already.
-planPackageExePaths :: DistDirLayout -> BuildEnvironment -> ElaboratedPlanPackage -> [FilePath]
-planPackageExePaths layout env =
+-- | The directory a plan package's executables end up in, for a
+-- dependent that uses them as build tools: the unit's @bin/@.
+-- Pre-existing packages contribute nothing; their executables are
+-- assumed to be on the PATH already.
+planPackageExePaths :: DistDirLayout -> ElaboratedPlanPackage -> [FilePath]
+planPackageExePaths layout =
     InstallPlan.foldPlanPackage (const []) $ \elab ->
-        let executables :: [FilePath]
-            executables =
-                case elabPkgOrComp elab of
-                    -- Monolithic mode: all exes of the package
-                    ElabPackage _ ->
-                        unUnqualComponentName . PD.exeName
-                            <$> PD.executables (elabPkgDescription elab)
-                    -- Per-component mode: just the selected exe
-                    ElabComponent comp ->
-                        case fmap componentNameString (compComponentName comp) of
-                            Just (Just n) -> [prettyShow n]
-                            _ -> [""]
-         in binDirectoryFor layout env elab <$> executables
+        [ InstallDirs.bindir (unitDirs (buildDirectory layout elab))
+        | not (null (PD.executables (elabPkgDescription elab)))
+        ]
 
 -- | The executables a unit depends on, as built by the plan: each by
 -- its name, where it will be, and the version of its package, for a
 -- build tool's version check.
 unitExeDependencies :: ConcreteInstallPlan -> ConcreteUnit -> [(String, FilePath, Version)]
 unitExeDependencies plan ConcreteUnit{unitPlan = elab} =
-    [ (name, unitExecutable dep name, pkgVersion (packageId dep))
+    [ (unUnqualComponentName name, unitExecutable dep (CExeName name), pkgVersion (packageId dep))
     | cid <- elabExeDependencies elab
     , Just node <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
     , dep <- InstallPlan.foldPlanPackage (const []) pure node
@@ -360,34 +350,40 @@ unitExeDependencies plan ConcreteUnit{unitPlan = elab} =
     ]
   where
     executableNames e = case elabPkgOrComp e of
-        ElabPackage _ -> map (unUnqualComponentName . PD.exeName) (PD.executables (elabPkgDescription e))
+        ElabPackage _ -> map PD.exeName (PD.executables (elabPkgDescription e))
         ElabComponent comp -> case fmap componentNameString (compComponentName comp) of
-            Just (Just n) -> [prettyShow n]
+            Just (Just n) -> [n]
             _ -> []
 
 -- | Where an executable, test suite or benchmark of a unit is once
--- built, named without its directory: under the unit's build directory,
--- with this machine's executable extension.
-unitExecutable :: ConcreteUnit -> String -> FilePath
-unitExecutable ConcreteUnit{unitBuildDirectory} name =
-    unitBuildDirectory </> "build" </> name </> name <.> exeExtension
-
--- | The directory that holds one executable of a unit: where the link
--- writes it, under the unit's build directory.
-binDirectoryFor :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath -> FilePath
-binDirectoryFor layout BuildEnvironment{envShared} elab exe =
-    buildDirectory layout envShared elab </> "build" </> exe
+-- built: in the unit's @bin/@, where the link writes it and where a
+-- Setup's copy installs an executable, with this machine's executable
+-- extension. A Setup-mode unit's test suite or benchmark is never
+-- installed, so it is run from where its Setup's build put it,
+-- @build/<name>/<name>@: the one place latti reads inside a Setup's build
+-- directory (DESIGN.md §3).
+unitExecutable :: ConcreteUnit -> ComponentName -> FilePath
+unitExecutable ConcreteUnit{unitPlan, unitBuildDirectory, unitInstallDirs} component =
+    case component of
+        CTestName _ | setupMode -> setupBuilt
+        CBenchName _ | setupMode -> setupBuilt
+        _ -> InstallDirs.bindir unitInstallDirs </> name <.> exeExtension
+  where
+    name = maybe (prettyShow (packageName unitPlan)) unUnqualComponentName (componentNameString component)
+    setupMode = elabSetupScriptStyle unitPlan /= SetupNonCustomInternalLib
+    setupBuilt = unitBuildDirectory </> "build" </> name </> name <.> exeExtension
 
 -- | The layout inside a unit's directory, as install directories: what
 -- @Paths_<pkg>@ bakes in and a Setup is configured with. The build writes
--- under @build/@, the register into @package.db/@, the install-includes
+-- under @build/@ and links executables, test suites and benchmarks into
+-- @bin/@, the register writes into @package.db/@, the install-includes
 -- copies into @include/@ and the data-files copies into @data/@
 -- (DESIGN.md §17, 2026-10-15); the others are named and never written.
 unitDirs :: FilePath -> InstallDirs.InstallDirs FilePath
 unitDirs dir =
     InstallDirs.InstallDirs
         { InstallDirs.prefix = dir
-        , InstallDirs.bindir = build
+        , InstallDirs.bindir = dir </> "bin"
         , InstallDirs.libdir = build
         , InstallDirs.libsubdir = ""
         , InstallDirs.dynlibdir = build
@@ -411,16 +407,16 @@ unitDirs dir =
 -- | The package db a unit registers its libraries into, 'unitPackageDB':
 -- @package.db@ under its directory. One directory per unit, so a register
 -- has one writer and no two units share a @package.cache@ (DESIGN.md §9).
-packageDB :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath
-packageDB layout BuildEnvironment{envShared} elab = buildDirectory layout envShared elab </> "package.db"
+packageDB :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
+packageDB layout elab = buildDirectory layout elab </> "package.db"
 
 -- | The db a plan package registers into, when it registers a library:
 -- what a dependent puts on its stack ('unitPackageDBStack'). A
 -- pre-existing package is in the global db already.
-planPackageDB :: DistDirLayout -> BuildEnvironment -> ElaboratedPlanPackage -> Maybe FilePath
-planPackageDB layout env =
+planPackageDB :: DistDirLayout -> ElaboratedPlanPackage -> Maybe FilePath
+planPackageDB layout =
     InstallPlan.foldPlanPackage (const Nothing) $ \elab ->
-        if elabRequiresRegistration elab then Just (packageDB layout env elab) else Nothing
+        if elabRequiresRegistration elab then Just (packageDB layout elab) else Nothing
 
 -- | The dbs the units of a plan register into: those of every unit that
 -- registers a library, in the plan's order. With the environment's dbs
@@ -433,20 +429,6 @@ registeredPackageDBs plan =
     , unit <- InstallPlan.foldPlanPackage (const []) pure node
     , elabRequiresRegistration (unitPlan unit)
     ]
-
-distDirParams :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> DistDirParams
-distDirParams shared elab =
-    DistDirParams
-        { distParamUnitId = installedUnitId elab
-        , distParamComponentId = elabComponentId elab
-        , distParamPackageId = elabPkgSourceId elab
-        , distParamComponentName = case elabPkgOrComp elab of
-            ElabComponent comp -> compComponentName comp
-            ElabPackage _ -> Nothing
-        , distParamCompilerId = compilerId (pkgConfigCompiler shared)
-        , distParamPlatform = pkgConfigPlatform shared
-        , distParamOptimization = LBC.withOptimization $ elabBuildOptions elab
-        }
 
 -- | The environment that makes the data files of the plan's units
 -- findable wherever the tree is: one @<pkg>_datadir@ variable per unit

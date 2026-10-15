@@ -7,8 +7,8 @@
 module Distribution.Client.DistDirLayout (
     -- * 'DistDirLayout'
     DistDirLayout (..),
-    DistDirParams (..),
     defaultDistDirLayout,
+    unitDirectoryName,
     distProjectFileMain,
 
     -- * 'ProjectRoot'
@@ -25,41 +25,17 @@ import Distribution.Pretty (prettyShow)
 
 import System.FilePath
 
+import Data.Char (isHexDigit)
+import Data.List (intercalate)
 import Data.Maybe (fromMaybe)
-import Distribution.Compiler
 import Distribution.Package (
-    ComponentId,
     PackageId,
     PackageIdentifier,
     UnitId,
  )
-import Distribution.Simple.Compiler (
-    OptimisationLevel (..),
- )
-import Distribution.System
-import Distribution.Types.ComponentName
-import Distribution.Types.LibraryName
 import Latti.Directories (
     defaultLogsDir,
  )
-
--- | Information which can be used to construct the path to
--- the build directory of a build.  This is LESS fine-grained
--- than what goes into the hashed 'InstalledPackageId',
--- and for good reason: we don't want this path to change if
--- the user, say, adds a dependency to their project.
-data DistDirParams = DistDirParams
-    { distParamUnitId :: UnitId
-    , distParamPackageId :: PackageId
-    , distParamComponentId :: ComponentId
-    , distParamComponentName :: Maybe ComponentName
-    , distParamCompilerId :: CompilerId
-    , distParamPlatform :: Platform
-    , distParamOptimization :: OptimisationLevel
-    -- TODO (see #3343):
-    --  Flag assignments
-    --  Optimization
-    }
 
 -- | The layout of the project state directory. Traditionally this has been
 -- called the @dist@ directory.
@@ -74,13 +50,11 @@ data DistDirLayout = DistDirLayout
     , distDirectory :: FilePath
     -- ^ The \"dist\" directory, which is the root of where cabal keeps all
     -- its state including the build artifacts from each package we build.
-    , distBuildDirectory :: DistDirParams -> FilePath
-    -- ^ The directory under dist where we keep the build artifacts for a
-    -- package we're building from a local directory.
-    --
-    -- This uses a 'UnitId' not just a 'PackageName' because technically
-    -- we can have multiple instances of the same package in a solution
-    -- (e.g. setup deps).
+    , distBuildDirectory :: UnitId -> FilePath
+    -- ^ A unit's directory: its build, its package db, its executables
+    -- and its file monitors' state. One per unit, named by the unit id
+    -- ('unitDirectoryName'), every one a sibling of the others under
+    -- 'distBuildRootDirectory' (DESIGN.md §17, 2026-10-15).
     , distBuildRootDirectory :: FilePath
     , distDownloadSrcDirectory :: FilePath
     -- ^ The directory under dist where we download tarballs and source
@@ -94,10 +68,10 @@ data DistDirLayout = DistDirLayout
     -- ^ The location for project-wide cache files (e.g. state used in
     -- incremental rebuilds).
     , distProjectCacheDirectory :: FilePath
-    , distPackageCacheFile :: DistDirParams -> String -> FilePath
-    -- ^ The location for package-specific cache files (e.g. state used in
+    , distPackageCacheFile :: UnitId -> String -> FilePath
+    -- ^ The location for unit-specific cache files (e.g. state used in
     -- incremental rebuilds).
-    , distPackageCacheDirectory :: DistDirParams -> FilePath
+    , distPackageCacheDirectory :: UnitId -> FilePath
     , distSdistFile :: PackageId -> FilePath
     -- ^ The location that sdists are placed by default.
     , distSdistDirectory :: FilePath
@@ -169,31 +143,8 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distBuildRootDirectory :: FilePath
     distBuildRootDirectory = distDirectory </> "build"
 
-    distBuildDirectory :: DistDirParams -> FilePath
-    distBuildDirectory params =
-        distBuildRootDirectory
-            </> prettyShow (distParamPlatform params)
-            </> prettyShow (distParamCompilerId params)
-            </> prettyShow (distParamPackageId params)
-            </> ( case distParamComponentName params of
-                    Nothing -> ""
-                    Just (CLibName LMainLibName) -> ""
-                    Just (CLibName (LSubLibName name)) -> "l" </> prettyShow name
-                    Just (CFLibName name) -> "f" </> prettyShow name
-                    Just (CExeName name) -> "x" </> prettyShow name
-                    Just (CTestName name) -> "t" </> prettyShow name
-                    Just (CBenchName name) -> "b" </> prettyShow name
-                )
-            </> ( case distParamOptimization params of
-                    NoOptimisation -> "noopt"
-                    NormalOptimisation -> ""
-                    MaximumOptimisation -> "opt"
-                )
-            </> ( let uid_str = prettyShow (distParamUnitId params)
-                   in if uid_str == prettyShow (distParamComponentId params)
-                        then ""
-                        else uid_str
-                )
+    distBuildDirectory :: UnitId -> FilePath
+    distBuildDirectory uid = distBuildRootDirectory </> unitDirectoryName uid
 
     distUnpackedSrcRootDirectory :: FilePath
     distUnpackedSrcRootDirectory = distDirectory </> "src"
@@ -212,11 +163,11 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distProjectCacheFile :: FilePath -> FilePath
     distProjectCacheFile name = distProjectCacheDirectory </> name
 
-    distPackageCacheDirectory :: DistDirParams -> FilePath
-    distPackageCacheDirectory params = distBuildDirectory params </> "cache"
+    distPackageCacheDirectory :: UnitId -> FilePath
+    distPackageCacheDirectory uid = distBuildDirectory uid </> "cache"
 
-    distPackageCacheFile :: DistDirParams -> String -> FilePath
-    distPackageCacheFile params name = distPackageCacheDirectory params </> name
+    distPackageCacheFile :: UnitId -> String -> FilePath
+    distPackageCacheFile uid name = distPackageCacheDirectory uid </> name
 
     distSdistFile :: PackageIdentifier -> FilePath
     distSdistFile pid = distSdistDirectory </> prettyShow pid <.> "tar.gz"
@@ -232,6 +183,26 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
 
     distHaddockOutputDir :: Maybe FilePath
     distHaddockOutputDir = haddockOutputDir
+
+-- | The name of a unit's directory: its unit id, with every hash in it
+-- cut to 16 hex digits, as cargo names its units. The platform, the
+-- compiler, the optimisation level and a Backpack instantiation are
+-- inputs to the hash, so they need no directory of their own, and two
+-- configurations of one component get two directories. The full hash
+-- stays in the unit id the record carries; the cut one keeps the paths
+-- under a unit's directory short, which Windows needs (DESIGN.md §14).
+--
+-- >>> unitDirectoryName (mkUnitId "latti-0.1.0.0-e-latti-1b0f6579f62fe7824755d6d72467a51aabd0ba0b3fcbfc9f39f1aa94ec139618")
+-- "latti-0.1.0.0-e-latti-1b0f6579f62fe782"
+unitDirectoryName :: UnitId -> FilePath
+unitDirectoryName = intercalate "+" . map (intercalate "-" . map cut . splitOn '-') . splitOn '+' . prettyShow
+  where
+    cut part
+        | length part > 16, all isHexDigit part = take 16 part
+        | otherwise = part
+    splitOn c str = case break (== c) str of
+        (part, []) -> [part]
+        (part, _ : rest) -> part : splitOn c rest
 
 defaultCabalDirLayout :: IO CabalDirLayout
 defaultCabalDirLayout =

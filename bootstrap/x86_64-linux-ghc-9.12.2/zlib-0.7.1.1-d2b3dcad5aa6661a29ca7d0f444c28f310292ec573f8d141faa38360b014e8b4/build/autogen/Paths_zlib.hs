@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/zlib-0.7.1.1/etc"
+bindir     = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/bin"
+libdir     = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/build"
+dynlibdir  = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/build"
+datadir    = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/data"
+libexecdir = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/libexec"
+sysconfdir = "dist-latti/build/zlib-0.7.1.1-d2b3dcad5aa6661a/etc"
 
 getBinDir     = catchIO (getEnv "zlib_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "zlib_libdir")     (\_ -> return libdir)

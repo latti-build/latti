@@ -1794,6 +1794,41 @@ compiled against holds the records with their paths resolved.
 Setup-mode units keep their Setup phases, copy included, and the record
 their Setup writes; they are M4's.
 
+**Decided (2026-10-15).** A unit's directory is named by its unit id, and
+every unit's directory is a sibling of the others:
+`dist-latti/build/<unit>/`, where `<unit>` is the unit id with each hash
+in it cut to 16 hex digits, as cargo names `deps/<crate>-<hash>`. Inside
+it, `build/` holds what the compiler writes, `bin/` the executables, test
+suites and benchmarks, beside `package.db/`, `include/`, `data/` and the
+file monitors' `cache/`. So the executable `latti` is at
+`dist-latti/build/latti-0.1.0.0-e-latti-1b0f6579f62fe782/bin/latti`, not
+`dist-latti/build/x86_64-linux/ghc-9.12.2/latti-0.1.0.0/x/latti/build/latti/latti`
+as cabal-install's layout had it. Reasons: the inherited layout nested
+the directories of a package's other components inside its library's,
+so a unit's directory, the `${pkgroot}` of its record, was not
+self-contained and two units' outputs were not disjoint, which the Ninja
+export needs. Its layers (platform, compiler, package, component kind,
+optimisation, Backpack instance) are all inputs to the unit id's hash,
+while other inputs (flags, options, dependencies) were in no layer, so
+two configurations of a component shared one directory and rebuilt over
+each other; named by the unit id, they coexist, as §9 wants of every
+input ("inputs to the digest, not directory layers"). The hash is cut
+because a unit's directory prefixes every object path inside it and
+Windows limits paths to 260 characters (§14), the reason cabal-install
+shortens its store's unit ids on Windows; the record keeps the full unit
+id. An executable is linked into `bin/`, which is the unit's install
+`bindir`, and not into Cabal's `build/<name>/<name>`, so it is where a
+Setup's `copy` installs one (§3) and where a dependent's PATH points for
+a build tool; with the executable outside `build/`, the component's
+objects need no `<name>-tmp` directory to keep a module directory from
+clashing with it (Cabal #9498). A Setup-mode unit's test suite or
+benchmark, which `copy` never installs, is run from its Setup's
+`build/<name>/<name>`. The cost is that a configuration no longer used
+keeps its directory until `dist-latti` is removed; §9's collection by
+age is the answer in the store. Whether to copy the project's executables
+somewhere shorter, as cargo copies them up to `target/debug/`, is left
+open.
+
 **Noted (2026-10-15).** Per-unit package dbs (§9) are in the prototype
 (`PLAN.md`, step 5). A store unit's db is `package.db` inside its store
 directory, written into the incoming entry before the rename that

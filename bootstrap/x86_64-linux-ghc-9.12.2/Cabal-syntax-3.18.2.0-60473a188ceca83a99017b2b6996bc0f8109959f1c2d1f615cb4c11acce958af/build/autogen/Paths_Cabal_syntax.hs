@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/Cabal-syntax-3.18.2.0/etc"
+bindir     = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/bin"
+libdir     = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/build"
+dynlibdir  = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/build"
+datadir    = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/data"
+libexecdir = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/libexec"
+sysconfdir = "dist-latti/build/Cabal-syntax-3.18.2.0-60473a188ceca83a/etc"
 
 getBinDir     = catchIO (getEnv "Cabal_syntax_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "Cabal_syntax_libdir")     (\_ -> return libdir)

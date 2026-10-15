@@ -124,7 +124,7 @@ entry of the Hackage index. On all of Hackage it produces the same
 |---|---|
 | Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each rewrote the other's when they shared it. `latti update` downloads the index there |
 | build logs of dependencies | `logs/` under `$LATTI_CACHE_DIR`, default `~/.cache/latti` |
-| every unit's build | `dist-latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17, 2026-10-15). A dependency's tarball is unpacked under `dist-latti/src/`; each unit builds in its own directory under `dist-latti/build/`, which holds its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`. There is no store: a store from before 2026-10-15 under the cache root is dead and can be deleted, and so can a `dist-latti` from before that date |
+| every unit's build | `dist-latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17, 2026-10-15). A dependency's tarball is unpacked under `dist-latti/src/`; each unit builds in its own directory, `dist-latti/build/<unit>/`, named by its unit id with the hash cut to 16 hex digits, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `dist-latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store: a store from before 2026-10-15 under the cache root is dead and can be deleted, and so can a `dist-latti` from before that date |
 
 ## Is it cabal-install?
 

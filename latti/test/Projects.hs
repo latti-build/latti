@@ -24,12 +24,12 @@ module Main (main) where
 
 import Control.Monad (filterM, forM, unless)
 import Data.Char (isSpace)
-import Data.List (dropWhileEnd, isInfixOf, isPrefixOf, isSuffixOf)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf)
 import Data.Maybe (listToMaybe)
 import System.Directory
 import System.Environment (getArgs, getEnvironment)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
-import System.FilePath (takeFileName, (</>))
+import System.FilePath (takeFileName, (<.>), (</>))
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.Process
 
@@ -326,25 +326,18 @@ runStep latti cache dir step = case step of
             hPutStrLn stderr out
         return ok
 
--- | The executable of this name that a build left under @dist-latti@.
+-- | The executable of this name that a build left under @dist-latti@: in
+-- the @bin/@ of a unit's directory, @dist-latti/build/<unit>/bin@, and
+-- nowhere else.
 findBuilt :: FilePath -> String -> IO (Maybe FilePath)
-findBuilt dir exe = listToMaybe <$> go (dir </> "dist-latti")
-  where
-    go path = do
-        isDir <- doesDirectoryExist path
-        if isDir
-            then do
-                entries <- listDirectory path
-                concat <$> mapM (go . (path </>)) entries
-            else do
-                let name = takeFileName path
-                perms <- getPermissions path
-                return
-                    [ path
-                    | name == exe || name == exe ++ ".exe"
-                    , executable perms
-                    , not (".o" `isSuffixOf` name)
-                    ]
+findBuilt dir exe = do
+    let root = dir </> "dist-latti" </> "build"
+    units <- listDirectory root
+    found <-
+        filterM
+            doesFileExist
+            [root </> unit </> "bin" </> name | unit <- units, name <- [exe, exe <.> "exe"]]
+    return (listToMaybe found)
 
 copyTree :: FilePath -> FilePath -> IO ()
 copyTree src dst = do

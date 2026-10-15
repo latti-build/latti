@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/network-uri-2.6.4.2/etc"
+bindir     = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/bin"
+libdir     = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/build"
+dynlibdir  = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/build"
+datadir    = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/data"
+libexecdir = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/libexec"
+sysconfdir = "dist-latti/build/network-uri-2.6.4.2-d620b4013319360a/etc"
 
 getBinDir     = catchIO (getEnv "network_uri_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "network_uri_libdir")     (\_ -> return libdir)

@@ -45,7 +45,7 @@ import Data.List (intercalate)
 import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (replaceExtension, splitDirectories, takeExtension)
+import System.FilePath (replaceExtension, takeExtension)
 
 -- | What the inventory found.
 data ComponentSources = ComponentSources
@@ -94,17 +94,25 @@ data PreprocessedSource = PreprocessedSource
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Where to place the build result (targetDir) and the build artifacts (buildTargetDir).
 
-\* For libraries, targetDir == buildTargetDir, where both the library and
-artifacts are put together.
+\* buildTargetDir is the component's build directory for every component:
+where its preprocessed sources, objects and interfaces go.
 
-\* For executables or foreign libs, buildTargetDir == targetDir/<name-of-target-dir>-tmp, where
-    the targetDir is the location where the target (e.g. the executable) is written to
-    and buildTargetDir is where the compilation artifacts (e.g. Main.o) will live
-  Arguably, this difference should not exist (#9498) (TODO)
+\* For libraries and foreign libraries, targetDir == buildTargetDir: the
+library is written beside its artifacts.
 
-For instance, for a component `cabal-benchmarks`:
-  targetDir == <buildDir>/cabal-benchmarks
-  buildTargetDir == <buildDir>/cabal-benchmarks/cabal-benchmarks-tmp
+\* For executables, test suites and benchmarks, targetDir is the unit's
+bin/, where the executable is linked, so a unit's executables are at
+<unit>/bin/<name> (DESIGN.md §17, 2026-10-15).
+
+Cabal linked an executable into its build directory, <buildDir>/<name>,
+and had to move the artifacts one level down, to <buildDir>/<name>/<name>-tmp,
+so that a module directory could not clash with the executable (#9498).
+With the executable outside the build directory, there is nothing to
+separate.
+
+For instance, for an executable `latti`:
+  targetDir == <unit>/bin
+  buildTargetDir == <buildDir>/latti
 
 Or, for a library `Cabal`:
   targetDir == <buildDir>/.
@@ -117,16 +125,8 @@ shorten, and the paths are used as they are.
 -}
 
 -- | Where a component's artifacts go. See Note [Build Target Dir vs Target Dir].
-buildTargetDirOf :: LocalBuildInfo -> ComponentLocalBuildInfo -> Bool -> SymbolicPath Pkg ('Dir Artifacts)
-buildTargetDirOf lbi clbi isLib
-    -- Libraries use the target dir for building (see above)
-    | isLib = coerceSymbolicPath targetDir
-    -- In other cases, use targetDir/<name-of-target-dir>-tmp
-    | targetDirName : _ <- reverse $ splitDirectories $ getSymbolicPath targetDir =
-        coerceSymbolicPath targetDir </> makeRelativePathEx (targetDirName ++ "-tmp")
-    | otherwise = error "buildTargetDirOf: targetDir is empty"
-  where
-    targetDir = componentBuildDir lbi clbi
+buildTargetDirOf :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg ('Dir Artifacts)
+buildTargetDirOf lbi clbi = coerceSymbolicPath (componentBuildDir lbi clbi)
 
 -- | The inventory of one component. Fails as Cabal's preprocessing did:
 -- a library, foreign library or executable module with no source at all,
@@ -151,10 +151,7 @@ inventory logger lbi target0 = do
         CBench bm -> return (CExe (benchmarkExeV10asExe bm))
         c -> return c
     let bi = componentBuildInfo comp
-        isLib = case comp of
-            CLib{} -> True
-            _ -> False
-        buildTargetDir = buildTargetDirOf lbi clbi isLib
+        buildTargetDir = buildTargetDirOf lbi clbi
         searchDirs = hsSourceDirs bi ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
         -- A test suite's or benchmark's module may be missing: Cabal
         -- left that to the compiler, as its main file could be written

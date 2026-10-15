@@ -74,7 +74,7 @@ import Distribution.Package (HasUnitId (..), PackageName, UnitId, newSimpleUnitI
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (PackageDBX (..))
-import Distribution.Types.ComponentName (ComponentName (..), componentNameString)
+import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.LibraryName (LibraryName (..))
 import Distribution.Types.LibraryVisibility (LibraryVisibility (..))
 import Distribution.Utils.Generic (toUTF8LBS, writeFileAtomic)
@@ -145,8 +145,7 @@ runRun logger ctx opts command = do
                 ]
         executable r = do
             unit <- Map.lookup (runnableUnit r) units
-            name <- componentNameString (runnableComponent r)
-            pure (unitExecutable unit (prettyShow name))
+            pure (unitExecutable unit (runnableComponent r))
         -- The executables of the project that this invocation built, and
         -- for a component, the executables it depends on.
         pathDirs =

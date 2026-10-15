@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/directory-ospath-streaming-0.3/etc"
+bindir     = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/bin"
+libdir     = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/build"
+dynlibdir  = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/build"
+datadir    = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/data"
+libexecdir = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/libexec"
+sysconfdir = "dist-latti/build/directory-ospath-streaming-0.3-6aa2d1a419746274/etc"
 
 getBinDir     = catchIO (getEnv "directory_ospath_streaming_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "directory_ospath_streaming_libdir")     (\_ -> return libdir)

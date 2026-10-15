@@ -335,7 +335,9 @@ step 5.
    dbs and must be removed.
 6. **One build style; copy, register, test** (done 2026-10-15;
    `DESIGN.md` §17). Every unit builds in its own directory under the
-   project's build directory, a dependency's tarball unpacked there;
+   project's build directory, `dist-latti/build/<unit>/`, named by its
+   unit id with the hash cut short, its executables in its `bin/`
+   (2026-10-15), a dependency's tarball unpacked there;
    the store, the copy phase, the `Installed` plan nodes, the
    `-inplace` ids and `BuildStyle` go, and every unit id is hashed. The
    record is one shape, `${pkgroot}`-relative, pointing at the unit's

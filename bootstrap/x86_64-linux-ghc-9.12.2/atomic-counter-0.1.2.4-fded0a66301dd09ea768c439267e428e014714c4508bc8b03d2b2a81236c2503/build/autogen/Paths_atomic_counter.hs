@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/atomic-counter-0.1.2.4/etc"
+bindir     = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/bin"
+libdir     = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/build"
+dynlibdir  = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/build"
+datadir    = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/data"
+libexecdir = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/libexec"
+sysconfdir = "dist-latti/build/atomic-counter-0.1.2.4-fded0a66301dd09e/etc"
 
 getBinDir     = catchIO (getEnv "atomic_counter_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "atomic_counter_libdir")     (\_ -> return libdir)

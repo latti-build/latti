@@ -50,7 +50,7 @@ import qualified System.FilePath as FilePath
 componentActions ::
     Flag ParStrat ->
     SymbolicPath Pkg (Dir Dist) ->
-    -- ^ The unit's directory, which holds its @include/@ and @data/@
+    -- ^ The unit's directory, which holds its @bin/@, @include/@ and @data/@
     Bool ->
     -- ^ Whether this component copies the package's data files: the first
     -- component of the unit does, so a unit copies them once
@@ -150,8 +150,11 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
 
     -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Sources
     targetDir :: SymbolicPath Pkg ('Dir Build)
-    targetDir = componentBuildDir lbi clbi
-    buildTargetDir = buildTargetDirOf lbi clbi isLib
+    targetDir = case comp of
+        CLib{} -> componentBuildDir lbi clbi
+        CFLib{} -> componentBuildDir lbi clbi
+        _ -> coerceSymbolicPath distPref </> makeRelativePathEx "bin"
+    buildTargetDir = buildTargetDirOf lbi clbi
     under :: FilePath -> SymbolicPath Pkg File
     under file = coerceSymbolicPath buildTargetDir </> makeRelativePathEx file
     ppOutputOf PreprocessedSource{ppsSourceFile} = under (dropExtension (getSymbolicPath ppsSourceFile) <.> "hs")

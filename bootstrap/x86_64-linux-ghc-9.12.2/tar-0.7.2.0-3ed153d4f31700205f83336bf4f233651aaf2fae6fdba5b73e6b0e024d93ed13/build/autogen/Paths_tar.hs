@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/tar-0.7.2.0/etc"
+bindir     = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/bin"
+libdir     = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/build"
+dynlibdir  = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/build"
+datadir    = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/data"
+libexecdir = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/libexec"
+sysconfdir = "dist-latti/build/tar-0.7.2.0-3ed153d4f3170020/etc"
 
 getBinDir     = catchIO (getEnv "tar_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "tar_libdir")     (\_ -> return libdir)

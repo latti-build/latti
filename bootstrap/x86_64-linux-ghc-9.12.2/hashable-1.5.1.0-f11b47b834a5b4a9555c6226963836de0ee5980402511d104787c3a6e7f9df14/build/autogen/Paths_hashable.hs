@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/hashable-1.5.1.0/etc"
+bindir     = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/bin"
+libdir     = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/build"
+dynlibdir  = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/build"
+datadir    = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/data"
+libexecdir = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/libexec"
+sysconfdir = "dist-latti/build/hashable-1.5.1.0-f11b47b834a5b4a9/etc"
 
 getBinDir     = catchIO (getEnv "hashable_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "hashable_libdir")     (\_ -> return libdir)

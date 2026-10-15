@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/latti-parsing-0.1.0.0/etc"
+bindir     = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/bin"
+libdir     = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build"
+dynlibdir  = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build"
+datadir    = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/data"
+libexecdir = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/libexec"
+sysconfdir = "dist-latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/etc"
 
 getBinDir     = catchIO (getEnv "latti_parsing_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "latti_parsing_libdir")     (\_ -> return libdir)

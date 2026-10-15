@@ -319,7 +319,7 @@ analyseUnit
         testRun name =
             TestRun
                 { testRunName = name
-                , testRunExecutable = unitExecutable unit nameString
+                , testRunExecutable = unitExecutable unit (CTestName name)
                 , testRunArguments = map (fromPathTemplate . substPathTemplate templateEnv) (Cabal.testOptions testFlags)
                 , testRunPath = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
                 , testRunEnvironment = dataDirsEnvironment plan

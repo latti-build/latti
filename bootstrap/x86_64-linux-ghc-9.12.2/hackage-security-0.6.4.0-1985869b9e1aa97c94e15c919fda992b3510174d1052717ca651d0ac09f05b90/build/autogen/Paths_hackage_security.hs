@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/hackage-security-0.6.4.0/etc"
+bindir     = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/bin"
+libdir     = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/build"
+dynlibdir  = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/build"
+datadir    = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/data"
+libexecdir = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/libexec"
+sysconfdir = "dist-latti/build/hackage-security-0.6.4.0-1985869b9e1aa97c/etc"
 
 getBinDir     = catchIO (getEnv "hackage_security_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "hackage_security_libdir")     (\_ -> return libdir)

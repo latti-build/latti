@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/build"
-libdir     = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/build"
-dynlibdir  = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/build"
-datadir    = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/data"
-libexecdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/libexec"
-sysconfdir = "dist-latti/build/x86_64-linux/ghc-9.12.2/base16-bytestring-1.0.2.0/etc"
+bindir     = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/bin"
+libdir     = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/build"
+dynlibdir  = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/build"
+datadir    = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/data"
+libexecdir = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/libexec"
+sysconfdir = "dist-latti/build/base16-bytestring-1.0.2.0-5e25051077bebeb7/etc"
 
 getBinDir     = catchIO (getEnv "base16_bytestring_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "base16_bytestring_libdir")     (\_ -> return libdir)
