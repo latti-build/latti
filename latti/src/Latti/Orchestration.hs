@@ -140,6 +140,7 @@ import Distribution.Client.Types.ReadyPackage
 import Distribution.Solver.Types.SourcePackage
     ( SourcePackage )
 
+import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import qualified Latti.Lock as L
 import Latti.Locking
 import Latti.Targets
@@ -265,9 +266,18 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             ctxLocalPackages
             lockUse
             Nothing
-    newLock <-
+    planned <-
         either die' pure $
             lockFromPlan root elaboratedPlan elaboratedShared totalIndexState
+    -- With a lock, planning read the index at the lock's index state, which
+    -- need not be the timestamp of an entry: then the plan's state is the
+    -- last entry before it. Both name the same index, and the lock keeps
+    -- the one it has, as uv's lock keeps the exclude-newer it was given.
+    let newLock = case oldLock of
+            Just old
+                | L.lockIndexState old /= NoTimestamp ->
+                    planned{L.lockIndexState = L.lockIndexState old}
+            _ -> planned
     updateLock logger root optDryRun optLocked oldLock newLock
     -- plan.json describes the plan in this build environment; it is
     -- maintained on every run, not cached with the plan, because the
@@ -330,24 +340,11 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
 -- | Compare the lock planning produced with the one on disk, and act:
 -- nothing if they agree; with @--locked@, fail listing the changes; with
 -- @--dry-run@, say what would change; otherwise write the new lock and say
--- what changed.
---
--- One check comes first, whatever the flags: a lock made with a newer index
--- than this machine has. Planning then falls back to the newest index state
--- it has, and writing that back would move the lock to an older index.
+-- what changed. A lock asking for a newer index than this machine has
+-- never gets here: reading the index refuses it (@dieIfRequestedIdxIsNewer@
+-- in "Distribution.Client.IndexUtils").
 updateLock :: Logger -> FilePath -> Bool -> Bool -> Maybe L.Lock -> L.Lock -> IO ()
 updateLock logger root dryRun locked oldLock newLock = do
-    case oldLock of
-        Just old
-            | L.lockIndexState newLock < L.lockIndexState old ->
-                die' $
-                    lockFileName
-                        ++ " was made with the package index as of "
-                        ++ prettyShow (L.lockIndexState old)
-                        ++ ", and the newest index here is from "
-                        ++ prettyShow (L.lockIndexState newLock)
-                        ++ ". Run 'latti update'."
-        _ -> pure ()
     case oldLock of
         Just old | old == newLock -> pure ()
         _

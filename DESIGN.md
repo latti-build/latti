@@ -469,6 +469,22 @@ is listed below.
   bound moves `split` only; requiring a newer `splitmix` releases `splitmix`
   alone, and `random` stays at its locked 1.2.1.3 although 1.3 is in the
   index.
+- **The lock's index state is any instant up to the newest entry
+  (2026-10-15).** Planning reads the index as of the lock's `index-state`,
+  which need not be the timestamp of an entry: an instant between two
+  entries means the earlier one, and the lock keeps the value as written,
+  as uv's lock keeps the `exclude-newer` it was given. An instant past the
+  newest entry of the local index is refused, naming both and asking for
+  `latti update`: those entries are not on this machine yet, and planning
+  at an older state would build something other than the lock describes.
+  Both rules are cabal-install's for `index-state`, and the refusal is its
+  code (`IndexUtils.dieIfRequestedIdxIsNewer`). A state written by hand,
+  such as a project's upstream `index-state` carried into a lock
+  (`harness/`), then works unchanged. This replaces a check of latti's own
+  that compared the lock's state with the one planning landed on, and so
+  also refused a lock whose state fell between entries. Implemented in
+  `latti/` (`Latti.Orchestration.planProject`); `latti-projects` checks
+  both cases on `backpack`.
 - **The tarball is checked against the lock.** Before a package is
   unpacked, its tarball's SHA-256 must be the one the plan pins, which with
   a lock is the lock's `tarball-hash`. A different tarball fails the build

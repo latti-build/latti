@@ -63,7 +63,11 @@ there is no `--with`.
 **The lock.** Planning without `latti.lock` in the project root runs the
 solver and writes the lock. Planning with one does not solve: the plan is
 built from the lock (`DESIGN.md` §5), at the lock's index state, so a
-`latti update` changes nothing until the lock is deleted. A lock that does
+`latti update` changes nothing until the lock is deleted. The index state
+may be any instant up to the newest entry of the local index, and the lock
+keeps it as written; one past that is refused with a request to run
+`latti update`, as cabal-install refuses such an `index-state`. A lock
+that does
 not fit the project (a dependency it lacks, a bound it breaks, another
 compiler) is solved around: the solver holds every locked package at its
 version and releases only those in its conflict set, and the lock is

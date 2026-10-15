@@ -34,7 +34,7 @@ unit's build included, starts empty each time. It is not part of `cabal test`.
 | project | what it covers |
 |---|---|
 | `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a dependency's build, the project's build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
-| `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan` |
+| `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan`; then a hand-set index state in the lock, between two index entries (accepted and kept as written) and past the newest one (refused) |
 | `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
 | `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against a Cabal built as a dependency |
 | `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, which is compiled against the setup dependencies plus the Cabal that `Cabal-hooks` brings into the setup closure, both built as dependencies |

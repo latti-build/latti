@@ -52,6 +52,8 @@ data Step
       ColdLock
     | -- | Replace the one occurrence of a text in a project file.
       Edit FilePath String String
+    | -- | Set the @index-state:@ of @latti.lock@, as a hand-edited lock would.
+      SetIndexState String
     | -- | Run @latti@ with these arguments; it must exit successfully, and
       -- its output must contain each of the first texts and none of the
       -- second.
@@ -113,6 +115,17 @@ projects =
         , Export [("backpack", "instantiated\n")]
         , UpToDate ["build", "--locked"]
         , ColdLock
+        , -- An index state between two entries of the index plans at the
+          -- earlier one and is kept as written: --locked allows no change.
+          -- The project depends on base alone, so no pin can disagree with
+          -- the older index. ColdLock deleted dist-latti, so the first
+          -- build builds again.
+          SetIndexState "2020-01-01T00:00:00Z"
+        , Latti ["build", "--locked"]
+        , UpToDate ["build", "--locked"]
+        , -- One past the newest entry is refused.
+          SetIndexState "2099-01-01T00:00:00Z"
+        , Fails ["build"] ["requested index-state (2099-01-01T00:00:00Z)", "Run 'latti update'"] ["Building"]
         ]
     , Project
         "configure"
@@ -242,6 +255,15 @@ runStep latti cache dir step = case step of
                 writeFile path (before ++ new ++ drop (length old) after)
                 report ("edit " ++ file) True ""
             Nothing -> report ("edit " ++ file) False (show old ++ " not found")
+    SetIndexState ts -> do
+        let path = dir </> "latti.lock"
+            set line
+                | "index-state:" `isPrefixOf` line = "index-state: " ++ ts
+                | otherwise = line
+        text <- readFile path
+        let ls = lines text
+        length text `seq` writeFile path (unlines (map set ls))
+        report ("set index-state " ++ ts) (any ("index-state:" `isPrefixOf`) ls) "latti.lock has no index-state"
     Succeeds args has lacks -> expect True args has lacks
     Fails args has lacks -> expect False args has lacks
     PlanJson has -> do
