@@ -1507,6 +1507,23 @@ plus a Windows CI job from the first commit:
   content-addressed store, no action-keyed cache across checkouts and no
   remote cache, which are §9 and §11.
 
+- Build tools bundled as `latti` subcommands, such as `latti hsc2hs`
+  (decided 2026-10-15). Go ships `cgo` as `go tool cgo` because the Go
+  distribution is its own toolchain; Lattice's toolchain is GHC, provided
+  separately (§10). A bundled tool would break the export rule that no
+  latti helper appears in a command (§13), so the bootstrap export would
+  need latti to build latti (§17). It would also have no version for
+  `build-tool-depends` to resolve against, and its identity in action
+  digests would change with every latti release (§9). And it would help
+  only latti users. If Lattice comes to maintain a replacement for an
+  unmaintained tool (`hsc2hs`, `c2hs`, …), the replacement is its own
+  package, published with its own version and built into the store on
+  first use, like the helpers in §10 (cargo's `bindgen` and `cc` are
+  crates for the same reason). Splitting `hsc2hs`'s
+  generate-compile-run pipeline into separate actions is an action-graph
+  question (§8), independent of who ships the tool. To run a tool by
+  hand, `latti run hsc2hs …` puts build tools on the PATH (§13).
+
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction
 keeps them possible); Backpack implementation; toolchain provisioning;
