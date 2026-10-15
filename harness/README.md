@@ -53,11 +53,9 @@ refreshes it.
 
 latti's project file has no `index-state`. On the first run, the script
 writes a `latti.lock` with a header and no packages, carrying the pinned
-index state; latti plans at that state and solves around the empty lock.
-The value has to be the timestamp of an index entry, the last one at or
-before upstream's `index-state`: latti compares the lock's index state
-with the one planning lands on and refuses a lock that looks newer than
-the index. latti's own lock replaces the seed after the first build.
+index state; latti plans at that state and solves around the empty lock,
+and its own lock replaces the seed after the first build, keeping the
+index state.
 
 Each run asks GitHub for the latest release and says when the pin is
 behind.
@@ -71,11 +69,7 @@ behind.
    Compare that file (`cabal.project.upstream` in the source tree) with
    `harness/PROJECT/cabal.project`, bring the translation up to date, and
    record the new hash.
-3. Set `index_state` to upstream's `index-state`. Unless that is an
-   entry's timestamp, the first build fails with "latti.lock was made with
-   the package index as of …, and the newest index here is from T": T is
-   the value to use. Delete `latti.lock` from the source tree and run
-   again.
+3. Set `index_state` to upstream's `index-state`.
 4. Run with `--fresh`.
 
 ## Projects
