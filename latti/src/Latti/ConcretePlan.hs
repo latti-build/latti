@@ -44,7 +44,7 @@ module Latti.ConcretePlan (
     ConcreteUnit (..),
     concretise,
     elaboratedPlanPackage,
-    componentExecutable,
+    unitExecutable,
     dataDirsEnvironment,
     registeredPackageDBs,
 ) where
@@ -346,12 +346,12 @@ planPackageExePaths layout env =
                             _ -> [""]
          in binDirectoryFor layout env elab <$> executables
 
--- | Where an executable or test suite of a unit is once built, named
--- without its directory: the file 'binDirectoryFor' holds, with this
--- machine's executable extension.
-componentExecutable :: DistDirLayout -> BuildEnvironment -> ConcreteUnit -> String -> FilePath
-componentExecutable layout env ConcreteUnit{unitPlan} name =
-    binDirectoryFor layout env unitPlan name </> name <.> exeExtension
+-- | Where an executable, test suite or benchmark of a unit is once
+-- built, named without its directory: under the unit's build directory,
+-- with this machine's executable extension.
+unitExecutable :: ConcreteUnit -> String -> FilePath
+unitExecutable ConcreteUnit{unitBuildDirectory} name =
+    unitBuildDirectory </> "build" </> name </> name <.> exeExtension
 
 -- | The directory that holds one executable of a unit: where the link
 -- writes it, under the unit's build directory.

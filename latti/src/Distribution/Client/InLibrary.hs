@@ -15,13 +15,12 @@
 -- The build phase is latti's own driver: for each component in build
 -- order, "Latti.Analysis.Component" lists its actions and
 -- "Latti.Execute" runs them (PLAN.md, action graph step 3). There is no
--- copy phase, and the register phase writes the unit's records itself
--- ("Distribution.Client.ProjectBuilding.UnpackedPackage", step 6); the
--- test phase is still Cabal's.
+-- copy phase; the register phase writes the unit's records itself
+-- ("Distribution.Client.ProjectBuilding.UnpackedPackage") and the test
+-- phase runs the record's test runs ("Latti.Test") (step 6).
 module Distribution.Client.InLibrary (
     configureAction,
     build,
-    test,
 )
 where
 
@@ -39,7 +38,6 @@ import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag, toFlag)
 import Distribution.Simple.PackageDescription (readHookedBuildInfo)
 import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub, setupMessage)
 import qualified Distribution.Simple.Setup as Cabal
-import qualified Distribution.Simple.Test as Cabal
 import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo)
 import Distribution.Types.ParStrat (ParStratX (..))
 import Distribution.Types.TargetInfo (TargetInfo (..))
@@ -148,12 +146,3 @@ build logger stdio flags lbi = do
                 componentActions numJobs distPref first target lbi sources
         setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
         mapM_ (execute logger stdio lbi) actions
-
-test ::
-    Logger -> Stdio ->
-    Cabal.TestFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO ()
-test logger stdio flags lbi args =
-    Cabal.test args logger stdio (localPkgDescr lbi) lbi flags

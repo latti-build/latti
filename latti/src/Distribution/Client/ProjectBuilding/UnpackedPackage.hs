@@ -45,6 +45,7 @@ import Distribution.Client.ProjectPlanning.Types
 import Distribution.Client.RebuildMonad
 import Latti.ConcretePlan
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, unitRecords)
+import qualified Latti.Test
 
 import Distribution.Client.FileMonitor
 import qualified Distribution.Client.InLibrary as InLibrary
@@ -238,13 +239,14 @@ runRegister
                     HcPkg.defaultRegisterOptions{HcPkg.registerMultiInstance = True}
             return records
 
--- | The test phase. A test suite writes to the terminal.
+-- | The test phase: the runs of the record, by "Latti.Test"; a Setup
+-- executable's @test@ in Setup mode. A test suite writes to the terminal.
 runTest :: Runner -> Configured -> TestStep -> IO ()
-runTest runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured TestStep{testFlags, testArgs} =
+runTest runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configured step@TestStep{testFlags, testArgs} =
     annotateFailure runnerLogFile TestsFailed $
         case configured of
             ConfiguredInLibrary lbi -> withLogging runner terminal $ \l s ->
-                InLibrary.test l s testFlags lbi testArgs
+                Latti.Test.runTests l s lbi step
             ConfiguredSetup exe ->
                 runSetup runner terminal exe Cabal.testCommand Cabal.testCommonFlags
                     (filterTestFlags testFlags (setupCabalVersion unitSetup))

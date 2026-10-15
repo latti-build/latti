@@ -22,6 +22,7 @@ module Latti.Analysis (
     BuildStep (..),
     RegisterStep (..),
     TestStep (..),
+    TestRun (..),
 
     -- * Analysis
     analysePlan,
@@ -43,7 +44,12 @@ import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
+import Distribution.Simple.Compiler (compilerInfo)
+import Distribution.Simple.InstallDirs (PathTemplate, PathTemplateEnv, PathTemplateVariable (..), fromPathTemplate, initialPathTemplateEnv, substPathTemplate, toPathTemplate)
 import qualified Distribution.Simple.Setup as Cabal
+import Distribution.Simple.Setup (TestShowDetails (..))
+import qualified Distribution.Types.LocalBuildConfig as LBC
+import Distribution.Types.UnqualComponentName (UnqualComponentName, unUnqualComponentName)
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.ComponentName (ComponentName (..))
@@ -55,7 +61,10 @@ import Latti.Provider (unitDistDirectory)
 
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
+import Data.Function ((&))
 import Data.Functor.Identity (Identity (..))
+import Data.Maybe (listToMaybe)
+import System.FilePath ((<.>), (</>))
 
 --------------------------------------------------------------------------------
 -- The unit record
@@ -139,10 +148,41 @@ data RegisterStep = RegisterStep
     -- ^ The unit's db, 'unitPackageDB'.
     }
 
--- | The test phase: what @Setup test@ is given.
+-- | The test phase: the runs of the unit's test suites that the targets
+-- name, as data ("Latti.Test" runs them), and what @Setup test@ is given
+-- in Setup mode.
 data TestStep = TestStep
     { testFlags :: Cabal.TestFlags
     , testArgs :: [String]
+    , testRuns :: [TestRun]
+    }
+
+-- | One test suite's run (DESIGN.md §8, /test/): the executable, its
+-- arguments, what goes on its PATH and in its environment, and where its
+-- output is logged. The log file's name is a template over the suite's
+-- result, so it is settled when the run is over.
+data TestRun = TestRun
+    { testRunName :: UnqualComponentName
+    , testRunExecutable :: FilePath
+    , testRunArguments :: [String]
+    -- ^ The @test-options@, their templates substituted.
+    , testRunPath :: [FilePath]
+    -- ^ Directories put in front of the PATH: the build tools the unit
+    -- depends on, then @extra-prog-path@.
+    , testRunEnvironment :: [(String, Maybe String)]
+    -- ^ The @<pkg>_datadir@ variables of the plan's units with data files.
+    , testRunWrapper :: Maybe FilePath
+    -- ^ A program to run the executable through, @--test-wrapper@.
+    , testRunTixFile :: Maybe FilePath
+    -- ^ With coverage, the @.tix@ file the run writes, @HPCTIXFILE@.
+    , testRunLogDir :: FilePath
+    -- ^ @test/@ under the unit's directory.
+    , testRunLogTemplate :: PathTemplate
+    -- ^ The human-readable log's name under the log directory.
+    , testRunTemplateEnv :: PathTemplateEnv
+    -- ^ The variables of the templates, the result excepted.
+    , testRunShowDetails :: TestShowDetails
+    , testRunKeepTix :: Bool
     }
 
 --------------------------------------------------------------------------------
@@ -266,9 +306,47 @@ analyseUnit
             | otherwise = Nothing
 
         testArgs = setupHsTestArgs pkg
+        testFlags = setupHsTestFlags pkg (commonFlags testArgs)
         unitTest
             | null (elabTestTargets pkg) = Nothing
-            | otherwise = Just TestStep{testFlags = setupHsTestFlags pkg (commonFlags testArgs), testArgs}
+            | otherwise = Just TestStep{testFlags, testArgs, testRuns = map testRun testSuiteNames}
+        testSuiteNames = [name | ComponentTarget (CTestName name) _ <- elabTestTargets pkg]
+
+        -- A test suite's run: the executable the link wrote, the options
+        -- with their templates substituted, the build tools on the PATH,
+        -- the data directories in the environment, the tix file when
+        -- coverage is on, and the logs under the unit's test directory.
+        testRun name =
+            TestRun
+                { testRunName = name
+                , testRunExecutable = unitExecutable unit nameString
+                , testRunArguments = map (fromPathTemplate . substPathTemplate templateEnv) (Cabal.testOptions testFlags)
+                , testRunPath = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
+                , testRunEnvironment = dataDirsEnvironment plan
+                , testRunWrapper = Cabal.flagToMaybe (Cabal.testWrapper testFlags)
+                , testRunTixFile =
+                    [ unitBuildDirectory unit </> "hpc" </> way </> "tix" </> nameString <.> "tix"
+                    | LBC.exeCoverage options && LBC.libCoverage options
+                    ]
+                        & listToMaybe
+                , testRunLogDir = unitBuildDirectory unit </> "test"
+                , testRunLogTemplate = Cabal.fromFlagOrDefault (toPathTemplate "$pkgid-$test-suite.log") (Cabal.testHumanLog testFlags)
+                , testRunTemplateEnv = templateEnv
+                , testRunShowDetails = Cabal.fromFlagOrDefault Cabal.Always (Cabal.testShowDetails testFlags)
+                , testRunKeepTix = Cabal.fromFlagOrDefault False (Cabal.testKeepTix testFlags)
+                }
+          where
+            nameString = unUnqualComponentName name
+            templateEnv =
+                initialPathTemplateEnv (packageId pkg) (installedUnitId pkg) (compilerInfo (pkgConfigCompiler (envShared env))) (pkgConfigPlatform (envShared env))
+                    ++ [(TestSuiteNameVar, toPathTemplate nameString)]
+            -- The way the test suite was linked, which is where its
+            -- coverage files are; 'Distribution.Simple.Hpc.guessWay'.
+            options = elabBuildOptions pkg
+            way
+                | LBC.withProfExe options = "prof"
+                | LBC.withDynExe options = "dyn"
+                | otherwise = "vanilla"
 
 -- | The packages a Setup executable is compiled against, and the only ones
 -- it sees: other packages in the environment are hidden, so the Setup

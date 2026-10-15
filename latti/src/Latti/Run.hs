@@ -146,7 +146,7 @@ runRun logger ctx opts command = do
         executable r = do
             unit <- Map.lookup (runnableUnit r) units
             name <- componentNameString (runnableComponent r)
-            pure (componentExecutable layout env unit (prettyShow name))
+            pure (unitExecutable unit (prettyShow name))
         -- The executables of the project that this invocation built, and
         -- for a component, the executables it depends on.
         pathDirs =

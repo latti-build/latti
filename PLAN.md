@@ -333,9 +333,8 @@ step 5.
    of an inplace unit is keyed by its db and watches it, so an old build
    directory registers again on the next build; a store from before this step has no per-unit
    dbs and must be removed.
-6. **One build style; copy, register, test** (`DESIGN.md` §17,
-   2026-10-15; the build style, copy and register done 2026-10-15, the
-   test record to come). Every unit builds in its own directory under the
+6. **One build style; copy, register, test** (done 2026-10-15;
+   `DESIGN.md` §17). Every unit builds in its own directory under the
    project's build directory, a dependency's tarball unpacked there;
    the store, the copy phase, the `Installed` plan nodes, the
    `-inplace` ids and `BuildStyle` go, and every unit id is hashed. The

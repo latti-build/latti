@@ -49,6 +49,7 @@ library
         Latti.Provider
         Latti.Run
         Latti.Targets
+        Latti.Test
         Latti.Update
 
         Distribution.Client.Dependency
@@ -244,9 +245,6 @@ library
         Distribution.Simple.SetupHooks.Internal
         Distribution.Simple.SetupHooks.Rule
         Distribution.Simple.SrcDist
-        Distribution.Simple.Test
-        Distribution.Simple.Test.ExeV10
-        Distribution.Simple.Test.LibV09
         Distribution.Simple.Test.Log
         Distribution.Simple.Utils
         Distribution.TestSuite
