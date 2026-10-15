@@ -1,0 +1,229 @@
+#!/bin/sh
+# Build a pinned release of a real project with latti. See harness/README.md.
+#
+# POSIX sh, so that it runs under sh, bash, zsh and Git Bash alike.
+
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: harness/run [OPTIONS] PROJECT [-- LATTI-BUILD-ARGS...]
+
+Download PROJECT's pinned release, put the project file from
+harness/PROJECT/ in place of its own, and build it with `latti build`,
+then check that a second `latti build --locked` is up to date.
+Arguments after -- go to both builds.
+
+Projects: hls
+
+Options:
+  --fresh     start from a fresh source tree and an empty store
+  --update    run `latti update` before building
+  -h, --help  show this help
+
+Environment:
+  LATTI              the latti executable; by default, harness/run builds
+                     latti:exe:latti with cabal and uses that
+  GHC                the compiler, passed to latti as -w (default: ghc)
+  LATTI_HARNESS_DIR  where downloads, sources, the store and logs go
+                     (default: $XDG_CACHE_HOME/latti-harness, else
+                     ~/.cache/latti-harness)
+EOF
+}
+
+say() { printf 'harness: %s\n' "$*" >&2; }
+die() { say "$*"; exit 1; }
+
+fresh=false
+update=false
+while [ $# -gt 0 ]; do
+    case $1 in
+        --fresh) fresh=true ;;
+        --update) update=true ;;
+        -h | --help) usage; exit 0 ;;
+        --) die "missing PROJECT before --" ;;
+        -*) die "unknown option '$1'; see harness/run --help" ;;
+        *) break ;;
+    esac
+    shift
+done
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+project=$1
+shift
+if [ $# -gt 0 ]; then
+    [ "$1" = -- ] || die "unexpected argument '$1'; arguments for latti go after --"
+    shift
+fi
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+spec=$repo/harness/$project
+[ -f "$spec/pin.sh" ] || die "no project '$project' (no $spec/pin.sh)"
+. "$spec/pin.sh"
+
+state=${LATTI_HARNESS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/latti-harness}
+cache=$state/cache
+work=$state/$project
+src=$work/$name-$version
+log=$work/build.log
+ghc=${GHC:-ghc}
+
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1"
+    else
+        shasum -a 256 "$1"
+    fi | cut -d' ' -f1
+}
+
+# Run latti in the source tree, against the harness's cache and store.
+latti_() {
+    if [ -n "${GHC:-}" ]; then
+        (cd "$src" && LATTI_CACHE_DIR=$cache "$latti" -w "$GHC" "$@")
+    else
+        (cd "$src" && LATTI_CACHE_DIR=$cache "$latti" "$@")
+    fi
+}
+
+# The platform as latti's lock spells it, or nothing if this script does
+# not know how.
+platform() {
+    case $(uname -m) in
+        x86_64 | amd64) arch=x86_64 ;;
+        aarch64 | arm64) arch=aarch64 ;;
+        *) return 0 ;;
+    esac
+    case $(uname -s) in
+        Linux) os=linux ;;
+        Darwin) os=osx ;;
+        FreeBSD) os=freebsd ;;
+        MINGW* | MSYS* | CYGWIN*) os=windows ;;
+        *) return 0 ;;
+    esac
+    printf '%s-%s\n' "$arch" "$os"
+}
+
+# --- latti -------------------------------------------------------------------
+
+if [ -n "${LATTI:-}" ]; then
+    latti=$LATTI
+else
+    say "building latti"
+    (cd "$repo" && cabal build -v0 latti:exe:latti) || die "cabal could not build latti"
+    latti=$(cd "$repo" && cabal list-bin -v0 latti:exe:latti)
+fi
+say "latti: $latti"
+say "ghc: $(command -v "$ghc" || printf '%s' "$ghc") $("$ghc" --numeric-version)"
+say "state: $state"
+
+# --- is the pin the latest release? ------------------------------------------
+
+latest=$(curl -fsS --max-time 10 "$releases" 2>/dev/null |
+    sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || latest=
+if [ -n "$latest" ] && [ "$latest" != "$version" ]; then
+    say "note: $name $latest is out; the pin is $version"
+fi
+
+# --- the source --------------------------------------------------------------
+
+if $fresh; then
+    say "fresh: removing the source tree and the store"
+    rm -rf "$src"
+    if [ -d "$cache" ]; then
+        for entry in "$cache"/* "$cache"/.[!.]*; do
+            [ -e "$entry" ] || continue
+            [ "$entry" = "$cache/packages" ] || rm -rf "$entry"
+        done
+    fi
+fi
+mkdir -p "$state/downloads" "$cache" "$work"
+
+tarball=$state/downloads/$name-$version.tar.gz
+if [ ! -f "$tarball" ]; then
+    say "downloading $url"
+    curl -fL --retry 3 -o "$tarball.part" "$url" || die "download failed"
+    mv "$tarball.part" "$tarball"
+fi
+actual=$(sha256 "$tarball")
+[ "$actual" = "$sha256" ] ||
+    die "$tarball has sha256 $actual, and pin.sh says $sha256; delete it to download again"
+
+if [ ! -d "$src" ]; then
+    say "unpacking into $src"
+    unpack=$work/unpack
+    rm -rf "$unpack"
+    mkdir -p "$unpack"
+    tar -xzf "$tarball" -C "$unpack"
+    [ -d "$unpack/$name-$version" ] || die "the tarball has no top-level $name-$version/"
+    mv "$unpack/$name-$version" "$src"
+    rmdir "$unpack"
+    mv "$src/cabal.project" "$src/cabal.project.upstream"
+fi
+
+actual=$(sha256 "$src/cabal.project.upstream")
+[ "$actual" = "$upstream_project_sha256" ] ||
+    die "upstream's cabal.project has sha256 $actual, and pin.sh says $upstream_project_sha256: check harness/$project/cabal.project against it"
+cp "$spec/cabal.project" "$src/cabal.project"
+
+# latti's project file has no index-state. A lock with a header and no
+# packages carries it: latti plans at the lock's index state and solves
+# around the lock for the packages it lacks.
+if [ -n "${index_state:-}" ] && [ ! -f "$src/latti.lock" ]; then
+    p=$(platform)
+    if [ -n "$p" ]; then
+        say "seeding latti.lock with index-state $index_state"
+        cat >"$src/latti.lock" <<EOF
+lock-version: 1
+compiler: ghc-$("$ghc" --numeric-version)
+platforms: $p
+index-state: $index_state
+EOF
+    else
+        say "warning: unknown platform $(uname -m)-$(uname -s); planning at the newest index state, not $index_state"
+    fi
+fi
+
+# --- build -------------------------------------------------------------------
+
+if $update || [ ! -d "$cache/packages" ]; then
+    latti_ update || die "latti update failed"
+fi
+
+say "building $name $version; the log is $log"
+start=$(date +%s)
+status_file=$work/build.status
+{
+    status=0
+    latti_ build "$@" || status=$?
+    printf '%s\n' "$status" >"$status_file"
+} 2>&1 | tee "$log"
+status=$(cat "$status_file")
+elapsed=$(($(date +%s) - start))
+took="$((elapsed / 60))m $((elapsed % 60))s"
+
+if [ "$status" -ne 0 ]; then
+    printf 'FAIL %s %s: latti build exited %s after %s; see %s\n' \
+        "$name" "$version" "$status" "$took" "$log"
+    exit 1
+fi
+
+for arg in "$@"; do
+    if [ "$arg" = --dry-run ]; then
+        printf 'ok   %s %s: planned in %s (dry run)\n' "$name" "$version" "$took"
+        exit 0
+    fi
+done
+
+second=$(latti_ build --locked "$@" 2>&1) || {
+    printf '%s\n' "$second" >&2
+    printf 'FAIL %s %s: built in %s, and a second latti build --locked failed\n' \
+        "$name" "$version" "$took"
+    exit 1
+}
+last=$(printf '%s\n' "$second" | sed '/^$/d' | tail -n 1)
+if [ "$last" != "Up to date" ]; then
+    printf '%s\n' "$second" >&2
+    printf 'FAIL %s %s: built in %s, and a second latti build --locked was not up to date\n' \
+        "$name" "$version" "$took"
+    exit 1
+fi
+printf 'ok   %s %s: built in %s, and a second build is up to date\n' "$name" "$version" "$took"

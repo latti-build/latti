@@ -149,6 +149,9 @@ cabal run gpd-differential -- ../../cabal
 # how often Hackage would force a universal lock to fork (DESIGN.md §5)
 cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar --all-versions
+
+# real projects, built with latti from a pinned release (harness/README.md)
+harness/run hls -- -j            # haskell-language-server; local only, not CI
 ```
 
 The bar for a parser change is **zero disagreements** with the reference on

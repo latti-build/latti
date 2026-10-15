@@ -1,0 +1,33 @@
+-- haskell-language-server 2.15.0.0's cabal.project, in the subset latti
+-- reads (latti/README.md). harness/run puts it in place of upstream's, which
+-- it keeps beside it as cabal.project.upstream.
+--
+-- Left out, and why:
+--   index-state                  no such field; harness/run seeds latti.lock
+--                                with it instead
+--   tests, benchmarks            always enabled in latti
+--   test-show-details,
+--   test-options                 latti has no such options
+--   write-ghc-environment-files  latti writes none
+--   package * ghc-options -haddock
+--                                no package sections; it only puts haddock
+--                                comments into interface files
+--   the if impl(ghc ...) blocks  no conditionals; this file is for GHC 9.12,
+--                                for which none of them applies
+
+packages:
+  ./
+  ./shake-bench
+  ./hls-graph
+  ./ghcide
+  ./hls-plugin-api
+  ./hls-test-utils
+
+constraints:
+  ghc-check -ghc-check-use-package-abis,
+  ghc-lib-parser-ex -auto,
+  stylish-haskell +ghc-lib,
+  monad-control >=1.0.3
+
+allow-newer:
+  cabal-install-parsers:Cabal-syntax
