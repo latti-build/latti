@@ -1,0 +1,27 @@
+# The fixpoint check of DESIGN.md §17: latti is built from the committed
+# export with ninja, and the latti so built must write that export back
+# unchanged. Linux only until an export is made on Windows; the Windows
+# job needs a machine with GHC, ninja and an MSYS2 sh to make the first
+# one (PLAN.md step 8).
+name: bootstrap
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.12.2"
+          cabal-version: "latest"
+      - run: sudo apt-get install -y ninja-build
+      - run: sh bootstrap/bootstrap.sh
+      - run: .local/bin/latti --version
+      # The check plans from latti.lock, which reads the pinned .cabal
+      # files from the Hackage index.
+      - run: .local/bin/latti update
+      - run: sh bootstrap/check.sh

@@ -1314,7 +1314,11 @@ from cabal's default. Leaning yes.
   a depfile's paths from its own directory). The tools are Ninja
   variables, set in a `vars.ninja` the exporter writes with the names
   latti found the programs by, less the compiler's version suffix
-  (`ghc-pkg`, not `ghc-pkg-9.12.2`), for the user to edit. Two rules,
+  (`ghc-pkg`, not `ghc-pkg-9.12.2`), for the user to edit; the
+  compiler's library directory, which the boot packages' records point
+  into and hsc2hs and the dynamic links name, is `ghc_libdir` in a
+  separate `ghc.ninja`, the one file of the export that is the
+  machine's and not committed. Two rules,
   with and without a response file, both `restat`, so a `ghc --make`
   that rewrote nothing does not cascade. The generated inputs are stored
   under the export, one directory per unit id, and copied into place by
@@ -1718,7 +1722,14 @@ export for the host's OS and GHC version, and CI checks the fixpoint:
 the export the bootstrapped latti produces must equal the committed one,
 which proves the export fresh and the exporter deterministic, as the §9
 digests need. That check is a Ninja validation on the link edge of
-`latti`, which is what validations are for.
+`latti`, which is what validations are for. *Implemented (2026-10-15,
+`PLAN.md` step 8)* as a script instead, `bootstrap/check.sh`: the
+export names its own directory in its header and its `include` line, so
+the check copies the committed directory aside, has the bootstrapped
+latti write the export over it from the committed `latti.lock`, and
+compares the two; a validation inside the build file could not compare
+a directory with itself. The committed export is the Linux one; the
+Windows one has to be made on Windows.
 
 **Decided (2026-10-15).** One build style, and no store in the prototype.
 The two styles inherited from cabal-install, the store build (unpack

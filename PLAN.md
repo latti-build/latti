@@ -364,11 +364,20 @@ step 5.
    executables; latti itself builds from its export, and the latti that
    `ninja` built writes a byte-identical export, which is step 8's
    fixpoint check. Windows waits for CI (step 8 and §14).
-8. **Bootstrap.** `bootstrap/` holds the committed exports per OS and
-   GHC version; `mise run bootstrap` runs `ninja` on the one for the
-   host and copies the binary into `.local/bin`; the Windows
-   prerequisite is an MSYS2 `sh` for `network`'s configure script. CI
-   runs the fixpoint validation.
+8. **Bootstrap** (done 2026-10-15 on Linux). `latti.lock` is committed
+   and `bootstrap/x86_64-linux-ghc-9.12.2/` holds the export of
+   `latti:exe:latti` from it; `bootstrap/bootstrap.sh`, behind `mise run
+   bootstrap`, picks the export for the machine's GHC, runs `ninja` on
+   it and copies the binary into `.local/bin`; `bootstrap/export.sh`
+   rewrites the export and `bootstrap/check.sh` builds from it and
+   checks the bootstrapped latti writes it back unchanged, which the
+   `bootstrap` workflow runs on every push. The check regenerates and
+   compares rather than running as a Ninja validation on the link edge:
+   the export names its own directory in two lines, so the comparison
+   is of the directory before and after, which a validation inside the
+   build file cannot do. The Windows export waits for a Windows machine
+   with GHC, `ninja` and an MSYS2 `sh` to make the first one; the
+   workflow then gains a Windows job.
 
 M0's engine then takes the action graph as its input, and the Ninja
 export of the per-module plan (static compile edges, one dyndep edge per

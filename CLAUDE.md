@@ -109,10 +109,17 @@ corpus, from a sibling checkout. That layout is fixed:
 <parent>/cabal   (a checkout of haskell/cabal)
 ```
 
-Toolchain: GHC 9.12.4 and cabal from ghcup. `mise.toml` is for dogfooding:
-`mise run bootstrap` builds `latti` with cabal and installs it into
-`.local/bin` (ignored), which mise puts on `PATH` inside the checkout. Rerun
-it to pick up changes; nothing rebuilds it automatically.
+Toolchain: GHC 9.12.2 and cabal from ghcup, plus `ninja`. `mise.toml` is
+for dogfooding: `mise run bootstrap` builds `latti` with `ninja` from the
+committed export under `bootstrap/` (one per platform and GHC version,
+made by `latti plan --format ninja` from `latti.lock`) and installs it
+into `.local/bin` (ignored), which mise puts on `PATH` inside the
+checkout. Rerun it to pick up changes; nothing rebuilds it
+automatically. When the plan, the lock or the exporter changes, `mise run
+bootstrap-export` rewrites the export and it is committed; `mise run
+bootstrap-check` is CI's fixpoint check, that the bootstrapped `latti`
+writes the committed export back unchanged. `mise run bootstrap-cabal`
+is the old way, for a machine without an export.
 
 ```console
 # from the repository root: latti-parsing, cabal-parsing-description, latti

@@ -103,7 +103,7 @@ import Data.Maybe (fromMaybe, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist, exeExtension)
-import System.FilePath (joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
+import System.FilePath (isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
@@ -120,6 +120,10 @@ data Graph = Graph
     -- ^ The project's build directory, under the root.
     , graphPlatform :: Platform
     , graphCompilerId :: CompilerId
+    , graphCompilerLibDir :: FilePath
+    -- ^ The compiler's library directory, which the boot packages'
+    -- records point into: the one path of the machine the commands
+    -- name that is neither under the root nor a tool.
     , graphPrograms :: [(String, FilePath)]
     -- ^ The programs of the machine the build was configured with, by
     -- name: what the commands name a tool by its path may refer to.
@@ -287,6 +291,7 @@ planGraph logger root dist env settings plan builds = do
             , graphDistDirectory = dist
             , graphPlatform = pkgConfigPlatform (envShared env)
             , graphCompilerId = compilerId (pkgConfigCompiler (envShared env))
+            , graphCompilerLibDir = fromMaybe "" (Map.lookup "LibDir" (compilerProperties (pkgConfigCompiler (envShared env))))
             , graphPrograms = [(programId prog, programPath prog) | prog <- configuredPrograms (envPrograms env)]
             , graphSources = sourceEdges dist unitGraphs
             , graphUnits = unitGraphs
@@ -420,8 +425,9 @@ inLibraryGraph
 
         -- A Configure unit's script runs now, as the build would run it,
         -- so that what its .buildinfo adds is in the actions; the export
-        -- runs it again before the compiles.
-        (lbi, configureEdges, configureStamp) <- case unitConfigure of
+        -- runs it again before the compiles. Its edge is made after the
+        -- components', which say what else it wrote.
+        (lbi, configureEdge, configureStamp) <- case unitConfigure of
             ConfigureScript -> do
                 lbi <- InLibrary.configureAction logger (detached stderr) False lbi0
                 ConfigureInvocation{..} <-
@@ -446,8 +452,8 @@ inLibraryGraph
                                 , Touch stamp
                                 ]
                             }
-                return (lbi, [e], [stamp])
-            _ -> return (lbi0, [], [])
+                return (lbi, Just e, [stamp])
+            _ -> return (lbi0, Nothing, [])
         let ctx' = ctx{ctxOrderOnly = ctxOrderOnly ++ configureStamp}
 
         -- The export's @Paths_<pkg>@ names its directories relative to
@@ -473,6 +479,25 @@ inLibraryGraph
                     return (componentEdges ctx' lbi target sources actions)
         let buildEdges = concat components
             buildOutputs = concatMap edgeOutputs buildEdges
+
+        -- What the configure script wrote under the unit's directory that
+        -- the components read, which nothing else writes (network's
+        -- generated header, copied as an install-include): the script's
+        -- outputs, so that a tree where it has not run has a rule for
+        -- them.
+        let configureEdges = case configureEdge of
+                Nothing -> []
+                Just e ->
+                    let written = Set.fromList (concat [edgeOutputs b ++ edgeImplicitOutputs b | b <- buildEdges] ++ edgeOutputs e ++ edgeImplicitOutputs e)
+                        wrote =
+                            ordNub
+                                [ f
+                                | b <- buildEdges
+                                , f <- edgeInputs b ++ edgeImplicitInputs b ++ edgeOrderOnly b
+                                , f `isUnder` ctxUnitDir
+                                , not (f `Set.member` written)
+                                ]
+                     in [e{edgeImplicitOutputs = edgeImplicitOutputs e ++ wrote}]
 
         -- The registration: the records, @${pkgroot}@-relative, into the
         -- unit's db, then the cache.
@@ -570,13 +595,13 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
         Autogen{} -> Nothing
         Preprocess{ppPreprocessor, ppSource, ppOutput, ppExtraOutputs, ppInvocation} ->
             Just
-                (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ getSymbolicPath ppSource ++ ": " ++ what) (map a (ppOutput : ppExtraOutputs)) [a ppSource] [Exec (invocationRun ctx ppInvocation)])
+                (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ shortName ppSource ++ ": " ++ what) (map a (ppOutput : ppExtraOutputs)) [a ppSource] [Exec (invocationRun ctx ppInvocation)])
                     { edgeImplicitInputs = autogenOutputs ++ ctxImplicit
                     , edgeOrderOnly = ctxOrderOnly
                     }
         CopyFile{copyFileFrom, copyFileTo} ->
             Just
-                (edge "copy" ("copy " ++ getSymbolicPath copyFileFrom ++ ": " ++ what) [a copyFileTo] [a copyFileFrom] [Copy (a copyFileFrom) (a copyFileTo)])
+                (edge "copy" ("copy " ++ shortName copyFileFrom ++ ": " ++ what) [a copyFileTo] [a copyFileFrom] [Copy (a copyFileFrom) (a copyFileTo)])
                     { edgeOrderOnly = ctxOrderOnly
                     }
         Discover{discoverOutput} ->
@@ -592,12 +617,12 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                     }
         CopyDirectory{copyFrom, copyTo} ->
             Just
-                (edge "copy" ("copy " ++ getSymbolicPath copyFrom ++ ": " ++ what) [a copyTo] [] [CopyTree (a copyFrom) (a copyTo)])
+                (edge "copy" ("copy " ++ shortName copyFrom ++ ": " ++ what) [a copyTo] [] [CopyTree (a copyFrom) (a copyTo)])
                     { edgeImplicitInputs = compileOutputs
                     }
         CompileExtra{extraSource, extraWay, extraCandidate, extraOptions} ->
             Just
-                (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ getSymbolicPath extraSource ++ ": " ++ what) (map af (actionOutputs step)) [a extraSource] [Exec (ghcRun ctx progdb extraOptions)])
+                (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) (map af (actionOutputs step)) [a extraSource] [Exec (ghcRun ctx progdb extraOptions)])
                     { edgeImplicitInputs = autogenOutputs ++ compileOutputs ++ ctxImplicit
                     , edgeOrderOnly = ctxOrderOnly ++ [o | Just _ <- [extraCandidate], o <- preprocessOutputs]
                     }
@@ -617,7 +642,7 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                         , edgeOrderOnly = ctxOrderOnly
                         }
         Rename{renameFrom, renameTo} ->
-            Just (edge "move" ("rename " ++ getSymbolicPath renameFrom ++ ": " ++ what) [a renameTo] [a renameFrom] [Move (a renameFrom) (a renameTo)])
+            Just (edge "move" ("rename " ++ shortName renameFrom ++ ": " ++ what) [a renameTo] [a renameFrom] [Move (a renameFrom) (a renameTo)])
         Strip{} -> Nothing
 
     -- The autogen edges, one per file, and the strips folded into the
@@ -636,6 +661,13 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                 e{edgeCommands = edgeCommands e ++ [Exec (stripRun ctx progdb args out)]}
             _ -> e
 
+    -- A path in a description: as the package spells it, or its file
+    -- name when it is absolute, since a description is in the export and
+    -- the export holds no absolute path.
+    shortName :: SymbolicPath Pkg to -> String
+    shortName p
+        | isAbsolute (getSymbolicPath p) = takeFileName (getSymbolicPath p)
+        | otherwise = getSymbolicPath p
     wayName w = case w of
         StaticWay -> "static"
         DynWay -> "dynamic"

@@ -1,0 +1,11 @@
+# The programs the build runs, as latti found them by name. Set a
+# path here to use another; the export is for ghc-9.12.2.
+ar = ar
+cc = gcc
+curl = curl
+cxx = g++
+ghc = ghc
+ghc_pkg = ghc-pkg
+hsc2hs = hsc2hs
+sh = sh
+tar = tar

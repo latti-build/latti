@@ -12,9 +12,13 @@
 -- directory. The programs of the machine are variables, set in
 -- @vars.ninja@ to the names latti found them by, for the user to
 -- override. A generated input is stored under the export directory and
--- copied into place by its edge. The shell is @sh@ on Unix and @cmd@ on
--- Windows, which is where the two renderings differ: the copy, the
--- stamp, the hash check of a download, the environment of a command.
+-- copied into place by its edge. The compiler's library directory, which
+-- the boot packages' records point into, is the variable @ghc_libdir@
+-- in @ghc.ninja@, a file per machine that the bootstrap writes from
+-- @ghc --print-libdir@ and does not commit. The shell is @sh@ on Unix
+-- and @cmd@ on Windows, which is where the two renderings differ: the
+-- copy, the stamp, the hash check of a download, the environment of a
+-- command.
 module Latti.Export.Ninja (
     writeNinjaExport,
 ) where
@@ -42,7 +46,7 @@ import qualified System.FilePath as FilePath
 -- | Write the export into the directory: @build.ninja@, @vars.ninja@ and
 -- the generated inputs.
 writeNinjaExport :: FilePath -> Graph -> IO ()
-writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform = Platform _ os, graphCompilerId} = do
+writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform = Platform _ os, graphCompilerId, graphCompilerLibDir} = do
     let r =
             Renderer
                 { rRoot = graphRoot
@@ -50,16 +54,18 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
                 , rExport = export
                 , rUnitDirs = [(unitBuildDirectory (unitGraphUnit g), prettyShow (installedUnitId (unitGraphUnit g))) | g <- graphUnits graph]
                 , rTools = tools graph
+                , rLibDir = graphCompilerLibDir
                 }
         (statements, generated) = unzip (map (statement r) (graphSources graph ++ concatMap unitGraphEdges (graphUnits graph)))
         body = unlines (concat statements ++ [""] ++ phonies)
         header =
-            [ "# The build of " ++ takeFileName graphRoot ++ " as latti plans it, for " ++ prettyShow (graphPlatform graph) ++ " and " ++ prettyShow graphCompilerId ++ "."
+            [ "# The build of the project as latti plans it, for " ++ prettyShow (graphPlatform graph) ++ " and " ++ prettyShow graphCompilerId ++ "."
             , "# Written by `latti plan --format ninja`. Run it from the project root:"
             , "#     ninja -f " ++ npath r (export </> "build.ninja")
             , "ninja_required_version = 1.10"
             , "builddir = " ++ npath r graphDistDirectory
             , "include " ++ npath r (export </> "vars.ninja")
+            , "include " ++ npath r (export </> "ghc.ninja")
             , ""
             , "pool fetch"
             , "  depth = 4"
@@ -95,8 +101,15 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
             , "# path here to use another; the export is for " ++ prettyShow graphCompilerId ++ "."
             ]
                 ++ [name ++ " = " ++ value | (name, (value, _)) <- Map.toList (rTools r), ("${" ++ name ++ "}") `isInfixOf` body]
+        ghcVars =
+            [ "# The compiler's library directory, where its boot packages are:"
+            , "# this machine's, from ghc --print-libdir. Not committed; the"
+            , "# bootstrap writes it."
+            , "ghc_libdir = " ++ escapeDollar graphCompilerLibDir
+            ]
     createDirectoryIfMissing True export
     writeIfChanged (export </> "vars.ninja") (toUTF8LBS (unlines vars))
+    writeIfChanged (export </> "ghc.ninja") (toUTF8LBS (unlines ghcVars))
     writeIfChanged (export </> "build.ninja") (toUTF8LBS (unlines header ++ body))
     sequence_
         [ do
@@ -124,6 +137,8 @@ data Renderer = Renderer
     -- are stored.
     , rTools :: Map String (String, FilePath)
     -- ^ The variable of each tool, its default and its path here.
+    , rLibDir :: FilePath
+    -- ^ The compiler's library directory, @${ghc_libdir}@ in a command.
     }
 
 -- | The tools the graph may run, by variable, each with its default and
@@ -406,13 +421,18 @@ absoluteArg r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
 responseArg :: Renderer -> FilePath -> String -> String
 responseArg r dir = substituteTools r . escapeDollar . escapeResponseFileArg . rewriteRoot r dir
 
--- | A tool's path in an argument becomes its variable.
+-- | A tool's path in an argument becomes its variable, and the
+-- compiler's library directory @${ghc_libdir}@.
 substituteTools :: Renderer -> String -> String
-substituteTools Renderer{rTools} s0 = foldr substitute s0 (Map.toList rTools)
+substituteTools Renderer{rTools, rLibDir} s0 =
+    foldr substitute (libdir s0) (Map.toList rTools)
   where
     substitute (name, (_, path)) s
         | not (any FilePath.isPathSeparator path) = s
         | otherwise = replace path ("${" ++ name ++ "}") s
+    libdir s
+        | null rLibDir = s
+        | otherwise = replace rLibDir "${ghc_libdir}" s
     replace needle with s
         | needle `isInfixOf` s = go s
         | otherwise = s

@@ -797,3 +797,23 @@ cabal test latti
 cabal run latti -- --help
 cabal run latti-projects
 ```
+
+latti also builds itself, without cabal (`DESIGN.md` §17; `PLAN.md`, step
+8): `bootstrap/<platform>-<compiler>/` holds the Ninja export of
+`latti:exe:latti` from the repository's `latti.lock`, and
+`bootstrap/bootstrap.sh` runs `ninja` on the one for the machine's GHC
+and installs the result into `.local/bin`. It needs `ghc`, `ninja`,
+`curl` and `tar`, and on Windows an MSYS2 `sh` for `network`'s configure
+script. The one path of the machine the build names, the compiler's
+library directory where the boot packages are, is the variable
+`ghc_libdir` in `ghc.ninja`, which `bootstrap.sh` writes from `ghc
+--print-libdir` and which is not committed. `bootstrap/export.sh`
+rewrites the export with the bootstrapped latti (or the latti given),
+and `bootstrap/check.sh` is the fixpoint check: the latti the export
+builds must write the export back unchanged, which CI runs on every
+push. The check found two leaks the first time it ran, the root
+directory's name in the header and an absolute path in a description,
+which is what it is for. The export is about 1.5 MB, most of it
+`build.ninja`; the exports are regenerated and committed whenever the
+plan, the lock or the exporter changes. Only the Linux export exists so
+far; the first Windows one has to be made on Windows.
