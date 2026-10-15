@@ -60,6 +60,12 @@ data ComponentSources = ComponentSources
     -- ^ The modules to compile, the main module excepted.
     , sourcesPreprocessed :: [PreprocessedSource]
     -- ^ The modules, and the main file, that a preprocessor writes.
+    , sourcesFound :: [SymbolicPath Pkg File]
+    -- ^ The sources found as they are: the modules' Haskell files that
+    -- no preprocessor writes, their @.hs-boot@ files, and the main file
+    -- when it was found rather than predicted. What the compile reads
+    -- besides the preprocessed and generated modules; the export names
+    -- them as its inputs.
     , sourcesInstallIncludes :: [(FilePath, SymbolicPath Pkg File)]
     -- ^ A library's @install-includes@: each header's name under the
     -- unit's @include/@, and where it was found, in the package's
@@ -165,23 +171,27 @@ inventory logger lbi target0 = do
             CExe exe -> otherModules (buildInfo exe)
             CTest{} -> error "inventory: a test suite is an executable here"
             CBench{} -> error "inventory: a benchmark is an executable here"
-    preprocessedModules <-
-        catMaybes <$> for modules0 (\m -> lookupPreprocessed buildTargetDir searchDirs (moduleNameSymbolicPath m) failOnMissing)
+    moduleSources <-
+        catMaybes <$> for modules0 (\m -> lookupSource buildTargetDir searchDirs (moduleNameSymbolicPath m) failOnMissing)
+    let preprocessedModules = [pps | Right pps <- moduleSources]
+    foundModules <- fmap concat . for [file | Left file <- moduleSources] $ \file -> do
+        boot <- doesFileExist (replaceExtension (i file) "hs-boot")
+        return (file : [makeSymbolicPath (replaceExtension (getSymbolicPath file) "hs-boot") | boot])
 
     -- The main file: found where Cabal looked after preprocessing, the
     -- build directory first, or predicted when a preprocessor writes it.
-    (main, preprocessedMain, modules) <- case comp of
+    (main, preprocessedMain, foundMain, modules) <- case comp of
         CExe Executable{buildInfo = bi', modulePath} -> do
             let stem = dropExtensionsSymbolicPath modulePath
-            pps <- lookupPreprocessed buildTargetDir (hsSourceDirs bi') stem failOnMissing
-            mainFile <- case pps of
-                Just _ -> return (coerceSymbolicPath buildTargetDir </> (stem <.> "hs"))
-                Nothing -> do
+            source <- lookupSource buildTargetDir (hsSourceDirs bi') stem failOnMissing
+            (mainFile, pps) <- case source of
+                Just (Right pps) -> return (coerceSymbolicPath buildTargetDir </> (stem <.> "hs"), Just pps)
+                _ -> do
                     found <- findFirstFile i [dir </> modulePath | dir <- ordNub (coerceSymbolicPath buildTargetDir : hsSourceDirs bi')]
-                    maybe (dieWithException (FindFile (getSymbolicPath modulePath))) return found
+                    (,) <$> maybe (dieWithException (FindFile (getSymbolicPath modulePath))) return found <*> pure Nothing
             mods <- exeLikeModules mainFile bi'
-            return (Just mainFile, pps, mods)
-        _ -> return (Nothing, Nothing, modules0)
+            return (Just mainFile, pps, [mainFile | isNothing pps], mods)
+        _ -> return (Nothing, Nothing, [], modules0)
 
     -- What an installed package exposes beyond its libraries, found
     -- here and copied by the component's actions: the install-includes
@@ -198,6 +208,7 @@ inventory logger lbi target0 = do
             , sourcesMain = main
             , sourcesModules = modules
             , sourcesPreprocessed = preprocessedModules ++ maybe [] pure preprocessedMain
+            , sourcesFound = foundModules ++ foundMain
             , sourcesInstallIncludes = installIncludesFound
             , sourcesDataFiles = dataFilesFound
             }
@@ -236,14 +247,15 @@ inventory logger lbi target0 = do
     i = interpretSymbolicPathLBI lbi
 
     -- The one source a preprocessor is run on for this module path, if
-    -- there is one; else, when asked, that a plain source exists.
-    lookupPreprocessed ::
+    -- there is one; else the plain source, looked for in the build
+    -- directory too, or nothing when there is none and that is allowed.
+    lookupSource ::
         SymbolicPath Pkg ('Dir Artifacts) ->
         [SymbolicPath Pkg (Dir Source)] ->
         RelativePath Source File ->
         Bool ->
-        IO (Maybe PreprocessedSource)
-    lookupPreprocessed buildTargetDir dirs base failOnMissing = do
+        IO (Maybe (Either (SymbolicPath Pkg File) PreprocessedSource))
+    lookupSource buildTargetDir dirs base failOnMissing = do
         found <- findFileCwdWithExtension' mbWorkDir (ppSuffixes knownSuffixHandlers) dirs base
         case found of
             Just (dir, file) -> do
@@ -256,18 +268,19 @@ inventory logger lbi target0 = do
                         then hsc2hsWritesC . BS8.unpack <$> BS8.readFile source
                         else return False
                 return $
-                    Just
-                        PreprocessedSource
-                            { ppsPreprocessor = pp
-                            , ppsSourceDir = dir
-                            , ppsSourceFile = file
-                            , ppsHsBoot = hsBoot
-                            , ppsWritesC = writesC
-                            }
+                    Just $
+                        Right
+                            PreprocessedSource
+                                { ppsPreprocessor = pp
+                                , ppsSourceDir = dir
+                                , ppsSourceFile = file
+                                , ppsHsBoot = hsBoot
+                                , ppsWritesC = writesC
+                                }
             Nothing -> do
                 -- No preprocessable source: look for an ordinary one,
-                -- in the build directory too, just to make sure one
-                -- exists at all for this module.
+                -- in the build directory too, to make sure one exists
+                -- at all for this module.
                 plain <- findFileCwdWithExtension mbWorkDir builtinSuffixes (coerceSymbolicPath buildTargetDir : dirs) base
                 if isNothing plain && failOnMissing && getSymbolicPath base `notElem` autogenModulePaths
                     then
@@ -277,7 +290,7 @@ inventory logger lbi target0 = do
                                     ++ getSymbolicPath base
                                     ++ " in "
                                     ++ intercalate ", " (map getSymbolicPath dirs)
-                    else return Nothing
+                    else return (Left <$> plain)
     builtinSuffixes = builtinHaskellSuffixes ++ map Suffix cSourceExtensions
 
     -- The generated modules are written by the autogen action, after

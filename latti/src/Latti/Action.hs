@@ -217,8 +217,9 @@ actionInputs step = case step of
         getSymbolicPath candidatesDiscovered : map (getSymbolicPath . snd) candidateObjects
 
 -- | The files an action writes. A compile's are its modules' objects and
--- interfaces per way; the stub headers and the HPC files it may also
--- write are not listed.
+-- interfaces per way, or the interfaces alone for an indefinite
+-- component, which is compiled without code; the stub headers and the
+-- HPC files it may also write are not listed.
 actionOutputs :: Step -> [FilePath]
 actionOutputs step = case step of
     Autogen{autogenDir, autogenFiles} ->
@@ -230,9 +231,11 @@ actionOutputs step = case step of
         [ getSymbolicPath (odir </> makeRelativePathEx (ModuleName.toFilePath m <.> ext))
         | Flag odir <- [ghcOptObjDir compileOptions]
         , way <- compileWays
-        , ext <- [buildWayObjectExtension "o" way, buildWayInterfaceExtension way]
+        , ext <- [buildWayObjectExtension "o" way | not noCode] ++ [buildWayInterfaceExtension way]
         , m <- compileModules
         ]
+      where
+        noCode = fromFlagOrDefault False (ghcOptNoCode compileOptions)
     CopyDirectory{copyTo} -> [getSymbolicPath copyTo]
     CompileExtra{extraSource, extraOptions} ->
         [ getSymbolicPath (objectFilePath odir (fromFlagOrDefault "o" (ghcOptObjSuffix extraOptions)) extraSource)

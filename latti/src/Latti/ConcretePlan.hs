@@ -45,6 +45,7 @@ module Latti.ConcretePlan (
     concretise,
     elaboratedPlanPackage,
     unitExecutable,
+    unitExeDependencies,
     dataDirsEnvironment,
     registeredPackageDBs,
 ) where
@@ -76,7 +77,7 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Latti.Logger (Logger, quieter)
-import Distribution.Version (mkVersion, orLaterVersion)
+import Distribution.Version (Version, mkVersion, orLaterVersion)
 
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
@@ -345,6 +346,24 @@ planPackageExePaths layout env =
                             Just (Just n) -> [prettyShow n]
                             _ -> [""]
          in binDirectoryFor layout env elab <$> executables
+
+-- | The executables a unit depends on, as built by the plan: each by
+-- its name, where it will be, and the version of its package, for a
+-- build tool's version check.
+unitExeDependencies :: ConcreteInstallPlan -> ConcreteUnit -> [(String, FilePath, Version)]
+unitExeDependencies plan ConcreteUnit{unitPlan = elab} =
+    [ (name, unitExecutable dep name, pkgVersion (packageId dep))
+    | cid <- elabExeDependencies elab
+    , Just node <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
+    , dep <- InstallPlan.foldPlanPackage (const []) pure node
+    , name <- executableNames (unitPlan dep)
+    ]
+  where
+    executableNames e = case elabPkgOrComp e of
+        ElabPackage _ -> map (unUnqualComponentName . PD.exeName) (PD.executables (elabPkgDescription e))
+        ElabComponent comp -> case fmap componentNameString (compComponentName comp) of
+            Just (Just n) -> [prettyShow n]
+            _ -> []
 
 -- | Where an executable, test suite or benchmark of a unit is once
 -- built, named without its directory: under the unit's build directory,

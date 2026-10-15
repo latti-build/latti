@@ -5,6 +5,7 @@
 module Distribution.Client.ProjectPlanOutput (
     -- * Plan output
     writePlanExternalRepresentation,
+    encodePlanAsJson,
 
     -- * Project status
 
@@ -85,12 +86,13 @@ writePlanExternalRepresentation planFile shared plan =
     writeFileAtomic planFile
         $ BB.toLazyByteString
             . J.encodeToBuilder
-        $ encodePlanAsJson shared plan
+        $ encodePlanAsJson shared plan (const [])
 
 -- | Renders a subset of the elaborated install plan in a semi-stable JSON
--- format.
-encodePlanAsJson :: ElaboratedSharedConfig -> ConcreteInstallPlan -> J.Value
-encodePlanAsJson elaboratedSharedConfig plan =
+-- format, each unit's object extended with the fields the function
+-- gives it (@latti plan@ adds the unit's edges, "Latti.Export.Json").
+encodePlanAsJson :: ElaboratedSharedConfig -> ConcreteInstallPlan -> (ConcreteUnit -> [J.Pair]) -> J.Value
+encodePlanAsJson elaboratedSharedConfig plan extension =
     -- TODO: [nice to have] include all of the sharedPackageConfig and all of
     --      the parts of the elaboratedInstallPlan
     J.object
@@ -193,6 +195,7 @@ encodePlanAsJson elaboratedSharedConfig plan =
                         , "component-name" J..= J.String (comp2str (compSolverName comp))
                         ]
                             ++ bin_file (compSolverName comp)
+                ++ extension unit
       where
         -- \| Only add build-info file location if the Setup.hs CLI
         -- is recent enough to be able to generate build info files.

@@ -1298,6 +1298,47 @@ from cabal's default. Leaning yes.
   `cmd /c`, so portability is the exporter's job, as it is CMake's. Test
   suites are a phony target in the `console` pool. Ninja is an export and
   an oracle, never the engine (§15).
+
+  *Implemented (2026-10-15, `PLAN.md` step 7).* The spelling is `latti
+  plan [--format json|ninja] [-o PATH] [TARGET...]`: `json` is the
+  default and goes to standard output, or to the file `-o` names;
+  `ninja` writes the directory `-o` names, `dist-latti/ninja` by default.
+  `plan` reads the lock and never writes it, and fetches and unpacks the
+  sources it needs, since the inventory of a component reads them. What
+  the export looks like, settled while writing it: it runs from the
+  project root (`ninja -f EXPORT/build.ninja`) and every path in it is
+  relative to the root; each command changes into its unit's source
+  directory, as the build runs it, and the paths under the root in its
+  arguments are rewritten relative to that directory, which is why C
+  header dependencies through `depfile` are not tracked (Ninja resolves
+  a depfile's paths from its own directory). The tools are Ninja
+  variables, set in a `vars.ninja` the exporter writes with the names
+  latti found the programs by, less the compiler's version suffix
+  (`ghc-pkg`, not `ghc-pkg-9.12.2`), for the user to edit. Two rules,
+  with and without a response file, both `restat`, so a `ghc --make`
+  that rewrote nothing does not cascade. The generated inputs are stored
+  under the export, one directory per unit id, and copied into place by
+  their edges; the registration is the copy of the `${pkgroot}` record
+  into the unit's db and a `ghc-pkg recache`, and a dependent's compile
+  reads the dependency's `package.cache`. A `configure` script and a
+  Setup phase get the paths under the root absolute through a `root`
+  variable the shell sets, because autoconf and Cabal refuse relative
+  install directories; a Setup phase's output is a stamp. The export's
+  `Paths_<pkg>` names its directories relative to the root (a committed
+  export holds no absolute path), so the `<pkg>_datadir` variables are
+  in the environment of every preprocessor run and test run, absolute
+  through `root`; the build's `Paths_<pkg>` stays absolute (§17). A
+  tarball is extracted with `tar -m`, so the sources are newer than the
+  tarball, and the unpack edge declares as its outputs the files under
+  the source directory that the package's edges read. A strip is a
+  command of the edge that wrote its target, since Ninja has no in-place
+  edit. The discovery of the C sources c2hs wrote is a generated `sh`
+  script on every platform. The rpaths of a dynamic way under the root
+  become relative, which is wrong at run time: the dynamic exclusion of
+  §17 again. Checked on Linux: the six fixture projects and latti itself
+  build from their exports, a second `ninja` has nothing to do, and the
+  `test` target passes. Not checked: the Windows rendering (`cmd`
+  quoting, `copy`, `certutil`), macOS's `shasum`, and c2hs.
 - **Lattice edits the files it reads in place, never reformatting them
   (2026-10-09).** `.cabal` and `cabal.project` files are edited through a
   lossless syntax tree that `latti-parsing`'s own parser produces: every

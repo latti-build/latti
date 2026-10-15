@@ -20,6 +20,7 @@
 -- phase runs the record's test runs ("Latti.Test") (step 6).
 module Distribution.Client.InLibrary (
     configureAction,
+    componentTargets,
     build,
 )
 where
@@ -123,15 +124,7 @@ build logger stdio flags lbi = do
     let pkg = localPkgDescr lbi
         distPref = fromFlag (Cabal.buildDistPref flags)
 
-    targets <- readTargetInfos logger pkg lbi (Cabal.buildTargets flags)
-    let componentsToBuild = neededTargetsInBuildOrder' pkg lbi (map nodeKey targets)
-    logDebug logger $
-        "Component build order: "
-            ++ intercalate ", " (map (prettyShow . componentLocalName . targetCLBI) componentsToBuild)
-
-    when (null targets) $
-        -- Only bother with this message if we're building the whole package
-        setupMessage logger "Building" (packageId pkg)
+    componentsToBuild <- componentTargets logger flags lbi
 
     -- latti parallelises over units; a GHC job semaphore is never shared.
     let numJobs = toFlag $ case Cabal.buildNumJobs flags of
@@ -146,3 +139,19 @@ build logger stdio flags lbi = do
                 componentActions numJobs distPref first target lbi sources
         setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
         mapM_ (execute logger stdio lbi) actions
+
+-- | The unit's targets, in build order: what the build flags name, or
+-- every component of the unit.
+componentTargets :: Logger -> Cabal.BuildFlags -> LocalBuildInfo -> IO [TargetInfo]
+componentTargets logger flags lbi = do
+    let pkg = localPkgDescr lbi
+    targets <- readTargetInfos logger pkg lbi (Cabal.buildTargets flags)
+    let componentsToBuild = neededTargetsInBuildOrder' pkg lbi (map nodeKey targets)
+    logDebug logger $
+        "Component build order: "
+            ++ intercalate ", " (map (prettyShow . componentLocalName . targetCLBI) componentsToBuild)
+
+    when (null targets) $
+        -- Only bother with this message if we're building the whole package
+        setupMessage logger "Building" (packageId pkg)
+    return componentsToBuild

@@ -26,6 +26,7 @@ in as such modules (§17). The inherited code is not the design.
 latti build [OPTIONS] [TARGET...]   # build; no targets = every component of every project package
 latti test  [OPTIONS] [TARGET...]   # build and run test suites
 latti run   [OPTIONS] [PROGRAM [ARGS...]]  # build what PROGRAM needs, then run it
+latti plan  [OPTIONS] [TARGET...]   # write what build would run: --format json (stdout) or ninja (a directory)
 latti lock  [OPTIONS]               # write latti.lock; build nothing
 latti update                        # refresh the Hackage index
 ```
@@ -71,6 +72,25 @@ lock or writing it; `--dry-run` only says what would change. Each tarball
 is checked against the lock's hash before it is unpacked. The lock declares
 only the platform latti runs on, since the inherited solver resolves for
 one.
+
+**`latti plan`** writes the action graph of the targets (`DESIGN.md` §8,
+§13), without building: every unit's edges, from the fetch of its
+tarball to the runs of its test suites, with their inputs and outputs as
+files and their commands as programs with arguments. `--format json`,
+the default, is `plan.json` with each unit's `edges`, on standard output
+or in the file `-o` names, with absolute paths and the programs where
+latti found them. `--format ninja` writes a Ninja build into the
+directory `-o` names (`dist-latti/ninja` by default): `build.ninja`,
+`vars.ninja` with the tools as variables, and the inputs the plan
+generates (`Paths_<pkg>`, `cabal_macros.h`, each unit's `${pkgroot}`
+package db entry). It holds no absolute path and runs from the project
+root, `ninja -f dist-latti/ninja/build.ninja`, with latti absent: the
+sources are fetched by `curl` with the hash checked in the download,
+unpacked by `tar`, built, registered with `ghc-pkg recache`, and `ninja
+test` runs the test suites. `plan` reads the lock and never writes it,
+and fetches and unpacks the sources it needs, since the inventory of a
+component reads them. See `DESIGN.md` §13 for what the export looks
+like and what it does not do.
 
 latti looks for `cabal.project` in the current directory and then in each
 parent, stopping at the home directory. If it finds none, the project is the
@@ -160,10 +180,11 @@ differences are deliberate:
   repository is hackage.haskell.org, verified with hackage-security against
   the root keys cabal-install ships. The solver settings are cabal-install's
   defaults.
-- **Commands.** Only `build`, `test`, `run`, `lock` and `update`; `run` is
-  `uv run`'s, not cabal-install's (see above). There are no directory, file
-  or module targets, no build reports, no `cabal.project` writing, and no
-  `repl`, `haddock`, `exec`, `install` or `freeze`.
+- **Commands.** Only `build`, `test`, `run`, `plan`, `lock` and `update`;
+  `run` is `uv run`'s, not cabal-install's (see above), and `plan` is
+  Buck2's `aquery` and Go's `-n`, which cabal-install lacks. There are no
+  directory, file or module targets, no build reports, no `cabal.project`
+  writing, and no `repl`, `haddock`, `exec`, `install` or `freeze`.
 - **Output.** The plan printout and failure reports are simplified
   (`Latti.Orchestration`). When a build fails, the report points at the log
   instead of printing it inline.
@@ -271,11 +292,15 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.Test` | the test phase as the interpreter of the unit record's test runs (2026-10-15, step 6): each `TestRun` names the executable, the substituted `test-options`, the build tools for its PATH, the data-directory variables, the wrapper, the tix file when coverage is on and the log directory and templates; `runTests` spawns each with that environment (and the dependencies' library directories on the loader path for a dynamic executable), logs its output, shows it as `show-details` says, writes the package log, summarises, makes the coverage report through Cabal's `Hpc`, and fails the phase on a failed suite. Cabal's `Test`, `Test.ExeV10` and `Test.LibV09` are gone; `Test.Log` stays |
 | `Latti.Analysis.Sources` | the inventory of a component's sources (2026-10-15, step 4): the planning queries of `DESIGN.md` §8 resolved before the actions are made and recorded as fields. The main file, as found or as the preprocessor will write it; per module and main file, the preprocessable source if there is one, its preprocessor, whether an `.hs-boot` sits beside it, and whether `hsc2hs` will write a C file for it (the source has a `#def`, which is hsc2hs's own test); the modules a test suite's `test-code-generators` write, which run here because their output names modules. The one place the in-library build reads the source tree before building |
 | `Latti.Analysis.Component` | `componentActions`, the list of one component's actions from the unit's projected `LocalBuildInfo` and the inventory: what Cabal's `buildComponent` and `GHC.build` decided, as a value. A pure function since 2026-10-15 |
-| `Latti.Invocation` | a program invocation as data: the configured program, its arguments, and the ones that go through a response file. Cabal's `ProgramInvocation` carries an `IO` predicate, so an action does not hold one |
+| `Latti.Invocation` | a program invocation as data: the configured program, its arguments, and the ones that go through a response file. Cabal's `ProgramInvocation` carries an `IO` predicate, so an action does not hold one. Also `EnvValue`, what a program needs in one variable of its environment (set, prepend to a search path, append words), resolved against the live environment when it runs and rendered as shell syntax by the export |
+| `Latti.Export` | the action graph of a whole plan as data (2026-10-15, step 7): `planGraph` gives every unit its edges, each with its outputs, inputs (explicit, implicit, order-only) and commands, in Ninja's vocabulary but with absolute paths. In-library units: the configure script (run at export time too, so its `.buildinfo` is in the actions), one edge per component action with the file edges between them (a compile reads the sources the inventory found, the preprocessed and generated modules and the dependencies' `package.cache`; a link reads every object; a strip is a command of the edge that wrote its target; a candidate object reaches an archive or a link through the dyndep file a `Discover` edge writes), the registration (the `${pkgroot}` record written, then `ghc-pkg recache`), the test runs. Setup units: the Setup executable's compile and one stamped edge per phase. Per package from a repository: the fetch of the tarball and of the revision's `.cabal` file, each checked against its hash, and the unpack, which declares the sources the package's edges read as its outputs |
+| `Latti.Export.Ninja` | the graph as a Ninja build in a directory: `build.ninja` (two rules, `run` and `run_rsp`, both `restat`; a pool for downloads; the `console` pool for tests; a phony target per unit, `all` and `test`), `vars.ninja` (the tools as variables, defaulting to the names latti found them by, less the compiler's version suffix) and the generated inputs, stored under a directory per unit and copied into place by their edges. Every path relative to the project root, where the build runs; each command `cd`s into its unit's source directory and the paths under the root in its arguments are rewritten relative to it; a configure script and a Setup phase get them absolute through a `root` variable the shell sets; the `<pkg>_datadir` variables go in the environment of preprocessor and test runs. The shell is `sh` or `cmd`, which is where the two renderings differ (copy, stamp, hash check, environment) |
+| `Latti.Export.Json` | the graph as JSON: `plan.json` with each unit's `steps`, `edges`, `outputs` and `tests`, plus the `sources` edges and the `root` |
+| `Latti.Plan` | `latti plan`: plan as `build` does with the lock left alone, select the build targets and the test runs of the test suites among them, fetch and unpack the sources, compute the graph, write it |
 | `Latti.Execute` | `execute`, running one action: the one place the in-library build spawns a program or writes a file. Sequential; two decisions of the executor's are taken here and not in the actions: a candidate source's compile, and its object among a link's inputs, go by what the `Discover` action wrote, which the action names (the edges a dynamic output adds); and a preprocessed module or an extra source whose output is newer than its source is not redone (the rebuilder's, wrapped around the action) |
 | `Latti.Provider` | the analysis of a unit (`DESIGN.md` §8): its *provider*, the registration records of its libraries computed from its node and install directories before it is built, or read off the node for a pre-existing unit; and `localBuildInfo`, the projection of a concrete unit, its dependency closure's providers and its programs into the `LocalBuildInfo` the inherited build phases consume. The component graph inside it is still built by Cabal's Backpack configure, which is the planner's own linking code run once more. The providers of a plan are a lazy map, each computed from its dependencies' |
 | `Latti.Targets` | target syntax and resolution, replacing `TargetSelector`; also what a program name on `latti run` resolves to |
-| `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest` |
+| `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest`; `Latti.Plan` and `Latti.Run` use its phases |
 | `Latti.Run` | `latti run`: what the program is, what to build for it, the GHC package environment, the PATH and data-dir variables, and the spawned program's exit status (`DESIGN.md` §13) |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate` |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
@@ -727,8 +752,38 @@ runs (step 6, second part):
   `latti-parsing` `spec` suite, `projectfile` and `lock` pass, each
   logged under its unit's `test/` with the package log beside it.
 
-Not checked: Windows; a package with `pkgconfig-depends`; coverage
-(`--enable-coverage`), whose report path is kept but was not run.
+Run on 2026-10-15, after the exporter (step 7):
+
+- `cabal build all`: zero warnings. `cabal test latti`: the `projectfile`
+  suite, 91 cases, and the `lock` suite, 53 cases.
+- Each buildable fixture, exported from a fresh copy with `latti plan
+  --format ninja` and built with `ninja` 1.13: the export fetches the
+  dependencies from Hackage with the hash checked, a second `ninja` has
+  nothing to do, `ninja test` passes, and the executables print what the
+  build's do. `hooks` builds `alex` and runs it through the export, with
+  its data files found through `alex_datadir`. `custom-no-setup` is
+  refused by `plan` as by `build`.
+- latti itself, exported from a fresh copy of the repository with only the
+  package cache kept and built with `ninja`: about 1070 edges, 85
+  tarballs fetched by `curl`, `network`'s configure script and the
+  plan-built `hsc2hs` among them; 95 seconds to a failure that was the
+  last bug fixed (a dependent not waiting for a build tool's data files),
+  then 231 seconds to the end, exit code 0; a second `ninja` has nothing
+  to do. `ninja test` on the export runs the `latti-parsing` `spec`
+  suite, `projectfile` and `lock`: 293, 91 and 53 cases pass. The
+  ninja-built `latti` runs, and builds the project.
+- The fixpoint of step 8: the `latti` that `ninja` built, run on the same
+  copy with the same lock, writes a byte-identical export (`diff -r` of
+  the two directories is empty), and `ninja` on the rewritten export has
+  nothing to do. An earlier attempt differed only because the ninja-built
+  `latti` was from older sources than the cabal-built one; the exporter
+  now also leaves a file it would write unchanged alone, so an export
+  written over itself keeps the build up to date.
+
+Not checked: Windows, and the export's `cmd` rendering with it; macOS's
+`shasum` in the export's download edge; `c2hs`; a package with
+`pkgconfig-depends`; coverage (`--enable-coverage`), whose report path is
+kept but was not run.
 
 ## Building
 

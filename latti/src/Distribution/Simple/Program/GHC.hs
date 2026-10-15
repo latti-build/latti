@@ -18,6 +18,7 @@ module Distribution.Simple.Program.GHC
   , GhcProfAuto (..)
   , ghcInvocation
   , renderGhcOptions
+  , splitRTSArgs
   , runGHC
   , runGHCWithResponseFile
   , runReplProgram

@@ -2,6 +2,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -----------------------------------------------------------------------------
@@ -14,7 +15,9 @@
 --
 -- Portability :  portable
 module Distribution.Simple.ConfigureScript
-  ( runConfigureScript
+  ( ConfigureInvocation (..)
+  , configureScriptInvocation
+  , runConfigureScript
   ) where
 
 import Latti.Process (Stdio (..))
@@ -37,6 +40,7 @@ import Distribution.Simple.Utils
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
+import Latti.Invocation (EnvValue (..), resolveEnvironment)
 import Latti.Logger (Logger, logWarn)
 
 -- Base
@@ -51,15 +55,34 @@ import Distribution.Simple.Program.Run (getEnvironment)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map as Map
 
-runConfigureScript
-  :: Logger -> Stdio
+-- | A Configure package's @configure@ script, as the configure action
+-- runs it (DESIGN.md §3, §8): the shell, the script, its arguments, the
+-- directory it runs in, and what its environment is given. A value, so
+-- that the export can render it; 'runConfigureScript' runs one.
+data ConfigureInvocation = ConfigureInvocation
+  { configureShell :: ConfiguredProgram
+  -- ^ The @sh@ the script runs under.
+  , configureScript :: FilePath
+  -- ^ The script, absolute, with forward slashes.
+  , configureArguments :: [String]
+  , configureDirectory :: FilePath
+  -- ^ The unit's build directory, where the script runs and writes.
+  , configureEnvironment :: [(String, EnvValue)]
+  -- ^ The C compiler flags, the @CABAL_FLAG_*@ variables and the extra
+  -- program path, over whatever environment the script is given.
+  }
+
+-- | What running the script consists of. Fails when there is no script
+-- or no @sh@.
+configureScriptInvocation
+  :: Logger
   -> ConfigFlags
   -> FlagAssignment
   -> ProgramDb
   -> Platform
   -- ^ host platform
-  -> IO ()
-runConfigureScript logger stdio cfg flags programDb hp = do
+  -> IO ConfigureInvocation
+configureScriptInvocation logger cfg flags programDb hp = do
   let commonCfg = configCommonFlags cfg
   -- latti always passes the build directory.
   let dist_dir = fromFlagOrDefault defaultDistPref $ setupDistPref commonCfg
@@ -70,7 +93,6 @@ runConfigureScript logger stdio cfg flags programDb hp = do
   unless confExists $
     dieWithException (ConfigureScriptNotFound configureScriptPath)
   configureFile <- makeAbsolute configureScriptPath
-  env <- getEnvironment
   (ccProg, ccFlags) <- configureCCompiler logger programDb
   ccProgShort <- getShortPathName ccProg
   -- The C compiler's compilation and linker flags (e.g.
@@ -163,32 +185,24 @@ runConfigureScript logger stdio cfg flags programDb hp = do
         pure firstFlag
 
   let cabalFlagEnv =
-        [ (envVar, Just val)
+        [ (envVar, EnvSet val)
         | (envVar, (_, bool)) <- Map.toList cabalFlagMapDeconflicted
         , let val = if bool then "1" else "0"
         ]
           ++ [
                ( "CABAL_FLAGS"
-               , Just $ unwords [showFlagValue fv | fv <- unFlagAssignment flags]
+               , EnvSet $ unwords [showFlagValue fv | fv <- unFlagAssignment flags]
                )
              ]
   let extraPath = fromNubList $ configProgramPathExtra cfg
-  let mkFlagsEnv fs var = maybe (unwords fs) (++ (" " ++ unwords fs)) (lookup var env)
-      spSep = [FilePath.searchPathSeparator]
-      pathEnv =
-        maybe
-          (intercalate spSep extraPath)
-          ((intercalate spSep extraPath ++ spSep) ++)
-          $ lookup "PATH" env
       overEnv =
-        ("CFLAGS", Just (mkFlagsEnv ccFlags "CFLAGS"))
-          : [("CXXFLAGS", Just (mkFlagsEnv cxxFlags "CXXFLAGS")) | Just cxxFlags <- [mcxxFlags]]
-          ++ [("PATH", Just pathEnv) | not (null extraPath)]
+        ("CFLAGS", EnvAppendWords (unwords ccFlags))
+          : [("CXXFLAGS", EnvAppendWords (unwords cxxFlags)) | Just cxxFlags <- [mcxxFlags]]
+          ++ [("PATH", EnvPrependPath extraPath) | not (null extraPath)]
           ++ cabalFlagEnv
       maybeHostFlag = ["--host=" ++ show (pretty hp) | hp /= buildPlatform]
       args' =
-        configureFile'
-          : args
+        args
           ++ ["CC=" ++ ccProgShort]
           ++ ["CXX=" ++ cxxProgShort | Just cxxProgShort <- [mcxxProgShort]]
           ++ maybeHostFlag
@@ -198,17 +212,37 @@ runConfigureScript logger stdio cfg flags programDb hp = do
     lookupProgram shProg
       `fmap` configureProgram logger shProg progDb
   case shConfiguredProg of
-    Just sh -> do
-      let build_in = interpretSymbolicPath mbWorkDir build_dir
-      createDirectoryIfMissing True build_in
-      runProgramInvocation logger stdio $
-        (programInvocation (sh{programOverrideEnv = overEnv}) args')
-          { progInvokeCwd = Just build_in
+    Just sh ->
+      return
+        ConfigureInvocation
+          { configureShell = sh
+          , configureScript = configureFile'
+          , configureArguments = args'
+          , configureDirectory = interpretSymbolicPath mbWorkDir build_dir
+          , configureEnvironment = overEnv
           }
     Nothing -> dieWithException NotFoundMsg
   where
     args = configureArgs backwardsCompatHack cfg
     backwardsCompatHack = False
+
+-- | Run the script: the configure action of a Configure unit.
+runConfigureScript
+  :: Logger -> Stdio
+  -> ConfigFlags
+  -> FlagAssignment
+  -> ProgramDb
+  -> Platform
+  -- ^ host platform
+  -> IO ()
+runConfigureScript logger stdio cfg flags programDb hp = do
+  ConfigureInvocation{..} <- configureScriptInvocation logger cfg flags programDb hp
+  env <- getEnvironment
+  createDirectoryIfMissing True configureDirectory
+  runProgramInvocation logger stdio $
+    (programInvocation (configureShell{programOverrideEnv = resolveEnvironment env configureEnvironment}) (configureScript : configureArguments))
+      { progInvokeCwd = Just configureDirectory
+      }
 
 -- | Convert Windows path to Unix ones
 toUnix :: String -> String
@@ -220,7 +254,9 @@ toUnix s = let tmp = normalise s
                parts = FilePath.splitDirectories rest
            in  l ++ intercalate "/" parts
 #else
-toUnix s = intercalate "/" $ FilePath.splitDirectories s
+-- The path is Unix already; Cabal rebuilt it from its components, which
+-- doubled the leading slash.
+toUnix = FilePath.normalise
 #endif
 
 -- On Windows, 'getShortPathName' is the Win32 API function, which returns the

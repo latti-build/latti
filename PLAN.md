@@ -349,12 +349,21 @@ step 5.
    Setup-mode units keep Setup's phases and record. Tarball units skip
    the per-file source monitors: their tarball hash is in the
    configuration monitor's key.
-7. **The exporter.** `latti plan --format json` and `--format ninja`:
-   `build.ninja`, the generated inputs, `${pkgroot}` entries, variables,
-   fetch edges from the lock with the hash checked in the download edge,
-   tests as a phony target. Acceptance: for every project in
-   `latti/test/projects`, export, run `ninja`, compare with
-   `latti build`; then latti itself, on Linux and Windows.
+7. **The exporter** (done 2026-10-15 on Linux; `DESIGN.md` §13,
+   "Implemented"). `latti plan [--format json|ninja] [-o PATH]
+   [TARGET...]`: `Latti.Export` computes the action graph of the whole
+   plan as data (every unit's edges, from the fetch of its tarball to
+   its test runs), `Latti.Export.Ninja` writes `build.ninja`,
+   `vars.ninja` and the generated inputs, `Latti.Export.Json` writes
+   `plan.json` with each unit's edges. Fetch edges with the hash checked
+   in the download, `${pkgroot}` records registered by `ghc-pkg
+   recache`, tests as a phony target in the console pool, Setup phases
+   as stamped edges. Acceptance met on Linux: `latti-projects` exports
+   every fixture in a fresh copy, builds it with `ninja`, checks a second
+   `ninja` has nothing to do and `ninja test` passes, and runs the
+   executables; latti itself builds from its export, and the latti that
+   `ninja` built writes a byte-identical export, which is step 8's
+   fixpoint check. Windows waits for CI (step 8 and §14).
 8. **Bootstrap.** `bootstrap/` holds the committed exports per OS and
    GHC version; `mise run bootstrap` runs `ninja` on the one for the
    host and copies the binary into `.local/bin`; the Windows

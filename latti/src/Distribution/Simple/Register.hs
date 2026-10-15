@@ -251,11 +251,12 @@ unitInstalledPackageInfo pkgDir pkg lib lbi clbi =
 
 -- | The record as written into the unit's db: every path under the
 -- unit's directory, which holds the db and is what @${pkgroot}@ expands
--- to, made @${pkgroot}@-relative, so that the tree can move (DESIGN.md
--- §17). Paths elsewhere (a system
--- @extra-lib-dirs@) stay as they are. The data directory stays absolute
--- too: GHC does not expand @${pkgroot}@ in it, and nothing reads it from
--- the db.
+-- to, made @${pkgroot}@-relative, so that the tree can move and the
+-- export holds no absolute path (DESIGN.md §17, §13). Paths elsewhere (a
+-- system @extra-lib-dirs@) stay as they are. GHC expands @${pkgroot}@ in
+-- the import, library, include and framework directories and in the
+-- haddock paths; the data directory it reads as it is, and nothing reads
+-- it from the db, since @Paths_<pkg>@ bakes the directory in.
 relocatableRecord :: FilePath -> InstalledPackageInfo -> InstalledPackageInfo
 relocatableRecord pkgroot ipi =
   ipi
@@ -265,6 +266,10 @@ relocatableRecord pkgroot ipi =
     , IPI.libraryDynDirs = map relocate (IPI.libraryDynDirs ipi)
     , IPI.libraryBytecodeDirs = map relocate (IPI.libraryBytecodeDirs ipi)
     , IPI.includeDirs = map relocate (IPI.includeDirs ipi)
+    , IPI.frameworkDirs = map relocate (IPI.frameworkDirs ipi)
+    , IPI.haddockInterfaces = map relocate (IPI.haddockInterfaces ipi)
+    , IPI.haddockHTMLs = map relocate (IPI.haddockHTMLs ipi)
+    , IPI.dataDir = relocate (IPI.dataDir ipi)
     }
   where
     relocate path
@@ -273,4 +278,3 @@ relocatableRecord pkgroot ipi =
       where
         relative = makeRelative pkgroot path
         under = relative /= path && not (isAbsolute relative) && take 2 relative /= ".."
-

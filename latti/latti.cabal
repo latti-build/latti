@@ -38,12 +38,16 @@ library
         Latti.ConcretePlan
         Latti.Directories
         Latti.Execute
+        Latti.Export
+        Latti.Export.Json
+        Latti.Export.Ninja
         Latti.Invocation
         Latti.Lock
         Latti.LockedPlan
         Latti.Locking
         Latti.Logger
         Latti.Orchestration
+        Latti.Plan
         Latti.Process
         Latti.ProjectFile
         Latti.Provider

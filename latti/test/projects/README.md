@@ -12,14 +12,20 @@ its `dist-latti` and running `latti lock --locked`, which must not solve.
 `split`, which the lock does not fit: `build --locked` must refuse without
 solving, and `latti lock` must solve around the lock, adding `splitmix`
 without moving `split`, then moving `split` without moving `splitmix`.
-Run it from the repository root:
+The export is checked in a second, fresh copy of each buildable project:
+`latti plan --format ninja` writes the build, `ninja` runs it (fetching
+the dependencies from Hackage itself), a second `ninja` has nothing to
+do, `ninja test` passes, and the executables it built print what the
+build's did; `with-split` also checks `latti plan` prints JSON with its
+edges. Without `ninja` on the PATH the export checks are skipped, and
+say so. Run it from the repository root:
 
 ```console
 cabal run latti-projects                 # finds latti with `cabal list-bin latti:exe:latti`
 cabal run latti-projects -- /path/to/latti
 ```
 
-It needs GHC and network access. The scratch directory's package cache is
+It needs GHC, `ninja` and network access. The scratch directory's package cache is
 kept between runs: the first run downloads the Hackage index with
 `latti update` (about 140 MB), later runs only update it, and the
 dependencies it lacks are downloaded as needed. Everything else, every

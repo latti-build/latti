@@ -12,7 +12,7 @@
 -- License     :  BSD3-style
 --
 -- Created     :  23 July 2017
-module Distribution.Simple.Program.ResponseFile (withResponseFile) where
+module Distribution.Simple.Program.ResponseFile (withResponseFile, escapeResponseFileArg) where
 
 import System.IO (TextEncoding, hClose, hPutStr, hSetEncoding)
 
@@ -47,7 +47,7 @@ withResponseFile logger tmpFileOpts fileNameTemplate encoding arguments f =
     logDebug logger $ ">>> " ++ responseFileName
     f responseFileName
 
--- Support a gcc-like response file syntax.  Each separate
+-- | Support a gcc-like response file syntax.  Each separate
 -- argument and its possible parameter(s), will be separated in the
 -- response file by an actual newline; all other whitespace,
 -- single quotes, double quotes, and the character used for escaping

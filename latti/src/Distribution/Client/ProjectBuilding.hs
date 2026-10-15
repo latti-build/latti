@@ -29,6 +29,7 @@ module Distribution.Client.ProjectBuilding (
 
     -- | Now we actually execute the plan.
     rebuildTargets,
+    withUnpackedSources,
 
     -- ** Build outcomes
 

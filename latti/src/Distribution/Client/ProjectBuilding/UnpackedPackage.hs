@@ -24,8 +24,22 @@
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     buildUnpackedPackage,
 
+    -- ** The unit's programs
+    unitProgramDb,
+
     -- ** Setup executables
+    SetupScriptOptions (..),
+    setupScriptOptions,
+    setupEnvironment,
+    setupCommandArgs,
+    setupCompileOptions,
+    setupMacrosContents,
     hooksSetupScript,
+    setupDir,
+    setupHs,
+    setupHooks,
+    setupProgFile,
+    setupMacrosFile,
 
     -- ** Utilities
     annotateFailure,
@@ -60,7 +74,6 @@ import Distribution.Client.SrcDist (allPackageSourceFiles)
 import Distribution.Client.Types.BuildResults ( DocsResult(..), TestsResult(..) )
 import Distribution.Client.Utils (
     ProgressPhase (..),
-    makeRelativeToDirS,
     moreRecentFile,
     progressMessage,
     tryCanonicalizePath,
@@ -84,7 +97,9 @@ import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
 import Distribution.Simple.Program.Find ( programSearchPathAsPATHVar )
 import Distribution.Simple.Program.GHC ( GhcMode (..), GhcOptions (..), renderGhcOptions )
+import Distribution.Simple.Program.Types ( simpleConfiguredProgram )
 import Distribution.Simple.Program.Run ( getEffectiveEnvironment )
+import Latti.Invocation (EnvValue (..))
 import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
@@ -119,7 +134,7 @@ import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO (stderr)
 import qualified System.Process as Process
 
-import Control.Monad (unless, when)
+import Control.Monad (filterM, unless, when)
 import Data.Foldable (for_)
 import Data.Maybe (isNothing)
 import Text.PrettyPrint (render)
@@ -277,7 +292,7 @@ projectInLibrary
         }
     rerunScript = withLogging runner (detached stderr) $ \l s -> do
         logDebug l $ "Using the in-library build for " ++ prettyShow (packageId unit)
-        unitProgs <- unitProgramDb l env unit
+        unitProgs <- unitProgramDb l env unit []
         index <-
             either (die' . render) return $
                 dependencyIndex provs plan unit
@@ -322,17 +337,20 @@ runSetup runner stdio exe cmd getCommonFlags flags args = withLogging runner std
 -- | What compiling and running the unit's Setup executable needs, read off
 -- the record and the environment.
 scriptOptions :: Runner -> SetupScriptOptions
-scriptOptions
-    Runner
-        { runnerEnv =
-            BuildEnvironment
-                { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler, pkgConfigPlatform = platform}
-                , envPrograms = progdb
-                }
-        , runnerPlan = plan
-        , runnerUnit = unit@ConcreteUnit{unitPlan = pkg}
-        , runnerBuild = UnitBuild{unitSetup, unitWorkDir, unitDistDir}
-        } =
+scriptOptions Runner{runnerEnv, runnerPlan, runnerUnit, runnerBuild} =
+    setupScriptOptions runnerEnv runnerPlan runnerUnit runnerBuild
+
+-- | What compiling and running a unit's Setup executable needs, read off
+-- the unit's record and the environment.
+setupScriptOptions :: BuildEnvironment -> ConcreteInstallPlan -> ConcreteUnit -> UnitBuild -> SetupScriptOptions
+setupScriptOptions
+    BuildEnvironment
+        { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler, pkgConfigPlatform = platform}
+        , envPrograms = progdb
+        }
+    plan
+    unit@ConcreteUnit{unitPlan = pkg}
+    UnitBuild{unitSetup, unitWorkDir, unitDistDir} =
         SetupScriptOptions
             { useCabalLibVersion = case unitSetup of
                 SetupExecutable{setupCabalVersion} -> setupCabalVersion
@@ -350,6 +368,15 @@ scriptOptions
               useExtraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
             , useExtraEnvOverrides = dataDirsEnvironment plan
             }
+
+-- | The environment every Setup phase runs with, as data: the build tools
+-- and @extra-prog-path@ in front of the PATH, the build directory for
+-- the package's own use, the data directories of the plan's units.
+setupEnvironment :: SetupScriptOptions -> [(String, EnvValue)]
+setupEnvironment options =
+    [("PATH", EnvPrependPath (useExtraPathEnv options)) | not (null (useExtraPathEnv options))]
+        ++ [("HASKELL_DIST_DIR", EnvSet (getSymbolicPath (useDistPref options)))]
+        ++ [(name, EnvSet value) | (name, Just value) <- useExtraEnvOverrides options]
 
 --------------------------------------------------------------------------------
 
@@ -540,6 +567,9 @@ buildUnpackedPackage
 -- build tools the plan builds for it. The planning query of DESIGN.md
 -- §8, "which programs the unit's search path yields", answered here,
 -- when the unit is projected, rather than before the graph is built.
+-- The export, which projects a unit before its build tools are built,
+-- promises the ones the plan builds by name, path and version: a
+-- promised program that is not there yet is taken as configured.
 --
 -- Starting from the environment's programs (the compiler and its tools,
 -- configured once for the project), every builtin program (alex, happy,
@@ -560,14 +590,19 @@ buildUnpackedPackage
 -- action graph (DESIGN.md §17, 2026-10-14): no action carries an
 -- environment, and a committed export can name no helper. A Setup
 -- executable still gets both, 'scriptOptions'.
-unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> IO ProgramDb
-unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} = do
+unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
+unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} promised = do
     let progdb0 =
             userSpecifyArgss (Map.toList (elabProgramArgs pkg))
                 . userSpecifyPaths (Map.toList (unitProgramPaths unit))
                 $ restoreProgramDb builtinPrograms envPrograms
     progdb1 <- prependProgramSearchPath logger extraPaths [] progdb0
-    progdb2 <- configureAllKnownPrograms (quieter logger) progdb1
+    missing <- filterM (\(_, path, _) -> not <$> doesFileExist path) promised
+    let progdb1' =
+            updateConfiguredProgs
+                (\m -> foldr (\(name, path, version) -> Map.insert name (simpleConfiguredProgram name (UserSpecified path)){programVersion = Just version}) m missing)
+                progdb1
+    progdb2 <- configureAllKnownPrograms (quieter logger) progdb1'
     Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
   where
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
@@ -649,12 +684,7 @@ runSetupExecutable ::
     [String] ->
     IO ()
 runSetupExecutable logger stdio options path cmd getCommonFlags flags extraArgs = do
-    -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
-    -- be passed before the individual command (e.g. 'configure' or 'build').
-    let globalFlags = mempty{Cabal.globalWorkingDir = Cabal.setupWorkingDir (getCommonFlags flags)}
-        args =
-            commandShowOptions (Cabal.globalCommand []) globalFlags
-                ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
+    let args = setupCommandArgs cmd getCommonFlags flags extraArgs
 
     progDb <-
         prependProgramSearchPath
@@ -685,6 +715,16 @@ runSetupExecutable logger stdio options path cmd getCommonFlags flags extraArgs 
                   Process.delegate_ctlc = False
                 }
     maybeExit $ rawSystemProc logger cp
+
+-- | The command line of one Setup command: the global flags, the command,
+-- its flags and its arguments.
+setupCommandArgs :: CommandUI flags -> (flags -> Cabal.CommonSetupFlags) -> flags -> [String] -> [String]
+setupCommandArgs cmd getCommonFlags flags extraArgs =
+    -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
+    -- be passed before the individual command (e.g. 'configure' or 'build').
+    let globalFlags = mempty{Cabal.globalWorkingDir = Cabal.setupWorkingDir (getCommonFlags flags)}
+     in commandShowOptions (Cabal.globalCommand []) globalFlags
+            ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
 
 -- | The Setup executable for a package, compiled if it is out of date:
 -- from the package's own Setup.hs for Custom, from a generated Setup.hs
@@ -766,10 +806,11 @@ setupDir :: SetupScriptOptions -> SymbolicPath Pkg (Dir setup)
 setupDir opts = useDistPref opts Cabal.Path.</> makeRelativePathEx "setup"
 setupVersionFile :: SetupScriptOptions -> SymbolicPath Pkg File
 setupVersionFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.> "version")
-setupHs, setupHooks, setupProgFile :: SetupScriptOptions -> SymbolicPath Pkg File
+setupHs, setupHooks, setupProgFile, setupMacrosFile :: SetupScriptOptions -> SymbolicPath Pkg File
 setupHs opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.> "hs")
 setupHooks opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("SetupHooks" <.> "hs")
 setupProgFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.> exeExtension buildPlatform)
+setupMacrosFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx "setup_macros.h"
 
 -- | Compile the Setup.hs of the setup directory into the Setup executable,
 -- when it or the Cabal version is newer than the executable. Currently
@@ -787,47 +828,8 @@ compileSetupScript logger stdio pkgId bt options deps = do
     cabalVersionNewer <- i (setupVersionFile options) `moreRecentFile` i outPath
     when (setupHsNewer || cabalVersionNewer) $ do
         logDebug logger "Setup executable needs to be updated, compiling..."
-        pkgDbs <- traverse (traverse (makeRelativeToDirS mbWorkDir)) (coercePackageDBStack (usePackageDB options))
-        let addRenaming (ipid, _) =
-                -- Assert 'DefUnitId' invariant
-                ( Backpack.DefiniteUnitId (unsafeMkDefUnitId (newSimpleUnitId ipid))
-                , defaultRenaming
-                )
-            cppMacrosFile = setupDir options Cabal.Path.</> makeRelativePathEx "setup_macros.h"
-            ghcOptions =
-                mempty
-                    { ghcOptVerbosity = Cabal.Flag Normal
-                    , ghcOptMode = Cabal.Flag GhcModeMake
-                    , ghcOptInputFiles = toNubListR [setupHs options]
-                    , ghcOptOutputFile = Cabal.Flag outPath
-                    , ghcOptObjDir = Cabal.Flag (setupDir options)
-                    , ghcOptHiDir = Cabal.Flag (setupDir options)
-                    , ghcOptSourcePathClear = Cabal.Flag True
-                    , ghcOptSourcePath = case bt of
-                        Custom -> toNubListR [sameDirectory]
-                        Hooks -> toNubListR [sameDirectory]
-                        _ -> mempty
-                    , ghcOptPackageDBs = pkgDbs
-                    , ghcOptHideAllPackages = Cabal.Flag True
-                    , ghcOptCabal = Cabal.Flag True
-                    , -- The setup dependencies are exclusive: only the given ones
-                      -- can be used.
-                      ghcOptPackages = toNubListR $ map addRenaming deps
-                    , -- A version CPP macros .h file for the setup dependencies.
-                      ghcOptCppIncludes = toNubListR [cppMacrosFile]
-                    , ghcOptExtra = ["-threaded"]
-                    , ghcOptExtensions =
-                        toNubListR $
-                            [ DisableExtension ImplicitPrelude
-                            | not $ bt == Custom || any (isBasePkgId . snd) deps
-                            ]
-                    , -- Pass -WNoImplicitPrelude to avoid depending on base
-                      -- when compiling a simple Setup.hs file.
-                      ghcOptExtensionMap = Map.fromList . compilerExtensions $ compiler
-                    }
-            ghcCmdLine = renderGhcOptions compiler (usePlatform options) ghcOptions
-        rewriteFileEx (i cppMacrosFile) $
-            generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
+        let ghcCmdLine = renderGhcOptions compiler (usePlatform options) (setupCompileOptions options bt deps)
+        rewriteFileEx (i (setupMacrosFile options)) (setupMacrosContents pkgId deps)
         runDbProgramCwd logger stdio mbWorkDir ghcProgram progdb ghcCmdLine
     return $ i outPath
   where
@@ -838,6 +840,53 @@ compileSetupScript logger stdio pkgId bt options deps = do
     -- See Note [Symbolic paths] in Distribution.Utils.Path
     i :: SymbolicPathX allowAbs Pkg to -> FilePath
     i = interpretSymbolicPath mbWorkDir
+
+-- | The options the Setup executable is compiled with: @ghc --make@ over
+-- the setup script, against the setup dependencies and nothing else.
+setupCompileOptions :: SetupScriptOptions -> BuildType -> [(ComponentId, PackageId)] -> GhcOptions
+setupCompileOptions options bt deps =
+    mempty
+        { ghcOptVerbosity = Cabal.Flag Normal
+        , ghcOptMode = Cabal.Flag GhcModeMake
+        , ghcOptInputFiles = toNubListR [setupHs options]
+        , ghcOptOutputFile = Cabal.Flag (setupProgFile options)
+        , ghcOptObjDir = Cabal.Flag (setupDir options)
+        , ghcOptHiDir = Cabal.Flag (setupDir options)
+        , ghcOptSourcePathClear = Cabal.Flag True
+        , ghcOptSourcePath = case bt of
+            Custom -> toNubListR [sameDirectory]
+            Hooks -> toNubListR [sameDirectory]
+            _ -> mempty
+        , -- The package db paths are absolute: every unit's is under the
+          -- project's build directory, whose root is found absolute.
+          ghcOptPackageDBs = map (fmap makeSymbolicPath) (usePackageDB options)
+        , ghcOptHideAllPackages = Cabal.Flag True
+        , ghcOptCabal = Cabal.Flag True
+        , -- The setup dependencies are exclusive: only the given ones
+          -- can be used.
+          ghcOptPackages = toNubListR $ map addRenaming deps
+        , -- A version CPP macros .h file for the setup dependencies.
+          ghcOptCppIncludes = toNubListR [setupMacrosFile options]
+        , ghcOptExtra = ["-threaded"]
+        , ghcOptExtensions =
+            toNubListR $
+                [ DisableExtension ImplicitPrelude
+                | not $ bt == Custom || any (isBasePkgId . snd) deps
+                ]
+        , -- Pass -WNoImplicitPrelude to avoid depending on base
+          -- when compiling a simple Setup.hs file.
+          ghcOptExtensionMap = Map.fromList . compilerExtensions $ useCompiler options
+        }
+  where
+    addRenaming (ipid, _) =
+        -- Assert 'DefUnitId' invariant
+        ( Backpack.DefiniteUnitId (unsafeMkDefUnitId (newSimpleUnitId ipid))
+        , defaultRenaming
+        )
+
+-- | The version macros header the setup script is compiled with.
+setupMacrosContents :: PackageIdentifier -> [(ComponentId, PackageId)] -> String
+setupMacrosContents pkgId deps = generatePackageVersionMacros (pkgVersion pkgId) (map snd deps)
 
 isBasePkgId :: PackageIdentifier -> Bool
 isBasePkgId (PackageIdentifier pname _) = pname == mkPackageName "base"

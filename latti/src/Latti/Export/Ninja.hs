@@ -1,0 +1,497 @@
+{-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE RecordWildCards #-}
+
+-- | The action graph as a Ninja build (DESIGN.md §13): a directory
+-- holding @build.ninja@, @vars.ninja@ and the inputs the plan generates.
+--
+-- The build runs from the project root, @ninja -f EXPORT/build.ninja@,
+-- and every path in it is relative to the root, so the export can be
+-- committed and run elsewhere. Each command runs in its unit's source
+-- directory through @cd@, as the build runs it, with the paths in its
+-- arguments that lie under the root rewritten relative to that
+-- directory. The programs of the machine are variables, set in
+-- @vars.ninja@ to the names latti found them by, for the user to
+-- override. A generated input is stored under the export directory and
+-- copied into place by its edge. The shell is @sh@ on Unix and @cmd@ on
+-- Windows, which is where the two renderings differ: the copy, the
+-- stamp, the hash check of a download, the environment of a command.
+module Latti.Export.Ninja (
+    writeNinjaExport,
+) where
+
+import Latti.Export
+import Latti.Invocation (EnvValue (..))
+
+import Distribution.Package (installedUnitId)
+import Distribution.Simple.Compiler (CompilerId (..))
+import Distribution.Pretty (prettyShow)
+import Distribution.Simple.Program.ResponseFile (escapeResponseFileArg)
+import Distribution.Simple.Utils (toUTF8LBS, writeFileAtomic)
+import Distribution.System (OS (..), Platform (..))
+import Latti.ConcretePlan (ConcreteUnit (..))
+
+import qualified Data.ByteString.Lazy as LBS
+import Data.Char (isAlphaNum)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sortOn)
+import Data.Map (Map)
+import qualified Data.Map as Map
+import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.FilePath (takeDirectory, takeFileName, (<.>), (</>))
+import qualified System.FilePath as FilePath
+
+-- | Write the export into the directory: @build.ninja@, @vars.ninja@ and
+-- the generated inputs.
+writeNinjaExport :: FilePath -> Graph -> IO ()
+writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform = Platform _ os, graphCompilerId} = do
+    let r =
+            Renderer
+                { rRoot = graphRoot
+                , rOS = os
+                , rExport = export
+                , rUnitDirs = [(unitBuildDirectory (unitGraphUnit g), prettyShow (installedUnitId (unitGraphUnit g))) | g <- graphUnits graph]
+                , rTools = tools graph
+                }
+        (statements, generated) = unzip (map (statement r) (graphSources graph ++ concatMap unitGraphEdges (graphUnits graph)))
+        body = unlines (concat statements ++ [""] ++ phonies)
+        header =
+            [ "# The build of " ++ takeFileName graphRoot ++ " as latti plans it, for " ++ prettyShow (graphPlatform graph) ++ " and " ++ prettyShow graphCompilerId ++ "."
+            , "# Written by `latti plan --format ninja`. Run it from the project root:"
+            , "#     ninja -f " ++ npath r (export </> "build.ninja")
+            , "ninja_required_version = 1.10"
+            , "builddir = " ++ npath r graphDistDirectory
+            , "include " ++ npath r (export </> "vars.ninja")
+            , ""
+            , "pool fetch"
+            , "  depth = 4"
+            , ""
+            , "# restat: an output a command left as it was, as ghc --make leaves an"
+            , "# object it had no reason to write, does not make its readers stale."
+            , "rule run"
+            , "  command = $cmd"
+            , "  description = $desc"
+            , "  restat = 1"
+            , ""
+            , "rule run_rsp"
+            , "  command = $cmd"
+            , "  description = $desc"
+            , "  rspfile = $rsp"
+            , "  rspfile_content = $rspc"
+            , "  restat = 1"
+            , ""
+            ]
+        phonies =
+            concat
+                [ [ "build " ++ unitTarget g ++ ": phony" ++ concatMap ((' ' :) . npath r) (unitGraphOutputs g)
+                  | g <- graphUnits graph
+                  ]
+                , ["build all: phony" ++ concatMap ((' ' :) . unitTarget) (graphUnits graph)]
+                , ["build test: phony" ++ concatMap ((' ' :) . npath r) (concatMap unitGraphTests (graphUnits graph))]
+                , ["default all"]
+                ]
+        unitTarget g = escapePath (prettyShow (installedUnitId (unitGraphUnit g)))
+        -- The variables the build refers to, and nothing else.
+        vars =
+            [ "# The programs the build runs, as latti found them by name. Set a"
+            , "# path here to use another; the export is for " ++ prettyShow graphCompilerId ++ "."
+            ]
+                ++ [name ++ " = " ++ value | (name, (value, _)) <- Map.toList (rTools r), ("${" ++ name ++ "}") `isInfixOf` body]
+    createDirectoryIfMissing True export
+    writeIfChanged (export </> "vars.ninja") (toUTF8LBS (unlines vars))
+    writeIfChanged (export </> "build.ninja") (toUTF8LBS (unlines header ++ body))
+    sequence_
+        [ do
+            createDirectoryIfMissing True (takeDirectory path)
+            writeIfChanged path contents
+        | (path, contents) <- concat generated
+        ]
+  where
+    -- A file that is as it was keeps its time: an export written again
+    -- over itself does not make the build stale.
+    writeIfChanged path contents = do
+        present <- doesFileExist path
+        same <-
+            if present
+                then (== contents) <$> (LBS.readFile path >>= \old -> LBS.length old `seq` return old)
+                else return False
+        if same then return () else writeFileAtomic path contents
+
+data Renderer = Renderer
+    { rRoot :: FilePath
+    , rOS :: OS
+    , rExport :: FilePath
+    , rUnitDirs :: [(FilePath, String)]
+    -- ^ Each unit's directory and its id, for where generated inputs
+    -- are stored.
+    , rTools :: Map String (String, FilePath)
+    -- ^ The variable of each tool, its default and its path here.
+    }
+
+-- | The tools the graph may run, by variable, each with its default and
+-- the path latti found it at: the programs the build was configured
+-- with, the ones a command names, and the ones the renderer's own
+-- commands need. The default is the program's name, which is what a
+-- PATH has: latti may have found @ghc-pkg@ as @ghc-pkg-9.12.2@ beside
+-- its @ghc@, or @haddock@ inside the compiler's own directory. The
+-- path, where a command's argument names it, becomes the variable.
+tools :: Graph -> Map String (String, FilePath)
+tools graph =
+    Map.fromList $
+        [(variable name, (defaultName path, path)) | (name, path) <- graphPrograms graph]
+            ++ concat
+                [ toolOf c
+                | e <- graphSources graph ++ concatMap unitGraphEdges (graphUnits graph)
+                , c <- edgeCommands e
+                ]
+  where
+    toolOf c = case c of
+        Exec Run{runProgram = Tool name path} -> [(variable name, (defaultName path, path))]
+        Fetch{} -> [("curl", ("curl", "curl"))]
+        Unpack{} -> [("tar", ("tar", "tar"))]
+        Dyndep{} -> [("sh", ("sh", "sh"))]
+        _ -> []
+
+    -- The file name, less a compiler version latti found it with:
+    -- @ghc-pkg-9.12.2@, @haddock-ghc-9.12.2@.
+    defaultName path =
+        let name = takeFileName path
+            CompilerId _ version = graphCompilerId graph
+            suffixes = ["-ghc-" ++ prettyShow version, "-" ++ prettyShow version]
+         in case [take (length name - length suffix) name | suffix <- suffixes, suffix `isSuffixOf` name] of
+                stripped : _ -> stripped
+                [] -> name
+
+-- | The Ninja variable that stands for a program.
+variable :: String -> String
+variable name = case name of
+    "gcc" -> "cc"
+    "g++" -> "cxx"
+    "gpp" -> "cxx"
+    _ -> map (\c -> if isAlphaNum c then c else '_') name
+
+-- | One build statement, and the generated files its commands need.
+statement :: Renderer -> Edge -> ([String], [(FilePath, LBS.ByteString)])
+statement r Edge{..} =
+    ( [ "build "
+            ++ unwords (map (npath r) edgeOutputs)
+            ++ implicit (map (npath r) edgeImplicitOutputs)
+            ++ ": "
+            ++ rule
+            ++ concatMap (' ' :) (map (npath r) edgeInputs ++ map (npath r) extraInputs)
+            ++ implicit (map (npath r) edgeImplicitInputs)
+            ++ orderOnly (map (npath r) edgeOrderOnly)
+      , "  desc = " ++ escapeValue edgeDescription
+      , "  cmd = " ++ intercalate " && " (map fst rendered)
+      ]
+        ++ [ "  rsp = " ++ npath r rspFile
+           | Just _ <- [responseFile]
+           ]
+        ++ [ "  rspc = " ++ content
+           | Just content <- [responseFile]
+           ]
+        ++ ["  pool = " ++ pool | Just pool <- [fmap poolName edgePool]]
+        ++ ["  dyndep = " ++ npath r file | Just file <- [edgeDyndep]]
+        ++ [""]
+    , concatMap snd rendered
+    )
+  where
+    -- The commands run in one shell: a @cd@ of one is the directory of
+    -- the next.
+    rendered = go (rRoot r) edgeCommands
+      where
+        go _ [] = []
+        go cwd (c : cs) = let (text, files, cwd') = command r cwd rspFile c in (text, files) : go cwd' cs
+    rule = if responseFile == Nothing then "run" else "run_rsp"
+    rspFile = case edgeOutputs of
+        out : _ -> out <.> "rsp"
+        [] -> error "statement: an edge without outputs"
+    responseFile = case [(runDirectory, args) | Exec Run{runDirectory, runResponseFile = Just args} <- edgeCommands] of
+        (dir, args) : _ -> Just (unwords (map (responseArg r dir) args))
+        [] -> Nothing
+    extraInputs = concat [generatedInputs r c | c <- edgeCommands]
+    implicit [] = ""
+    implicit xs = " | " ++ unwords xs
+    orderOnly [] = ""
+    orderOnly xs = " || " ++ unwords xs
+    poolName ConsolePool = "console"
+    poolName FetchPool = "fetch"
+
+-- | The files a command reads that the renderer writes: a generated
+-- input, a discovery script.
+generatedInputs :: Renderer -> Command -> [FilePath]
+generatedInputs r c = case c of
+    Write path _ -> [stored r path]
+    Dyndep{discoverTo} -> [stored r discoverTo <.> "sh"]
+    _ -> []
+
+-- | Where a generated input is kept in the export: under the directory
+-- named after its unit, at its path under the unit's directory; or
+-- under @gen/@ at its path under the root. A sublibrary's or an
+-- executable's directory is inside its package's main library's, so the
+-- deepest unit directory the path is under is the unit's.
+stored :: Renderer -> FilePath -> FilePath
+stored Renderer{rRoot, rExport, rUnitDirs} path =
+    case sortOn (negate . length . fst) [(dir, unit) | (dir, unit) <- rUnitDirs, path `isUnder` dir] of
+        (dir, unit) : _ -> rExport </> unit </> relativePath dir path
+        [] -> rExport </> "gen" </> relativePath rRoot path
+
+-- | One command as the shell runs it, given the shell's directory: the
+-- text, the files written for it, and the shell's directory after it.
+command :: Renderer -> FilePath -> FilePath -> Command -> (String, [(FilePath, LBS.ByteString)], FilePath)
+command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
+    Exec Run{..} ->
+        ( concat
+            [ if runAbsolute || any (needsRoot . snd) runEnvironment then captureRoot cwd ++ " && " else ""
+            , if runDirectory `sameDirectory` cwd then "" else cd (spath r cwd runDirectory) ++ " && "
+            , environment runEnvironment
+            , program runDirectory runProgram
+            , concatMap ((' ' :) . (if runAbsolute then absoluteArg r else arg r runDirectory)) runArguments
+            , maybe "" (const (" @" ++ quote (relativePath runDirectory rspFile))) runResponseFile
+            ]
+        , []
+        , runDirectory
+        )
+    Write path contents -> (copy (stored r path) path, [(stored r path, contents)], cwd)
+    Copy from to -> (copy from to, [], cwd)
+    CopyTree from to -> (copyTree from to, [], cwd)
+    Move from to -> (move from to, [], cwd)
+    RemoveFile path -> (removeFile path, [], cwd)
+    RemoveTree path -> (removeTree path, [], cwd)
+    Touch path -> (touch path, [], cwd)
+    Fetch{..} -> (fetch fetchUrl fetchSha256 fetchTo, [], cwd)
+    Unpack{..} ->
+        ( -- -m: the files get the time of the extraction, not the one
+          -- in the archive, which would be older than the tarball and
+          -- make the edge stale forever.
+          tool "tar" ++ maybe "" (\m -> " --exclude " ++ quote m) unpackExclude ++ " -xzmf " ++ p unpackTarball ++ " -C " ++ p unpackInto
+        , []
+        , cwd
+        )
+    Dyndep{..} ->
+        ( tool "sh" ++ " " ++ p script
+        , [(script, toUTF8LBS (discoverScript r discoverEdges discoverTo))]
+        , cwd
+        )
+      where
+        script = stored r discoverTo <.> "sh"
+  where
+    windows = rOS == Windows
+    -- A path in a command, from the shell's directory.
+    p = spath r cwd
+    quote = shellQuote rOS
+    tool name = "${" ++ name ++ "}"
+
+    cd dir
+        | windows = "cd /d " ++ dir
+        | otherwise = "cd " ++ dir
+
+    -- The root, absolute, in a variable of the shell, for the arguments
+    -- that need it so ('absoluteArg').
+    captureRoot from
+        | windows = "set \"root=%CD%" ++ (if from `sameDirectory` rRoot then "" else "\\" ++ relativePath from rRoot) ++ "\""
+        | otherwise = "root=\"$$PWD" ++ (if from `sameDirectory` rRoot then "" else "/" ++ relativePath from rRoot) ++ "\""
+
+    program dir prog = case prog of
+        Tool name _ -> "${" ++ variable name ++ "}"
+        Path path ->
+            let rel = spath r dir path
+             in if any FilePath.isPathSeparator rel || windows then rel else "./" ++ rel
+
+    -- A path under the root in a variable is absolute, through the root
+    -- the shell captured: the program may run anywhere.
+    needsRoot value = case value of
+        EnvSet v -> v `isUnder` rRoot
+        EnvPrependPath dirs -> any (`isUnder` rRoot) dirs
+        EnvAppendWords _ -> False
+    environment vars
+        | windows = concat ["set " ++ cmdQuote (name ++ "=" ++ cmdValue name value) ++ " && " | (name, value) <- vars]
+        | otherwise = concat [name ++ "=" ++ shValue name value ++ " " | (name, value) <- vars]
+    shValue name value = case value of
+        EnvSet v -> rooted v
+        EnvPrependPath dirs -> intercalate "':'" (map rooted dirs) ++ "':'\"$$" ++ name ++ "\""
+        EnvAppendWords ws -> "\"$$" ++ name ++ " \"" ++ quote ws
+    cmdValue name value = case value of
+        EnvSet v -> cmdRooted v
+        EnvPrependPath dirs -> intercalate ";" (map cmdRooted dirs) ++ ";%" ++ name ++ "%"
+        EnvAppendWords ws -> "%" ++ name ++ "% " ++ ws
+    cmdQuote s = '"' : s ++ "\""
+    rooted v
+        | v `isUnder` rRoot = "\"$$root\"" ++ quote (drop (length rRoot) v)
+        | otherwise = quote v
+    cmdRooted v
+        | v `isUnder` rRoot = "%root%" ++ drop (length rRoot) v
+        | otherwise = v
+
+    copy from to
+        | windows = "copy /y " ++ p from ++ " " ++ p to ++ " > nul"
+        | otherwise = "cp " ++ p from ++ " " ++ p to
+    copyTree from to
+        | windows = "xcopy /e /i /y /q " ++ p from ++ " " ++ p to ++ " > nul"
+        | otherwise = "rm -rf " ++ p to ++ " && cp -R " ++ p from ++ " " ++ p to
+    move from to
+        | windows = "move /y " ++ p from ++ " " ++ p to ++ " > nul"
+        | otherwise = "mv " ++ p from ++ " " ++ p to
+    removeFile path
+        | windows = "(if exist " ++ p path ++ " del /q " ++ p path ++ ")"
+        | otherwise = "rm -f " ++ p path
+    removeTree path
+        | windows = "(if exist " ++ p path ++ " rmdir /s /q " ++ p path ++ ")"
+        | otherwise = "rm -rf " ++ p path
+    touch path
+        | windows = "type nul > " ++ p path
+        | otherwise = "touch " ++ p path
+
+    -- Download to a temporary name, check, and rename, so that the file
+    -- exists only if it matched; delete the temporary on failure.
+    fetch url sha to =
+        let tmp = p to ++ ".part"
+            download = tool "curl" ++ " -fsSL -o " ++ tmp ++ " " ++ quote (escapeDollar url)
+            check = case sha of
+                Nothing -> []
+                Just hash -> case rOS of
+                    Windows -> ["certutil -hashfile " ++ tmp ++ " SHA256 | findstr /i " ++ hash ++ " > nul"]
+                    OSX -> ["echo " ++ quote (hash ++ "  " ++ tmp) ++ " | shasum -a 256 -c - > /dev/null"]
+                    _ -> ["echo " ++ quote (hash ++ "  " ++ tmp) ++ " | sha256sum -c - > /dev/null"]
+            rename
+                | windows = "move /y " ++ tmp ++ " " ++ p to ++ " > nul"
+                | otherwise = "mv " ++ tmp ++ " " ++ p to
+            cleanup
+                | windows = "(del /q " ++ tmp ++ " & exit /b 1)"
+                | otherwise = "(rm -f " ++ tmp ++ "; exit 1)"
+         in "(" ++ intercalate " && " (download : check ++ [rename]) ++ " || " ++ cleanup ++ ")"
+
+-- | The script that writes a dyndep file: for each edge, the objects of
+-- the candidate sources that exist. Paths are relative to the root,
+-- where the build runs.
+discoverScript :: Renderer -> [(FilePath, [(FilePath, FilePath)])] -> FilePath -> String
+discoverScript r edges to =
+    unlines $
+        [ "#!/bin/sh"
+        , "# Which of the C sources c2hs may have written were written, as the"
+        , "# dyndep file of the edges that read their objects (DESIGN.md §8)."
+        , "{"
+        , "  echo 'ninja_dyndep = 1'"
+        ]
+            ++ [ "  o=''; "
+                    ++ concat ["[ -f " ++ q src ++ " ] && o=\"$o " ++ q obj ++ "\"; " | (src, obj) <- candidates]
+                    ++ "echo \"build " ++ q target ++ ": dyndep${o:+ |$o}\""
+               | (target, candidates) <- edges
+               ]
+            ++ [ "} > " ++ q to
+               ]
+  where
+    q = shellQuote (rOS r) . relativeToRoot r
+
+-- | An argument of a program run in a directory: the paths under the
+-- root in it made relative to that directory, then quoted for the
+-- shell, escaped for Ninja, and the tools' paths replaced by their
+-- variables.
+arg :: Renderer -> FilePath -> String -> String
+arg r dir = substituteTools r . escapeDollar . shellQuote (rOS r) . rewriteRoot r dir
+
+-- | An argument whose paths under the root the program wants absolute:
+-- the root becomes the shell's variable, set by the command.
+absoluteArg :: Renderer -> String -> String
+absoluteArg r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
+    Just (before, path) ->
+        let rest = drop (length rRoot) path
+         in substituteTools r (escapeDollar (shellQuote rOS before)) ++ rootVar ++ substituteTools r (escapeDollar (shellQuote rOS rest))
+    Nothing -> arg r rRoot s
+  where
+    rootVar
+        | rOS == Windows = "%root%"
+        | otherwise = "\"$$root\""
+
+-- | An argument in a response file: the same, escaped for the response
+-- file instead of the shell.
+responseArg :: Renderer -> FilePath -> String -> String
+responseArg r dir = substituteTools r . escapeDollar . escapeResponseFileArg . rewriteRoot r dir
+
+-- | A tool's path in an argument becomes its variable.
+substituteTools :: Renderer -> String -> String
+substituteTools Renderer{rTools} s0 = foldr substitute s0 (Map.toList rTools)
+  where
+    substitute (name, (_, path)) s
+        | not (any FilePath.isPathSeparator path) = s
+        | otherwise = replace path ("${" ++ name ++ "}") s
+    replace needle with s
+        | needle `isInfixOf` s = go s
+        | otherwise = s
+      where
+        go [] = []
+        go t@(c : cs)
+            | needle `isPrefixOf` t = with ++ go (drop (length needle) t)
+            | otherwise = c : go cs
+
+-- | A path under the root in the argument, relative to the directory the
+-- command runs in. The path is taken to run to the end of the argument.
+rewriteRoot :: Renderer -> FilePath -> String -> String
+rewriteRoot Renderer{rRoot} dir s = case breakOnRoot rRoot s of
+    Just (before, path) -> before ++ relativePath dir path
+    Nothing -> s
+
+-- | The text before the root in an argument, and the path from the root
+-- on, when the argument names a path under the root.
+breakOnRoot :: FilePath -> String -> Maybe (String, String)
+breakOnRoot root s = case breakOn root s of
+    Just (before, path)
+        | path == root || isSeparatorAfter path -> Just (before, path)
+    _ -> Nothing
+  where
+    isSeparatorAfter path = case drop (length root) path of
+        c : _ -> FilePath.isPathSeparator c
+        [] -> False
+    breakOn needle = go []
+      where
+        go acc rest
+            | needle `isPrefixOf` rest = Just (reverse acc, rest)
+            | otherwise = case rest of
+                c : cs -> go (c : acc) cs
+                [] -> Nothing
+
+-- | A path in a build statement: relative to the root, escaped.
+npath :: Renderer -> FilePath -> String
+npath r = escapePath . relativeToRoot r
+
+-- | A path in a command run in a directory, relative to it and quoted.
+spath :: Renderer -> FilePath -> FilePath -> String
+spath r dir path = shellQuote (rOS r) (relativePath dir path)
+
+relativeToRoot :: Renderer -> FilePath -> FilePath
+relativeToRoot Renderer{rRoot} path
+    | path `isUnder` rRoot = relativePath rRoot path
+    | otherwise = path
+
+sameDirectory :: FilePath -> FilePath -> Bool
+sameDirectory a b = relativePath a b == "."
+
+-- | Ninja's escapes in a path: a space, a colon and a dollar.
+escapePath :: String -> String
+escapePath = concatMap escape
+  where
+    escape c = case c of
+        ' ' -> "$ "
+        ':' -> "$:"
+        '$' -> "$$"
+        _ -> [c]
+
+-- | Ninja's escape in a variable value: a dollar.
+escapeDollar :: String -> String
+escapeDollar = concatMap (\c -> if c == '$' then "$$" else [c])
+
+escapeValue :: String -> String
+escapeValue = escapeDollar . filter (/= '\n')
+
+-- | Quoted for the shell of the platform, when it needs quoting.
+shellQuote :: OS -> String -> String
+shellQuote os s
+    | null s = quotes
+    | all safe s = s
+    | os == Windows = '"' : concatMap cmdEscape s ++ "\""
+    | otherwise = '\'' : concatMap shEscape s ++ "'"
+  where
+    quotes = if os == Windows then "\"\"" else "''"
+    safe c = isAlphaNum c || c `elem` "-_./=+:,@%^"
+    shEscape '\'' = "'\\''"
+    shEscape c = [c]
+    cmdEscape '"' = "\\\""
+    cmdEscape c = [c]

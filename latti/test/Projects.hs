@@ -11,6 +11,12 @@
 -- cache between runs: the first run downloads the Hackage index with
 -- @latti update@, later runs only update it.
 --
+-- The export is checked in a second, fresh copy of each project: @latti
+-- plan --format ninja@ writes the build, @ninja@ runs it, a second @ninja@
+-- has nothing to do, @ninja test@ passes, and the executables it built
+-- print what the build's did. Without @ninja@ on the PATH that check is
+-- skipped, and says so.
+--
 -- Usage: @latti-projects [LATTI]@, from the repository root or from
 -- @latti/@. Without an argument the executable is found with
 -- @cabal list-bin latti:exe:latti@.
@@ -52,6 +58,15 @@ data Step
       Succeeds [String] [String] [String]
     | -- | As 'Succeeds', for a run that must fail.
       Fails [String] [String] [String]
+    | -- | In a fresh copy of the project: export the plan as a Ninja build
+      -- with @latti plan --format ninja@, run @ninja@, check a second run
+      -- has nothing to do, run @ninja test@, and run each executable named,
+      -- which must print the text given. Skipped, with a note, when
+      -- @ninja@ is not on the PATH.
+      Export [(String, String)]
+    | -- | Run @latti plan@: its standard output must be JSON holding each
+      -- of these texts.
+      PlanJson [String]
 
 data Project = Project
     { projectName :: String
@@ -65,6 +80,8 @@ projects =
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
         , RunsAndPrints "with-split" "a b\n"
+        , PlanJson ["\"edges\"", "\"rule\":\"ghc\"", "\"fetch\":\"http"]
+        , Export [("with-split", "a b\n")]
         , Runs ["with-split"] ExitSuccess "a b\n"
         , -- No program: the project's only executable.
           Runs [] ExitSuccess "a b\n"
@@ -93,6 +110,7 @@ projects =
         "backpack"
         [ Latti ["build"]
         , RunsAndPrints "backpack" "instantiated\n"
+        , Export [("backpack", "instantiated\n")]
         , UpToDate ["build", "--locked"]
         , ColdLock
         ]
@@ -100,6 +118,7 @@ projects =
         "configure"
         [ Latti ["build"]
         , RunsAndPrints "configured" "library configured\nexecutable configured\n"
+        , Export [("configured", "library configured\nexecutable configured\n")]
         , UpToDate ["build", "--locked"]
         , -- A source change rebuilds without configuring again: the
           -- .buildinfo of the first run must still be merged.
@@ -112,12 +131,14 @@ projects =
         "custom"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
+        , Export []
         , ColdLock
         ]
     , Project
         "hooks"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
+        , Export []
         , ColdLock
         ]
     , Project
@@ -129,6 +150,7 @@ projects =
             , "setup-depends: base, Cabal"
             ]
             ["Building"]
+        , Fails ["plan"] ["custom-no-setup-0.1 (build-type: Custom)"] ["\"install-plan\""]
         ]
     ]
 
@@ -222,6 +244,41 @@ runStep latti cache dir step = case step of
             Nothing -> report ("edit " ++ file) False (show old ++ " not found")
     Succeeds args has lacks -> expect True args has lacks
     Fails args has lacks -> expect False args has lacks
+    PlanJson has -> do
+        (code, out, err) <- runLattiApart ["plan"]
+        let ok = code == ExitSuccess && take 1 out == "{" && all (`isInfixOf` out) has
+        report "latti plan" ok (take 2000 out ++ err)
+    Export exes -> do
+        ninja <- findExecutable "ninja"
+        case ninja of
+            Nothing -> do
+                hPutStrLn stderr ("--- " ++ takeFileName dir ++ ": export skipped, ninja is not on the PATH")
+                return True
+            Just _ -> do
+                -- A fresh copy: the export fetches and unpacks what it needs.
+                let fresh = dir ++ "-ninja"
+                removePathForcibly fresh
+                copyFixture fresh
+                (code, out) <- runLattiIn fresh ["plan", "--format", "ninja"]
+                okPlan <- report "latti plan --format ninja" (code == ExitSuccess) out
+                if not okPlan
+                    then return False
+                    else do
+                        let ninjaIn args = readCreateProcessWithExitCode (proc "ninja" ("-f" : "dist-latti/ninja/build.ninja" : args)){cwd = Just fresh} ""
+                        (c1, o1, e1) <- ninjaIn []
+                        ok1 <- report "ninja" (c1 == ExitSuccess) (o1 ++ e1)
+                        (c2, o2, e2) <- ninjaIn ["-n"]
+                        ok2 <- report "ninja again (nothing to do)" (c2 == ExitSuccess && "no work to do" `isInfixOf` o2) (o2 ++ e2)
+                        (c3, o3, e3) <- ninjaIn ["test"]
+                        ok3 <- report "ninja test" (c3 == ExitSuccess) (o3 ++ e3)
+                        oks <- forM exes $ \(exe, expected) -> do
+                            found <- findBuilt fresh exe
+                            case found of
+                                Nothing -> report ("ninja: run " ++ exe) False "executable not found under dist-latti"
+                                Just path -> do
+                                    (c, o, e) <- readProcessWithExitCode path [] ""
+                                    report ("ninja: run " ++ exe) (c == ExitSuccess && o == expected) (o ++ e)
+                        return (and (ok1 : ok2 : ok3 : oks))
   where
     expect success args has lacks = do
         (code, out) <- runLatti args
@@ -243,15 +300,25 @@ runStep latti cache dir step = case step of
         (code, out, err) <- runLattiApart args
         return (code, out ++ err)
 
+    runLattiIn where' args = do
+        (code, out, err) <- runLattiApartIn where' args
+        return (code, out ++ err)
+
     -- Standard output and standard error apart.
-    runLattiApart args = do
+    runLattiApart = runLattiApartIn dir
+    runLattiApartIn where' args = do
         env <- getEnvironment
         readCreateProcessWithExitCode
             (proc latti args)
-                { cwd = Just dir
+                { cwd = Just where'
                 , env = Just (("LATTI_CACHE_DIR", cache) : filter ((/= "LATTI_CACHE_DIR") . fst) env)
                 }
             ""
+
+    -- The project's fixture, copied afresh.
+    copyFixture to = do
+        fixtures <- fixturesDirectory
+        copyTree (fixtures </> takeFileName dir) to
 
     report what ok out = do
         unless ok $ do

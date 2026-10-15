@@ -34,6 +34,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Flag (pattern Flag)
 
 import Latti.Orchestration
+import Latti.Plan (PlanFormat (..), runPlan)
 import Latti.Run (runRun)
 import Latti.Update (updateIndex)
 
@@ -53,6 +54,10 @@ data Flags = Flags
     , flagKeepGoing :: Bool
     , flagOffline :: Bool
     , flagMessageFormat :: MessageFormat
+    , flagFormat :: PlanFormat
+    -- ^ What @plan@ writes.
+    , flagOutput :: Maybe FilePath
+    -- ^ Where @plan@ writes it.
     , flagHelp :: Bool
     , flagVersion :: Bool
     }
@@ -69,6 +74,8 @@ defaultFlags =
         , flagKeepGoing = False
         , flagOffline = False
         , flagMessageFormat = Human
+        , flagFormat = PlanJson
+        , flagOutput = Nothing
         , flagHelp = False
         , flagVersion = False
         }
@@ -123,6 +130,16 @@ options =
         (ReqArg setMessageFormat "FORMAT")
         "How messages are written: human (the default) or json, one object per line on stdout."
     , Option
+        ""
+        ["format"]
+        (ReqArg setFormat "FORMAT")
+        "What plan writes: json (the default), or ninja, a build for ninja."
+    , Option
+        "o"
+        ["output"]
+        (ReqArg (\p f -> Right f{flagOutput = Just p}) "PATH")
+        "Where plan writes: a file for json (the default is standard output), a directory for ninja (the default is dist-latti/ninja)."
+    , Option
         "h"
         ["help"]
         (NoArg (\f -> Right f{flagHelp = True}))
@@ -137,6 +154,9 @@ options =
     setMessageFormat "human" f = Right f{flagMessageFormat = Human}
     setMessageFormat "json" f = Right f{flagMessageFormat = Json}
     setMessageFormat s _ = Left ("bad message format '" ++ s ++ "': expected human or json")
+    setFormat "json" f = Right f{flagFormat = PlanJson}
+    setFormat "ninja" f = Right f{flagFormat = PlanNinja}
+    setFormat s _ = Left ("bad format '" ++ s ++ "': expected json or ninja")
     setJobs Nothing f = Right f{flagJobs = Just Nothing}
     setJobs (Just s) f = case readMaybe s of
         Just n | n >= 1 -> Right f{flagJobs = Just (Just n)}
@@ -146,13 +166,14 @@ options =
 -- as JSON for a program, on stdout, where machine-readable output belongs.
 data MessageFormat = Human | Json
 
-data Cmd = CmdBuild | CmdTest | CmdRun | CmdLock | CmdUpdate
+data Cmd = CmdBuild | CmdTest | CmdRun | CmdPlan | CmdLock | CmdUpdate
 
 commands :: [(String, Cmd, String)]
 commands =
     [ ("build", CmdBuild, "Build targets; with none, every component of every project package")
     , ("test", CmdTest, "Build and run test suites; with no targets, all of the project's")
     , ("run", CmdRun, "Build what a command needs, then run it in the project's environment")
+    , ("plan", CmdPlan, "Write what build would run for the targets, as JSON or as a ninja build")
     , ("lock", CmdLock, "Write latti.lock for the project, solving only if there is none")
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
@@ -285,6 +306,7 @@ runWith logger flags cmd positional = do
                     [] -> Nothing
                     program : programArgs -> Just (program, programArgs)
                 CmdTest -> runCommand logger ctx Test opts
+                CmdPlan -> runPlan logger ctx opts (flagFormat flags) (flagOutput flags)
                 CmdLock -> runCommand logger ctx Lock opts
                 _ -> runCommand logger ctx Build opts
 
