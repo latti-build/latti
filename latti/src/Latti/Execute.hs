@@ -23,16 +23,13 @@ import Latti.Invocation (runInvocation)
 import Latti.Logger (Logger, logDebug)
 import Latti.Process (Stdio)
 
-import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Simple.GHC.Build.Utils (checkNeedsRecompilation)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Program (ghcProgram, ldProgram, requireProgram)
 import qualified Distribution.Simple.Program.Ar as Ar
 import Distribution.Simple.Program.GHC (GhcOptions (..), ghcInvocation, runGHCWithResponseFile)
-import qualified Distribution.Simple.Program.HcPkg as HcPkg
 import qualified Distribution.Simple.Program.Ld as Ld
 import Distribution.Simple.Program.Run (getProgramInvocationOutput)
-import Distribution.Simple.Register (registerPackage)
 import Distribution.Simple.Setup (configCommonFlags)
 import Distribution.Simple.Setup.Common (commonSetupTempFileOptions)
 import Distribution.Simple.Utils (copyDirectoryRecursive, moreRecentFile, rewriteFileLBS, writeFileAtomic)
@@ -93,20 +90,8 @@ execute logger stdio lbi action@Action{actionStep = step} = do
             renameFile (i renameFrom) (i renameTo)
         AbiHash{abiHashOptions, abiHashOutput} -> do
             (ghcProg, _) <- requireProgram logger ghcProgram (withPrograms lbi)
-            invocation <- ghcInvocation logger ghcProg (compiler lbi) (hostPlatform lbi) mbWorkDir abiHashOptions
-            hash <- getProgramInvocationOutput logger invocation
+            hash <- getProgramInvocationOutput logger (ghcInvocation ghcProg (compiler lbi) (hostPlatform lbi) mbWorkDir abiHashOptions)
             writeFileAtomic (i abiHashOutput) (LBS8.pack (takeWhile (not . isSpace) hash))
-        RegisterInplace ipi -> do
-            logDebug logger $ "Registering inplace:\n" ++ IPI.showInstalledPackageInfo ipi
-            registerPackage
-                logger
-                stdio
-                (compiler lbi)
-                (withPrograms lbi)
-                mbWorkDir
-                (withPackageDB lbi)
-                ipi
-                HcPkg.defaultRegisterOptions{HcPkg.registerMultiInstance = True}
   where
     mbWorkDir = mbWorkDirLBI lbi
     i :: SymbolicPath Pkg to -> FilePath

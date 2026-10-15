@@ -81,20 +81,18 @@ import System.IO (IOMode (ReadWriteMode), hClose, openFile)
 --
 -- Given our read-side protocol, the final step on the write side must be to
 -- atomically rename a fully-formed store entry directory into its final
--- location. While this will indeed be the final step, the preparatory steps
--- are more complicated. The tricky aspect is that the store also contains a
--- number of shared package databases (one per compiler version). Our read
--- strategy means that by the time we install the store dir entry the package
--- db must already have been updated. We cannot do the package db update
--- as part of atomically renaming the store entry directory however. Furthermore
--- it is not safe to allow either package db update because the db entry
--- contains the ABI hash and this is not guaranteed to be deterministic. So we
--- must register the new package prior to the atomic dir rename. Since this
--- combination of steps are not atomic then we need locking.
+-- location. A unit's registration is part of its entry: its package db is a
+-- directory inside the entry (DESIGN.md §9), written before the rename, so
+-- the rename publishes the files and the registration together, and no
+-- shared file is ever updated. cabal-install's store has one package db
+-- per compiler that every entry registers into, which had to be updated
+-- before the rename, under a lock, and serialised across the units of
+-- one build.
 --
 -- The write-side protocol is:
 --
--- * Create a unique temp dir and write all store entry files into it.
+-- * Create a unique temp dir and write all store entry files into it,
+--   the unit's package db included.
 --
 -- * Take a lock named after the 'UnitId' in question.
 --
@@ -103,19 +101,9 @@ import System.IO (IOMode (ReadWriteMode), hClose, openFile)
 --   must abandon, unlock and re-use the existing store entry. If the entry
 --   does not exist then the process won the race and it can proceed.
 --
--- * Register the package into the package db. Note that the files are not in
---   their final location at this stage so registration file checks may need
---   to be disabled.
---
 -- * Atomically rename the temp dir to the final store entry location.
 --
 -- * Release the previously-acquired lock.
---
--- Obviously this means it is possible to fail after registering but before
--- installing the store entry, leaving a dangling package db entry. This is not
--- much of a problem because this entry does not determine package existence
--- for cabal. It does mean however that the package db update should be insert
--- or replace, i.e. not failing if the db entry already exists.
 
 -- | Check if a particular 'UnitId' exists in the store.
 doesStoreEntryExist :: StoreDirLayout -> Compiler -> UnitId -> IO Bool
@@ -130,8 +118,7 @@ getStoreEntries StoreDirLayout{storeDirectory} compiler = do
     return $! mkEntries paths
   where
     mkEntries =
-        Set.delete (mkUnitId "package.db")
-            . Set.delete (mkUnitId "incoming")
+        Set.delete (mkUnitId "incoming")
             . Set.fromList
             . map mkUnitId
             . filter valid
@@ -149,12 +136,11 @@ data NewStoreEntryOutcome
 -- | Place a new entry into the store. See the concurrency strategy description
 -- for full details.
 --
--- In particular, it takes two actions: one to place files into a temporary
--- location, and a second to perform any necessary registration. The first
--- action is executed without any locks held (the temp dir is unique). The
--- second action holds a lock that guarantees that only one cabal process is
--- able to install this store entry. This means it is safe to register into
--- the compiler package DB or do other similar actions.
+-- The action places the entry's files, its package db among them, under
+-- the temporary directory it is given, and returns the entry directory
+-- it wrote and any files it wrote outside it. It runs without any locks
+-- held (the temp dir is unique). The lock that guarantees that only one
+-- latti process installs this store entry is held for the rename alone.
 --
 -- Note that if you need to use the registration information later then you
 -- /must/ check the 'NewStoreEntryOutcome' and if it's'UseExistingStoreEntry'
@@ -167,21 +153,18 @@ newStoreEntry ::
     UnitId ->
     -- | Action to place files.
     (FilePath -> IO (FilePath, [FilePath])) ->
-    -- | Register action, if necessary.
-    IO () ->
     IO NewStoreEntryOutcome
 newStoreEntry
     logger
     storeDirLayout@StoreDirLayout{..}
     compiler
     unitid
-    copyFiles
-    register =
+    placeFiles =
         -- See $concurrency above for an explanation of the concurrency protocol
 
         withTempIncomingDir storeDirLayout compiler $ \incomingTmpDir -> do
             -- Write all store entry files within the temp dir and return the prefix.
-            (incomingEntryDir, otherFiles) <- copyFiles incomingTmpDir
+            (incomingEntryDir, otherFiles) <- placeFiles incomingTmpDir
 
             -- Take a lock named after the 'UnitId' in question.
             withIncomingUnitIdLock logger storeDirLayout compiler unitid $ do
@@ -200,9 +183,6 @@ newStoreEntry
                             return UseExistingStoreEntry
                     else -- If the entry does not exist then we won the race and can proceed.
                         do
-                            -- Register the package into the package db (if appropriate).
-                            register
-
                             -- Atomically rename the temp dir to the final store entry location.
                             renameDirectory incomingEntryDir finalEntryDir
                             for_ otherFiles $ \file -> do

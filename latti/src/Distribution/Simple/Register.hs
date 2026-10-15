@@ -29,10 +29,6 @@
 module Distribution.Simple.Register
   ( register
   , unregister
-  , internalPackageDBPath
-  , initPackageDB
-  , doesPackageDBExist
-  , createPackageDB
   , deletePackageDB
   , abiHash
   , invokeHcPkg
@@ -350,31 +346,6 @@ relocRegistrationInfo logger pkg lib lbi clbi abi_hash packageDb =
             fs
         )
     _ -> dieWithException RelocRegistrationInfo
-
-initPackageDB :: Logger -> Stdio -> Compiler -> ProgramDb -> FilePath -> IO ()
-initPackageDB logger stdio comp progdb dbPath =
-  createPackageDB logger stdio comp progdb dbPath
-
--- | Create an empty package DB at the specified location.
-createPackageDB
-  :: Logger
-  -> Stdio
-  -> Compiler
-  -> ProgramDb
-  -> FilePath
-  -> IO ()
-createPackageDB logger stdio comp progdb dbPath =
-  case compilerFlavor comp of
-    GHC -> HcPkg.init (GHC.hcPkgInfo progdb) logger stdio dbPath
-    _ -> dieWithException CreatePackageDB
-
-doesPackageDBExist :: FilePath -> IO Bool
-doesPackageDBExist dbPath = do
-  -- currently one impl for all compiler flavours, but could change if needed
-  dir_exists <- doesDirectoryExist dbPath
-  if dir_exists
-    then return True
-    else doesFileExist dbPath
 
 deletePackageDB :: FilePath -> IO ()
 deletePackageDB =
@@ -736,7 +707,3 @@ unregScriptFileName :: FilePath
 unregScriptFileName = case buildOS of
   Windows -> "unregister.bat"
   _ -> "unregister.sh"
-
-internalPackageDBPath :: LocalBuildInfo -> SymbolicPath Pkg (Dir Dist) -> SymbolicPath Pkg (Dir PkgDB)
-internalPackageDBPath _lbi distPref =
-  distPref </> makeRelativePathEx "package.conf.inplace"

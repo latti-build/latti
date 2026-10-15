@@ -55,9 +55,9 @@ built in place. latti's messages go
 to standard error, none when there is nothing to build, and latti exits
 with the program's status (128+N if signal N killed it). Departures from
 `DESIGN.md`, until the store exists: the environment file is written under
-`dist-latti/cache/environments/`, named by its digest, and points at the
-store and in-place package dbs; nothing holds a lease on it; there is no
-`--with`.
+`dist-latti/cache/environments/`, named by its digest, and lists the
+package db of every unit the plan built; nothing holds a lease on it;
+there is no `--with`.
 
 **The lock.** Planning without `latti.lock` in the project root runs the
 solver and writes the lock. Planning with one does not solve: the plan is
@@ -103,8 +103,8 @@ entry of the Hackage index. On all of Hackage it produces the same
 | what | where |
 |---|---|
 | Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each rewrote the other's when they shared it. `latti update` downloads the index there |
-| store, build logs, compiled `Setup` executables | `$LATTI_CACHE_DIR`, default `~/.cache/latti`. Never cabal's store: the two tools' unit ids need not agree |
-| local packages' build output | `dist-latti/` in the project root |
+| store, build logs, compiled `Setup` executables | `$LATTI_CACHE_DIR`, default `~/.cache/latti`. Never cabal's store: the two tools' unit ids need not agree. There is no store-wide package db: each unit's is `package.db` inside its store directory (`DESIGN.md` §9, since 2026-10-15; a store from before then must be removed) |
+| local packages' build output | `dist-latti/` in the project root; each unit's package db is `package.db` inside its build directory |
 
 ## Is it cabal-install?
 
@@ -135,6 +135,13 @@ differences are deliberate:
   §3). A plan that uses one without the stanza is refused after solving,
   naming the package and the fix; latti adds no setup dependencies of its
   own. cabal-install fills them in.
+- **Package dbs.** Each unit registers into a db of its own, `package.db`
+  inside its store directory or its build directory, and a unit is built
+  against the dbs of its dependency closure, through the response file
+  (`DESIGN.md` §9). cabal-install registers every store unit into one
+  `package.db` per compiler and every inplace unit into
+  `dist-newstyle/packagedb`, under a lock. A `latti run` environment lists
+  the dbs of the units it built.
 - **Configuration defaults are fixed.** The compiler is GHC. The only
   repository is hackage.haskell.org, verified with hackage-security against
   the root keys cabal-install ships. The solver settings are cabal-install's
@@ -224,8 +231,8 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders moved to `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), solves around it when it does not fit, or solves when there is none; elaboration takes the source hashes from the lock and looks up only the rest; `planPackages` became `solverParams`, the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | export `validateSolverResult` and the fields of `DepResolverParams`, for the plan built from a lock; `resolveDependencies` fails with a `ResolverFailure`, which carries the conflict set; `hashValueFromBytes` |
 | `RebuildMonad` | every `rerunIfChanged` cache also monitors the running executable, by path and content, so a new `latti` plans again |
-| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; none of them imports `DistDirLayout`: a unit's build, cache and source directories are fields of the concrete unit, the scratch directory is the environment's, and `plan.json`'s path is passed in; the repl phase is gone; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose. The in-library configure phase is the projection of `Latti.Provider` plus the unit's programs, found on its search path (`unitProgramDb`), and for a Configure unit its configure action; it is the same computation whether configure is "run" or "skipped", except that a skipped configure reads the `.buildinfo` of the script's last run instead of running it again; nothing else is persisted, and the running installed package index that `ProjectBuilding` kept in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration) is gone. Since 2026-10-14 `UnpackedPackage` is the interpreter of the unit's record (`Latti.Analysis`): the phases it runs, and what each is given, are read off the record, and its `PackageBuildingPhase` closures are gone; the two build styles are two functions over one `Runner`, and the configure phase hands the others a `Configured` value, the projected `LocalBuildInfo` or the Setup executable's path. A store unit's sources are unpacked under `tmp/src-<unit id>/`, named by the record, rather than a random temporary directory |
-| `InLibrary` | the build, copy, register and test phases latti runs in-library, on the projected `LocalBuildInfo`, and the configure action of a Configure unit (`configureAction`: Cabal's `runConfigureScript`, then the `.buildinfo` merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do); no configure step, no hooks: Simple and Configure packages come here. Since 2026-10-15 the build phase is latti's own driver: for each target in build order, `Latti.Analysis.Component` lists the component's actions and `Latti.Execute` runs them; Cabal's `build_setupHooks` and `buildComponent` are gone. Between components it still carries the package's internal package db and internal build tools, as Cabal did (step 5 of `PLAN.md` removes them) |
+| `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; none of them imports `DistDirLayout`: a unit's build, cache and source directories are fields of the concrete unit, the scratch directory is the environment's, and `plan.json`'s path is passed in; the repl phase is gone; the registration monitor is keyed by the unit's own package db and watches it (2026-10-15), so a unit whose db is gone, or one registered before units had their own, registers again; a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `UnpackedPackage` also runs the Setup phases, which `SetupWrapper` did: it reads the planner's `SetupScriptStyle` once, at configure, and the phases after it are the same whether the package runs in-library or through a Setup executable, which it compiles and runs itself, against the Cabal the planner chose. The in-library configure phase is the projection of `Latti.Provider` plus the unit's programs, found on its search path (`unitProgramDb`), and for a Configure unit its configure action; it is the same computation whether configure is "run" or "skipped", except that a skipped configure reads the `.buildinfo` of the script's last run instead of running it again; nothing else is persisted, and the running installed package index that `ProjectBuilding` kept in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration) is gone. Since 2026-10-14 `UnpackedPackage` is the interpreter of the unit's record (`Latti.Analysis`): the phases it runs, and what each is given, are read off the record, and its `PackageBuildingPhase` closures are gone; the two build styles are two functions over one `Runner`, and the configure phase hands the others a `Configured` value, the projected `LocalBuildInfo` or the Setup executable's path. A store unit's sources are unpacked under `tmp/src-<unit id>/`, named by the record, rather than a random temporary directory |
+| `InLibrary` | the build, copy, register and test phases latti runs in-library, on the projected `LocalBuildInfo`, and the configure action of a Configure unit (`configureAction`: Cabal's `runConfigureScript`, then the `.buildinfo` merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do); no configure step, no hooks: Simple and Configure packages come here. Since 2026-10-15 the build phase is latti's own driver: for each target in build order, `Latti.Analysis.Component` lists the component's actions and `Latti.Execute` runs them; Cabal's `build_setupHooks` and `buildComponent` are gone. Since the same day (step 5) nothing is carried between components: Cabal registered each library of a per-package build into an internal package db and put the package's own build tools on the path, which no in-library unit needs (a unit is one component, or a pre-1.8 package); the `register` phase writes the unit's own db |
 | `ProjectBuilding.SetupFlags` | the `setupHs*` flag builders of `ProjectPlanning`, with its sanity checks and `determineCoverageFor`, rendering a concrete unit as Setup flags |
 | `SetupCompat` | the `filter*Flags` functions from cabal-install's `Setup`, for the phases latti runs |
 | `UserConstraint` | the constraint half of cabal-install's `Targets`, unchanged |
@@ -243,10 +250,10 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
 | `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks |
 | `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so a Custom package's Setup gets the compiler's Cabal, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs); solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
-| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, package db stack, build, cache and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
+| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, its own package db and the stack of its dependency closure's dbs (`DESIGN.md` §9, 2026-10-15), build, cache and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.Analysis` | the other half of a unit's analysis (`DESIGN.md` §8, 2026-10-14): `UnitBuild`, what building the unit consists of, as data: where its sources come from, whether its phases run in-library or through a Setup executable, and what the configure, build, copy, register and test phases are given, each a function of the plan, the environment and the build settings. `analysePlan` makes one per unit after the dry run; the plan report prints its steps under `-v` and in `--message-format json`; the builder interprets it. A pure function since 2026-10-15 (step 4), the package db paths a Setup executable is given being absolute already; a Hooks package whose setup closure lacks Cabal is refused here, so by a dry run too, where the Setup compile used to refuse it |
-| `Latti.Action` | the actions of a component's build as data (`DESIGN.md` §8, 2026-10-15): a closed sum type, `Step`, one constructor per kind of the vocabulary that a component yields (autogen, preprocess, compile, the `.mix` copy, compile extra source, archive, combine objects, link, rename, register inplace), each holding its invocation as data (a GHC action keeps its `GhcOptions`) and its inputs and outputs as paths, with no closure anywhere; `actionInputs` and `actionOutputs` derive the paths from the data. Since 2026-10-15 (step 4): `Preprocess` is one action per source with its `Invocation` (`Latti.Invocation`: the configured program, its arguments, the response-file ones apart), `CopyFile` the hs-boot beside it, `Discover` the per-component action that writes which of `c2hs`'s candidate C sources were written, named by the candidate's `CompileExtra` and by the link actions through `Candidates`, and `AbiHash` the `ghc --abi-hash` of a store unit's library into a file the registration reads |
+| `Latti.Action` | the actions of a component's build as data (`DESIGN.md` §8, 2026-10-15): a closed sum type, `Step`, one constructor per kind of the vocabulary that a component yields (autogen, preprocess, compile, the `.mix` copy, compile extra source, archive, combine objects, link, rename; the inplace registration of a per-package build went with step 5), each holding its invocation as data (a GHC action keeps its `GhcOptions`) and its inputs and outputs as paths, with no closure anywhere; `actionInputs` and `actionOutputs` derive the paths from the data. Since 2026-10-15 (step 4): `Preprocess` is one action per source with its `Invocation` (`Latti.Invocation`: the configured program, its arguments, the response-file ones apart), `CopyFile` the hs-boot beside it, `Discover` the per-component action that writes which of `c2hs`'s candidate C sources were written, named by the candidate's `CompileExtra` and by the link actions through `Candidates`, and `AbiHash` the `ghc --abi-hash` of a store unit's library into a file the registration reads |
 | `Latti.Analysis.Sources` | the inventory of a component's sources (2026-10-15, step 4): the planning queries of `DESIGN.md` §8 resolved before the actions are made and recorded as fields. The main file, as found or as the preprocessor will write it; per module and main file, the preprocessable source if there is one, its preprocessor, whether an `.hs-boot` sits beside it, and whether `hsc2hs` will write a C file for it (the source has a `#def`, which is hsc2hs's own test); the modules a test suite's `test-code-generators` write, which run here because their output names modules. The one place the in-library build reads the source tree before building |
 | `Latti.Analysis.Component` | `componentActions`, the list of one component's actions from the unit's projected `LocalBuildInfo` and the inventory: what Cabal's `buildComponent` and `GHC.build` decided, as a value. A pure function since 2026-10-15 |
 | `Latti.Invocation` | a program invocation as data: the configured program, its arguments, and the ones that go through a response file. Cabal's `ProgramInvocation` carries an `IO` predicate, so an action does not hold one |
@@ -297,8 +304,9 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
   (`PreBuildComponentInputs`); `GHC.buildLib`, `buildExe` and `buildFLib`;
   `Distribution.Simple.ShowBuildInfo` and the `build-info.json` dump, which
   `latti plan` replaces (`DESIGN.md` §13). What stays of `Build` is the
-  autogenerated files, the internal package db, the internal build tools
-  and the test code generators. `GHC.Build.Modules`, `ExtraSources` and
+  autogenerated files, the test phase's internal build tools and the test
+  code generators; the internal package db went with per-unit dbs (step
+  5). `GHC.Build.Modules`, `ExtraSources` and
   `Link` keep their option computation and lose their spawns: each is now
   a pure function to a list of `Latti.Action` steps;
 - the preprocessor driver (2026-10-15, step 4): `PreProcess`'s
@@ -509,14 +517,14 @@ every spawn and file write from `buildSelected` down to `runGHC` on
 | `ProjectBuilding.rebuildTargets`, `InstallPlan.execute` | the executor, unit level | stays: the topological walk over units, `-j` wide |
 | `ProjectBuilding.rebuildTargetsDryRun`, `PackageFileMonitor` | the rebuilder | stays, wrapped around the unit's build phase from outside; the per-file "output newer than source" checks of Cabal's preprocessing and extra-source compiles are the executor's (step 4, done 2026-10-15) |
 | `ProjectBuilding.rebuildTarget`, `asyncDownloadPackages`, `withTarballLocalDirectory`, `unpackPackageTarball`, `moveTarballShippedDistDirectory` | fetch, unpack | the unit record's source step (step 2); fetch nodes only in the export (step 7) |
-| `ProjectBuilding.createPackageDBIfMissing` | executor bookkeeping | goes with per-unit dbs (step 5): a register node owns its db |
+| `ProjectBuilding.createPackageDBIfMissing` | executor bookkeeping | gone 2026-10-15 (step 5): the register phase creates the unit's own db |
 | `UnpackedPackage.buildAndRegisterUnpackedPackage`, `PackageBuildingPhase` | the unit record | done 2026-10-14: `Latti.Analysis.UnitBuild`, interpreted by `rebuildTarget` and the two style functions (step 2) |
 | `InLibrary.configureAction`, `ConfigureScript.runConfigureScript` | configure | a node; `.buildinfo` an input of the unit's later nodes (step 2) |
 | `UnpackedPackage.compileSetupExecutable`, `updateSetupScript`, `compileSetupScript` | setup compile | `SetupExecutable` in the record names the build type, the Cabal version and the packages; the compile itself is still the interpreter's (step 2, done 2026-10-14) |
 | `UnpackedPackage.runSetupExecutable`, `SetupFlags`, `SetupCompat` | setup phase | one step per phase in the record, holding its flags and arguments; the filtering for the Setup's Cabal version is the interpreter's (step 2, done 2026-10-14) |
 | `InLibrary.build`, `Build.build_setupHooks`, `buildComponent`, `preBuildComponent` | the component action list | done 2026-10-15: `Latti.Analysis.Component.componentActions` to a list of `Latti.Action` steps, `Latti.Execute.execute` for each (step 3) |
 | `Build.builtinAutogenFiles`, `PathsModule`, `PackageInfoModule`, `Macros` | autogen | done 2026-10-15: the `Autogen` step holds the files' contents, a pure function of the plan; the exporter writes them at export time (step 3, 7) |
-| `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | go with per-unit dbs and the plan's build-tool paths (step 5) |
+| `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | gone from the build 2026-10-15 (step 5), as dead code: an in-library unit is one component, or a pre-1.8 package whose executables cannot depend on its library or its build tools; `addInternalBuildTools` stays for the test phase's path (step 6) |
 | `PreProcess.preprocessComponent`, `preprocessFile`, `ppHsc2hs`, `ppC2hs`, `ppAlex`, `ppHappy`, `ppCpp` | preprocess | done 2026-10-15: one `Preprocess` step per source, its `Invocation` from `preprocessorInvocation`, a `CopyFile` for the hs-boot; the suffix lookup is the inventory's (step 4) |
 | `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | discover | done 2026-10-15: `hsc2hs`'s C file is a declared output of the `Preprocess` step when the source has a `#def`; `c2hs`'s is a candidate `CompileExtra` per `.chs` module, and the `Discover` step writes which were written, for the candidates' compiles and the links to read (step 4) |
 | `Build.generateCode` | analysis | done 2026-10-15: runs the `test-code-generators` tool in the inventory (`Latti.Analysis.Sources`), before the component's actions exist, since its output names modules |
@@ -527,9 +535,9 @@ every spawn and file write from `buildSelected` down to `runGHC` on
 | `Build.buildComponent`, the `CLib` inplace registration | register inplace | done 2026-10-15: a `RegisterInplace` step of the per-package build only (step 3) |
 | `Install.install_setupHooks`, `copyPackage`, `copyComponent`, `installDataFiles`, `installIncludeFiles`, `GHC.installLib`, `installExe`, `installFLib` | copy | gone once outputs land in place; `data-files` and `install-includes` become planning queries, `Strip` a node (step 6) |
 | `UnpackedPackage.copyPkgFiles`, `Store.newStoreEntry` | executor bookkeeping | the store commit (step 6) |
-| `Register.register`, `generateRegistrationInfo`, `GHC.libAbiHash`, `HcPkg.register`, `recache` | abi hash, register | the hash is the `AbiHash` step of a store unit's library (2026-10-15, step 4), writing `abi-hash` in the build directory, which `Register.abiHash` reads; a register node per unit into its own db (step 5, 6); the hash a candidate for deletion |
+| `Register.register`, `generateRegistrationInfo`, `GHC.libAbiHash`, `HcPkg.register`, `recache` | abi hash, register | the hash is the `AbiHash` step of a store unit's library (2026-10-15, step 4), writing `abi-hash` in the build directory, which `Register.abiHash` reads; since step 5 (2026-10-15) the register phase writes `<unit>.conf` into the unit's own db and recaches it, a store unit's inside the incoming entry; a register node in step 6; the hash a candidate for deletion |
 | `Test.test`, `ExeV10.runTest`, `Hpc.markupPackage` | test | `latti test`'s run step; a phony target in the export (step 6) |
-| `UnpackedPackage.unitProgramDb`, `ConcretePlan.buildEnvironment`, `queryPkgConfig`, `GHC.configure`, `Internal.configureLd`, `getGhcInfo`, `getExtensions` | toolchain probes, planning queries | the environment; the per-unit program lookup becomes a plan field with the build-tool paths (step 5) |
+| `UnpackedPackage.unitProgramDb`, `ConcretePlan.buildEnvironment`, `queryPkgConfig`, `GHC.configure`, `Internal.configureLd`, `getGhcInfo`, `getExtensions` | toolchain probes, planning queries | the environment; the per-unit program lookup stays in the interpreter, since 2026-10-15 (step 5) without the build-tool directories on GHC's `PATH` and the data-dir variables in every program's environment (`DESIGN.md` §17), so `ghcInvocation` is pure; the lookup itself is a planning query in IO, to move ahead of the graph with M0 |
 
 ## What has been checked
 
@@ -642,6 +650,26 @@ Run on 2026-10-13, after the implicit setup dependencies were removed:
   Setup is compiled against the `Cabal` that `Cabal-hooks` brings in.
   `custom-no-setup` is refused after solving, with the error naming the
   package and the stanza to add, and no lock is written.
+
+Run on 2026-10-15, after per-unit package dbs (step 5):
+
+- `cabal build all`: zero warnings. `cabal test latti`: the `projectfile`
+  suite, 91 cases, and the `lock` suite, 53 cases.
+- `cabal run latti-projects` against an empty store: all six projects
+  pass. The store holds one `package.db` per library unit, five, and
+  none for `alex`, which has no library; each holds the unit's `.conf`
+  and a `package.cache`; the store has no shared db.
+- latti built itself against a scratch store, exit code 0: 87 store
+  units, 85 of them with a db, and the three workspace packages' library
+  units each with a db under their build directories; no register lock,
+  no db created ahead of the build. The self-built `latti` reports the
+  project up to date, and `latti run ghc -e` runs with an environment
+  file listing the 90 dbs of the plan.
+- The same build run over a `dist-latti` from before this step: the
+  registration monitor, keyed by the unit's db, reports "cannot read
+  state cache" for each library unit, which rebuilds and registers into
+  its own db. A first attempt without the keyed monitor failed, GHC
+  refusing the dependency's missing db, which is how the key came about.
 
 Not checked: Windows; a package with `pkgconfig-depends`.
 

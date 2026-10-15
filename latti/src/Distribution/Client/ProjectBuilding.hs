@@ -42,8 +42,6 @@ module Distribution.Client.ProjectBuilding (
 ) where
 
 import System.Directory (createDirectoryIfMissing)
-import Latti.Process (detached)
-import System.IO (stderr)
 import Distribution.Pretty (Pretty (..), prettyShow)
 import Latti.Logger (Logger, logDebug)
 
@@ -66,9 +64,6 @@ import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(ReadyPackage) )
 
 import Distribution.Package
-import Distribution.Simple.Compiler
-import Distribution.Simple.Program
-import qualified Distribution.Simple.Register as Cabal
 
 import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Simple.Utils
@@ -79,11 +74,9 @@ import Distribution.Utils.Path hiding (
 import Distribution.Version
 
 import qualified Data.Map as Map
-import qualified Data.Set as Set
 
 import qualified Text.PrettyPrint as Disp
 
-import Control.Concurrent.MVar (MVar, newMVar)
 import Control.Exception (assert, bracket_, handle, throwIO)
 import Latti.Analysis (Install (..), Source (..), UnitBuild (..))
 import Latti.Provider (Providers, providers)
@@ -94,7 +87,7 @@ import Distribution.Client.Errors
 import Distribution.Simple.Flag (fromFlagOrDefault)
 
 import Control.Monad (unless, when)
-import Data.Foldable (for_, traverse_)
+import Data.Foldable (for_)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import Data.Map.Strict (Map)
 import Distribution.Client.ProjectBuilding.PackageFileMonitor
@@ -227,6 +220,7 @@ rebuildTargetsDryRun =
                 packageFileMonitor
                 (unitPlan unit)
                 srcdir
+                (unitPackageDB unit)
                 depsBuildStatus
         case change of
             -- It did change, giving us 'BuildStatusRebuild' info on why
@@ -327,11 +321,7 @@ rebuildTargets
     ProjectConfig
         { projectConfigBuildOnly = config
         }
-    env@BuildEnvironment
-        { envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler}
-        , envPrograms = progdb
-        , envTempDirectory
-        }
+    env@BuildEnvironment{envTempDirectory}
     installPlan
     builds
     pkgsBuildStatus
@@ -341,18 +331,15 @@ rebuildTargets
         }
         | fromFlagOrDefault False (projectConfigOfflineMode config) && not (null packagesToDownload) = return offlineError
         | otherwise = do
-            registerLock <- newMVar () -- serialise registration
-            -- TODO: [code cleanup] eliminate setup exe cache
             logDebug logger $
                 "Executing install plan "
                     ++ if buildSettingNumJobs > 1
                         then "in parallel using " ++ show buildSettingNumJobs ++ " threads."
                         else "serially."
 
-            -- Each unit creates its own build directory; the scratch
-            -- directory is shared.
+            -- Each unit creates its own build directory and its own
+            -- package db; the scratch directory is shared.
             createDirectoryIfMissing True envTempDirectory
-            traverse_ (createPackageDBIfMissing logger compiler progdb) packageDBsToUse
 
             -- The analysis of the plan: what each unit's dependents may
             -- know about it, computed from the plan and the environment
@@ -388,7 +375,6 @@ rebuildTargets
                                     env
                                     buildSettings
                                     downloadMap
-                                    registerLock
                                     installPlan
                                     provs
                                     pkg
@@ -400,14 +386,6 @@ rebuildTargets
             projectConfigWithBuilderRepoContext
                 logger
                 buildSettings
-        packageDBsToUse =
-            -- all the package dbs we may need to create
-            (Set.toList . Set.fromList)
-                [ pkgdb
-                | InstallPlan.Configured unit <- InstallPlan.toList installPlan
-                , pkgdb <- unitPackageDBStack unit
-                ]
-
         offlineError :: BuildOutcomes
         offlineError = Map.fromList . map makeBuildOutcome $ packagesToDownload
           where
@@ -443,25 +421,6 @@ rebuildTargets
             isRemote RepoTarballPackage{} = True
             isRemote LocalUnpackedPackage{} = False
 
--- | Create a package DB if it does not currently exist. Note that this action
--- is /not/ safe to run concurrently.
-createPackageDBIfMissing ::
-    Logger ->
-    Compiler ->
-    ProgramDb ->
-    PackageDBCWD ->
-    IO ()
-createPackageDBIfMissing
-    logger
-    compiler
-    progdb
-    (SpecificPackageDB dbPath) = do
-        exists <- Cabal.doesPackageDBExist dbPath
-        unless exists $ do
-            createDirectoryIfMissing True (takeDirectory dbPath)
-            Cabal.createPackageDB logger (detached stderr) compiler progdb dbPath
-createPackageDBIfMissing _ _ _ _ = return ()
-
 -- | Given all the context and resources, (re)build an individual package:
 -- interpret its record ("Latti.Analysis") from the phase the dry run
 -- found necessary.
@@ -470,7 +429,6 @@ rebuildTarget ::
     BuildEnvironment ->
     BuildTimeSettings ->
     AsyncFetchMap ->
-    MVar () ->
     ConcreteInstallPlan ->
     Providers ->
     ConcreteReadyPackage ->
@@ -482,7 +440,6 @@ rebuildTarget
     env
     buildSettings
     downloadMap
-    registerLock
     plan
     provs
     (ReadyPackage unit@ConcreteUnit{unitPlan = pkg})
@@ -553,7 +510,6 @@ rebuildTarget
                 logger
                 env
                 buildSettings
-                registerLock
                 plan
                 provs
                 unit
@@ -565,7 +521,6 @@ rebuildTarget
                 logger
                 env
                 buildSettings
-                registerLock
                 plan
                 provs
                 unit

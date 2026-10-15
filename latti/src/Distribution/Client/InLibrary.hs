@@ -32,15 +32,13 @@ import Latti.Process (Stdio (..))
 
 import Distribution.Backpack.DescribeUnitId (setupMessage')
 import qualified Distribution.PackageDescription as PD
-import Distribution.Simple.Build (addInternalBuildTools, createInternalPackageDB)
 import Distribution.Simple.BuildTarget (readTargetInfos)
 import Distribution.Simple.ConfigureScript (runConfigureScript)
 import Distribution.Simple.Errors (CabalException (..))
-import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag, toFlag)
+import Distribution.Simple.Flag (pattern Flag, pattern NoFlag, toFlag)
 import Distribution.Simple.PackageDescription (readHookedBuildInfo)
 import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub, setupMessage)
 import Distribution.Simple.Install (install_setupHooks)
-import qualified Distribution.Simple.PackageIndex as Index
 import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.SetupHooks.Internal (noInstallHooks)
@@ -57,7 +55,8 @@ import Distribution.Package (packageId)
 import Distribution.Pretty (prettyShow)
 import Latti.Logger (Logger, logDebug)
 
-import Control.Monad (foldM_, when)
+import Control.Monad (when)
+import Data.Foldable (for_)
 import Data.List ((\\), intercalate)
 import System.Directory (doesDirectoryExist)
 
@@ -110,11 +109,15 @@ sanityCheckHookedBuildInfo pkgDescr (_, hookExes)
 sanityCheckHookedBuildInfo _ _ = return ()
 
 -- | The build phase: the unit's targets, in build order, each as the list
--- of actions its analysis yields, run in that order. Between components
--- the package's internal package db and its internal build tools are
--- carried along, as Cabal's driver did; they go with per-unit package
--- dbs (PLAN.md, step 5). The flag says whether the libraries' ABI hashes
--- are wanted, which a store unit's registration reads.
+-- of actions its analysis yields, run in that order. Nothing is carried
+-- from one component to the next: Cabal's driver registered each library
+-- of a per-package build into an internal package db for the components
+-- after it, and put the package's own build tools on their path, but an
+-- in-library unit is one component, or a package too old
+-- (@cabal-version@ before 1.8) for its executables to depend on its
+-- library or on its build tools; with per-unit package dbs (PLAN.md,
+-- step 5) both went. The flag says whether the libraries' ABI hashes are
+-- wanted, which a store unit's registration reads.
 build ::
     Logger ->
     Stdio ->
@@ -124,7 +127,6 @@ build ::
     IO ()
 build logger stdio wantAbiHash flags lbi = do
     let pkg = localPkgDescr lbi
-        distPref = fromFlag (Cabal.buildDistPref flags)
 
     targets <- readTargetInfos logger pkg lbi (Cabal.buildTargets flags)
     let componentsToBuild = neededTargetsInBuildOrder' pkg lbi (map nodeKey targets)
@@ -136,37 +138,19 @@ build logger stdio wantAbiHash flags lbi = do
         -- Only bother with this message if we're building the whole package
         setupMessage logger "Building" (packageId pkg)
 
-    internalPackageDB <- createInternalPackageDB logger stdio lbi distPref
-    curDir <- absoluteWorkingDirLBI lbi
-
     -- latti parallelises over units; a GHC job semaphore is never shared.
     let numJobs = toFlag $ case Cabal.buildNumJobs flags of
             Flag n -> NumJobs n
             NoFlag -> Serial
 
-    -- A per-package build registers each library in place and adds it to
-    -- the index the components after it are analysed against.
-    foldM_
-        ( \index target -> do
-            let clbi = targetCLBI target
-                bi = componentBuildInfo (targetComponent target)
-                -- Include any build-tool-depends on build tools internal to the current package.
-                lbi' =
-                    lbi
-                        { withPrograms = addInternalBuildTools curDir pkg lbi bi (withPrograms lbi)
-                        , withPackageDB = withPackageDB lbi ++ [internalPackageDB]
-                        , installedPkgs = index
-                        }
-            sources <- inventory logger lbi' target
-            (actions, registered) <-
-                either dieWithException return $
-                    componentActions numJobs curDir distPref wantAbiHash target lbi' sources
-            setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
-            mapM_ (execute logger stdio lbi') actions
-            return (maybe index (`Index.insert` index) registered)
-        )
-        (installedPkgs lbi)
-        componentsToBuild
+    for_ componentsToBuild $ \target -> do
+        let clbi = targetCLBI target
+        sources <- inventory logger lbi target
+        actions <-
+            either dieWithException return $
+                componentActions numJobs wantAbiHash target lbi sources
+        setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
+        mapM_ (execute logger stdio lbi) actions
 
 copy ::
     Logger -> Stdio ->

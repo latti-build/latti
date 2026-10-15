@@ -48,7 +48,6 @@ import Latti.Logger (Logger, logInfo)
 
 import Distribution.Simple.Configure (getInstalledPackagesById)
 import Distribution.Simple.Errors
-import Distribution.Simple.Register (internalPackageDBPath)
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Setup.Config
 import Distribution.Types.ExposedModule
@@ -81,10 +80,9 @@ test args logger stdio pkg_descr lbi0 flags = do
       testNames = args
       pkgTests = PD.testSuites pkg_descr
       enabledTests = LBI.enabledTestLBIs pkg_descr lbi
-      -- We must add the internalPkgDB to the package database stack to lookup
-      -- the path to HPC dirs of libraries local to this package
-      internalPkgDb = internalPackageDBPath lbi0 distPref
-      lbi = lbi0{withPackageDB = withPackageDB lbi0 ++ [SpecificPackageDB internalPkgDb]}
+      -- The HPC dirs of the package's libraries are looked up in the
+      -- package db stack, where each library unit's own db is.
+      lbi = lbi0
 
       doTest
         :: HPCMarkupInfo

@@ -45,8 +45,6 @@ import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.Compiler (PackageDBStackCWD)
-import qualified Distribution.Simple.Program.HcPkg as HcPkg
 import qualified Distribution.Simple.Setup as Cabal
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.BuildType (BuildType (..))
@@ -137,12 +135,12 @@ data BuildStep = BuildStep
 
 -- | The install phase, which also says which build style the unit has.
 data Install
-    = -- | An inplace unit: register into the project's db, when the unit
-      -- has a library.
-      RegisterInplace (Maybe RegisterStep)
-    | -- | A store unit: copy into an image directory, commit it to the
-      -- store, and register into the store db, when the unit has a
+    = -- | An inplace unit: register into its own db, when the unit has a
       -- library.
+      RegisterInplace (Maybe RegisterStep)
+    | -- | A store unit: copy into an image directory, register into the
+      -- image's db when the unit has a library, and commit the image to
+      -- the store.
       InstallIntoStore CopyStep (Maybe RegisterStep)
 
 -- | @Setup copy@; the destination, an image directory under the scratch
@@ -153,12 +151,14 @@ data CopyStep = CopyStep
     }
 
 -- | Registration: @Setup register@ writes the unit's registration file,
--- latti reads it back, sets the unit id, and registers it itself. The
--- file's path is chosen when it runs.
+-- latti reads it back, sets the unit id, and writes it into the unit's
+-- own package db, @\<unit\>.conf@ and @package.cache@ (DESIGN.md §9).
+-- The file's path is chosen when it runs.
 data RegisterStep = RegisterStep
     { registerCommonFlags :: Cabal.CommonSetupFlags
-    , registerDBs :: PackageDBStackCWD
-    , registerOptions :: HcPkg.RegisterOptions
+    , registerDB :: FilePath
+    -- ^ The unit's db, 'unitPackageDB'. A store unit's is written where
+    -- its entry is assembled and moves into the store with it.
     }
 
 -- | The test phase: what @Setup test@ is given.
@@ -292,26 +292,18 @@ analyseUnit
         -- The copy copies what was built, no less.
         copyArgs = buildArgs
 
-        register options
+        register
             | elabRequiresRegistration pkg =
                 Just
                     RegisterStep
                         { registerCommonFlags = commonFlags []
-                        , registerDBs = unitPackageDBStack unit
-                        , registerOptions = options
+                        , registerDB = unitPackageDB unit
                         }
             | otherwise = Nothing
         unitInstall = case elabBuildStyle pkg of
-            BuildInplaceOnly{} -> RegisterInplace (register HcPkg.defaultRegisterOptions)
+            BuildInplaceOnly{} -> RegisterInplace register
             BuildAndInstall ->
-                InstallIntoStore
-                    CopyStep{copyCommonFlags = commonFlags copyArgs, copyArgs}
-                    ( register
-                        HcPkg.defaultRegisterOptions
-                            { HcPkg.registerMultiInstance = True
-                            , HcPkg.registerSuppressFilesCheck = True
-                            }
-                    )
+                InstallIntoStore CopyStep{copyCommonFlags = commonFlags copyArgs, copyArgs} register
 
         testArgs = setupHsTestArgs pkg
         unitTest

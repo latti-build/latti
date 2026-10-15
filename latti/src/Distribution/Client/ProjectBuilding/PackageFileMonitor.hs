@@ -38,7 +38,10 @@ import System.FilePath ((</>))
 data PackageFileMonitor = PackageFileMonitor
     { pkgFileMonitorConfig :: FileMonitor ElaboratedConfiguredPackage ()
     , pkgFileMonitorBuild :: FileMonitor (Set ComponentName) BuildResultMisc
-    , pkgFileMonitorReg :: FileMonitor () (Maybe InstalledPackageInfo)
+    , pkgFileMonitorReg :: FileMonitor FilePath (Maybe InstalledPackageInfo)
+    -- ^ Keyed by the unit's own package db ('Latti.ConcretePlan.unitPackageDB'),
+    -- and watching it: a registration stands as long as the db it went into
+    -- is there.
     }
 
 -- | This is all the components of the 'BuildResult' other than the
@@ -134,12 +137,15 @@ checkPackageFileMonitorChanged ::
     PackageFileMonitor ->
     ElaboratedConfiguredPackage ->
     FilePath ->
+    -- | The unit's own package db.
+    FilePath ->
     [BuildStatus] ->
     IO (Either BuildStatusRebuild BuildResult)
 checkPackageFileMonitorChanged
     PackageFileMonitor{..}
     pkg
     srcdir
+    db
     depsBuildStatus = do
         -- TODO: [nice to have] some debug-level message about file
         -- changes, like rerunIfChanged
@@ -156,7 +162,7 @@ checkPackageFileMonitorChanged
                 -- so depsBuildStatus is just needed for the changes in the content
                 -- of dependencies.
                 | any buildStatusRequiresBuild depsBuildStatus -> do
-                    regChanged <- checkFileMonitorChanged pkgFileMonitorReg srcdir ()
+                    regChanged <- checkFileMonitorChanged pkgFileMonitorReg srcdir db
                     let mreg = changedToMaybe regChanged
                     return (Left (BuildStatusBuild mreg BuildReasonDepsRebuilt))
                 | otherwise -> do
@@ -169,7 +175,7 @@ checkPackageFileMonitorChanged
                         checkFileMonitorChanged
                             pkgFileMonitorReg
                             srcdir
-                            ()
+                            db
                     let mreg = changedToMaybe regChanged
                     case (buildChanged, regChanged) of
                         (MonitorChanged (MonitoredValueChanged prevBuildComponents), _) ->
@@ -267,21 +273,28 @@ updatePackageBuildFileMonitor
                     buildComponents `Set.union` prevBuildComponents
                 _ -> buildComponents
 
+-- | Record a registration into the unit's own package db (DESIGN.md §9),
+-- keyed by the db and watching its cache file, so that a db that is gone,
+-- or a registration from before the unit had a db of its own, means
+-- registering again.
 updatePackageRegFileMonitor ::
     PackageFileMonitor ->
+    FilePath ->
+    -- | The unit's own package db.
     FilePath ->
     Maybe InstalledPackageInfo ->
     IO ()
 updatePackageRegFileMonitor
     PackageFileMonitor{pkgFileMonitorReg}
     srcdir
+    db
     mipkg =
         updateFileMonitor
             pkgFileMonitorReg
             srcdir
             Nothing
-            []
-            ()
+            [monitorFileExistence (db </> "package.cache") | Just _ <- [mipkg]]
+            db
             mipkg
 
 invalidatePackageRegFileMonitor :: PackageFileMonitor -> IO ()

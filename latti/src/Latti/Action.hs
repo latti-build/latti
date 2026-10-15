@@ -35,11 +35,8 @@ module Latti.Action (
 
 import Latti.Invocation (Invocation (..))
 
-import Distribution.InstalledPackageInfo (InstalledPackageInfo)
-import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.ModuleName (ModuleName)
 import qualified Distribution.ModuleName as ModuleName
-import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Build (AutogenFile (..), AutogenFileContents)
 import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
 import Distribution.Simple.Flag (flagToList, fromFlagOrDefault, pattern Flag)
@@ -165,9 +162,6 @@ data Step
         { abiHashOptions :: GhcOptions
         , abiHashOutput :: SymbolicPath Pkg File
         }
-    | -- | A per-package build registers each library into the package's
-      -- internal db, so that the components after it see it.
-      RegisterInplace InstalledPackageInfo
 
 -- | One line naming the action, for the debug log.
 actionName :: Action -> String
@@ -187,7 +181,6 @@ actionName Action{actionComponent, actionStep} =
             "link " ++ way linkWay ++ " " ++ concatMap getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
         Rename{renameFrom, renameTo} -> "rename " ++ getSymbolicPath renameFrom ++ " to " ++ getSymbolicPath renameTo
         AbiHash{abiHashOutput} -> "abi hash into " ++ getSymbolicPath abiHashOutput
-        RegisterInplace ipi -> "register inplace " ++ prettyShow (IPI.installedUnitId ipi)
   where
     way StaticWay = "static"
     way DynWay = "dynamic"
@@ -216,7 +209,6 @@ actionInputs step = case step of
     Link{linkOptions, linkCandidates} -> ghcInputs linkOptions ++ candidates linkCandidates
     Rename{renameFrom} -> [getSymbolicPath renameFrom]
     AbiHash{} -> []
-    RegisterInplace _ -> []
   where
     ghcInputs opts = map getSymbolicPath (fromNubListR (ghcOptInputFiles opts))
     candidates Nothing = []
@@ -225,8 +217,7 @@ actionInputs step = case step of
 
 -- | The files an action writes. A compile's are its modules' objects and
 -- interfaces per way; the stub headers and the HPC files it may also
--- write are not listed. The register writes into the internal package
--- db and names no file.
+-- write are not listed.
 actionOutputs :: Step -> [FilePath]
 actionOutputs step = case step of
     Autogen{autogenDir, autogenFiles} ->
@@ -251,7 +242,6 @@ actionOutputs step = case step of
     Link{linkOptions} -> map getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
     Rename{renameTo} -> [getSymbolicPath renameTo]
     AbiHash{abiHashOutput} -> [getSymbolicPath abiHashOutput]
-    RegisterInplace _ -> []
 
 autogenFileName :: AutogenFile -> FilePath
 autogenFileName (AutogenModule modName (Suffix ext)) = ModuleName.toFilePath modName <.> ext

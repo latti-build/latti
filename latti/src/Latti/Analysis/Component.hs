@@ -6,10 +6,15 @@
 -- (DESIGN.md §8; PLAN.md, action graph steps 3 and 4). 'componentActions'
 -- is what Cabal's @buildComponent@ and @GHC.build@ decided, as a list:
 -- autogen, the preprocessing, the compiles, the extra sources, the
--- links, the ABI hash of a store unit's library, and the inplace
--- registration of a per-package build. "Latti.Execute" runs them in that
--- order. A pure function: everything read from the file system is in
--- the 'ComponentSources' ("Latti.Analysis.Sources").
+-- links, and the ABI hash of a store unit's library. "Latti.Execute"
+-- runs them in that order. A pure function: everything read from the
+-- file system is in the 'ComponentSources' ("Latti.Analysis.Sources").
+--
+-- Cabal's driver also registered each library of a per-package build
+-- into the package's internal db, for the components after it. No
+-- in-library unit needs that (see "Distribution.Client.InLibrary"), and
+-- a unit's registration is the register phase's, into the unit's own db
+-- (DESIGN.md §9), so there is no register action here.
 module Latti.Analysis.Component (
     componentActions,
 ) where
@@ -17,8 +22,6 @@ module Latti.Analysis.Component (
 import Latti.Action
 import Latti.Analysis.Sources
 
-import Distribution.InstalledPackageInfo (InstalledPackageInfo)
-import Distribution.Package (mkAbiHash)
 import Distribution.PackageDescription as PD
 import Distribution.Simple.Build (builtinAutogenFiles)
 import Distribution.Simple.BuildPaths (autogenComponentModulesDir)
@@ -32,9 +35,8 @@ import Distribution.Simple.GHC.Build.Modules (compileSteps)
 import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, withDynFLib)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
-import Distribution.Simple.Register (abiHashFile, inplaceInstalledPackageInfo)
+import Distribution.Simple.Register (abiHashFile)
 import Distribution.Types.ComponentLocalBuildInfo (componentIsIndefinite)
-import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (..))
 import Distribution.Types.ParStrat (ParStrat)
 import Distribution.Types.TargetInfo (TargetInfo (..))
 import qualified Distribution.Utils.Graph as Graph
@@ -43,21 +45,17 @@ import Distribution.Utils.Path
 import Data.Maybe (fromMaybe)
 import System.FilePath (dropExtension, replaceExtension)
 
--- | The component's actions, in order, and the registration a
--- per-package build makes of a library for the components after it.
+-- | The component's actions, in order.
 componentActions ::
     Flag ParStrat ->
-    AbsolutePath (Dir Pkg) ->
-    -- ^ The package directory, absolute, for the inplace registration
-    SymbolicPath Pkg (Dir Dist) ->
     Bool ->
     -- ^ Whether the library's ABI hash is wanted: a store unit's is
     TargetInfo ->
     -- ^ The component as the plan has it
     LocalBuildInfo ->
     ComponentSources ->
-    Either CabalException ([Action], Maybe InstalledPackageInfo)
-componentActions numJobs pkgDir distPref wantAbiHash target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed} = do
+    Either CabalException [Action]
+componentActions numJobs wantAbiHash target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
@@ -96,19 +94,7 @@ componentActions numJobs pkgDir distPref wantAbiHash target0 lbi ComponentSource
                 (extraLibDirs bi, extraLibDirsStatic bi)
                 rpaths
 
-    -- A per-package build registers the library in place, so that the
-    -- package's executables can depend on it. A per-component build
-    -- has nothing to register here: there won't be any subsequent
-    -- builds that need to tag us.
-    let register = case comp of
-            CLib lib
-                | not (oneComponentRequested (componentEnabledSpec lbi)) ->
-                    -- The in place registration uses the "-inplace"
-                    -- suffix, not an ABI hash: a fake hash avoids
-                    -- recomputing it every build.
-                    Just (inplaceInstalledPackageInfo pkgDir distPref pkg (mkAbiHash "inplace") lib lbi clbi)
-            _ -> Nothing
-        abiHash =
+    let abiHash =
             [ AbiHash{abiHashOptions = libAbiHashOptions lbi lib clbi, abiHashOutput = abiHashFile lbi clbi}
             | CLib lib <- [comp]
             , wantAbiHash
@@ -123,9 +109,8 @@ componentActions numJobs pkgDir distPref wantAbiHash target0 lbi ComponentSource
                 , extras
                 , link
                 , abiHash
-                , [RegisterInplace ipi | Just ipi <- [register]]
                 ]
-    return (map (Action (componentLocalName clbi)) steps, register)
+    return (map (Action (componentLocalName clbi)) steps)
   where
     pkg = localPkgDescr lbi
     clbi = targetCLBI target0
@@ -202,5 +187,3 @@ componentActions numJobs pkgDir distPref wantAbiHash target0 lbi ComponentSource
         | DynWay `elem` wantedModBuildWays = getRPaths lbi target
         | otherwise = mempty
 
-    oneComponentRequested (OneComponentRequestedSpec _) = True
-    oneComponentRequested _ = False

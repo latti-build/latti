@@ -32,7 +32,8 @@
 -- Where this departs from DESIGN.md, because the store and its
 -- environments do not exist yet: the environment file is written to the
 -- project's cache directory, named by the digest of its contents, and
--- points at the store and in-place package dbs rather than at a view of
+-- lists the package db of every unit that was built (DESIGN.md §9: each
+-- unit's registration is its own db) rather than one assembled view of
 -- the store; there is no lease against collection, since nothing collects;
 -- and there is no @--with@ and no @dependencies:@ field.
 module Latti.Run (
@@ -40,7 +41,7 @@ module Latti.Run (
 ) where
 
 import Control.Exception (AsyncException (..), catch, throwIO)
-import Control.Monad (filterM, unless, when)
+import Control.Monad (unless, when)
 import Data.Char (toUpper)
 import Data.List (intercalate, isPrefixOf, nub)
 import qualified Data.Map as Map
@@ -49,7 +50,6 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import System.Directory (
     createDirectoryIfMissing,
-    doesDirectoryExist,
     doesFileExist,
     findExecutablesInDirectories,
     getCurrentDirectory,
@@ -73,7 +73,7 @@ import System.Process (CreateProcess (..), proc)
 import Distribution.Package (HasUnitId (..), PackageName, UnitId, newSimpleUnitId, packageName)
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.Compiler (PackageDBX (..), compilerId)
+import Distribution.Simple.Compiler (PackageDBX (..))
 import Distribution.Types.ComponentName (ComponentName (..), componentNameString)
 import Distribution.Types.LibraryName (LibraryName (..))
 import Distribution.Types.LibraryVisibility (LibraryVisibility (..))
@@ -88,7 +88,6 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
     ElaboratedPackageOrComponent (..),
-    ElaboratedSharedConfig (..),
     elabLibDependencies,
     elabLocalToProject,
     elabPkgDescription,
@@ -165,7 +164,7 @@ runRun logger ctx opts command = do
     let scope = case program of
             RunComponent _ -> map unitPlan (Map.elems units)
             _ -> [elab | node <- InstallPlan.toList plan, elab <- InstallPlan.foldPlanPackage (const []) pure node]
-    envFile <- writeGhcEnvironment layout env (visibleLibraries named scope)
+    envFile <- writeGhcEnvironment layout env built (visibleLibraries named scope)
     inherited <- getEnvironment
     let systemPath = maybe [] splitSearchPath (lookupVariable "PATH" inherited)
         overrides =
@@ -260,14 +259,13 @@ visibleLibraries named units =
         pd = elabPkgDescription elab
 
 -- | Write the GHC package environment file that exposes these units, and
--- return its path. The file sees the global db, the store db and the
--- project's in-place db, and is named by the digest of its contents, so
+-- return its path. The file sees the environment's dbs (the global db and
+-- the project's) and the own db of every unit of the built plan that
+-- registers a library, and is named by the digest of its contents, so
 -- that two runs with different environments do not race.
-writeGhcEnvironment :: DistDirLayout -> BuildEnvironment -> [UnitId] -> IO FilePath
-writeGhcEnvironment layout env visible = do
-    let compiler = pkgConfigCompiler (envShared env)
-    dbs <- filterM exists (envStorePackageDBs env ++ [distPackageDB layout (compilerId compiler)])
-    dbLines <- traverse dbLine dbs
+writeGhcEnvironment :: DistDirLayout -> BuildEnvironment -> ConcreteInstallPlan -> [UnitId] -> IO FilePath
+writeGhcEnvironment layout env built visible = do
+    dbLines <- traverse dbLine (envPackageDBs env ++ registeredPackageDBs built)
     let content = unlines ("clear-package-db" : dbLines ++ ["package-id " ++ prettyShow uid | uid <- visible])
         bytes = toUTF8LBS content
         file = distProjectCacheDirectory layout </> "environments" </> showHashValue (truncateHash 16 (hashValue bytes))
@@ -276,8 +274,6 @@ writeGhcEnvironment layout env visible = do
     unless present (writeFileAtomic file bytes)
     pure file
   where
-    exists (SpecificPackageDB dir) = doesDirectoryExist dir
-    exists _ = pure True
     dbLine GlobalPackageDB = pure "global-package-db"
     dbLine UserPackageDB = pure "user-package-db"
     dbLine (SpecificPackageDB dir) = ("package-db " ++) <$> makeAbsolute dir

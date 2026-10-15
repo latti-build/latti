@@ -82,6 +82,7 @@ import Distribution.Simple.Command (CommandUI (..), commandShowOptions)
 import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.InstallDirs as InstallDirs
+import qualified Distribution.Simple.Program.HcPkg as HcPkg
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
 import Distribution.Simple.PreProcess ( unlitFile )
 import Distribution.Simple.Program
@@ -118,10 +119,9 @@ import qualified Data.ByteString.Lazy.Char8 as LBS.Char8
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Lazy as Map
 
-import Control.Concurrent.MVar (MVar, withMVar)
-import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, assert, catches, onException, throwIO)
+import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, catches, onException, throwIO)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
-import System.FilePath (dropDrive, normalise, takeDirectory, (<.>), (</>))
+import System.FilePath (dropDrive, makeRelative, normalise, takeDirectory, (<.>), (</>))
 import System.IO (stderr)
 import qualified System.Process as Process
 
@@ -151,8 +151,6 @@ data Runner = Runner
     , runnerProviders :: Providers
     , runnerUnit :: ConcreteUnit
     , runnerBuild :: UnitBuild
-    , runnerRegisterLock :: MVar ()
-    -- ^ Serialises registration.
     , runnerLogFile :: Maybe FilePath
     -- ^ The build log, initialised, of a store build; an inplace build has
     -- none.
@@ -224,20 +222,24 @@ runCopy runner@Runner{runnerBuild = UnitBuild{unitSetup}, runnerLogFile} configu
     flags = setupHsCopyFlags copyCommonFlags destdir
 
 -- | The register phase: have the unit's registration file written, read it
--- back, and register it. We decide what the installed unit id is, not the
--- build system, and we register ourselves rather than through Setup.
-runRegister :: Runner -> Configured -> RegisterStep -> IO InstalledPackageInfo
+-- back, and write it into the unit's own package db, the directory given
+-- (the step's 'registerDB', or where a store unit's entry is being
+-- assembled): @\<unit\>.conf@, then @ghc-pkg recache@ (DESIGN.md §9). We
+-- decide what the installed unit id is, not the build system, and we
+-- register ourselves rather than through Setup. The db has one writer,
+-- this phase of this unit, so nothing is serialised.
+runRegister :: Runner -> Configured -> RegisterStep -> FilePath -> IO InstalledPackageInfo
 runRegister
     runner@Runner
         { runnerLogger = logger
         , runnerEnv = BuildEnvironment{envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler}, envPrograms = progdb, envTempDirectory}
         , runnerUnit = unit
         , runnerBuild = UnitBuild{unitSetup}
-        , runnerRegisterLock
         , runnerLogFile
         }
     configured
-    RegisterStep{registerCommonFlags, registerDBs, registerOptions} =
+    RegisterStep{registerCommonFlags}
+    db =
         annotateFailure runnerLogFile InstallFailed $ do
             ipkg0 <- withTempInstalledPackageInfoFile logger envTempDirectory $ \pkgConfDest -> do
                 let flags = setupHsRegisterFlags (unitPlan unit) registerCommonFlags pkgConfDest
@@ -249,16 +251,19 @@ runRegister
                             (filterRegisterFlags flags (setupCabalVersion unitSetup))
                             []
             let ipkg = ipkg0{Installed.installedUnitId = installedUnitId unit}
-            withMVar runnerRegisterLock $ \() ->
-                Cabal.registerPackage
-                    logger
-                    (detached stderr)
-                    compiler
-                    progdb
-                    Nothing
-                    (coercePackageDBStack registerDBs)
-                    ipkg
-                    registerOptions
+            createDirectoryIfMissing True db
+            Cabal.registerPackage
+                logger
+                (detached stderr)
+                compiler
+                progdb
+                Nothing
+                [SpecificPackageDB (makeSymbolicPath db)]
+                ipkg
+                -- Written directly into the db and recached, never through
+                -- @ghc-pkg register@, which would check the dependencies
+                -- against this one db.
+                HcPkg.defaultRegisterOptions{HcPkg.registerMultiInstance = True}
             return ipkg
 
 -- | The test phase. A test suite writes to the terminal.
@@ -298,7 +303,7 @@ projectInLibrary
         }
     rerunScript = withLogging runner (detached stderr) $ \l s -> do
         logDebug l $ "Using the in-library build for " ++ prettyShow (packageId unit)
-        unitProgs <- unitProgramDb l env plan unit
+        unitProgs <- unitProgramDb l env unit
         index <-
             either (die' . render) return $
                 dependencyIndex provs plan unit
@@ -384,7 +389,6 @@ buildInplaceUnpackedPackage ::
     Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
-    MVar () ->
     ConcreteInstallPlan ->
     Providers ->
     ConcreteUnit ->
@@ -395,7 +399,6 @@ buildInplaceUnpackedPackage
     logger
     env
     buildSettings
-    registerLock
     plan
     provs
     unit@ConcreteUnit{unitPlan = pkg, unitCacheDirectory}
@@ -416,7 +419,6 @@ buildInplaceUnpackedPackage
                     , runnerProviders = provs
                     , runnerUnit = unit
                     , runnerBuild = build
-                    , runnerRegisterLock = registerLock
                     , runnerLogFile = Nothing -- no log file for inplace builds!
                     }
 
@@ -433,12 +435,12 @@ buildInplaceUnpackedPackage
         for_ unitBuildStep $ \step ->
             withFileMonitor (runBuild runner configured step)
 
-        -- Install phase: PURPOSELY no copy; register locally.
+        -- Install phase: PURPOSELY no copy; register into the unit's db.
         case unitInstall of
             RegisterInplace mregister ->
                 whenReRegister $ do
-                    mipkg <- traverse (runRegister runner configured) mregister
-                    updatePackageRegFileMonitor packageFileMonitor srcdir mipkg
+                    mipkg <- for mregister $ \step -> runRegister runner configured step (registerDB step)
+                    updatePackageRegFileMonitor packageFileMonitor srcdir (unitPackageDB unit) mipkg
             InstallIntoStore{} -> error "buildInplaceUnpackedPackage: a store unit"
 
         -- Test phase
@@ -520,7 +522,6 @@ buildAndInstallUnpackedPackage ::
     Logger ->
     BuildEnvironment ->
     BuildTimeSettings ->
-    MVar () ->
     ConcreteInstallPlan ->
     Providers ->
     ConcreteUnit ->
@@ -535,13 +536,11 @@ buildAndInstallUnpackedPackage
                 , pkgConfigPlatform = platform
                 }
         , envStoreDirLayout = storeDirLayout
-        , envStorePackageDBs = storePackageDBs
         }
     buildSettings@BuildTimeSettings{buildSettingNumJobs, buildSettingLogFile}
-    registerLock
     plan
     provs
-    unit@ConcreteUnit{unitPlan = pkg}
+    unit@ConcreteUnit{unitPlan = pkg, unitInstallDirs}
     build@UnitBuild{unitWorkDir, unitDistDir, unitBuildStep, unitInstall} = do
         createDirectoryIfMissing True (interpretSymbolicPath (Just unitWorkDir) unitDistDir)
 
@@ -559,7 +558,6 @@ buildAndInstallUnpackedPackage
                     , runnerProviders = provs
                     , runnerUnit = unit
                     , runnerBuild = build
-                    , runnerRegisterLock = registerLock
                     , runnerLogFile = mlogFile
                     }
 
@@ -572,28 +570,18 @@ buildAndInstallUnpackedPackage
         for_ unitBuildStep $ \step ->
             void (runBuild runner configured step)
 
-        -- Install phase
+        -- Install phase: the image is assembled under the store's
+        -- incoming directory, the unit's db written inside it where the
+        -- plan has it under the prefix, and the whole moved into place.
         noticeProgress ProgressInstalling
         case unitInstall of
-            InstallIntoStore copyStep mregister -> do
-                let registerPkg = case mregister of
-                        Nothing ->
-                            logDebug logger $
-                                "registerPkg: elab does NOT require registration for "
-                                    ++ prettyShow uid
-                        Just step -> do
-                            assert (registerDBs step == storePackageDBs) (return ())
-                            void (runRegister runner configured step)
-
-                -- Actual installation
+            InstallIntoStore copyStep mregister ->
                 void $
-                    newStoreEntry
-                        logger
-                        storeDirLayout
-                        compiler
-                        uid
-                        (copyPkgFiles logger pkgshared unit (runCopy runner configured copyStep))
-                        registerPkg
+                    newStoreEntry logger storeDirLayout compiler uid $ \tmpDir -> do
+                        (entryDir, otherFiles) <- copyPkgFiles logger pkgshared unit (runCopy runner configured copyStep) tmpDir
+                        for_ mregister $ \step ->
+                            runRegister runner configured step (entryDir </> makeRelative (InstallDirs.prefix unitInstallDirs) (registerDB step))
+                        return (entryDir, otherFiles)
             RegisterInplace{} -> error "buildAndInstallUnpackedPackage: an inplace unit"
 
         -- No tests on install
@@ -662,32 +650,38 @@ buildAndInstallUnpackedPackage
 -- 'Cabal.LocalBuildInfo' that is found on this machine at build time
 -- rather than read off the plan, because where a preprocessor or a build
 -- tool is depends on the unit's search path, and that path includes the
--- build tools the plan builds for it.
+-- build tools the plan builds for it. The planning query of DESIGN.md
+-- §8, "which programs the unit's search path yields", answered here,
+-- when the unit is projected, rather than before the graph is built.
 --
 -- Starting from the environment's programs (the compiler and its tools,
 -- configured once for the project), every builtin program (alex, happy,
 -- hsc2hs, ...) is restored as unconfigured, so it can be found on the
 -- unit's path; the project configuration's program paths and arguments
 -- for this package are applied; the unit's path is prepended: the
--- executables it depends on first, then @extra-prog-path@; the data
--- directories of the plan's inplace units go in the environment; every
--- known program is configured, so the ones on the path are found and the
--- ones the compiler configured already are kept; the build tools the
+-- executables it depends on first, then @extra-prog-path@; every known
+-- program is configured, so the ones on the path are found and the ones
+-- the compiler configured already are kept; and the build tools the
 -- package requires that the plan does not build (legacy @build-tools@ on
 -- the whitelist, and @build-tool-depends@ on packages not in the plan)
--- must be found, or the build fails here; and the path is pushed into
--- the configured programs' environment, so a program the compiler runs
--- at compile time (a Template Haskell splice) finds them too.
-unitProgramDb :: Logger -> BuildEnvironment -> ConcreteInstallPlan -> ConcreteUnit -> IO ProgramDb
-unitProgramDb logger BuildEnvironment{envPrograms} plan unit@ConcreteUnit{unitPlan = pkg} = do
+-- must be found, or the build fails here.
+--
+-- The programs run with the environment latti has. cabal-install also
+-- put the unit's path and the data directories of the plan's inplace
+-- units into every program's environment, so that a Template Haskell
+-- splice could run a build tool the plan built; that went with the
+-- action graph (DESIGN.md §17, 2026-10-14): no action carries an
+-- environment, and a committed export can name no helper. A Setup
+-- executable still gets both, 'scriptOptions'.
+unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> IO ProgramDb
+unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} = do
     let progdb0 =
             userSpecifyArgss (Map.toList (elabProgramArgs pkg))
                 . userSpecifyPaths (Map.toList (unitProgramPaths unit))
                 $ restoreProgramDb builtinPrograms envPrograms
-    progdb1 <- prependProgramSearchPath logger extraPaths (dataDirsEnvironment plan) progdb0
+    progdb1 <- prependProgramSearchPath logger extraPaths [] progdb0
     progdb2 <- configureAllKnownPrograms (quieter logger) progdb1
-    progdb3 <- Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
-    updatePathProgDb progdb3
+    Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
   where
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
 

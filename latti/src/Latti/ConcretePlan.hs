@@ -14,12 +14,12 @@
 -- 'DistDirLayout' is where the project configuration puts the project's
 -- own build products: its root and @--builddir@. 'concretise' joins the
 -- three once, after the plan is pruned to the targets: every unit gets its
--- install directories, its package db stack, its build, cache and source
--- directories and the paths of the build tools it depends on, as a
--- 'ConcreteUnit'. The dry run, the build and @plan.json@ read the concrete
--- plan and the environment, and nothing else: the layout is consumed here,
--- the planner never sees the concrete plan, and the environment is never
--- serialised.
+-- install directories, its own package db and the stack of its
+-- dependencies' dbs, its build, cache and source directories and the
+-- paths of the build tools it depends on, as a 'ConcreteUnit'. The dry
+-- run, the build and @plan.json@ read the concrete plan and the
+-- environment, and nothing else: the layout is consumed here, the planner
+-- never sees the concrete plan, and the environment is never serialised.
 --
 -- This is cargo's split between a @Unit@ and its @CompilationFiles@, and
 -- the target-graph half of DESIGN.md §8: the plan is static and pure, and a
@@ -40,6 +40,7 @@ module Latti.ConcretePlan (
     elaboratedPlanPackage,
     componentExecutable,
     dataDirsEnvironment,
+    registeredPackageDBs,
 ) where
 
 import Distribution.Pretty (prettyShow)
@@ -57,7 +58,7 @@ import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.PathsModule (pkgPathEnvVar)
 import Distribution.Simple.Compiler
-import Distribution.Simple.Configure (ccLdOptionsBuildInfo)
+import Distribution.Simple.Configure (ccLdOptionsBuildInfo, interpretPackageDbFlags)
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.Program (ProgramDb, getDbProgramOutput, pkgConfigProgram, programId, programPath, requireProgramVersion)
 import Distribution.Simple.Program.Db (configuredPrograms)
@@ -104,9 +105,11 @@ data BuildEnvironment = BuildEnvironment
     -- ^ The install directory templates of inplace units: the compiler's
     -- user defaults overridden by the project's @install-dirs@ settings.
     -- Store units ignore them; see 'storePackageInstallDirs'.
-    , envStorePackageDBs :: PackageDBStackCWD
-    -- ^ The package dbs every unit builds against: the global db, the
-    -- project's extra dbs, and the store db.
+    , envPackageDBs :: PackageDBStackCWD
+    -- ^ The package dbs every unit builds against before those of its
+    -- dependencies: the compiler's global db and the project's extra dbs.
+    -- There is no store db and no project db: each unit registers into a
+    -- db of its own, 'unitPackageDB' (DESIGN.md §9).
     , envTempDirectory :: FilePath
     -- ^ Scratch space for the build: where a store unit's tarball is
     -- unpacked, and where a Setup's register output is read back from.
@@ -139,12 +142,10 @@ buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir
         , envPrograms = progdb
         , envStoreDirLayout = storeDirLayout
         , envInstallDirTemplates = templates
-        , envStorePackageDBs = storePackageDBStack storeDirLayout compiler projectPackageDBs
+        , envPackageDBs = interpretPackageDbFlags False projectPackageDBs
         , envTempDirectory = tmpdir
         , envPkgConfigBuildInfo = pkgConfigBuildInfo
         }
-  where
-    compiler = pkgConfigCompiler shared
 
 -- | The pkg-config packages a component depends on, as the key of
 -- 'envPkgConfigBuildInfo': in the order they are named, without repeats,
@@ -205,9 +206,16 @@ data ConcreteUnit = ConcreteUnit
     , unitInstallDirs :: InstallDirs.InstallDirs FilePath
     -- ^ Where its files go once built: a store directory named by the unit
     -- id, or the project's install-dir templates for an inplace unit.
+    , unitPackageDB :: FilePath
+    -- ^ The package db its libraries are registered into, a directory of
+    -- its own holding its entries and nothing else (DESIGN.md §9): inside
+    -- its store directory, or inside its build directory for an inplace
+    -- unit. A unit without a library never writes it.
     , unitPackageDBStack :: PackageDBStackCWD
-    -- ^ The dbs it is configured, built and registered with: the store dbs,
-    -- plus the project's own db for an inplace unit.
+    -- ^ The dbs it is configured and built against: the environment's,
+    -- then the own db of every unit in its dependency closure that
+    -- registers a library. Its own db is not among them; the register
+    -- phase writes that one.
     , unitBuildDirectory :: FilePath
     -- ^ Its build directory under the project's: where Setup puts what it
     -- builds. A store unit has one too, for @plan.json@, but is built in
@@ -277,7 +285,13 @@ concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
     ConcreteUnit
         { unitPlan = elab
         , unitInstallDirs = installDirs env elab
-        , unitPackageDBStack = packageDBStack layout env elab
+        , unitPackageDB = packageDB layout env elab
+        , unitPackageDBStack =
+            envPackageDBs env
+                ++ [ SpecificPackageDB db
+                   | dep <- InstallPlan.dependencyClosure plan (nodeNeighbors elab)
+                   , Just db <- [planPackageDB layout env dep]
+                   ]
         , unitBuildDirectory = buildDirectory layout envShared elab
         , unitCacheDirectory = distPackageCacheDirectory layout (distDirParams envShared elab)
         , unitSourceDirectory = sourceDirectory layout elab
@@ -435,15 +449,36 @@ storePackageInstallDirs
         docdir = datadir </> "doc"
         htmldir = docdir </> "html"
 
--- | The package db stack a unit is configured, built and registered with.
--- A store unit sees the store dbs; an inplace unit sees those plus the
--- project's own db, under its build directory.
-packageDBStack :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> PackageDBStackCWD
-packageDBStack layout BuildEnvironment{envShared, envStorePackageDBs} elab
-    | isInplaceBuildStyle (elabBuildStyle elab) = envStorePackageDBs ++ [inplacePackageDB]
-    | otherwise = envStorePackageDBs
-  where
-    inplacePackageDB = distPackageDB layout (compilerId (pkgConfigCompiler envShared))
+-- | The package db a unit registers its libraries into, 'unitPackageDB':
+-- @package.db@ under its store directory, which is its install prefix, or
+-- under its build directory for an inplace unit. One directory per unit,
+-- so a register has one writer and no two units share a @package.cache@
+-- (DESIGN.md §9); the store unit's is written inside the incoming entry
+-- and published by the entry's rename.
+packageDB :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath
+packageDB layout env@BuildEnvironment{envShared} elab
+    | isInplaceBuildStyle (elabBuildStyle elab) = buildDirectory layout envShared elab </> "package.db"
+    | otherwise = InstallDirs.prefix (installDirs env elab) </> "package.db"
+
+-- | The db a plan package registers into, when it registers a library:
+-- what a dependent puts on its stack ('unitPackageDBStack'). A
+-- pre-existing package is in the global db already.
+planPackageDB :: DistDirLayout -> BuildEnvironment -> ElaboratedPlanPackage -> Maybe FilePath
+planPackageDB layout env =
+    InstallPlan.foldPlanPackage (const Nothing) $ \elab ->
+        if elabRequiresRegistration elab then Just (packageDB layout env elab) else Nothing
+
+-- | The dbs the units of a plan register into: those of every unit that
+-- registers a library, in the plan's order. With the environment's dbs
+-- in front, the stack that sees everything the plan built; what @latti
+-- run@ puts in its environment file.
+registeredPackageDBs :: ConcreteInstallPlan -> [PackageDBCWD]
+registeredPackageDBs plan =
+    [ SpecificPackageDB (unitPackageDB unit)
+    | node <- InstallPlan.toList plan
+    , unit <- InstallPlan.foldPlanPackage (const []) pure node
+    , elabRequiresRegistration (unitPlan unit)
+    ]
 
 distDirParams :: ElaboratedSharedConfig -> ElaboratedConfiguredPackage -> DistDirParams
 distDirParams shared elab =

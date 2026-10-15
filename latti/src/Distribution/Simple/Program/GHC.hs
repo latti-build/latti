@@ -42,7 +42,6 @@ import Distribution.Pretty
 import Distribution.Simple.Compiler
 import Distribution.Simple.Flag
 import Distribution.Simple.GHC.ImplInfo
-import Distribution.Simple.Program.Find (getExtraPathEnv)
 import Distribution.Simple.Program.ResponseFile
 import Distribution.Simple.Program.Run
 import Distribution.Simple.Program.Types
@@ -606,9 +605,6 @@ data GhcOptions = GhcOptions
 
     ghcOptVerbosity :: Flag VerbosityLevel
   -- ^ Get GHC to be quiet or verbose with what it's doing; the @ghc -v@ flag.
-  , ghcOptExtraPath :: NubListR (SymbolicPath Pkg (Dir Build))
-  -- ^ Put the extra folders in the PATH environment variable we invoke
-  -- GHC with
   , ghcOptCabal :: Flag Bool
   -- ^ Let GHC know that it is Cabal that's calling it.
   -- Modifies some of the GHC error messages.
@@ -679,9 +675,8 @@ runGHC
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
   -> IO ()
-runGHC logger stdio ghcProg comp platform mbWorkDir opts = do
-  runProgramInvocation logger stdio
-    =<< ghcInvocation logger ghcProg comp platform mbWorkDir opts
+runGHC logger stdio ghcProg comp platform mbWorkDir opts =
+  runProgramInvocation logger stdio (ghcInvocation ghcProg comp platform mbWorkDir opts)
 
 runGHCWithResponseFile
   :: FilePath
@@ -696,9 +691,9 @@ runGHCWithResponseFile
   -> GhcOptions
   -> IO ()
 runGHCWithResponseFile fileNameTemplate encoding tempFileOptions logger stdio ghcProg comp platform maybeWorkDir opts = do
-  invocation <- ghcInvocation logger ghcProg comp platform maybeWorkDir opts
+  let invocation = ghcInvocation ghcProg comp platform maybeWorkDir opts
 
-  let compilerSupportsResponseFiles =
+      compilerSupportsResponseFiles =
         case compilerCompatVersion GHC comp of
           -- GHC 9.4 is the first version which supports response files.
           Just version -> version >= mkVersion [9, 4]
@@ -748,28 +743,20 @@ runReplProgram withReplProg tempFileOptions logger stdio ghcProg comp platform m
         Nothing -> ghcProg
    in runGHCWithResponseFile "ghci.rsp" Nothing tempFileOptions logger stdio replProg comp platform mbWorkDir ghcOpts
 
+-- | The invocation of GHC with these options: the configured program,
+-- the rendered options, the working directory. A pure function of the
+-- options; Cabal also put the directories of the component's build-tool
+-- dependencies on GHC's @PATH@ here, for Template Haskell splices that
+-- run them, which latti does not (DESIGN.md §17, 2026-10-14).
 ghcInvocation
-  :: Logger
-  -> ConfiguredProgram
+  :: ConfiguredProgram
   -> Compiler
   -> Platform
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -> GhcOptions
-  -> IO ProgramInvocation
-ghcInvocation logger ghcProg comp platform mbWorkDir opts = do
-  -- NOTE: GHC is the only program whose path we modify with more values than
-  -- the standard @extra-prog-path@, namely the folders of the executables in
-  -- the components, see @componentGhcOptions@.
-  let envOverrides = programOverrideEnv ghcProg
-  extraPath <-
-    getExtraPathEnv logger envOverrides $
-      map getSymbolicPath $
-        fromNubListR $
-          ghcOptExtraPath opts
-  let ghcProg' = ghcProg{programOverrideEnv = envOverrides ++ extraPath}
-  return $
-    programInvocationCwd mbWorkDir ghcProg' $
-      renderGhcOptions comp platform opts
+  -> ProgramInvocation
+ghcInvocation ghcProg comp platform mbWorkDir opts =
+  programInvocationCwd mbWorkDir ghcProg (renderGhcOptions comp platform opts)
 
 -- TODO: use the -working-dir GHC flag instead of setting the process
 -- working directory, as this improves error messages.

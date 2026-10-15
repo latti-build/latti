@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the unit record and the component actions are data (`Latti.Analysis`, `Latti.Action`, steps 2 and 3 of "Before M0" below, 2026-10-15), interpreted by `UnpackedPackage` and `Latti.Execute`; the per-unit copy, register and test phases and the preprocessing are still Cabal's, and the Ninja export and the bootstrap from it are to come |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the unit record and the component actions are data (`Latti.Analysis`, `Latti.Action`, steps 2 and 3 of "Before M0" below, 2026-10-15), interpreted by `UnpackedPackage` and `Latti.Execute`; each unit registers into a package db of its own (step 5, 2026-10-15); the per-unit copy, register and test phases are still Cabal's, and the Ninja export and the bootstrap from it are to come |
 
 ## 2. Pieces to build
 
@@ -235,9 +235,9 @@ depend on the store: argument handling, what the program is, what to build
 for it, the PATH, `GHC_ENVIRONMENT` and data-dir variables, spawning with
 `delegate_ctlc`, and the exit status. Steps in `latti-projects` check it.
 The environment is a file under `dist-latti/`, named by its digest, over
-the prototype's store and in-place package dbs; M1 and M2 replace that with
-environments as store outputs, and add the lease, `--with` and
-`dependencies:`.
+the dbs of the units the plan built (one per unit since 2026-10-15); M1 and
+M2 replace that with environments as store outputs, and add the lease,
+`--with` and `dependencies:`.
 
 ### Before M0: the action graph and self-hosting in `latti/` (2026-10-14)
 
@@ -310,9 +310,29 @@ step 5.
    `cpphs` (not on this machine; `alex` and `hsc2hs` are exercised by
    the self-host build). Left to step 5 with the build-tool paths: the
    per-unit program lookup (`unitProgramDb`).
-5. **Per-unit package dbs** (`DESIGN.md` §9), in `Latti.ConcretePlan`
-   and the register phase. The one step that changes what `latti build`
-   does.
+5. **Per-unit package dbs** (done 2026-10-15; `DESIGN.md` §9, §17). The
+   one step that changes what `latti build` does. `ConcreteUnit` has its
+   own db (`unitPackageDB`: `package.db` inside a store unit's directory,
+   or inside an inplace unit's build directory) and a stack of the
+   environment's dbs plus the own db of every registering unit in its
+   dependency closure, which is what its compiles, its Setup and its
+   `Setup configure` see. The register phase writes `<unit>.conf` into
+   the own db and recaches it; a store unit's db is written inside the
+   incoming entry and published by the entry's rename, so the store has
+   no shared db, no register lock, and no db is created ahead of the
+   build. `latti run`'s environment file lists the built plan's dbs.
+   Gone as dead code: the inplace registration of a per-package build's
+   libraries and the package's internal build tools on the build's path
+   (an in-library unit is one component, or a pre-1.8 package); gone as
+   decided (`DESIGN.md` §17, 2026-10-14): the build-tool directories on
+   GHC's `PATH` and the data-dir variables in every program's
+   environment, so `ghcInvocation` is a pure function of its options.
+   The per-unit program lookup (`unitProgramDb`) stays where the unit is
+   projected, without those overrides; it is a planning query in IO, and
+   moving it ahead of the graph is M0's. The registration file monitor
+   of an inplace unit is keyed by its db and watches it, so an old build
+   directory registers again on the next build; a store from before this step has no per-unit
+   dbs and must be removed.
 6. **Copy, register, test** as actions; outputs in place, so copy is
    gone.
 7. **The exporter.** `latti plan --format json` and `--format ninja`:

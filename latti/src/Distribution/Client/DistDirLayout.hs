@@ -40,11 +40,7 @@ import Distribution.Package (
 import Distribution.Simple.Compiler (
     Compiler (..),
     OptimisationLevel (..),
-    PackageDBCWD,
-    PackageDBStackCWD,
-    PackageDBX (..),
  )
-import Distribution.Simple.Configure (interpretPackageDbFlags)
 import Distribution.System
 import Distribution.Types.ComponentName
 import Distribution.Types.LibraryName
@@ -113,18 +109,16 @@ data DistDirLayout = DistDirLayout
     , distSdistDirectory :: FilePath
     , distTempDirectory :: FilePath
     , distBinDirectory :: FilePath
-    , distPackageDB :: CompilerId -> PackageDBCWD
     , distHaddockOutputDir :: Maybe FilePath
     -- ^ Is needed when `--haddock-output-dir` flag is used.
     }
 
--- | The layout of a cabal nix-style store.
+-- | The layout of a cabal nix-style store. There is no store-wide package
+-- db: each unit's registration is its own db, inside the unit's directory
+-- (DESIGN.md §9, 2026-10-14; 'Latti.ConcretePlan.unitPackageDB').
 data StoreDirLayout = StoreDirLayout
     { storeDirectory :: Compiler -> FilePath
     , storePackageDirectory :: Compiler -> UnitId -> FilePath
-    , storePackageDBPath :: Compiler -> FilePath
-    , storePackageDB :: Compiler -> PackageDBCWD
-    , storePackageDBStack :: Compiler -> [Maybe PackageDBCWD] -> PackageDBStackCWD
     , storeIncomingDirectory :: Compiler -> FilePath
     , storeIncomingLock :: Compiler -> UnitId -> FilePath
     }
@@ -257,12 +251,6 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distBinDirectory :: FilePath
     distBinDirectory = distDirectory </> "bin"
 
-    distPackageDBPath :: CompilerId -> FilePath
-    distPackageDBPath compid = distDirectory </> "packagedb" </> prettyShow compid
-
-    distPackageDB :: CompilerId -> PackageDBCWD
-    distPackageDB = SpecificPackageDB . distPackageDBPath
-
     distHaddockOutputDir :: Maybe FilePath
     distHaddockOutputDir = haddockOutputDir
 
@@ -279,19 +267,6 @@ defaultStoreDirLayout storeRoot =
     storePackageDirectory :: Compiler -> UnitId -> FilePath
     storePackageDirectory compiler ipkgid =
         storeDirectory compiler </> prettyShow ipkgid
-
-    storePackageDBPath :: Compiler -> FilePath
-    storePackageDBPath compiler =
-        storeDirectory compiler </> "package.db"
-
-    storePackageDB :: Compiler -> PackageDBCWD
-    storePackageDB compiler =
-        SpecificPackageDB (storePackageDBPath compiler)
-
-    storePackageDBStack :: Compiler -> [Maybe PackageDBCWD] -> PackageDBStackCWD
-    storePackageDBStack compiler extraPackageDB =
-        interpretPackageDbFlags False extraPackageDB
-            ++ [storePackageDB compiler]
 
     storeIncomingDirectory :: Compiler -> FilePath
     storeIncomingDirectory compiler =

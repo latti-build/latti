@@ -84,10 +84,8 @@ import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.GivenComponent
 import qualified Distribution.Types.InstalledPackageInfo as IPI
 import Distribution.Types.Library
-import Distribution.Types.LocalBuildInfo
 import Distribution.Types.ModuleRenaming
 import Distribution.Types.PackageName
-import Distribution.Types.TargetInfo
 import Distribution.Types.UnitId
 import Distribution.Types.Version
 import Distribution.Utils.NubList (NubListR, toNubListR)
@@ -585,7 +583,6 @@ linkGhcOptions verbosity lbi bi clbi =
         , ghcOptFfiIncludes = toNubListR $ map getSymbolicPath $ includes bi
         , ghcOptOptimisation = toGhcOptimisation (withOptimization lbi)
         , ghcOptDebugInfo = toFlag (withDebugInfo lbi)
-        , ghcOptExtraPath = toNubListR exe_paths
         , ghcOptLanguage = toFlag (fromMaybe Haskell98 (defaultLanguage bi))
         , -- Unsupported extensions have already been checked by configure
           ghcOptExtensions = toNubListR $ usedExtensions bi
@@ -607,13 +604,6 @@ linkGhcOptions verbosity lbi bi clbi =
               (compiler lbi)
               (maybeToFlag $ programPath <$> lookupProgram gppProgram (withPrograms lbi))
         }
-  where
-    exe_paths =
-      [ componentBuildDir lbi (targetCLBI exe_tgt)
-      | uid <- componentExeDeps clbi
-      , -- TODO: Ugh, localPkgDescr
-      Just exe_tgt <- [unitIdTarget' (localPkgDescr lbi) lbi uid]
-      ]
 
 toGhcOptimisation :: OptimisationLevel -> Flag GhcOptimisation
 toGhcOptimisation NoOptimisation = mempty -- TODO perhaps override?

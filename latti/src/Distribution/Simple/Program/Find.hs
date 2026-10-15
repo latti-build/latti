@@ -32,7 +32,6 @@ module Distribution.Simple.Program.Find
   , logExtraProgramSearchPath
   , logExtraProgramOverrideEnv
   , getSystemSearchPath
-  , getExtraPathEnv
   , simpleProgram
   ) where
 
@@ -47,7 +46,6 @@ import Latti.Logger (Logger, logDebug)
 import System.Directory
   ( findExecutable
   )
-import System.Environment (lookupEnv)
 import System.FilePath as FilePath
   ( getSearchPath
   , searchPathSeparator
@@ -154,25 +152,6 @@ findProgramOnSearchPath logger searchpath prog = do
       case a of
         Just _ -> return a
         Nothing -> firstJustM mas
-
--- | Adds some paths to the "PATH" entry in the key-value environment provided
--- or if there is none, looks up @$PATH@ in the real environment.
-getExtraPathEnv
-  :: Logger
-  -> [(String, Maybe String)]
-  -> [FilePath]
-  -> IO [(String, Maybe String)]
-getExtraPathEnv _ _ [] = return []
-getExtraPathEnv logger env extras = do
-  mb_path <- case lookup "PATH" env of
-    Just x -> return x
-    Nothing -> lookupEnv "PATH"
-  logExtraProgramSearchPath logger extras
-  let extra = intercalate [searchPathSeparator] extras
-      path' = case mb_path of
-        Nothing -> extra
-        Just path -> extra ++ searchPathSeparator : path
-  return [("PATH", Just path')]
 
 -- | Interpret a 'ProgramSearchPath' to construct a new @$PATH@ env var.
 -- Note that this is close but not perfect because on Windows the search

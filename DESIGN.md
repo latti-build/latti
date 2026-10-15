@@ -1677,6 +1677,34 @@ which proves the export fresh and the exporter deterministic, as the §9
 digests need. That check is a Ninja validation on the link edge of
 `latti`, which is what validations are for.
 
+**Noted (2026-10-15).** Per-unit package dbs (§9) are in the prototype
+(`PLAN.md`, step 5). A store unit's db is `package.db` inside its store
+directory, written into the incoming entry before the rename that
+publishes the entry, so the store commit publishes files and registration
+together and the store has no shared db; an inplace unit's is `package.db`
+inside its build directory, in place of `dist-latti/packagedb`. The
+register phase writes `<unit>.conf` and runs `ghc-pkg recache`, never
+`ghc-pkg register`, which would check the record's dependencies against
+the one db. A unit's compile stack is the compiler's global db, the
+project's extra dbs, and the db of every unit in its dependency closure
+that registers a library, through the response file; its own db is not on
+it, since GHC refuses a db that does not exist and the register phase
+comes last. The lock that serialised registrations is gone, and so is the
+creation of dbs ahead of the build; `latti run`'s environment file lists
+the same dbs for the plan it built. Two inherited pieces went as dead
+code rather than as decisions: the inplace registration of a per-package
+build's libraries into an internal `package.conf.inplace`, and the
+package's own build tools on the build's path, because an in-library unit
+is one component, or a package too old (`cabal-version` before 1.8) for
+its executables to depend on its library or its build tools. The GHC
+invocation's environment overrides went as decided above (2026-10-14),
+and the per-unit program lookup stays in the interpreter, without them.
+An inplace unit's registration monitor is keyed by its db and watches
+it, so a db that is gone, or a build directory from before this change,
+registers again;
+a store written before this change has no per-unit dbs and must be
+removed, since the prototype does not version its store.
+
 **Noted (2026-10-13).** The prototype still fetches through cabal-install's
 transports (`Distribution.Client.HttpUtils`): `curl`, `wget` or
 `powershell` found on `PATH`, then plain HTTP. That departs from §5's
