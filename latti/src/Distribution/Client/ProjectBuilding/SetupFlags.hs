@@ -288,7 +288,7 @@ setupHsRegisterFlags ::
     FilePath ->
     Cabal.RegisterFlags
 setupHsRegisterFlags
-    ElaboratedConfiguredPackage{..}
+    _elab
     common
     pkgConfFile =
         Cabal.RegisterFlags
@@ -296,9 +296,7 @@ setupHsRegisterFlags
             , regPackageDB = mempty -- misfeature
             , regGenScript = mempty -- never use
             , regGenPkgConf = toFlag (Just (makeSymbolicPath pkgConfFile))
-            , regInPlace = case elabBuildStyle of
-                BuildInplaceOnly{} -> toFlag True
-                BuildAndInstall -> toFlag False
+            , regInPlace = toFlag True
             , regPrintId = mempty -- never use
             }
 
@@ -317,22 +315,15 @@ sanityCheckElaboratedConfiguredPackage
     elab =
         ( case elabPkgOrComp elab of
             ElabPackage pkg -> sanityCheckElaboratedPackage elab pkg
-            ElabComponent comp -> sanityCheckElaboratedComponent elab comp
+            ElabComponent _ -> id
         )
-            -- The assertion below fails occasionally for unknown reason
-            -- so it was muted until we figure it out, otherwise it severely
-            -- hinders our ability to share and test development builds of cabal-install.
-            -- Tracking issue: https://github.com/haskell/cabal/issues/6006
-            --
-            -- either a package is being built inplace, or the
-            -- 'installedPackageId' we assigned is consistent with
+            -- the 'installedPackageId' we assigned is consistent with
             -- the 'hashedInstalledPackageId' we would compute from
             -- the elaborated configured package
             . assert
-                ( isInplaceBuildStyle (elabBuildStyle elab)
-                    || elabComponentId elab
-                        == hashedInstalledPackageId
-                            (elabPackageHashInputs sharedConfig elab)
+                ( elabComponentId elab
+                    == hashedInstalledPackageId
+                        (elabPackageHashInputs sharedConfig elab)
                 )
             -- the stanzas explicitly disabled should not be available
             . assert
@@ -340,36 +331,6 @@ sanityCheckElaboratedConfiguredPackage
                     optStanzaKeysFilteredByValue (maybe False not) (elabStanzasRequested elab)
                         `optStanzaSetIntersection` elabStanzasAvailable elab
                 )
-            -- either a package is built inplace, or we are not attempting to
-            -- build any test suites or benchmarks (we never build these
-            -- for remote packages!)
-            . assert
-                ( isInplaceBuildStyle (elabBuildStyle elab)
-                    || optStanzaSetNull (elabStanzasAvailable elab)
-                )
-
-sanityCheckElaboratedComponent ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedComponent ->
-    a ->
-    a
-sanityCheckElaboratedComponent
-    elab
-    ElaboratedComponent{..} =
-        -- Should not be building bench or test if not inplace.
-        assert
-            ( isInplaceBuildStyle (elabBuildStyle elab)
-                || case compComponentName of
-                    Nothing -> True
-                    Just (CLibName _) -> True
-                    Just (CExeName _) -> True
-                    -- This is interesting: there's no way to declare a dependency
-                    -- on a foreign library at the moment, but you may still want
-                    -- to install these to the store
-                    Just (CFLibName _) -> True
-                    Just (CBenchName _) -> False
-                    Just (CTestName _) -> False
-            )
 
 sanityCheckElaboratedPackage ::
     ElaboratedConfiguredPackage ->

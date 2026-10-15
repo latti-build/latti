@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
 -- | The actions of one component, from the unit's projected
@@ -27,15 +28,14 @@ import Distribution.Simple.Build (builtinAutogenFiles)
 import Distribution.Simple.BuildPaths (autogenComponentModulesDir)
 import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.Errors (CabalException)
-import Distribution.Simple.Flag (Flag)
-import Distribution.Simple.GHC (libAbiHashOptions)
+import Distribution.Simple.Flag (Flag, pattern Flag)
 import Distribution.Simple.GHC.Build.ExtraSources (extraSourceSteps)
 import Distribution.Simple.GHC.Build.Link (getRPaths, linkSteps)
 import Distribution.Simple.GHC.Build.Modules (compileSteps)
 import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, withDynFLib)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
-import Distribution.Simple.Register (abiHashFile)
+import Distribution.Simple.Program.GHC (GhcOptions (..))
 import Distribution.Types.ComponentLocalBuildInfo (componentIsIndefinite)
 import Distribution.Types.ParStrat (ParStrat)
 import Distribution.Types.TargetInfo (TargetInfo (..))
@@ -44,18 +44,22 @@ import Distribution.Utils.Path
 
 import Data.Maybe (fromMaybe)
 import System.FilePath (dropExtension, replaceExtension)
+import qualified System.FilePath as FilePath
 
 -- | The component's actions, in order.
 componentActions ::
     Flag ParStrat ->
+    SymbolicPath Pkg (Dir Dist) ->
+    -- ^ The unit's directory, which holds its @include/@ and @data/@
     Bool ->
-    -- ^ Whether the library's ABI hash is wanted: a store unit's is
+    -- ^ Whether this component copies the package's data files: the first
+    -- component of the unit does, so a unit copies them once
     TargetInfo ->
     -- ^ The component as the plan has it
     LocalBuildInfo ->
     ComponentSources ->
     Either CabalException [Action]
-componentActions numJobs wantAbiHash target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed} = do
+componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
@@ -94,11 +98,33 @@ componentActions numJobs wantAbiHash target0 lbi ComponentSources{sourcesCompone
                 (extraLibDirs bi, extraLibDirsStatic bi)
                 rpaths
 
-    let abiHash =
-            [ AbiHash{abiHashOptions = libAbiHashOptions lbi lib clbi, abiHashOutput = abiHashFile lbi clbi}
-            | CLib lib <- [comp]
-            , wantAbiHash
+    -- What an installed package exposes beyond its libraries, copied
+    -- into the unit's directory so that a dependent sees the same
+    -- whether the unit came from a source distribution or a checkout
+    -- (DESIGN.md §17, 2026-10-15): the install-includes into include/,
+    -- the data-files into data/.
+    let installIncludes =
+            [ CopyFile{copyFileFrom = found, copyFileTo = distPref </> makeRelativePathEx ("include" FilePath.</> name)}
+            | (name, found) <- sourcesInstallIncludes
             ]
+        dataFiles =
+            [ CopyFile{copyFileFrom = source, copyFileTo = distPref </> makeRelativePathEx ("data" FilePath.</> name)}
+            | copyDataFiles
+            , (source, name) <- sourcesDataFiles
+            ]
+
+    -- Stripping, when asked for: a node over the linked binary or the
+    -- static library (DESIGN.md §8).
+    let strip =
+            concat
+                [ case step of
+                    Link{linkOptions}
+                        | not isLib, stripExes lbi -> [Strip{stripTarget = out, stripLibrary = False} | Flag out <- [ghcOptOutputFile linkOptions]]
+                    Archive{archiveTarget}
+                        | stripLibs lbi -> [Strip{stripTarget = archiveTarget, stripLibrary = True}]
+                    _ -> []
+                | step <- link
+                ]
 
     let steps =
             concat
@@ -108,7 +134,9 @@ componentActions numJobs wantAbiHash target0 lbi ComponentSources{sourcesCompone
                 , compile
                 , extras
                 , link
-                , abiHash
+                , strip
+                , installIncludes
+                , dataFiles
                 ]
     return (map (Action (componentLocalName clbi)) steps)
   where

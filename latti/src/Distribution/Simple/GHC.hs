@@ -46,10 +46,6 @@ module Distribution.Simple.GHC
   , getInstalledPackages
   , getInstalledPackagesMonitorFiles
   , getPackageDBContents
-  , installLib
-  , installFLib
-  , installExe
-  , libAbiHashOptions
   , hcPkgInfo
   , registerPackage
   , Internal.componentGhcOptions
@@ -57,7 +53,6 @@ module Distribution.Simple.GHC
   , getLibDir
   , compilerBuildWay
   , getGlobalPackageDB
-  , pkgRoot
 
     -- * Constructing and deconstructing GHC environment files
   , Internal.GhcEnvironmentFileEntry (..)
@@ -77,23 +72,16 @@ module Distribution.Simple.GHC
 import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Char (isDigit, isSpace)
-import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 
-import Control.Arrow ((***))
-import Control.Monad (forM_)
 import qualified Data.Map as Map
 import Data.Maybe (fromJust)
-import Distribution.CabalSpecVersion
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
-import Distribution.PackageDescription as PD
 import Distribution.Pretty
 import Distribution.Simple.BuildPaths
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors
-import Distribution.Simple.Flag
-import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.GHC.Build.Utils
 import Distribution.Simple.GHC.EnvironmentParser
 import Distribution.Simple.GHC.ImplInfo
@@ -101,17 +89,11 @@ import qualified Distribution.Simple.GHC.Internal as Internal
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as PackageIndex
-import Distribution.Simple.PreProcess.Types
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Builtin (runghcProgram)
-import Distribution.Simple.Program.GHC
 import qualified Distribution.Simple.Program.HcPkg as HcPkg
-import qualified Distribution.Simple.Program.Strip as Strip
-import Distribution.Simple.Setup.Common
 import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Types.ComponentLocalBuildInfo
-import Distribution.Utils.NubList
 import Distribution.Utils.Path
 import Latti.Logger (Logger, logDebug)
 import Distribution.Version
@@ -120,22 +102,12 @@ import System.FilePath
   ( isRelative
   , takeDirectory
   )
-import qualified System.Info
-#ifndef mingw32_HOST_OS
-import System.Posix (createSymbolicLink)
-#endif /* mingw32_HOST_OS */
 
 {- FOURMOLU_DISABLE -}
 import System.Directory
   ( canonicalizePath
-  , createDirectoryIfMissing
-  , doesDirectoryExist
   , doesFileExist
   , getAppUserDataDirectory
-  , listDirectory
-#ifndef mingw32_HOST_OS
-  , renameFile
-#endif
   )
 {- FOURMOLU_ENABLE -}
 
@@ -624,332 +596,6 @@ getInstalledPackagesMonitorFiles logger mbWorkDir platform progdb =
 
     ghcProg = fromMaybe (error "GHC.toPackageIndex: no ghc program") $ lookupProgram ghcProgram progdb
 
--- | The @ghc --abi-hash@ invocation over a built library's exposed
--- modules, in the first of its wanted ways. The hash is a store unit's
--- 'Latti.Action.AbiHash' action; its output file is what the
--- registration reads.
-libAbiHashOptions
-  :: LocalBuildInfo
-  -> Library
-  -> ComponentLocalBuildInfo
-  -> GhcOptions
-libAbiHashOptions lbi lib clbi =
-  let (libWays, _, _) = buildWays lbi
-   in case libWays (componentIsIndefinite clbi) of
-        (ProfDynWay : _) -> profDynArgs
-        (ProfWay : _) -> profArgs
-        (StaticWay : _) -> vanillaArgs
-        (DynWay : _) -> sharedArgs
-        _ -> error "libAbiHashOptions: Can't find an enabled library way"
-  where
-    libBi = libBuildInfo lib
-    vanillaArgs =
-      Internal.componentGhcOptions (toolVerbosity lbi) lbi libBi clbi (componentBuildDir lbi clbi)
-        `mappend` mempty
-          { ghcOptMode = toFlag GhcModeAbiHash
-          , ghcOptInputModules = toNubListR $ exposedModules lib
-          }
-    sharedArgs =
-      vanillaArgs
-        `mappend` mempty
-          { ghcOptDynLinkMode = toFlag GhcDynamicOnly
-          , ghcOptFPic = toFlag True
-          , ghcOptHiSuffix = toFlag "dyn_hi"
-          , ghcOptObjSuffix = toFlag "dyn_o"
-          , ghcOptExtra = hcSharedOptions GHC libBi
-          }
-    profArgs =
-      vanillaArgs
-        `mappend` mempty
-          { ghcOptProfilingMode = toFlag True
-          , ghcOptProfilingAuto =
-              Internal.profDetailLevelFlag
-                True
-                (withProfLibDetail lbi)
-          , ghcOptHiSuffix = toFlag "p_hi"
-          , ghcOptObjSuffix = toFlag "p_o"
-          , ghcOptExtra = hcProfOptions GHC libBi
-          }
-    profDynArgs =
-      vanillaArgs
-        `mappend` mempty
-          { ghcOptProfilingMode = toFlag True
-          , ghcOptProfilingAuto =
-              Internal.profDetailLevelFlag
-                True
-                (withProfLibDetail lbi)
-          , ghcOptDynLinkMode = toFlag GhcDynamicOnly
-          , ghcOptFPic = toFlag True
-          , ghcOptHiSuffix = toFlag "p_dyn_hi"
-          , ghcOptObjSuffix = toFlag "p_dyn_o"
-          , ghcOptExtra = hcProfSharedOptions GHC libBi
-          }
-
--- -----------------------------------------------------------------------------
--- Installing
-
--- | Install executables for GHC.
-installExe
-  :: Logger
-  -> Stdio
-  -> LocalBuildInfo
-  -> FilePath
-  -- ^ Where to copy the files to
-  -> FilePath
-  -- ^ Build location
-  -> (FilePath, FilePath)
-  -- ^ Executable (prefix,suffix)
-  -> PackageDescription
-  -> Executable
-  -> IO ()
-installExe
-  logger
-  stdio
-  lbi
-  binDir
-  buildPref
-  (progprefix, progsuffix)
-  _pkg
-  exe = do
-    createDirectoryIfMissing True binDir
-    let exeName' = unUnqualComponentName $ exeName exe
-        exeFileName = exeTargetName (hostPlatform lbi) (exeName exe)
-        fixedExeBaseName = progprefix ++ exeName' ++ progsuffix
-        installBinary dest = do
-          installExecutableFile
-            logger
-            (buildPref </> exeName' </> exeFileName)
-            (dest <.> exeExtension (hostPlatform lbi))
-          when (stripExes lbi) $
-            Strip.stripExe
-              logger
-              stdio
-              (hostPlatform lbi)
-              (withPrograms lbi)
-              (dest <.> exeExtension (hostPlatform lbi))
-    installBinary (binDir </> fixedExeBaseName)
-
--- | Install foreign library for GHC.
-installFLib
-  :: Logger
-  -> LocalBuildInfo
-  -> FilePath
-  -- ^ install location
-  -> FilePath
-  -- ^ Build location
-  -> PackageDescription
-  -> ForeignLib
-  -> IO ()
-installFLib logger lbi targetDir builtDir _pkg flib =
-  install
-    (foreignLibIsShared flib)
-    builtDir
-    targetDir
-    (flibTargetName lbi flib)
-  where
-    install isShared srcDir dstDir name = do
-      let src = srcDir </> name
-          dst = dstDir </> name
-      createDirectoryIfMissing True targetDir
-      -- TODO: Should we strip? (stripLibs lbi)
-      if isShared
-        then installExecutableFile logger src dst
-        else installOrdinaryFile logger src dst
-      -- Now install appropriate symlinks if library is versioned
-      let (Platform _ os) = hostPlatform lbi
-      unless (null (foreignLibVersion flib os)) $ do
-        when (os /= Linux) $ dieWithException CantInstallForeignLib
-#ifndef mingw32_HOST_OS
-        -- 'createSymbolicLink file1 file2' creates a symbolic link
-        -- named 'file2' which points to the file 'file1'.
-        -- Note that we do want a symlink to 'name' rather than
-        -- 'dst', because the symlink will be relative to the
-        -- directory it's created in.
-        -- Finally, we first create the symlinks in a temporary
-        -- directory and then rename to simulate 'ln --force'.
-        withTempDirectory dstDir nm $ \tmpDir -> do
-            let link1 = flibBuildName lbi flib
-                link2 = "lib" ++ nm <.> "so"
-            createSymbolicLink name (tmpDir </> link1)
-            renameFile (tmpDir </> link1) (dstDir </> link1)
-            createSymbolicLink name (tmpDir </> link2)
-            renameFile (tmpDir </> link2) (dstDir </> link2)
-      where
-        nm :: String
-        nm = unUnqualComponentName $ foreignLibName flib
-#endif /* mingw32_HOST_OS */
-
--- | Install for ghc, .hi, .a, .so, .bytecodelib and, if --with-ghci given, .o
-installLib
-  :: Logger
-  -> Stdio
-  -> LocalBuildInfo
-  -> FilePath
-  -- ^ install location
-  -> FilePath
-  -- ^ install location for dynamic libraries
-  -> FilePath
-  -- ^ install location for bytecode libraries
-  -> FilePath
-  -- ^ Build location
-  -> PackageDescription
-  -> Library
-  -> ComponentLocalBuildInfo
-  -> IO ()
-installLib logger stdio lbi targetDir dynlibTargetDir bytecodeTargetDir _builtDir pkg lib clbi = do
-  let
-    (wantedLibWays, _, _) = buildWays lbi
-    isIndef = componentIsIndefinite clbi
-    libWays = wantedLibWays isIndef
-
-  logDebug logger ("Wanted install ways: " ++ show libWays)
-
-  -- copy .hi files over:
-  forM_ (wantedLibWays isIndef) $ \case
-    StaticWay -> copyModuleFiles (Suffix "hi")
-    DynWay -> copyModuleFiles (Suffix "dyn_hi")
-    ProfWay -> copyModuleFiles (Suffix "p_hi")
-    ProfDynWay -> copyModuleFiles (Suffix "p_dyn_hi")
-
-  -- copy extra compilation artifacts that ghc plugins may produce
-  copyDirectoryIfExists extraCompilationArtifacts
-
-  -- copy the built library files over:
-  when (has_code && hasLib) $ do
-    -- Bytecode libraries are installed in bytecodelibdir and are copied
-    -- without stripping; see doc/internal/bytecode-libraries.md.
-    whenBytecodeLib $ installOrdinaryNoStrip builtDir bytecodeTargetDir bytecodeLibName
-
-    forM_ libWays $ \case
-      StaticWay -> do
-        sequence_
-          [ installOrdinary
-            builtDir
-            targetDir
-            (mkGenericStaticLibName (l ++ f))
-          | l <-
-              getHSLibraryName
-                (componentUnitId clbi)
-                : extraBundledLibs (libBuildInfo lib)
-          , f <- "" : extraLibFlavours (libBuildInfo lib)
-          ]
-        whenGHCi $ installOrdinary builtDir targetDir ghciLibName
-      ProfWay -> do
-        installOrdinary builtDir targetDir profileLibName
-        whenGHCi $ installOrdinary builtDir targetDir ghciProfLibName
-      ProfDynWay -> do
-        installShared
-          builtDir
-          dynlibTargetDir
-          (mkProfSharedLibName platform compiler_id uid)
-      DynWay -> do
-        if
-            -- The behavior for "extra-bundled-libraries" changed in version 2.5.0.
-            -- See ghc issue #15837 and Cabal PR #5855.
-            | specVersion pkg < CabalSpecV3_0 -> do
-                sequence_
-                  [ installShared
-                    builtDir
-                    dynlibTargetDir
-                    (mkGenericSharedLibName platform compiler_id (l ++ f))
-                  | l <- getHSLibraryName uid : extraBundledLibs (libBuildInfo lib)
-                  , f <- "" : extraDynLibFlavours (libBuildInfo lib)
-                  ]
-            | otherwise -> do
-                sequence_
-                  [ installShared
-                    builtDir
-                    dynlibTargetDir
-                    ( mkGenericSharedLibName
-                        platform
-                        compiler_id
-                        (getHSLibraryName uid ++ f)
-                    )
-                  | f <- "" : extraDynLibFlavours (libBuildInfo lib)
-                  ]
-                sequence_
-                  [ do
-                    files <- listDirectory (i builtDir)
-                    let l' =
-                          mkGenericSharedBundledLibName
-                            platform
-                            compiler_id
-                            (l ++ f)
-                    forM_ files $ \file ->
-                      when (l' `isPrefixOf` file) $ do
-                        isFile <- doesFileExist (i $ builtDir </> makeRelativePathEx file)
-                        when isFile $ do
-                          installShared
-                            builtDir
-                            dynlibTargetDir
-                            file
-                  | l <- extraBundledLibs (libBuildInfo lib)
-                  , f <- "" : extraDynLibFlavours (libBuildInfo lib)
-                  ]
-  where
-    -- See Note [Symbolic paths] in Distribution.Utils.Path
-    i = interpretSymbolicPathLBI lbi
-
-    builtDir = componentBuildDir lbi clbi
-    mbWorkDir = mbWorkDirLBI lbi
-
-    install isShared shouldStrip srcDir dstDir name = do
-      let src = i $ srcDir </> makeRelativePathEx name
-          dst = dstDir </> name
-
-      createDirectoryIfMissing True dstDir
-
-      if isShared
-        then installExecutableFile logger src dst
-        else installOrdinaryFile logger src dst
-
-      when (shouldStrip && stripLibs lbi) $
-        Strip.stripLib
-          logger
-          stdio
-          platform
-          (withPrograms lbi)
-          dst
-
-    installOrdinary = install False True
-    installOrdinaryNoStrip = install False False
-    installShared = install True True
-
-    copyModuleFiles ext = do
-      files <- findModuleFilesCwd mbWorkDir [builtDir] [ext] (allLibModules lib clbi)
-      let files' = map (i *** getSymbolicPath) files
-      installOrdinaryFiles logger targetDir files'
-
-    copyDirectoryIfExists :: RelativePath Build (Dir Artifacts) -> IO ()
-    copyDirectoryIfExists dirName = do
-      let src = i $ builtDir </> dirName
-          dst = targetDir </> getSymbolicPath dirName
-      dirExists <- doesDirectoryExist src
-      when dirExists $ copyDirectoryRecursive logger src dst
-
-    compiler_id = compilerId (compiler lbi)
-    platform = hostPlatform lbi
-    uid = componentUnitId clbi
-    profileLibName = mkProfLibName uid
-    bytecodeLibName = mkBytecodeLibName compiler_id uid
-    ghciLibName = Internal.mkGHCiLibName uid
-    ghciProfLibName = Internal.mkGHCiProfLibName uid
-
-    hasLib =
-      not $
-        null (allLibModules lib clbi)
-          && null (cSources (libBuildInfo lib))
-          && null (cxxSources (libBuildInfo lib))
-          && null (cmmSources (libBuildInfo lib))
-          && null (asmSources (libBuildInfo lib))
-          && (null (jsSources (libBuildInfo lib)) || not hasJsSupport)
-    hasJsSupport = case hostPlatform lbi of
-      Platform JavaScript _ -> True
-      _ -> False
-    has_code = not (componentIsIndefinite clbi)
-    whenGHCi = when (hasLib && withGHCiLib lbi && has_code)
-    whenBytecodeLib = when (hasLib && withBytecodeLib lbi && has_code)
-
 -- -----------------------------------------------------------------------------
 -- Registering
 
@@ -976,29 +622,3 @@ registerPackage logger stdio progdb mbWorkDir packageDbs installedPkgInfo regist
     installedPkgInfo
     registerOptions
 
-pkgRoot :: Logger -> LocalBuildInfo -> PackageDB -> IO (SymbolicPath CWD (Dir Pkg))
-pkgRoot logger lbi = fmap makeSymbolicPath . pkgRoot'
-  where
-    pkgRoot' GlobalPackageDB =
-      let ghcProg = fromMaybe (error "GHC.pkgRoot: no ghc program") $ lookupProgram ghcProgram (withPrograms lbi)
-       in fmap takeDirectory (getGlobalPackageDB logger ghcProg)
-    pkgRoot' UserPackageDB = do
-      appDir <- getGhcAppDir
-      let ver = compilerVersion (compiler lbi)
-          subdir =
-            System.Info.arch
-              ++ '-'
-              : System.Info.os
-              ++ '-'
-              : prettyShow ver
-          rootDir = appDir </> subdir
-      -- We must create the root directory for the user package database if it
-      -- does not yet exist. Otherwise '${pkgroot}' will resolve to a
-      -- directory at the time of 'ghc-pkg register', and registration will
-      -- fail.
-      createDirectoryIfMissing True rootDir
-      return rootDir
-    pkgRoot' (SpecificPackageDB fp) =
-      return $
-        takeDirectory $
-          interpretSymbolicPathLBI lbi fp

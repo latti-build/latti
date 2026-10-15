@@ -155,12 +155,13 @@ data Step
         { renameFrom :: SymbolicPath Pkg File
         , renameTo :: SymbolicPath Pkg File
         }
-    | -- | @ghc --abi-hash@ over a library's exposed modules, reading its
-      -- interfaces; writes the hash into a file the registration reads.
-      -- Store units only.
-      AbiHash
-        { abiHashOptions :: GhcOptions
-        , abiHashOutput :: SymbolicPath Pkg File
+    | -- | @strip@ over a linked binary, or a static library, when
+      -- stripping is on; the file is stripped in place.
+      Strip
+        { stripTarget :: SymbolicPath Pkg File
+        , stripLibrary :: Bool
+        -- ^ A static library rather than an executable: @strip@ takes
+        -- different options, and some platforms strip no libraries.
         }
 
 -- | One line naming the action, for the debug log.
@@ -180,7 +181,7 @@ actionName Action{actionComponent, actionStep} =
         Link{linkWay, linkOptions} ->
             "link " ++ way linkWay ++ " " ++ concatMap getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
         Rename{renameFrom, renameTo} -> "rename " ++ getSymbolicPath renameFrom ++ " to " ++ getSymbolicPath renameTo
-        AbiHash{abiHashOutput} -> "abi hash into " ++ getSymbolicPath abiHashOutput
+        Strip{stripTarget} -> "strip " ++ getSymbolicPath stripTarget
   where
     way StaticWay = "static"
     way DynWay = "dynamic"
@@ -208,7 +209,7 @@ actionInputs step = case step of
     CombineObjects{combineObjects, combineCandidates} -> map getSymbolicPath combineObjects ++ candidates combineCandidates
     Link{linkOptions, linkCandidates} -> ghcInputs linkOptions ++ candidates linkCandidates
     Rename{renameFrom} -> [getSymbolicPath renameFrom]
-    AbiHash{} -> []
+    Strip{stripTarget} -> [getSymbolicPath stripTarget]
   where
     ghcInputs opts = map getSymbolicPath (fromNubListR (ghcOptInputFiles opts))
     candidates Nothing = []
@@ -241,7 +242,7 @@ actionOutputs step = case step of
     CombineObjects{combineTarget} -> [getSymbolicPath combineTarget]
     Link{linkOptions} -> map getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
     Rename{renameTo} -> [getSymbolicPath renameTo]
-    AbiHash{abiHashOutput} -> [getSymbolicPath abiHashOutput]
+    Strip{stripTarget} -> [getSymbolicPath stripTarget]
 
 autogenFileName :: AutogenFile -> FilePath
 autogenFileName (AutogenModule modName (Suffix ext)) = ModuleName.toFilePath modName <.> ext

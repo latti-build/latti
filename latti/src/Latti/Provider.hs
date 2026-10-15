@@ -42,6 +42,7 @@ module Latti.Provider (
     -- * The projection
     localBuildInfo,
     unitDistDirectory,
+    unitRecords,
 ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
@@ -72,7 +73,7 @@ import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.Program.Db (ProgramDb)
-import Distribution.Simple.Register (absoluteInstalledPackageInfo, inplaceInstalledPackageInfo)
+import Distribution.Simple.Register (unitInstalledPackageInfo)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (ordNub)
 import Distribution.Solver.Types.OptionalStanza
@@ -131,60 +132,36 @@ providers env plan = provs
         lbi <-
             snd . runLogProgressPure $
                 localBuildInfo nullLogger Normal env plan index unit srcdir builddir (envPrograms env) False
-        return (Provider (unitRecords unit srcdir builddir lbi))
+        return (Provider (unitRecords srcdir lbi))
       where
         (srcdir, builddir) = analysisDirectories unit
 
--- | The directories 'localBuildInfo' is given when a unit is analysed
--- rather than built. An inplace unit registers its build directory, so
--- it gets its real directories; a store unit registers its install
--- directories, which do not depend on where it is built, so any
--- directory will do: a store tarball is unpacked somewhere fresh under
--- the scratch directory when it is built.
+-- | The directories 'localBuildInfo' is given: the unit's source
+-- directory and its build directory relative to it, which is how the
+-- build phases refer to it.
 analysisDirectories :: ConcreteUnit -> (SymbolicPath CWD (Dir Pkg), SymbolicPath Pkg (Dir Dist))
-analysisDirectories unit =
-    case unitSourceDirectory unit of
-        Just srcdir
-            | isInplaceBuildStyle (elabBuildStyle (unitPlan unit)) ->
-                (makeSymbolicPath srcdir, unitDistDirectory unit)
-        _ -> (makeSymbolicPath ".", makeSymbolicPath "dist")
+analysisDirectories unit = (makeSymbolicPath (unitSourceDirectory unit), unitDistDirectory unit)
 
--- | An inplace unit's build directory relative to its source directory,
--- which is how the build phases refer to it.
+-- | A unit's build directory relative to its source directory.
 unitDistDirectory :: ConcreteUnit -> SymbolicPath Pkg (Dir Dist)
 unitDistDirectory unit =
-    case unitSourceDirectory unit of
-        Just srcdir -> makeSymbolicPath (makeRelative (normalise srcdir) (unitBuildDirectory unit))
-        Nothing -> makeSymbolicPath "dist"
+    makeSymbolicPath (makeRelative (normalise (unitSourceDirectory unit)) (unitBuildDirectory unit))
 
 -- | The registration records of a unit's libraries, from its
--- 'LocalBuildInfo': what 'Distribution.Simple.Register' would write,
--- without the ABI hash.
+-- 'LocalBuildInfo': 'unitInstalledPackageInfo' for each, with absolute
+-- paths. The register phase writes them (relocated) into the unit's db;
+-- the index a dependent is compiled against holds them as they are.
 unitRecords ::
-    ConcreteUnit ->
     SymbolicPath CWD (Dir Pkg) ->
-    SymbolicPath Pkg (Dir Dist) ->
     LocalBuildInfo ->
     [InstalledPackageInfo]
-unitRecords unit srcdir builddir lbi =
-    [ record lib clbi
+unitRecords srcdir lbi =
+    [ unitInstalledPackageInfo (AbsolutePath (makeSymbolicPath (getSymbolicPath srcdir))) pkg lib lbi clbi
     | clbi@LibComponentLocalBuildInfo{} <- Graph.toList (componentGraph lbi)
     , CLib lib <- [getComponent pkg (componentLocalName clbi)]
     ]
   where
     pkg = localPkgDescr lbi
-    record lib clbi
-        | isInplaceBuildStyle (elabBuildStyle (unitPlan unit)) =
-            inplaceInstalledPackageInfo
-                (AbsolutePath (makeSymbolicPath (getSymbolicPath srcdir)))
-                builddir
-                pkg
-                (mkAbiHash "inplace")
-                lib
-                lbi
-                clbi
-        | otherwise =
-            absoluteInstalledPackageInfo pkg (mkAbiHash "") lib lbi clbi
 
 -- | The installed package index a unit is configured against: the records
 -- of every unit in the dependency closure of its plan node, and nothing

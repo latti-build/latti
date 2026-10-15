@@ -21,7 +21,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
 | embedded database | `../hs-wiredtiger` | bindings with a typed configuration DSL | candidate for the trace store; not chosen |
-| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the unit record and the component actions are data (`Latti.Analysis`, `Latti.Action`, steps 2 and 3 of "Before M0" below, 2026-10-15), interpreted by `UnpackedPackage` and `Latti.Execute`; each unit registers into a package db of its own (step 5, 2026-10-15); the per-unit copy, register and test phases are still Cabal's, and the Ninja export and the bootstrap from it are to come |
+| prototype `latti` | `latti/` in this repository (2026-10-07) | `build`, `test`, `update` on cabal-install's planner and builder; builds itself and runs its tests | runs Cabal's build code, carried as source (`DESIGN.md` §17); per-component `Setup` builds, not per-module; `latti.lock` written when planning solves, and planned from without solving (2026-10-10); the plan is pure and a concrete plan adds the build environment after pruning (2026-10-12); the unit record and the component actions are data (`Latti.Analysis`, `Latti.Action`, steps 2 and 3 of "Before M0" below, 2026-10-15), interpreted by `UnpackedPackage` and `Latti.Execute`; each unit registers into a package db of its own (step 5, 2026-10-15); step 6 makes one build style under the project's build directory with no store; the Ninja export and the bootstrap from it are to come |
 
 ## 2. Pieces to build
 
@@ -333,8 +333,23 @@ step 5.
    of an inplace unit is keyed by its db and watches it, so an old build
    directory registers again on the next build; a store from before this step has no per-unit
    dbs and must be removed.
-6. **Copy, register, test** as actions; outputs in place, so copy is
-   gone.
+6. **One build style; copy, register, test** (`DESIGN.md` §17,
+   2026-10-15; the build style, copy and register done 2026-10-15, the
+   test record to come). Every unit builds in its own directory under the
+   project's build directory, a dependency's tarball unpacked there;
+   the store, the copy phase, the `Installed` plan nodes, the
+   `-inplace` ids and `BuildStyle` go, and every unit id is hashed. The
+   record is one shape, `${pkgroot}`-relative, pointing at the unit's
+   build directory, its `include/` of copied `install-includes` and its
+   `data/` of copied `data-files`, which `Paths_<pkg>` names; the copies
+   are per-file actions from planning queries. The in-library register
+   phase writes the unit's own records, with no Setup round trip and no
+   ABI hash. `Strip` is a step after a link when stripping is on. The
+   test run is a per-unit record of executables, arguments, environment
+   and log paths that latti runs, with coverage markup still Cabal's.
+   Setup-mode units keep Setup's phases and record. Tarball units skip
+   the per-file source monitors: their tarball hash is in the
+   configuration monitor's key.
 7. **The exporter.** `latti plan --format json` and `--format ninja`:
    `build.ninja`, the generated inputs, `${pkgroot}` entries, variables,
    fetch edges from the lock with the hash checked in the download edge,

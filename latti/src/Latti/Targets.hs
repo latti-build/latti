@@ -6,9 +6,9 @@
 --
 -- The project packages are the local ones and the ones listed by name in
 -- @packages:@ (@hackage:NAME@). Both are targets (@DESIGN.md@ §4); a
--- package by name is built into the store like any dependency, and only its
--- libraries and executables are available, since dependencies' test suites
--- and benchmarks are never built.
+-- package by name is built like any dependency, and only its libraries
+-- and executables are available, since dependencies' test suites and
+-- benchmarks are never built.
 --
 -- This replaces cabal-install's @TargetSelector@ and the target-resolution
 -- half of @ProjectOrchestration@. The syntax is deliberately small:

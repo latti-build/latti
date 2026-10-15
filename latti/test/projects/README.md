@@ -2,7 +2,7 @@
 
 One small project per build path latti has to get right. `latti-projects`
 (`test/Projects.hs`) copies each one to a scratch directory, builds it with
-the `latti` executable against an empty store, checks what the project
+the `latti` executable from a fresh build directory, checks what the project
 promises, and checks that a second run is "Up to date". The first build
 writes `latti.lock`; the later steps run with `--locked`, so they plan from
 the lock without solving, and a second run that is "Up to date" shows the
@@ -22,16 +22,16 @@ cabal run latti-projects -- /path/to/latti
 It needs GHC and network access. The scratch directory's package cache is
 kept between runs: the first run downloads the Hackage index with
 `latti update` (about 140 MB), later runs only update it, and the
-dependencies it lacks are downloaded as needed. Everything else, the store
-included, starts empty each time. It is not part of `cabal test`.
+dependencies it lacks are downloaded as needed. Everything else, every
+unit's build included, starts empty each time. It is not part of `cabal test`.
 
 | project | what it covers |
 |---|---|
-| `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a store build, an inplace build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
+| `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a dependency's build, the project's build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan` |
 | `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
-| `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against Cabal from the store |
-| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, which is compiled against the setup dependencies plus the Cabal that `Cabal-hooks` brings into the setup closure, from the store |
+| `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against a Cabal built as a dependency |
+| `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, which is compiled against the setup dependencies plus the Cabal that `Cabal-hooks` brings into the setup closure, both built as dependencies |
 | `custom-no-setup` | `build-type: Custom` without a `custom-setup` stanza, in a `cabal-version: >=1.10` file (from 1.24 on, the parser already refuses one): planning refuses it, naming the package and the fix |
 
 Known and not asserted: a `latti build` right after a `latti test` rebuilds

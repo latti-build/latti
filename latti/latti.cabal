@@ -87,7 +87,6 @@ library
         Distribution.Client.SolverInstallPlan
         Distribution.Client.SourceFiles
         Distribution.Client.SrcDist
-        Distribution.Client.Store
         Distribution.Client.Tar
         Distribution.Client.Types.AllowNewer
         Distribution.Client.Types.BuildResults
@@ -205,7 +204,6 @@ library
         Distribution.Simple.Glob
         Distribution.Simple.Glob.Internal
         Distribution.Simple.Hpc
-        Distribution.Simple.Install
         Distribution.Simple.InstallDirs
         Distribution.Simple.InstallDirs.Internal
         Distribution.Simple.LocalBuildInfo

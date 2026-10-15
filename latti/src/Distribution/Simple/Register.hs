@@ -11,375 +11,49 @@
 --
 -- Portability :  portable
 --
--- This module deals with registering and unregistering packages. There are a
--- couple ways it can do this, one is to do it directly. Another is to generate
--- a script that can be run later to do it. The idea here being that the user
--- is shielded from the details of what command to use for package registration
--- for a particular compiler. In practice this aspect was not especially
--- popular so we also provide a way to simply generate the package registration
--- file which then must be manually passed to @ghc-pkg@. It is possible to
--- generate registration information for where the package is to be installed,
--- or alternatively to register the package in place in the build tree. The
--- latter is occasionally handy, and will become more important when we try to
--- build multi-package systems.
---
--- This module does not delegate anything to the per-compiler modules but just
--- mixes it all in this module, which is rather unsatisfactory. The script
--- generation and the unregister feature are not well used or tested.
+-- The registration record of a unit's library, and writing it into a
+-- package db. What is left of Cabal's register once the Setup command,
+-- the registration scripts and the three record shapes (inplace,
+-- absolute, relocatable) are gone: latti has one shape
+-- ('unitInstalledPackageInfo'), written @${pkgroot}@-relative
+-- ('relocatableRecord') into the unit's own db by the register phase
+-- (DESIGN.md §9, §17, 2026-10-15).
 module Distribution.Simple.Register
-  ( register
-  , unregister
-  , deletePackageDB
-  , abiHash
-  , invokeHcPkg
-  , registerPackage
+  ( registerPackage
   , HcPkg.RegisterOptions (..)
   , HcPkg.defaultRegisterOptions
-  , generateRegistrationInfo
-  , inplaceInstalledPackageInfo
-  , abiHashFile
-  , absoluteInstalledPackageInfo
+  , unitInstalledPackageInfo
+  , relocatableRecord
   , generalInstalledPackageInfo
   ) where
 
-import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Process (Stdio (..))
-import Data.Char (isSpace)
-import Control.Monad (when, unless)
-import Data.Foldable (for_)
 import Data.List (partition)
-import Data.Maybe (catMaybes, fromMaybe, isJust, maybeToList)
 
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.LocalBuildInfo
-import Distribution.Types.TargetInfo
 
 import Distribution.Simple.BuildPaths
-import Distribution.Simple.BuildTarget
 import Distribution.Simple.LocalBuildInfo
 
 import qualified Distribution.Simple.GHC as GHC
-import qualified Distribution.Simple.PackageIndex as Index
 
-import Distribution.Backpack.DescribeUnitId
-import Distribution.Utils.Graph (IsNode (nodeKey))
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.License (licenseFromSPDX, licenseToSPDX)
 import Distribution.Package
 import Distribution.PackageDescription
-import Distribution.Pretty
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors
-import Distribution.Simple.Flag
 import Distribution.Simple.Program
 import qualified Distribution.Simple.Program.HcPkg as HcPkg
-import Distribution.Simple.Program.Script
-import Distribution.Simple.Setup.Common
-import Distribution.Simple.Setup.Haddock (HaddockTarget (ForDevelopment))
-import Distribution.Simple.Setup.Register
 import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Utils.MapAccum
 import Distribution.Utils.Path
-import Latti.Logger (Logger, logDebug, logInfo)
+import Latti.Logger (Logger)
 import Distribution.Version
-import System.Directory
-import System.FilePath (isAbsolute)
-
-import qualified Data.ByteString.Lazy.Char8 as BS.Char8
-
--- -----------------------------------------------------------------------------
--- Registration
-
-register
-  :: Logger
-  -> Stdio
-  -> PackageDescription
-  -> LocalBuildInfo
-  -> RegisterFlags
-  -- ^ Install in the user's database?; verbose
-  -> IO ()
-register logger stdio pkg_descr lbi0 flags = do
-  -- Duncan originally asked for us to not register/install files
-  -- when there was no public library.  But with per-component
-  -- configure, we legitimately need to install internal libraries
-  -- so that we can get them.  So just unconditionally install.
-  targets <- readTargetInfos logger pkg_descr lbi0 $ registerTargets flags
-
-  -- It's important to register in build order, because ghc-pkg
-  -- will complain if a dependency is not registered.
-  let componentsToRegister =
-        neededTargetsInBuildOrder' pkg_descr lbi0 (map nodeKey targets)
-
-  (_, ipi_mbs) <-
-    mapAccumM `flip` installedPkgs lbi0 `flip` componentsToRegister $ \index tgt ->
-      case targetComponent tgt of
-        CLib lib -> do
-          let clbi = targetCLBI tgt
-              lbi = lbi0{installedPkgs = index}
-          ipi <- generateOne logger pkg_descr lib lbi clbi flags
-          return (Index.insert ipi index, Just ipi)
-        _ -> return (index, Nothing)
-
-  registerAll logger stdio pkg_descr lbi0 flags (catMaybes ipi_mbs)
-
-generateOne
-  :: Logger -> PackageDescription
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> RegisterFlags
-  -> IO InstalledPackageInfo
-generateOne logger pkg lib lbi clbi regFlags =
-  do
-    absPackageDBs <- absolutePackageDBPaths mbWorkDir packageDbs
-    installedPkgInfo <-
-      generateRegistrationInfo
-        logger
-        pkg
-        lib
-        lbi
-        clbi
-        inplace
-        reloc
-        distPref
-        (registrationPackageDB absPackageDBs)
-    logDebug logger (IPI.showInstalledPackageInfo installedPkgInfo)
-    return installedPkgInfo
-  where
-    common = registerCommonFlags regFlags
-    inplace = fromFlag (regInPlace regFlags)
-    reloc = relocatable lbi
-    -- FIXME: there's really no guarantee this will work.
-    -- registering into a totally different db stack can
-    -- fail if dependencies cannot be satisfied.
-    packageDbs =
-      ordNub $
-        withPackageDB lbi
-          ++ maybeToList (flagToMaybe (regPackageDB regFlags))
-    distPref = fromFlag $ setupDistPref common
-    mbWorkDir = flagToMaybe $ setupWorkingDir common
-
-registerAll
-  :: Logger -> Stdio
-  -> PackageDescription
-  -> LocalBuildInfo
-  -> RegisterFlags
-  -> [InstalledPackageInfo]
-  -> IO ()
-registerAll logger stdio pkg lbi regFlags ipis =
-  do
-    when (Just True == flagToMaybe (regPrintId regFlags)) $ do
-      for_ ipis $ \installedPkgInfo ->
-        -- Only print the public library's IPI
-        when
-          ( packageId installedPkgInfo == packageId pkg
-              && IPI.sourceLibName installedPkgInfo == LMainLibName
-          )
-          $ logInfo logger
-          $ prettyShow (IPI.installedUnitId installedPkgInfo)
-
-    -- Three different modes:
-    case () of
-      _
-        | modeGenerateRegFile -> writeRegistrationFileOrDirectory
-        | modeGenerateRegScript -> writeRegisterScript
-        | otherwise -> do
-            for_ ipis $ \ipi -> do
-              setupMessage'
-                logger
-                "Registering"
-                (packageId pkg)
-                (CLibName (IPI.sourceLibName ipi))
-                (Just (IPI.instantiatedWith ipi))
-              registerPackage
-                logger
-                stdio
-                (compiler lbi)
-                (withPrograms lbi)
-                (mbWorkDirLBI lbi)
-                packageDbs
-                ipi
-                HcPkg.defaultRegisterOptions
-  where
-    modeGenerateRegFile = isJust (flagToMaybe (regGenPkgConf regFlags))
-    regFile =
-      interpretSymbolicPathLBI lbi $
-        fromMaybe
-          (makeSymbolicPath (prettyShow (packageId pkg) <.> "conf"))
-          (fromFlag (regGenPkgConf regFlags))
-
-    modeGenerateRegScript = fromFlag (regGenScript regFlags)
-
-    -- FIXME: there's really no guarantee this will work.
-    -- registering into a totally different db stack can
-    -- fail if dependencies cannot be satisfied.
-    packageDbs =
-      ordNub $
-        withPackageDB lbi
-          ++ maybeToList (flagToMaybe (regPackageDB regFlags))
-    mbWorkDir = mbWorkDirLBI lbi
-
-    writeRegistrationFileOrDirectory = do
-      -- Handles overwriting both directory and file
-      deletePackageDB regFile
-      case ipis of
-        [installedPkgInfo] -> do
-          logDebug logger ("Creating package registration file: " ++ regFile)
-          writeUTF8File regFile (IPI.showInstalledPackageInfo installedPkgInfo)
-        _ -> do
-          logDebug logger ("Creating package registration directory: " ++ regFile)
-          createDirectory regFile
-          let num_ipis = length ipis
-              lpad m xs = replicate (m - length ys) '0' ++ ys
-                where
-                  ys = take m xs
-              number i = lpad (length (show num_ipis)) (show i)
-          for_ (zip ([1 ..] :: [Int]) ipis) $ \(i, installedPkgInfo) ->
-            writeUTF8File
-              (regFile </> (number i ++ "-" ++ prettyShow (IPI.installedUnitId installedPkgInfo)))
-              (IPI.showInstalledPackageInfo installedPkgInfo)
-
-    writeRegisterScript =
-      withHcPkg
-        "Registration scripts are not implemented for this compiler"
-        (compiler lbi)
-        (withPrograms lbi)
-        (writeHcPkgRegisterScript logger mbWorkDir ipis packageDbs)
-
-generateRegistrationInfo
-  :: Logger
-  -> PackageDescription
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> Bool
-  -> Bool
-  -> SymbolicPath Pkg (Dir Dist)
-  -> PackageDB
-  -> IO InstalledPackageInfo
-generateRegistrationInfo logger pkg lib lbi clbi inplace reloc distPref packageDb = do
-  inplaceDir <- absoluteWorkingDirLBI lbi
-  installedPkgInfo <-
-    if inplace
-      then -- NB: With an inplace installation, the user may run './Setup
-      -- build' to update the library files, without reregistering.
-      -- In this case, it is critical that the ABI hash not flip.
-
-        return
-          ( inplaceInstalledPackageInfo
-              inplaceDir
-              distPref
-              pkg
-              (mkAbiHash "inplace")
-              lib
-              lbi
-              clbi
-          )
-      else do
-        abi_hash <- abiHash logger pkg distPref lbi lib clbi
-        if reloc
-          then
-            relocRegistrationInfo
-              logger
-              pkg
-              lib
-              lbi
-              clbi
-              abi_hash
-              packageDb
-          else
-            return
-              ( absoluteInstalledPackageInfo
-                  pkg
-                  abi_hash
-                  lib
-                  lbi
-                  clbi
-              )
-
-  return installedPkgInfo
-
--- | The 'AbiHash' of a library that we built inplace: what the build's
--- 'Latti.Action.AbiHash' action wrote into 'abiHashFile' (PLAN.md,
--- action graph step 4); Cabal ran @ghc --abi-hash@ here.
-abiHash
-  :: Logger
-  -> PackageDescription
-  -> SymbolicPath Pkg (Dir Dist)
-  -> LocalBuildInfo
-  -> Library
-  -> ComponentLocalBuildInfo
-  -> IO AbiHash
-abiHash _logger _pkg _distPref lbi _lib clbi = do
-  let file = interpretSymbolicPathLBI lbi (abiHashFile lbi clbi)
-  exists <- doesFileExist file
-  unless exists $
-    die' ("The ABI hash of the library was not written by its build: " ++ file)
-  mkAbiHash . takeWhile (not . isSpace) <$> readFile file
-
--- | Where a library's build writes its ABI hash, for the registration.
-abiHashFile :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg File
-abiHashFile lbi clbi = componentBuildDir lbi clbi </> makeRelativePathEx "abi-hash"
-
-relocRegistrationInfo
-  :: Logger
-  -> PackageDescription
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> AbiHash
-  -> PackageDB
-  -> IO InstalledPackageInfo
-relocRegistrationInfo logger pkg lib lbi clbi abi_hash packageDb =
-  case compilerFlavor (compiler lbi) of
-    GHC -> do
-      fs <- GHC.pkgRoot logger lbi packageDb
-      return
-        ( relocatableInstalledPackageInfo
-            pkg
-            abi_hash
-            lib
-            lbi
-            clbi
-            fs
-        )
-    _ -> dieWithException RelocRegistrationInfo
-
-deletePackageDB :: FilePath -> IO ()
-deletePackageDB =
-  -- currently one impl for all compiler flavours, but could change if needed
-  removePathForcibly
-
--- | Run @hc-pkg@ using a given package DB stack, directly forwarding the
--- provided command-line arguments to it.
-invokeHcPkg
-  :: Logger
-  -> Stdio
-  -> Compiler
-  -> ProgramDb
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> PackageDBStack
-  -> [String]
-  -> IO ()
-invokeHcPkg logger stdio comp progdb mbWorkDir dbStack extraArgs =
-  withHcPkg
-    "invokeHcPkg"
-    comp
-    progdb
-    (\hpi -> HcPkg.invoke hpi logger stdio mbWorkDir dbStack extraArgs)
-
-withHcPkg
-  :: String
-  -> Compiler
-  -> ProgramDb
-  -> (HcPkg.ConfiguredProgram -> IO a)
-  -> IO a
-withHcPkg name comp progdb f =
-  case compilerFlavor comp of
-    GHC -> f (GHC.hcPkgInfo progdb)
-    _ -> dieWithException $ WithHcPkg name
+import System.FilePath (isAbsolute, makeRelative)
+import qualified System.FilePath as FilePath
 
 registerPackage
   :: Logger
@@ -398,38 +72,6 @@ registerPackage logger stdio comp progdb mbWorkDir packageDbs installedPkgInfo r
       | HcPkg.registerMultiInstance registerOptions ->
           dieWithException RegisMultiplePkgNotSupported
     _ -> dieWithException RegisteringNotImplemented
-
-writeHcPkgRegisterScript
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> [InstalledPackageInfo]
-  -> PackageDBStack
-  -> HcPkg.ConfiguredProgram
-  -> IO ()
-writeHcPkgRegisterScript logger mbWorkDir ipis packageDbs hpi = do
-  let genScript installedPkgInfo =
-        let invocation =
-              HcPkg.registerInvocation
-                hpi
-                Normal
-                mbWorkDir
-                packageDbs
-                installedPkgInfo
-                HcPkg.defaultRegisterOptions
-         in invocationAsSystemScript buildOS invocation
-      scripts = map genScript ipis
-      -- TODO: Do something more robust here
-      regScript = unlines scripts
-
-  let out_file = interpretSymbolicPath mbWorkDir regScriptFileName
-  logDebug logger ("Creating package registration script: " ++ out_file)
-  writeUTF8File out_file regScript
-  setFileExecutable out_file
-
-regScriptFileName :: SymbolicPath Pkg File
-regScriptFileName = case buildOS of
-  Windows -> makeSymbolicPath "register.bat"
-  _ -> makeSymbolicPath "register.sh"
 
 -- -----------------------------------------------------------------------------
 -- Making the InstalledPackageInfo
@@ -559,151 +201,76 @@ generalInstalledPackageInfo adjustRelIncDirs pkg abi_hash lib lbi clbi installDi
     expectLibraryComponent (Just attribute) = attribute
     expectLibraryComponent Nothing = error "generalInstalledPackageInfo: Expected a library component, got something else."
 
--- the compiler doesn't understand the dynamic-library-dirs field so we
--- add the dyn directory to the "normal" list in the library-dirs field
 
--- | Construct 'InstalledPackageInfo' for a library that is in place in the
--- build tree.
---
--- This function knows about the layout of in place packages.
-inplaceInstalledPackageInfo
+-- | The registration record of a unit's library (DESIGN.md §17,
+-- 2026-10-15): what a dependent sees, the same whether the unit came from
+-- a source distribution or from a checkout. The interfaces and libraries
+-- are in the component's build directory; the @install-includes@ headers
+-- are the copies in the unit's @include/@, and only when there are any;
+-- the data directory is the unit's @data/@, where the data files are
+-- copied. Nothing points into a source tree. The paths are absolute, as
+-- the index a dependent is compiled against needs them; the register
+-- phase writes them @${pkgroot}@-relative, 'relocatableRecord'. The ABI
+-- hash is empty: GHC takes ABI hashes from interface files, and nothing
+-- else reads it.
+unitInstalledPackageInfo
   :: AbsolutePath (Dir Pkg)
-  -> SymbolicPath Pkg (Dir Dist)
-  -- ^ location of the dist tree
+  -- ^ The package directory, which the build directory is relative to
   -> PackageDescription
-  -> AbiHash
   -> Library
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
   -> InstalledPackageInfo
-inplaceInstalledPackageInfo inplaceDir distPref pkg abi_hash lib lbi clbi =
+unitInstalledPackageInfo pkgDir pkg lib lbi clbi =
   generalInstalledPackageInfo
     adjustRelativeIncludeDirs
     pkg
-    abi_hash
+    (mkAbiHash "")
     lib
     lbi
     clbi
     installDirs
   where
-    i = interpretSymbolicPathAbsolute inplaceDir -- See Note [Symbolic paths] in Distribution.Utils.Path
-    adjustRelativeIncludeDirs = concatMap $ \d ->
-      [ i $ makeRelativePathEx d -- local include-dir
-      , i $ libTargetDir </> makeRelativePathEx d -- autogen include-dir
-      ]
-    libTargetDir = componentBuildDir lbi clbi
+    i = interpretSymbolicPathAbsolute pkgDir -- See Note [Symbolic paths] in Distribution.Utils.Path
+    libTargetDir = i (componentBuildDir lbi clbi)
+    -- The unit's layout ('Latti.ConcretePlan.unitDirs'), with the
+    -- libraries where the build writes them.
+    unitDirs = absoluteComponentInstallDirs pkg lbi (componentUnitId clbi) NoCopyDest
     installDirs =
-      (absoluteComponentInstallDirs pkg lbi (componentUnitId clbi) NoCopyDest)
-        { libdir = i libTargetDir
-        , dynlibdir = i libTargetDir
-        , bytecodelibdir = i libTargetDir
-        , datadir =
-            let rawDataDir = dataDir pkg
-             in if null $ getSymbolicPath rawDataDir
-                  then i sameDirectory
-                  else i rawDataDir
-        , docdir = i inplaceDocdir
-        , htmldir = inplaceHtmldir
-        , haddockdir = inplaceHtmldir
+      unitDirs
+        { libdir = libTargetDir
+        , dynlibdir = libTargetDir
+        , bytecodelibdir = libTargetDir
         }
-    inplaceDocdir = distPref </> makeRelativePathEx "doc"
-    inplaceHtmldir =
-      i $
-        (inplaceDocdir </> makeRelativePathEx "html")
-          </> makeRelativePathEx (haddockLibraryDirPath ForDevelopment pkg lib)
+    -- The headers a dependent may include are the install-includes, in
+    -- the unit's include directory; the package's own include-dirs are
+    -- its build's business.
+    adjustRelativeIncludeDirs _
+      | null (installIncludes (libBuildInfo lib)) = []
+      | otherwise = [includedir unitDirs]
 
--- | Construct 'InstalledPackageInfo' for the final install location of a
--- library package.
---
--- This function knows about the layout of installed packages.
-absoluteInstalledPackageInfo
-  :: PackageDescription
-  -> AbiHash
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> InstalledPackageInfo
-absoluteInstalledPackageInfo pkg abi_hash lib lbi clbi =
-  generalInstalledPackageInfo
-    adjustReativeIncludeDirs
-    pkg
-    abi_hash
-    lib
-    lbi
-    clbi
-    installDirs
+-- | The record as written into the unit's db: every path under the
+-- unit's directory, which holds the db and is what @${pkgroot}@ expands
+-- to, made @${pkgroot}@-relative, so that the tree can move (DESIGN.md
+-- §17). Paths elsewhere (a system
+-- @extra-lib-dirs@) stay as they are. The data directory stays absolute
+-- too: GHC does not expand @${pkgroot}@ in it, and nothing reads it from
+-- the db.
+relocatableRecord :: FilePath -> InstalledPackageInfo -> InstalledPackageInfo
+relocatableRecord pkgroot ipi =
+  ipi
+    { IPI.importDirs = map relocate (IPI.importDirs ipi)
+    , IPI.libraryDirs = map relocate (IPI.libraryDirs ipi)
+    , IPI.libraryDirsStatic = map relocate (IPI.libraryDirsStatic ipi)
+    , IPI.libraryDynDirs = map relocate (IPI.libraryDynDirs ipi)
+    , IPI.libraryBytecodeDirs = map relocate (IPI.libraryBytecodeDirs ipi)
+    , IPI.includeDirs = map relocate (IPI.includeDirs ipi)
+    }
   where
-    -- For installed packages we install all include files into one dir,
-    -- whereas in the build tree they may live in multiple local dirs.
-    adjustReativeIncludeDirs _
-      | null (installIncludes bi) = []
-      | otherwise = [includedir installDirs]
-    bi = libBuildInfo lib
-    installDirs = absoluteComponentInstallDirs pkg lbi (componentUnitId clbi) NoCopyDest
+    relocate path
+      | under = "${pkgroot}" FilePath.</> relative
+      | otherwise = path
+      where
+        relative = makeRelative pkgroot path
+        under = relative /= path && not (isAbsolute relative) && take 2 relative /= ".."
 
-relocatableInstalledPackageInfo
-  :: PackageDescription
-  -> AbiHash
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> SymbolicPath CWD ('Dir Pkg)
-  -> InstalledPackageInfo
-relocatableInstalledPackageInfo pkg abi_hash lib lbi clbi pkgroot =
-  generalInstalledPackageInfo
-    adjustReativeIncludeDirs
-    pkg
-    abi_hash
-    lib
-    lbi
-    clbi
-    installDirs
-  where
-    -- For installed packages we install all include files into one dir,
-    -- whereas in the build tree they may live in multiple local dirs.
-    adjustReativeIncludeDirs _
-      | null (installIncludes bi) = []
-      | otherwise = [includedir installDirs]
-    bi = libBuildInfo lib
-
-    installDirs =
-      fmap (("${pkgroot}" </>) . shortRelativePath (getSymbolicPath pkgroot)) $
-        absoluteComponentInstallDirs pkg lbi (componentUnitId clbi) NoCopyDest
-
--- -----------------------------------------------------------------------------
--- Unregistration
-
-unregister :: Logger -> Stdio -> PackageDescription -> LocalBuildInfo -> RegisterFlags -> IO ()
-unregister logger stdio pkg lbi regFlags = do
-  let pkgid = packageId pkg
-      genScript = fromFlag (regGenScript regFlags)
-      packageDb =
-        fromFlagOrDefault
-          (registrationPackageDB (withPackageDB lbi))
-          (regPackageDB regFlags)
-      mbWorkDir = mbWorkDirLBI lbi
-      unreg hpi =
-        let invocation =
-              HcPkg.unregisterInvocation
-                hpi
-                Normal
-                mbWorkDir
-                packageDb
-                pkgid
-         in if genScript
-              then
-                writeFileAtomic
-                  unregScriptFileName
-                  (BS.Char8.pack $ invocationAsSystemScript buildOS invocation)
-              else runProgramInvocation logger stdio invocation
-  setupMessage logger "Unregistering" pkgid
-  withHcPkg
-    "unregistering is only implemented for GHC"
-    (compiler lbi)
-    (withPrograms lbi)
-    unreg
-
-unregScriptFileName :: FilePath
-unregScriptFileName = case buildOS of
-  Windows -> "unregister.bat"
-  _ -> "unregister.sh"

@@ -14,13 +14,13 @@
 --
 -- The build phase is latti's own driver: for each component in build
 -- order, "Latti.Analysis.Component" lists its actions and
--- "Latti.Execute" runs them (PLAN.md, action graph step 3). The copy,
--- register and test phases are still Cabal's, until steps 5 and 6.
+-- "Latti.Execute" runs them (PLAN.md, action graph step 3). There is no
+-- copy phase, and the register phase writes the unit's records itself
+-- ("Distribution.Client.ProjectBuilding.UnpackedPackage", step 6); the
+-- test phase is still Cabal's.
 module Distribution.Client.InLibrary (
     configureAction,
     build,
-    copy,
-    register,
     test,
 )
 where
@@ -35,13 +35,10 @@ import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.BuildTarget (readTargetInfos)
 import Distribution.Simple.ConfigureScript (runConfigureScript)
 import Distribution.Simple.Errors (CabalException (..))
-import Distribution.Simple.Flag (pattern Flag, pattern NoFlag, toFlag)
+import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag, toFlag)
 import Distribution.Simple.PackageDescription (readHookedBuildInfo)
 import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub, setupMessage)
-import Distribution.Simple.Install (install_setupHooks)
-import qualified Distribution.Simple.Register as Cabal
 import qualified Distribution.Simple.Setup as Cabal
-import Distribution.Simple.SetupHooks.Internal (noInstallHooks)
 import qualified Distribution.Simple.Test as Cabal
 import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo)
 import Distribution.Types.ParStrat (ParStratX (..))
@@ -116,17 +113,17 @@ sanityCheckHookedBuildInfo _ _ = return ()
 -- in-library unit is one component, or a package too old
 -- (@cabal-version@ before 1.8) for its executables to depend on its
 -- library or on its build tools; with per-unit package dbs (PLAN.md,
--- step 5) both went. The flag says whether the libraries' ABI hashes are
--- wanted, which a store unit's registration reads.
+-- step 5) both went. The first component's actions also copy the
+-- package's data files into the unit's @data/@ (step 6).
 build ::
     Logger ->
     Stdio ->
-    Bool ->
     Cabal.BuildFlags ->
     LocalBuildInfo ->
     IO ()
-build logger stdio wantAbiHash flags lbi = do
+build logger stdio flags lbi = do
     let pkg = localPkgDescr lbi
+        distPref = fromFlag (Cabal.buildDistPref flags)
 
     targets <- readTargetInfos logger pkg lbi (Cabal.buildTargets flags)
     let componentsToBuild = neededTargetsInBuildOrder' pkg lbi (map nodeKey targets)
@@ -143,23 +140,14 @@ build logger stdio wantAbiHash flags lbi = do
             Flag n -> NumJobs n
             NoFlag -> Serial
 
-    for_ componentsToBuild $ \target -> do
+    for_ (zip (True : repeat False) componentsToBuild) $ \(first, target) -> do
         let clbi = targetCLBI target
         sources <- inventory logger lbi target
         actions <-
             either dieWithException return $
-                componentActions numJobs wantAbiHash target lbi sources
+                componentActions numJobs distPref first target lbi sources
         setupMessage' logger "Building" (packageId pkg) (componentLocalName clbi) (maybeComponentInstantiatedWith clbi)
         mapM_ (execute logger stdio lbi) actions
-
-copy ::
-    Logger -> Stdio ->
-    Cabal.CopyFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO ()
-copy logger stdio flags lbi _args =
-    install_setupHooks noInstallHooks logger stdio (localPkgDescr lbi) lbi flags
 
 test ::
     Logger -> Stdio ->
@@ -169,12 +157,3 @@ test ::
     IO ()
 test logger stdio flags lbi args =
     Cabal.test args logger stdio (localPkgDescr lbi) lbi flags
-
-register ::
-    Logger ->
-    Stdio ->
-    Cabal.RegisterFlags ->
-    LocalBuildInfo ->
-    [String] ->
-    IO ()
-register logger stdio flags lbi _args = Cabal.register logger stdio (localPkgDescr lbi) lbi flags

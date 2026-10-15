@@ -27,9 +27,9 @@ import Distribution.Simple.GHC.Build.Utils (checkNeedsRecompilation)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Program (ghcProgram, ldProgram, requireProgram)
 import qualified Distribution.Simple.Program.Ar as Ar
-import Distribution.Simple.Program.GHC (GhcOptions (..), ghcInvocation, runGHCWithResponseFile)
+import Distribution.Simple.Program.GHC (GhcOptions (..), runGHCWithResponseFile)
 import qualified Distribution.Simple.Program.Ld as Ld
-import Distribution.Simple.Program.Run (getProgramInvocationOutput)
+import qualified Distribution.Simple.Program.Strip as Strip
 import Distribution.Simple.Setup (configCommonFlags)
 import Distribution.Simple.Setup.Common (commonSetupTempFileOptions)
 import Distribution.Simple.Utils (copyDirectoryRecursive, moreRecentFile, rewriteFileLBS, writeFileAtomic)
@@ -38,7 +38,6 @@ import Distribution.Utils.Path
 
 import Control.Monad (filterM, when)
 import qualified Data.ByteString.Lazy.Char8 as LBS8
-import Data.Char (isSpace)
 import Data.Foldable (for_)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
@@ -88,10 +87,9 @@ execute logger stdio lbi action@Action{actionStep = step} = do
             runGhc linkOptions{ghcOptInputFiles = ghcOptInputFiles linkOptions <> toNubListR found}
         Rename{renameFrom, renameTo} ->
             renameFile (i renameFrom) (i renameTo)
-        AbiHash{abiHashOptions, abiHashOutput} -> do
-            (ghcProg, _) <- requireProgram logger ghcProgram (withPrograms lbi)
-            hash <- getProgramInvocationOutput logger (ghcInvocation ghcProg (compiler lbi) (hostPlatform lbi) mbWorkDir abiHashOptions)
-            writeFileAtomic (i abiHashOutput) (LBS8.pack (takeWhile (not . isSpace) hash))
+        Strip{stripTarget, stripLibrary}
+            | stripLibrary -> Strip.stripLib logger stdio (hostPlatform lbi) (withPrograms lbi) (i stripTarget)
+            | otherwise -> Strip.stripExe logger stdio (hostPlatform lbi) (withPrograms lbi) (i stripTarget)
   where
     mbWorkDir = mbWorkDirLBI lbi
     i :: SymbolicPath Pkg to -> FilePath

@@ -38,7 +38,7 @@ import System.FilePath ((</>))
 data PackageFileMonitor = PackageFileMonitor
     { pkgFileMonitorConfig :: FileMonitor ElaboratedConfiguredPackage ()
     , pkgFileMonitorBuild :: FileMonitor (Set ComponentName) BuildResultMisc
-    , pkgFileMonitorReg :: FileMonitor FilePath (Maybe InstalledPackageInfo)
+    , pkgFileMonitorReg :: FileMonitor FilePath (Maybe [InstalledPackageInfo])
     -- ^ Keyed by the unit's own package db ('Latti.ConcretePlan.unitPackageDB'),
     -- and watching it: a registration stands as long as the db it went into
     -- is there.
@@ -282,7 +282,7 @@ updatePackageRegFileMonitor ::
     FilePath ->
     -- | The unit's own package db.
     FilePath ->
-    Maybe InstalledPackageInfo ->
+    Maybe [InstalledPackageInfo] ->
     IO ()
 updatePackageRegFileMonitor
     PackageFileMonitor{pkgFileMonitorReg}

@@ -29,13 +29,13 @@
 -- (DESIGN.md §13): Ctrl-C goes to the program alone, and latti exits with
 -- the program's status, or 128+N when signal N killed it.
 --
--- Where this departs from DESIGN.md, because the store and its
+-- Where this departs from DESIGN.md, because the §9 store and its
 -- environments do not exist yet: the environment file is written to the
 -- project's cache directory, named by the digest of its contents, and
 -- lists the package db of every unit that was built (DESIGN.md §9: each
--- unit's registration is its own db) rather than one assembled view of
--- the store; there is no lease against collection, since nothing collects;
--- and there is no @--with@ and no @dependencies:@ field.
+-- unit's registration is its own db) rather than one assembled view;
+-- there is no lease against collection, since nothing collects; and there
+-- is no @--with@ and no @dependencies:@ field.
 module Latti.Run (
     runRun,
 ) where

@@ -60,7 +60,6 @@ import Distribution.Simple.Compiler (
     ProfDetailLevel,
  )
 import Distribution.Simple.InstallDirs (
-    InstallDirs,
     PathTemplate,
  )
 import Distribution.Simple.Setup (
@@ -171,15 +170,13 @@ data ProjectConfigShared = ProjectConfigShared
       -- too much control!
       -- projectConfigUserInstall       :: Flag Bool,
 
-      projectConfigInstallDirs :: InstallDirs (Flag PathTemplate)
-    , projectConfigPackageDBs :: [Maybe PackageDBCWD]
+      projectConfigPackageDBs :: [Maybe PackageDBCWD]
     , -- configuration used both by the solver and other phases
       projectConfigRemoteRepos :: NubList RemoteRepo
     -- ^ Available Hackage servers.
     , projectConfigLocalNoIndexRepos :: NubList LocalRepo
     , projectConfigActiveRepos :: Flag ActiveRepos
     , projectConfigIndexState :: Flag TotalIndexState
-    , projectConfigStoreDir :: Flag FilePath
     , -- solver configuration
       projectConfigConstraints :: [(UserConstraint, ConstraintSource)]
     , projectConfigPreferences :: [PackageVersionConstraint]

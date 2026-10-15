@@ -44,7 +44,6 @@ module Distribution.Client.ProjectPlanning (
     ElaboratedPlanPackage,
     ElaboratedSharedConfig (..),
     ElaboratedReadyPackage,
-    BuildStyle (..),
     CabalFileText,
 
     -- * Reading the project configuration
@@ -76,7 +75,6 @@ module Distribution.Client.ProjectPlanning (
     -- * The unit hash
     packageHashInputs,
     elabPackageHashInputs,
-    userInstallDirTemplates,
 ) where
 
 import System.Directory (createDirectoryIfMissing)
@@ -115,7 +113,6 @@ import Distribution.Client.ProjectPlanning.SetupPolicy (
  )
 import Distribution.Client.ProjectPlanning.Types as Ty
 import Distribution.Client.RebuildMonad
-import Distribution.Client.Store
 import Distribution.Client.Types.ConfiguredId
     ( ConfiguredId(..),
       HasConfiguredId(..),
@@ -198,7 +195,6 @@ import qualified Distribution.PackageDescription as PD
 import qualified Distribution.PackageDescription.Configuration as PD
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.GHC as GHC
-import qualified Distribution.Simple.InstallDirs as InstallDirs
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
 import qualified Distribution.Simple.Setup as Cabal
 import qualified Distribution.Solver.Types.ComponentDeps as CD
@@ -459,7 +455,6 @@ See #9840 for more information about the problems surrounding the lossy
 rebuildInstallPlan ::
     Logger ->
     DistDirLayout ->
-    CabalDirLayout ->
     ProjectConfig ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     -- | The project's lock, if it has one. With a lock that fits the
@@ -467,10 +462,8 @@ rebuildInstallPlan ::
     -- ("Latti.LockedPlan").
     LockUse ->
     Maybe InstalledPackageIndex ->
-    -- | @(improvedPlan, elaboratedPlan, _, _, _, _)@
     IO
-        ( ElaboratedInstallPlan -- with store packages
-        , ElaboratedInstallPlan -- with source packages
+        ( ElaboratedInstallPlan
         , ElaboratedSharedConfig
         , BuildEnvironment
         , IndexUtils.TotalIndexState
@@ -481,9 +474,6 @@ rebuildInstallPlan
     distDirLayout@DistDirLayout
         { distProjectRootDirectory
         , distProjectCacheFile
-        }
-    CabalDirLayout
-        { cabalStoreDirLayout
         } = \projectConfig localPackages lockUse mbInstalledPackages ->
         runRebuild distProjectRootDirectory $ do
             progsearchpath <- liftIO getSystemSearchPath
@@ -492,66 +482,55 @@ rebuildInstallPlan
                 -- means a changed plan.
                 lockMonitored = lockUseKey lockUse
 
-            -- The overall improved plan is cached
-            (improvedPlan, elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <- rerunIfChanged
-                logger
-                fileMonitorImprovedPlan
-                -- react to changes in the project config,
-                -- the package .cabal files and the path
-                (projectConfigMonitored, localPackages, lockMonitored, progsearchpath)
-                $ do
-                    -- And so is the elaborated plan that the improved plan based on
-                    (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <-
-                        rerunIfChanged
-                            logger
-                            fileMonitorElaboratedPlan
-                            ( projectConfigMonitored
-                            , localPackages
-                            , lockMonitored
-                            , progsearchpath
-                            )
-                            $ do
-                                compilerEtc <- phaseConfigureCompiler projectConfig
-                                progdb <- phaseConfigurePrograms projectConfig compilerEtc
-                                (solverPlan, pkgConfigDB, totalIndexState, activeRepos) <-
-                                    phaseRunSolver
-                                        projectConfig
-                                        compilerEtc
-                                        localPackages
-                                        lockUse
-                                        (fromMaybe mempty mbInstalledPackages)
-                                ( elaboratedPlan
-                                    , elaboratedShared
-                                    ) <-
-                                    phaseElaboratePlan
-                                        projectConfig
-                                        compilerEtc
-                                        progdb
-                                        pkgConfigDB
-                                        solverPlan
-                                        localPackages
-                                        (usedLock lockUse)
+            -- The elaborated plan is cached: it changes only when its
+            -- inputs do. There is no store, so no improvement of the plan
+            -- by what is already built: the dry run finds that per unit
+            -- (DESIGN.md §17, 2026-10-15).
+            (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <-
+                rerunIfChanged
+                    logger
+                    fileMonitorElaboratedPlan
+                    -- react to changes in the project config,
+                    -- the package .cabal files and the path
+                    ( projectConfigMonitored
+                    , localPackages
+                    , lockMonitored
+                    , progsearchpath
+                    )
+                    $ do
+                        compilerEtc <- phaseConfigureCompiler projectConfig
+                        progdb <- phaseConfigurePrograms projectConfig compilerEtc
+                        (solverPlan, pkgConfigDB, totalIndexState, activeRepos) <-
+                            phaseRunSolver
+                                projectConfig
+                                compilerEtc
+                                localPackages
+                                lockUse
+                                (fromMaybe mempty mbInstalledPackages)
+                        ( elaboratedPlan
+                            , elaboratedShared
+                            ) <-
+                            phaseElaboratePlan
+                                projectConfig
+                                compilerEtc
+                                progdb
+                                pkgConfigDB
+                                solverPlan
+                                localPackages
+                                (usedLock lockUse)
 
-                                return (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
-
-                    -- The improved plan changes each time we install something, whereas
-                    -- the underlying elaborated plan only changes when input config
-                    -- changes, so it's worth caching them separately.
-                    improvedPlan <- phaseImprovePlan elaboratedPlan elaboratedShared
-
-                    return (improvedPlan, elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
+                        return (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
 
             -- The build environment is where this plan is executed, not
             -- part of it: it is built every run, from the compiler and
             -- programs (cached on their own) and the layouts, and never
             -- cached with the plan.
-            env <- phaseBuildEnvironment projectConfig elaboratedShared improvedPlan
-            return (improvedPlan, elaboratedPlan, elaboratedShared, env, totalIndexState, activeRepos)
+            env <- phaseBuildEnvironment projectConfig elaboratedShared elaboratedPlan
+            return (elaboratedPlan, elaboratedShared, env, totalIndexState, activeRepos)
       where
         fileMonitorSolverPlan = newFileMonitorInCacheDir "solver-plan"
         fileMonitorSourceHashes = newFileMonitorInCacheDir "source-hashes"
         fileMonitorElaboratedPlan = newFileMonitorInCacheDir "elaborated-plan"
-        fileMonitorImprovedPlan = newFileMonitorInCacheDir "improved-plan"
         fileMonitorPrograms = newFileMonitorInCacheDir "programs"
 
         newFileMonitorInCacheDir :: Eq a => FilePath -> FileMonitor a b
@@ -620,8 +599,6 @@ rebuildInstallPlan
         phaseBuildEnvironment projectConfig@ProjectConfig{projectConfigShared} shared plan = do
             compilerEtc <- phaseConfigureCompiler projectConfig
             progdb <- phaseConfigurePrograms projectConfig compilerEtc
-            defaultInstallDirs <- liftIO $ userInstallDirTemplates (pkgConfigCompiler shared)
-            let installDirs = fmap Cabal.fromFlag $ fmap Flag defaultInstallDirs <> projectConfigInstallDirs projectConfigShared
             packageDBs <-
                 liftIO $
                     (traverse . traverse . traverse)
@@ -642,8 +619,6 @@ rebuildInstallPlan
                 buildEnvironment
                     shared
                     progdb
-                    cabalStoreDirLayout
-                    installDirs
                     packageDBs
                     (distTempDirectory distDirLayout)
                     pkgConfigBuildInfo
@@ -894,35 +869,6 @@ rebuildInstallPlan
                         logger
                         projectConfigShared
                         projectConfigBuildOnly
-
-        -- Improve the elaborated install plan. The elaborated plan consists
-        -- mostly of source packages (with full nix-style hashed ids). Where
-        -- corresponding installed packages already exist in the store, replace
-        -- them in the plan.
-        --
-        -- Note that we do monitor the store's package db here, so we will redo
-        -- this improvement phase when the db changes -- including as a result of
-        -- executing a plan and installing things.
-        --
-        phaseImprovePlan ::
-            ElaboratedInstallPlan ->
-            ElaboratedSharedConfig ->
-            Rebuild ElaboratedInstallPlan
-        phaseImprovePlan elaboratedPlan elaboratedShared = do
-            liftIO $ logDebug logger "Improving the install plan..."
-            storePkgIdSet <- getStoreEntries cabalStoreDirLayout compiler
-            let improvedPlan =
-                    improveInstallPlanWithInstalledPackages
-                        storePkgIdSet
-                        elaboratedPlan
-            liftIO $ logDebug logger (showElaboratedInstallPlan improvedPlan)
-            -- TODO: [nice to have] having checked which packages from the store
-            -- we're using, it may be sensible to sanity check those packages
-            -- by loading up the compiler package db and checking everything
-            -- matches up as expected, e.g. no dangling deps, files deleted.
-            return improvedPlan
-          where
-            compiler = pkgConfigCompiler elaboratedShared
 
 programsMonitorFiles :: ProgramDb -> [MonitorFilePath]
 programsMonitorFiles progdb =
@@ -1484,11 +1430,6 @@ data ElaborationContext = ElaborationContext
     , ectxShared :: ElaboratedSharedConfig
     , ectxProjectConfig :: ProjectConfigShared
     , ectxOptions :: PackageOptionLookup
-    , ectxInplacePackages :: Set PackageId
-    -- ^ For this local build policy, every package that lives in a local
-    -- source dir (as opposed to a tarball), or depends on such a package,
-    -- will be built inplace into a shared dist dir. Tarball packages that
-    -- depend on source dir packages will also get unpacked locally.
     , ectxSharedLibPackages :: Set PackageId
     -- ^ The packages built with shared libraries: those that ask for them,
     -- and everything they depend on.
@@ -1541,12 +1482,6 @@ elaborationContext
                     }
             , ectxProjectConfig = sharedPackageConfig
             , ectxOptions = opts
-            , ectxInplacePackages =
-                Set.fromList
-                    $ map packageId
-                    $ SolverInstallPlan.reverseDependencyClosure
-                        solverPlan
-                        (map PlannedId (Set.toList pkgsLocalToProject))
             , ectxSharedLibPackages = downwardClosed (needsSharedLib compiler opts)
             , ectxProfilingLibPackages = downwardClosed (needsProfilingLib compiler opts)
             , ectxProfilingSharedLibPackages = downwardClosed (needsProfilingLibShared compiler opts)
@@ -1611,11 +1546,6 @@ elaborationContext
 ectxIsLocalToProject :: Package pkg => ElaborationContext -> pkg -> Bool
 ectxIsLocalToProject ctx pkg =
     Set.member (packageId pkg) (polLocalToProject (ectxOptions ctx))
-
-ectxBuildStyle :: Package pkg => ElaborationContext -> pkg -> BuildStyle
-ectxBuildStyle ctx pkg
-    | Set.member (packageId pkg) (ectxInplacePackages ctx) = BuildInplaceOnly
-    | otherwise = BuildAndInstall
 
 ------------------------------------------------------------------------------
 
@@ -2076,7 +2006,6 @@ data PackageElaboration = PackageElaboration
     , pelabSolver :: SolverPackage PackageLocation
     , pelabSolved :: SolvedPackage
     , pelabConfig :: PackageConfiguration
-    , pelabBuildStyle :: BuildStyle
     , pelabMapDep :: SolverId -> [ElaboratedPlanPackage]
     -- ^ The plan nodes a solver dependency resolved to. The plan is built
     -- in dependency order, so every dependency is already elaborated.
@@ -2099,16 +2028,9 @@ elaboratePlanPackage ctx mapDep planpkg =
         SolverInstallPlan.PreExisting pkg ->
             return [InstallPlan.PreExisting (instSolverPkgIPI pkg)]
         SolverInstallPlan.Configured pkg ->
-            let inplace_doc = case ectxBuildStyle ctx pkg of
-                    BuildInplaceOnly -> text "inplace"
-                    BuildAndInstall -> Disp.empty
-             in addProgressCtx
-                    ( text "In the"
-                        <+> inplace_doc
-                        <+> text "package"
-                        <+> quotes (pretty (packageId pkg))
-                    )
-                    $ map InstallPlan.Configured <$> elaboratePackage ctx mapDep pkg
+            addProgressCtx
+                (text "In the package" <+> quotes (pretty (packageId pkg)))
+                $ map InstallPlan.Configured <$> elaboratePackage ctx mapDep pkg
 
 -- | Elaborate a source package into one node per component, or into one
 -- node for the whole package when it cannot be built per component.
@@ -2161,7 +2083,6 @@ elaboratePackage ctx mapDep spkg =
             , pelabSolver = spkg
             , pelabSolved = src
             , pelabConfig = cfg
-            , pelabBuildStyle = ectxBuildStyle ctx spkg
             , pelabMapDep = mapDep
             }
 
@@ -2313,23 +2234,14 @@ elaborateComponent pelab (cc_map, lc_map) comp =
             -- 3. Compute the component ID from the layers so far:
             -- the solved package, its configuration and these
             -- dependencies. Fix up cc_id correctly.
-            let cid = case pelabBuildStyle pelab of
-                    BuildInplaceOnly ->
-                        mkComponentId $
-                            prettyShow pkgid
-                                ++ "-inplace"
-                                ++ ( case Cabal.componentNameString cname of
-                                        Nothing -> ""
-                                        Just s -> "-" ++ prettyShow s
-                                   )
-                    BuildAndInstall ->
-                        hashedInstalledPackageId
-                            ( packageHashInputs
-                                (ectxShared ctx)
-                                (pelabSolved pelab)
-                                (pelabConfig pelab)
-                                (ElabComponent elab_comp)
-                            )
+            let cid =
+                    hashedInstalledPackageId
+                        ( packageHashInputs
+                            (ectxShared ctx)
+                            (pelabSolved pelab)
+                            (pelabConfig pelab)
+                            (ElabComponent elab_comp)
+                        )
                 cc = cc0{cc_ann_id = fmap (const cid) (cc_ann_id cc0)}
             infoProgress $ dispConfiguredComponent cc
 
@@ -2363,7 +2275,6 @@ elaborateComponent pelab (cc_map, lc_map) comp =
                         , elabModuleShape = lc_shape lc
                         , elabPackage = pelabSolved pelab
                         , elabConfiguration = pelabConfig pelab
-                        , elabBuildStyle = pelabBuildStyle pelab
                         , elabPkgOrComp =
                             ElabComponent $
                                 elab_comp
@@ -2464,7 +2375,6 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
         , elabModuleShape = modShape
         , elabPackage = src
         , elabConfiguration = cfg
-        , elabBuildStyle = pelabBuildStyle pelab
         , elabPkgOrComp = ElabPackage pkg
         , -- NB: This is not the final setting of the enabled stanzas.
           -- See [Sticky enabled testsuites]; we may enable some extra
@@ -2495,18 +2405,14 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
             elabModuleShape
             (find (matchElabPkg (== CLibName LMainLibName)) comps)
 
-    pkgInstalledId = case pelabBuildStyle pelab of
-        BuildInplaceOnly ->
-            mkComponentId (prettyShow pkgid ++ "-inplace")
-        BuildAndInstall ->
-            assert (isJust (solvedSourceHash src)) $
-                hashedInstalledPackageId
-                    ( packageHashInputs
-                        (ectxShared (pelabContext pelab))
-                        src
-                        cfg
-                        (ElabPackage pkg)
-                    )
+    pkgInstalledId =
+        hashedInstalledPackageId
+            ( packageHashInputs
+                (ectxShared (pelabContext pelab))
+                src
+                cfg
+                (ElabPackage pkg)
+            )
 
     -- Need to filter out internal dependencies, because they don't
     -- correspond to anything real anymore.
@@ -2653,12 +2559,6 @@ getComponentId (InstallPlan.PreExisting dipkg) = IPI.installedComponentId dipkg
 getComponentId (InstallPlan.Configured elab) = elabComponentId elab
 getComponentId (InstallPlan.Installed elab) = elabComponentId elab
 
-extractElabBuildStyle ::
-    InstallPlan.GenericPlanPackage ipkg ElaboratedConfiguredPackage ->
-    BuildStyle
-extractElabBuildStyle (InstallPlan.Configured elab) = elabBuildStyle elab
-extractElabBuildStyle _ = BuildAndInstall
-
 -- instantiateInstallPlan is responsible for filling out an InstallPlan
 -- with all of the extra Configured packages that would be generated by
 -- recursively instantiating the dependencies of packages.
@@ -2684,17 +2584,6 @@ extractElabBuildStyle _ = BuildAndInstall
 --
 -- Some subtleties:
 --
---  * We have to keep track of whether or not we are instantiating with
---    inplace packages, because instantiating a non-inplace package with
---    an inplace packages makes it inplace (since it depends on
---    something in the inplace store)!  The rule is that if any of the
---    modules in an instantiation are inplace, then the instantiated
---    unit itself must be inplace.  'BuildStyle' is a monoid with inplace
---    as its top, so the instantiated unit's style is the join of its own
---    and those of the modules.  Everything else that depends on the
---    build style (install directories, package db stacks) is derived
---    from it, so nothing else has to change.
---
 --  * We use the state monad to cache already instantiated modules, so
 --    we don't instantiate the same thing multiple times.
 --
@@ -2710,29 +2599,26 @@ instantiateInstallPlan plan =
 
     instantiateUnitId ::
         ComponentId ->
-        Map ModuleName (Module, BuildStyle) ->
-        InstM (DefUnitId, BuildStyle)
+        Map ModuleName Module ->
+        InstM DefUnitId
     instantiateUnitId cid insts = do
         done <- gets (Map.lookup uid)
-        r <- case done of
-            Just r -> return r
+        case done of
+            Just _ -> return ()
             Nothing -> do
                 -- An instantiation cannot depend on itself, so the memo
                 -- entry can be written after the work.
                 r <- instantiateComponent uid cid insts
                 modify (Map.insert uid r)
-                return r
-        return (def_uid, extractElabBuildStyle r)
+        return def_uid
       where
-        def_uid = mkDefUnitId cid (fmap fst insts)
+        def_uid = mkDefUnitId cid insts
         uid = unDefUnitId def_uid
 
-    -- No need to InplaceT; the inplace-ness is properly computed for
-    -- the ElaboratedPlanPackage, so that will implicitly pass it on
     instantiateComponent ::
         UnitId ->
         ComponentId ->
-        Map ModuleName (Module, BuildStyle) ->
+        Map ModuleName Module ->
         InstM ElaboratedPlanPackage
     instantiateComponent uid cid insts
         | Just planpkg <- Map.lookup cid cmap =
@@ -2742,18 +2628,14 @@ instantiateInstallPlan plan =
                         { elabPkgOrComp = ElabComponent comp
                         } -> do
                         deps <-
-                            traverse (fmap fst . substUnitId insts) (compLinkedLibDependencies comp)
+                            traverse (substUnitId insts) (compLinkedLibDependencies comp)
                         let getDep (Module dep_uid _) = [dep_uid]
                         return . InstallPlan.Configured $
                             elab
                                 { elabUnitId = uid
                                 , elabComponentId = cid
-                                , elabInstantiatedWith = fmap fst insts
-                                , elabIsCanonical = Map.null (fmap fst insts)
-                                , -- A unit instantiated with an inplace unit is
-                                  -- itself inplace: the build styles join under
-                                  -- their monoid, where inplace is the top.
-                                  elabBuildStyle = elabBuildStyle elab <> fold (fmap snd insts)
+                                , elabInstantiatedWith = insts
+                                , elabIsCanonical = Map.null insts
                                 , elabPkgOrComp =
                                     ElabComponent
                                         comp
@@ -2762,37 +2644,33 @@ instantiateInstallPlan plan =
                                                     ++ ordNub
                                                         ( map
                                                             unDefUnitId
-                                                            (deps ++ concatMap (getDep . fst) (Map.elems insts))
+                                                            (deps ++ concatMap getDep (Map.elems insts))
                                                         )
                                             }
                                 }
                 _ -> return planpkg
         | otherwise = error ("instantiateComponent: " ++ prettyShow cid)
 
-    substUnitId :: Map ModuleName (Module, BuildStyle) -> OpenUnitId -> InstM (DefUnitId, BuildStyle)
-    substUnitId _ (DefiniteUnitId uid) =
-        -- This COULD actually, secretly, be an inplace package, but in
-        -- that case it doesn't matter as it's already been recorded
-        -- in the package that depends on this
-        return (uid, BuildAndInstall)
+    substUnitId :: Map ModuleName Module -> OpenUnitId -> InstM DefUnitId
+    substUnitId _ (DefiniteUnitId uid) = return uid
     substUnitId subst (IndefFullUnitId cid insts) = do
         insts' <- substSubst subst insts
         instantiateUnitId cid insts'
 
     -- NB: NOT composition
     substSubst ::
-        Map ModuleName (Module, BuildStyle) ->
+        Map ModuleName Module ->
         Map ModuleName OpenModule ->
-        InstM (Map ModuleName (Module, BuildStyle))
+        InstM (Map ModuleName Module)
     substSubst subst insts = traverse (substModule subst) insts
 
-    substModule :: Map ModuleName (Module, BuildStyle) -> OpenModule -> InstM (Module, BuildStyle)
+    substModule :: Map ModuleName Module -> OpenModule -> InstM Module
     substModule subst (OpenModuleVar mod_name)
         | Just m <- Map.lookup mod_name subst = return m
         | otherwise = error "substModule: non-closing substitution"
     substModule subst (OpenModule uid mod_name) = do
-        (uid', build_style) <- substUnitId subst uid
-        return (Module uid' mod_name, build_style)
+        uid' <- substUnitId subst uid
+        return (Module uid' mod_name)
 
     indefiniteUnitId :: ComponentId -> InstM UnitId
     indefiniteUnitId cid = do
@@ -2824,12 +2702,8 @@ instantiateInstallPlan plan =
                 -- DefiniteUnitId (that's what substUnitId does!)
                 new_deps <- for (compLinkedLibDependencies elab_comp) $ \uid ->
                     if Set.null (openUnitIdFreeHoles uid)
-                        then fmap (DefiniteUnitId . fst) (substUnitId Map.empty uid)
+                        then fmap DefiniteUnitId (substUnitId Map.empty uid)
                         else return uid
-                -- NB: no change of build style needed here, as if the
-                -- indefinite component depends on any inplace packages, it
-                -- itself must be indefinite!  There is no substitution here,
-                -- we can't post facto add inplace deps
                 return . InstallPlan.Configured $
                     epkg
                         { elabPkgOrComp =
@@ -3533,16 +3407,6 @@ mapConfiguredPackage _ (InstallPlan.PreExisting pkg) =
 
 -- | To be used for the input for elaborateInstallPlan.
 --
--- TODO: [code cleanup] make InstallDirs.defaultInstallDirs pure.
-userInstallDirTemplates ::
-    Compiler ->
-    IO InstallDirs.InstallDirTemplates
-userInstallDirTemplates compiler = do
-    InstallDirs.defaultInstallDirs
-        (compilerFlavor compiler)
-        True -- user install
-        False -- unused
-
 -- | The inputs to a unit's hash: the layers that precede its identity. What
 -- the solver decided, the configuration applied to it, and its
 -- dependencies. Nothing here can refer to the unit itself, which is what
@@ -3554,19 +3418,13 @@ packageHashInputs ::
     ElaboratedPackageOrComponent ->
     PackageHashInputs
 packageHashInputs pkgshared src cfg pkgOrComp =
-    case solvedSourceHash src of
-        Nothing ->
-            error $
-                "packageHashInputs: only for packages with source hashes. "
-                    ++ prettyShow (solvedPkgId src)
-        Just srchash ->
             PackageHashInputs
                 { pkgHashPkgId = solvedPkgId src
                 , pkgHashComponent =
                     case pkgOrComp of
                         ElabPackage _ -> Nothing
                         ElabComponent comp -> Just (compSolverName comp)
-                , pkgHashSourceHash = srchash
+                , pkgHashSourceHash = solvedSourceHash src
                 , pkgHashPkgConfigDeps =
                     Set.fromList $ case pkgOrComp of
                         ElabPackage pkg -> pkgPkgConfigDependencies pkg
@@ -3670,23 +3528,4 @@ packageHashConfigInputs ElaboratedSharedConfig{..} SolvedPackage{solvedFlagAssig
     PackageConfiguration{..} = normalisePackageConfiguration cfg
     LBC.BuildOptions{..} = cfgBuildOptions
 
--- | Given the 'InstalledPackageIndex' for a nix-style package store, and an
--- 'ElaboratedInstallPlan', replace configured source packages by installed
--- packages from the store whenever they exist.
-improveInstallPlanWithInstalledPackages ::
-    Set UnitId ->
-    ElaboratedInstallPlan ->
-    ElaboratedInstallPlan
-improveInstallPlanWithInstalledPackages installedPkgIdSet =
-    InstallPlan.installed canPackageBeImproved
-  where
-    canPackageBeImproved pkg =
-        installedUnitId pkg `Set.member` installedPkgIdSet
-
--- TODO: sanity checks:
--- \* the installed package must have the expected deps etc
--- \* the installed package must not be broken, valid dep closure
-
--- TODO: decide what to do if we encounter broken installed packages,
--- since overwriting is never safe.
 

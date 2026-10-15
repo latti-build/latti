@@ -30,6 +30,7 @@ import Distribution.Simple.BuildPaths (autogenComponentModulesDir, autogenPackag
 import Distribution.Simple.CCompiler (cSourceExtensions)
 import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.GHC.Build.Utils (exeMainModuleName, isHaskell)
+import Distribution.Simple.Glob (matchDirFileGlob)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), Suffix (..), builtinHaskellSuffixes, knownSuffixHandlers, ppSuffixes)
 import Distribution.Simple.Utils (dieWithException, findFileCwdWithExtension, findFileCwdWithExtension', findFirstFile, ordNub)
@@ -41,7 +42,7 @@ import qualified Data.Map as Map
 import qualified Distribution.ModuleName as ModuleName
 import Data.Char (isAlphaNum, isSpace)
 import Data.List (intercalate)
-import Data.Maybe (catMaybes, fromMaybe, isNothing)
+import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
 import System.FilePath (replaceExtension, splitDirectories, takeExtension)
@@ -59,6 +60,14 @@ data ComponentSources = ComponentSources
     -- ^ The modules to compile, the main module excepted.
     , sourcesPreprocessed :: [PreprocessedSource]
     -- ^ The modules, and the main file, that a preprocessor writes.
+    , sourcesInstallIncludes :: [(FilePath, SymbolicPath Pkg File)]
+    -- ^ A library's @install-includes@: each header's name under the
+    -- unit's @include/@, and where it was found, in the package's
+    -- include directories or the build directory, as Cabal's install
+    -- looked (DESIGN.md §17, 2026-10-15). Empty for other components.
+    , sourcesDataFiles :: [(SymbolicPath Pkg File, FilePath)]
+    -- ^ The package's @data-files@, as the globs match them: each file
+    -- and its name under the unit's @data/@.
     }
 
 -- | A source a preprocessor turns into a Haskell module.
@@ -174,14 +183,52 @@ inventory logger lbi target0 = do
             return (Just mainFile, pps, mods)
         _ -> return (Nothing, Nothing, modules0)
 
+    -- What an installed package exposes beyond its libraries, found
+    -- here and copied by the component's actions: the install-includes
+    -- of a library, and the package's data files.
+    installIncludesFound <- case comp of
+        CLib lib -> findInstallIncludes (libBuildInfo lib)
+        CFLib flib -> findInstallIncludes (foreignLibBuildInfo flib)
+        _ -> return []
+    dataFilesFound <- matchDataFiles
+
     return
         ComponentSources
             { sourcesComponent = comp
             , sourcesMain = main
             , sourcesModules = modules
             , sourcesPreprocessed = preprocessedModules ++ maybe [] pure preprocessedMain
+            , sourcesInstallIncludes = installIncludesFound
+            , sourcesDataFiles = dataFilesFound
             }
   where
+    -- Each header of install-includes, looked for under the package
+    -- directory and under the component's build directory, in the
+    -- package directory itself and its relative include-dirs.
+    findInstallIncludes :: BuildInfo -> IO [(FilePath, SymbolicPath Pkg File)]
+    findInstallIncludes bi' =
+        for (installIncludes bi') $ \header -> do
+            let name = getSymbolicPath header
+                candidates =
+                    [ root </> dir </> makeRelativePathEx name
+                    | dir <- sameDirectory : mapMaybe symbolicPathRelative_maybe (includeDirs bi')
+                    , root <- [sameDirectory, coerceSymbolicPath (componentBuildDir lbi clbi)]
+                    ]
+            found <- findFirstFile i candidates
+            case found of
+                Just file -> return (name, file)
+                Nothing -> dieWithException (CantFindIncludeFile name (map i candidates))
+
+    -- The data-files globs, matched under the package's data-dir.
+    matchDataFiles :: IO [(SymbolicPath Pkg File, FilePath)]
+    matchDataFiles =
+        fmap concat . for (dataFiles pkg) $ \glob -> do
+            files <- matchDirFileGlob logger (specVersion pkg) (Just dataDirCWD) glob
+            return [(dataDir pkg </> file, getSymbolicPath file) | file <- files]
+      where
+        dataDirCWD :: SymbolicPath CWD (Dir DataDir)
+        dataDirCWD = makeSymbolicPath (i (dataDir pkg))
+
     pkg = localPkgDescr lbi
     clbi = targetCLBI target0
     mbWorkDir = mbWorkDirLBI lbi

@@ -182,7 +182,9 @@ hashedInstalledPackageIdVeryShort pkghashinputs@PackageHashInputs{pkgHashPkgId} 
 data PackageHashInputs = PackageHashInputs
     { pkgHashPkgId :: PackageId
     , pkgHashComponent :: Maybe CD.Component
-    , pkgHashSourceHash :: PackageSourceHash
+    , pkgHashSourceHash :: Maybe PackageSourceHash
+    -- ^ The tarball's hash; a workspace package has none, so its id is
+    -- stable across edits and distinct per configuration.
     , pkgHashPkgConfigDeps :: Set (PkgconfigName, Maybe PkgconfigVersion)
     , pkgHashDirectDeps :: Set InstalledPackageId
     , pkgHashOtherConfig :: PackageHashConfigInputs
@@ -284,7 +286,7 @@ renderPackageHashInputs
             $ catMaybes
             $ [ entry "pkgid" prettyShow pkgHashPkgId
               , mentry "component" show pkgHashComponent
-              , entry "src" showHashValue pkgHashSourceHash
+              , mentry "src" showHashValue pkgHashSourceHash
               , entry
                     "pkg-config-deps"
                     ( intercalate ", "

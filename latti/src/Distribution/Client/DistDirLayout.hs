@@ -15,10 +15,6 @@ module Distribution.Client.DistDirLayout (
     ProjectRoot (..),
     defaultProjectFile,
 
-    -- * 'StoreDirLayout'
-    StoreDirLayout (..),
-    defaultStoreDirLayout,
-
     -- * 'CabalDirLayout'
     CabalDirLayout (..),
     mkCabalDirLayout,
@@ -38,7 +34,6 @@ import Distribution.Package (
     UnitId,
  )
 import Distribution.Simple.Compiler (
-    Compiler (..),
     OptimisationLevel (..),
  )
 import Distribution.System
@@ -46,7 +41,6 @@ import Distribution.Types.ComponentName
 import Distribution.Types.LibraryName
 import Latti.Directories (
     defaultLogsDir,
-    defaultStoreDir,
  )
 
 -- | Information which can be used to construct the path to
@@ -113,27 +107,12 @@ data DistDirLayout = DistDirLayout
     -- ^ Is needed when `--haddock-output-dir` flag is used.
     }
 
--- | The layout of a cabal nix-style store. There is no store-wide package
--- db: each unit's registration is its own db, inside the unit's directory
--- (DESIGN.md §9, 2026-10-14; 'Latti.ConcretePlan.unitPackageDB').
-data StoreDirLayout = StoreDirLayout
-    { storeDirectory :: Compiler -> FilePath
-    , storePackageDirectory :: Compiler -> UnitId -> FilePath
-    , storeIncomingDirectory :: Compiler -> FilePath
-    , storeIncomingLock :: Compiler -> UnitId -> FilePath
-    }
-
--- TODO: move to another module, e.g. CabalDirLayout?
--- or perhaps rename this module to DirLayouts.
-
--- | The layout of the user-wide cabal directory, that is the @~/.cabal@ dir
--- on unix, and equivalents on other systems.
---
--- At the moment this is just a partial specification, but the idea is
--- eventually to cover it all.
-data CabalDirLayout = CabalDirLayout
-    { cabalStoreDirLayout :: StoreDirLayout
-    , cabalLogsDirectory :: FilePath
+-- | What latti keeps under its cache root for a project's builds: the
+-- build logs of the units that are not the project's own. There is no
+-- store: every unit builds under the project's build directory
+-- (DESIGN.md §17, 2026-10-15).
+newtype CabalDirLayout = CabalDirLayout
+    { cabalLogsDirectory :: FilePath
     }
 
 -- | Information about the root directory of the project.
@@ -254,41 +233,15 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distHaddockOutputDir :: Maybe FilePath
     distHaddockOutputDir = haddockOutputDir
 
-defaultStoreDirLayout :: FilePath -> StoreDirLayout
-defaultStoreDirLayout storeRoot =
-    StoreDirLayout{..}
-  where
-    storeDirectory :: Compiler -> FilePath
-    storeDirectory compiler =
-        storeRoot </> case compilerAbiTag compiler of
-            NoAbiTag -> prettyShow (compilerId compiler)
-            AbiTag tag -> prettyShow (compilerId compiler) <> "-" <> tag
-
-    storePackageDirectory :: Compiler -> UnitId -> FilePath
-    storePackageDirectory compiler ipkgid =
-        storeDirectory compiler </> prettyShow ipkgid
-
-    storeIncomingDirectory :: Compiler -> FilePath
-    storeIncomingDirectory compiler =
-        storeDirectory compiler </> "incoming"
-
-    storeIncomingLock :: Compiler -> UnitId -> FilePath
-    storeIncomingLock compiler unitid =
-        storeIncomingDirectory compiler </> prettyShow unitid <.> "lock"
-
 defaultCabalDirLayout :: IO CabalDirLayout
 defaultCabalDirLayout =
-    mkCabalDirLayout Nothing Nothing
+    mkCabalDirLayout Nothing
 
 mkCabalDirLayout ::
-    -- | Store directory. Must be absolute
-    Maybe FilePath ->
     -- | Log directory
     Maybe FilePath ->
     IO CabalDirLayout
-mkCabalDirLayout mstoreDir mlogDir = do
-    cabalStoreDirLayout <-
-        defaultStoreDirLayout <$> maybe defaultStoreDir pure mstoreDir
+mkCabalDirLayout mlogDir = do
     cabalLogsDirectory <-
         maybe defaultLogsDir pure mlogDir
     pure $ CabalDirLayout{..}

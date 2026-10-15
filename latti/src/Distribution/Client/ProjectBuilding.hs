@@ -77,10 +77,10 @@ import qualified Data.Map as Map
 
 import qualified Text.PrettyPrint as Disp
 
-import Control.Exception (assert, bracket_, handle, throwIO)
-import Latti.Analysis (Install (..), Source (..), UnitBuild (..))
+import Control.Exception (handle, throwIO)
+import Latti.Analysis (Source (..), UnitBuild (..))
 import Latti.Provider (Providers, providers)
-import System.Directory (doesDirectoryExist, doesFileExist, removePathForcibly, renameDirectory)
+import System.Directory (doesDirectoryExist, doesFileExist, renameDirectory)
 import System.FilePath (takeDirectory, (<.>), (</>))
 
 import Distribution.Client.Errors
@@ -91,7 +91,7 @@ import Data.Foldable (for_)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import Data.Map.Strict (Map)
 import Distribution.Client.ProjectBuilding.PackageFileMonitor
-import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog, buildAndInstallUnpackedPackage, buildInplaceUnpackedPackage)
+import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog, buildUnpackedPackage)
 
 ------------------------------------------------------------------------------
 
@@ -99,9 +99,8 @@ import Distribution.Client.ProjectBuilding.UnpackedPackage (annotateFailureNoLog
 
 ------------------------------------------------------------------------------
 --
--- We start with an 'ElaboratedInstallPlan' that has already been improved by
--- reusing packages from the store, and pruned to include only the targets of
--- interest and their dependencies. So the remaining packages in the
+-- We start with an 'ElaboratedInstallPlan' pruned to include only the
+-- targets of interest and their dependencies. The packages in the
 -- 'InstallPlan.Configured' state are ones we either need to build or rebuild.
 --
 -- First, we do a preliminary dry run phase where we work out which packages
@@ -193,19 +192,16 @@ rebuildTargetsDryRun =
         [BuildStatus] ->
         FilePath ->
         IO BuildStatus
-    dryRunTarballPkg unit depsBuildStatus tarball =
-        case unitSourceDirectory unit of
-            -- A store unit: unpacked into a fresh directory at build time.
-            Nothing -> return (BuildStatusUnpack tarball)
-            -- An inplace unit: unpacked under the project's build directory
-            -- once, and treated as a local package from then on.
-            Just srcdir -> do
-                -- TODO: [nice to have] use a proper file monitor rather
-                -- than this dir exists test
-                exists <- doesDirectoryExist srcdir
-                if exists
-                    then dryRunLocalPkg unit depsBuildStatus srcdir
-                    else return (BuildStatusUnpack tarball)
+    dryRunTarballPkg unit depsBuildStatus tarball = do
+        -- A tarball is unpacked under the project's build directory once,
+        -- and treated as a local package from then on.
+        -- TODO: [nice to have] use a proper file monitor rather
+        -- than this dir exists test
+        let srcdir = unitSourceDirectory unit
+        exists <- doesDirectoryExist srcdir
+        if exists
+            then dryRunLocalPkg unit depsBuildStatus srcdir
+            else return (BuildStatusUnpack tarball)
 
     dryRunLocalPkg ::
         ConcreteUnit ->
@@ -490,34 +486,14 @@ rebuildTarget
                                     ++ "."
                         }
             withUnpackedSources logger unit build tarball $
-                case unitInstall build of
-                    InstallIntoStore{} -> buildAndInstall
-                    RegisterInplace{} -> buildInplace (BuildStatusConfigure MonitorFirstRun)
+                buildPkg (BuildStatusConfigure MonitorFirstRun)
 
-        -- Note that this really is rebuild, not build. It can only happen for
-        -- 'BuildInplaceOnly' style packages. 'BuildAndInstall' style packages
-        -- would only start from download or unpack phases.
         rebuildPhase :: BuildStatusRebuild -> IO BuildResult
-        rebuildPhase buildStatus =
-            assert
-                (isInplaceBuildStyle $ elabBuildStyle pkg)
-                buildInplace
-                buildStatus
+        rebuildPhase = buildPkg
 
-        buildAndInstall :: IO BuildResult
-        buildAndInstall =
-            buildAndInstallUnpackedPackage
-                logger
-                env
-                buildSettings
-                plan
-                provs
-                unit
-                build
-
-        buildInplace :: BuildStatusRebuild -> IO BuildResult
-        buildInplace buildStatus =
-            buildInplaceUnpackedPackage
+        buildPkg :: BuildStatusRebuild -> IO BuildResult
+        buildPkg buildStatus =
+            buildUnpackedPackage
                 logger
                 env
                 buildSettings
@@ -567,9 +543,7 @@ asyncDownloadPackages logger withRepoCtx installPlan pkgsBuildStatus body
             ]
 
 -- | Ensure that the unit's sources are unpacked where its record says
--- ('unitWorkDir'): under the scratch directory for a store unit, which
--- is removed again after the build, or under the project's build
--- directory for an inplace tarball, once.
+-- ('unitWorkDir'): under the project's build directory, once.
 withUnpackedSources ::
     Logger ->
     ConcreteUnit ->
@@ -581,31 +555,7 @@ withUnpackedSources ::
 withUnpackedSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitSource, unitWorkDir} tarball buildPkg =
     case unitSource of
         LocalSource -> error "withUnpackedSources: a local package has no tarball"
-        -- In this case we make a scratch dir (e.g. tmp/src-foo-1.0-<hash>/),
-        -- unpack the tarball to it (e.g. tmp/src-foo-1.0-<hash>/foo-1.0/),
-        -- and for compatibility we put the dist dir within it
-        -- (i.e. tmp/src-foo-1.0-<hash>/foo-1.0/dist/).
-        --
-        -- Unfortunately, a few custom Setup.hs scripts do not respect
-        -- the --builddir flag and always look for it at ./dist/ so
-        -- this way we avoid breaking those packages
-        TarballSource{sourceScratch = True} ->
-            let unpackdir = takeDirectory srcdir
-             in bracket_
-                    (removePathForcibly unpackdir >> createDirectoryIfMissing True unpackdir)
-                    (removePathForcibly unpackdir)
-                    $ do
-                        unpackPackageTarball
-                            logger
-                            tarball
-                            unpackdir
-                            pkgid
-                            pkgTextOverride
-                        buildPkg
-        -- In this case we make sure the tarball has been unpacked to the
-        -- appropriate location under the shared dist dir, and then build it
-        -- inplace there
-        TarballSource{sourceScratch = False} -> do
+        TarballSource{} -> do
             let srcrootdir = takeDirectory srcdir
             -- TODO: [nice to have] use a proper file monitor rather
             -- than this dir exists test

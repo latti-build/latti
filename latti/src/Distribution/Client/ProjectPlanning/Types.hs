@@ -67,8 +67,6 @@ module Distribution.Client.ProjectPlanning.Types (
     ElaboratedPlanPackage,
     ElaboratedSharedConfig (..),
     ElaboratedReadyPackage,
-    BuildStyle (..),
-    isInplaceBuildStyle,
     CabalFileText,
     NotPerComponentReason (..),
     NotPerComponentBuildType (..),
@@ -203,8 +201,8 @@ showElaboratedInstallPlan = InstallPlan.showInstallPlan_gen showNode
 
 -- | What the plan is for, shared by every node: the compiler and the
 -- platform. Both are inputs of every unit hash. Nothing here says where
--- anything is on this machine: the program paths, the store and the
--- package dbs are the 'Latti.ConcretePlan.BuildEnvironment', which is never
+-- anything is on this machine: the program paths and the package dbs are
+-- the 'Latti.ConcretePlan.BuildEnvironment', which is never
 -- part of the plan, and the project's build directory is laid out onto the
 -- plan by 'Latti.ConcretePlan.concretise'.
 data ElaboratedSharedConfig = ElaboratedSharedConfig
@@ -386,10 +384,6 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
     -- ^ What the solver decided.
     , elabConfiguration :: PackageConfiguration
     -- ^ The project configuration applied to it.
-    , elabBuildStyle :: BuildStyle
-    -- ^ Are we going to build and install this package to the store, or are
-    -- we going to build it and register it locally. Instantiation can
-    -- change this: a unit instantiated with an inplace unit is inplace.
     , elabPkgOrComp :: ElaboratedPackageOrComponent
     -- ^ Component/package specific information, chiefly the dependencies.
     , elabTargets :: UnitTargets
@@ -549,18 +543,11 @@ elabRequiresRegistration elab =
             -- over if you try to do that, ESPECIALLY if there actually is
             -- a library but they hadn't built it.
             --
-            -- However, as the case of `cpphs-1.20.8` has shown in
-            -- #5379, in cases when a monolithic package gets
-            -- installed due to its executable components
-            -- (i.e. exe:cpphs) into the store we *have* to register
-            -- if there's a buildable public library (i.e. lib:cpphs)
-            -- that was built and installed into the same store folder
-            -- as otherwise this will cause build failures once a
-            -- target actually depends on lib:cpphs.
+            -- cabal-install also registered a store unit's public
+            -- library whenever it had one (#5379, a package installed
+            -- for its executable). There is no store here: a library a
+            -- target depends on is a build target by pruning.
             build_target
-                || ( elabBuildStyle elab == BuildAndInstall
-                        && Cabal.hasPublicLib (elabPkgDescription elab)
-                   )
                 -- the next sub-condition below is currently redundant
                 -- (see discussion in #5604 for more details), but it's
                 -- being kept intentionally here as a safeguard because if
@@ -828,41 +815,7 @@ pkgOrderDependencies pkg =
     fmap (map (newSimpleUnitId . confInstId)) (pkgLibDependencies pkg)
         `Mon.mappend` fmap (map (newSimpleUnitId . confInstId)) (pkgExeDependencies pkg)
 
--- | This is used in the install plan to indicate how the package will be
--- built.
-data BuildStyle
-    = -- | The classic approach where the package is built, then the files
-      -- installed into some location and the result registered in a package db.
-      --
-      -- If the package came from a tarball then it's built in a temp dir and
-      -- the results discarded.
-      BuildAndInstall
-    | -- | The package is built, but the files are not installed anywhere,
-      -- rather the build dir is kept and the package is registered inplace.
-      --
-      -- Such packages can still subsequently be installed.
-      --
-      -- Typically 'BuildAndInstall' packages will only depend on other
-      -- 'BuildAndInstall' style packages and not on 'BuildInplaceOnly' ones.
-      BuildInplaceOnly
-    deriving (Eq, Generic, Ord, Show)
 
--- Note: the order of the 'BuildStyle' constructors matters for the
--- 'Semigroup' / 'Monoid' instances
-
-isInplaceBuildStyle :: BuildStyle -> Bool
-isInplaceBuildStyle BuildInplaceOnly = True
-isInplaceBuildStyle BuildAndInstall = False
-
-instance Semigroup BuildStyle where
-    -- 'BuildAndInstall' i.e. the smallest / first constructor is the unit.
-    (<>) = max
-
-instance Monoid BuildStyle where
-    mempty = BuildAndInstall
-
-instance Binary BuildStyle
-instance Structured BuildStyle
 
 type CabalFileText = LBS.ByteString
 

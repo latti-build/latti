@@ -107,7 +107,7 @@ data BuildStatusRebuild
       -- package already, or if we still need to do that after building.
       -- @Just Nothing@ indicates that we know that no registration is
       -- necessary (e.g., executable.)
-      BuildStatusBuild (Maybe (Maybe InstalledPackageInfo)) BuildReason
+      BuildStatusBuild (Maybe (Maybe [InstalledPackageInfo])) BuildReason
 
 data BuildReason
     = -- | The dependencies of this package have been (re)built so the build

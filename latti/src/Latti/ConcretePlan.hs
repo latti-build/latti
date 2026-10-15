@@ -10,16 +10,22 @@
 -- compiler and platform. It is cached, locked and compared, and nothing in
 -- it says where anything is. Where things are comes from two places. The
 -- 'BuildEnvironment' is what this machine provides: the configured
--- programs, the store, the package dbs and a scratch directory. The
--- 'DistDirLayout' is where the project configuration puts the project's
--- own build products: its root and @--builddir@. 'concretise' joins the
--- three once, after the plan is pruned to the targets: every unit gets its
--- install directories, its own package db and the stack of its
--- dependencies' dbs, its build, cache and source directories and the
--- paths of the build tools it depends on, as a 'ConcreteUnit'. The dry
--- run, the build and @plan.json@ read the concrete plan and the
--- environment, and nothing else: the layout is consumed here, the planner
--- never sees the concrete plan, and the environment is never serialised.
+-- programs, the package dbs and a scratch directory. The 'DistDirLayout'
+-- is where the project configuration puts the build products: its root
+-- and @--builddir@. 'concretise' joins the three once, after the plan is
+-- pruned to the targets: every unit gets its directory and the layout
+-- inside it, its own package db and the stack of its dependencies' dbs,
+-- its cache and source directories and the paths of the build tools it
+-- depends on, as a 'ConcreteUnit'. The dry run, the build and @plan.json@
+-- read the concrete plan and the environment, and nothing else: the
+-- layout is consumed here, the planner never sees the concrete plan, and
+-- the environment is never serialised.
+--
+-- There is one build style (DESIGN.md §17, 2026-10-15): every unit,
+-- workspace package or dependency, builds in a directory of its own under
+-- the project's build directory, and its record points there. A
+-- dependency's tarball is unpacked under the build directory and built
+-- as a checkout is.
 --
 -- This is cargo's split between a @Unit@ and its @CompilationFiles@, and
 -- the target-graph half of DESIGN.md §8: the plan is static and pure, and a
@@ -63,14 +69,12 @@ import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.Program (ProgramDb, getDbProgramOutput, pkgConfigProgram, programId, programPath, requireProgramVersion)
 import Distribution.Simple.Program.Db (configuredPrograms)
 import Distribution.Simple.Utils (ordNub)
-import Distribution.System (OS (..), buildOS)
 import Distribution.Types.ComponentName (componentNameString)
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.PkgconfigDependency (PkgconfigDependency (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
-import Distribution.Utils.Path (getSymbolicPath)
 import Latti.Logger (Logger, quieter)
 import Distribution.Version (mkVersion, orLaterVersion)
 
@@ -99,21 +103,14 @@ data BuildEnvironment = BuildEnvironment
     -- (ghc, ghc-pkg) with its tools (hsc2hs, haddock, hpc, runghc) and
     -- the toolchain programs (ar, ld, strip). Only the
     -- 'configuredPrograms' are used.
-    , envStoreDirLayout :: StoreDirLayout
-    -- ^ The store.
-    , envInstallDirTemplates :: InstallDirs.InstallDirTemplates
-    -- ^ The install directory templates of inplace units: the compiler's
-    -- user defaults overridden by the project's @install-dirs@ settings.
-    -- Store units ignore them; see 'storePackageInstallDirs'.
     , envPackageDBs :: PackageDBStackCWD
     -- ^ The package dbs every unit builds against before those of its
     -- dependencies: the compiler's global db and the project's extra dbs.
     -- There is no store db and no project db: each unit registers into a
     -- db of its own, 'unitPackageDB' (DESIGN.md §9).
     , envTempDirectory :: FilePath
-    -- ^ Scratch space for the build: where a store unit's tarball is
-    -- unpacked, and where a Setup's register output is read back from.
-    -- Nothing in it outlives the build.
+    -- ^ Scratch space for the build: where a Setup's register output is
+    -- read back from. Nothing in it outlives the build.
     , envPkgConfigBuildInfo :: Map [PkgconfigName] PD.BuildInfo
     -- ^ What @pkg-config@ says about each set of packages a component of
     -- the plan names in @pkgconfig-depends@: the include and library
@@ -127,8 +124,6 @@ data BuildEnvironment = BuildEnvironment
 buildEnvironment ::
     ElaboratedSharedConfig ->
     ProgramDb ->
-    StoreDirLayout ->
-    InstallDirs.InstallDirTemplates ->
     -- | The extra package dbs the project configuration asks for.
     [Maybe PackageDBCWD] ->
     -- | The scratch directory.
@@ -136,12 +131,10 @@ buildEnvironment ::
     -- | What pkg-config says, 'queryPkgConfig'.
     Map [PkgconfigName] PD.BuildInfo ->
     BuildEnvironment
-buildEnvironment shared progdb storeDirLayout templates projectPackageDBs tmpdir pkgConfigBuildInfo =
+buildEnvironment shared progdb projectPackageDBs tmpdir pkgConfigBuildInfo =
     BuildEnvironment
         { envShared = shared
         , envPrograms = progdb
-        , envStoreDirLayout = storeDirLayout
-        , envInstallDirTemplates = templates
         , envPackageDBs = interpretPackageDbFlags False projectPackageDBs
         , envTempDirectory = tmpdir
         , envPkgConfigBuildInfo = pkgConfigBuildInfo
@@ -204,31 +197,28 @@ data ConcreteUnit = ConcreteUnit
     { unitPlan :: ElaboratedConfiguredPackage
     -- ^ The unit as planned.
     , unitInstallDirs :: InstallDirs.InstallDirs FilePath
-    -- ^ Where its files go once built: a store directory named by the unit
-    -- id, or the project's install-dir templates for an inplace unit.
+    -- ^ The layout inside its directory, 'unitDirs': what @Paths_<pkg>@
+    -- bakes in and what a Setup is configured with. Nothing is installed
+    -- anywhere else.
     , unitPackageDB :: FilePath
     -- ^ The package db its libraries are registered into, a directory of
-    -- its own holding its entries and nothing else (DESIGN.md §9): inside
-    -- its store directory, or inside its build directory for an inplace
-    -- unit. A unit without a library never writes it.
+    -- its own holding its entries and nothing else (DESIGN.md §9), inside
+    -- its directory. A unit without a library never writes it.
     , unitPackageDBStack :: PackageDBStackCWD
     -- ^ The dbs it is configured and built against: the environment's,
     -- then the own db of every unit in its dependency closure that
     -- registers a library. Its own db is not among them; the register
     -- phase writes that one.
     , unitBuildDirectory :: FilePath
-    -- ^ Its build directory under the project's: where Setup puts what it
-    -- builds. A store unit has one too, for @plan.json@, but is built in
-    -- a @dist@ directory inside its unpacked sources instead.
+    -- ^ Its directory under the project's build directory: the @dist@
+    -- directory its build writes into, which holds its package db, its
+    -- @include/@ and @data/@ (DESIGN.md §17).
     , unitCacheDirectory :: FilePath
-    -- ^ Where the file monitors of an inplace unit keep their state, under
-    -- its build directory.
-    , unitSourceDirectory :: Maybe FilePath
+    -- ^ Where its file monitors keep their state, under its directory.
+    , unitSourceDirectory :: FilePath
     -- ^ Where its sources are, or will be unpacked to: the directory of a
     -- local package, or a directory under the project's build directory
-    -- for a tarball built inplace. A tarball built into the store is
-    -- unpacked into a fresh directory under 'envTempDirectory' at build
-    -- time, and has none.
+    -- for a tarball.
     , unitProgramPaths :: Map String FilePath
     -- ^ The program paths its configure is given: the compiler's configured
     -- programs, and the project configuration's for this package where
@@ -236,8 +226,8 @@ data ConcreteUnit = ConcreteUnit
     , unitExeDependencyPaths :: [FilePath]
     -- ^ The directories of the executables it depends on, in the order of
     -- its dependencies; they go on the PATH of every phase of its build.
-    , unitInplaceDependencyBuildCacheFiles :: [FilePath]
-    -- ^ The build cache files of its inplace dependencies. They change when
+    , unitDependencyBuildCacheFiles :: [FilePath]
+    -- ^ The build cache files of its dependencies. They change when
     -- a dependency is rebuilt, and the build file monitor watches them, so
     -- the unit rebuilds after its dependencies do (cabal #4202). Their
     -- hashes end up in this unit's own build cache, so this tracks
@@ -284,7 +274,7 @@ concreteUnit ::
 concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
     ConcreteUnit
         { unitPlan = elab
-        , unitInstallDirs = installDirs env elab
+        , unitInstallDirs = unitDirs (buildDirectory layout envShared elab)
         , unitPackageDB = packageDB layout env elab
         , unitPackageDBStack =
             envPackageDBs env
@@ -310,11 +300,10 @@ concreteUnit layout env@BuildEnvironment{envShared, envPrograms} plan elab =
             , Just dep <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
             , path <- planPackageExePaths layout env dep
             ]
-        , unitInplaceDependencyBuildCacheFiles =
+        , unitDependencyBuildCacheFiles =
             [ distPackageCacheFile layout (distDirParams envShared dep) "build"
             | node <- InstallPlan.directDeps plan (nodeKey elab)
             , dep <- InstallPlan.foldPlanPackage (const []) pure node
-            , isInplaceBuildStyle (elabBuildStyle dep)
             ]
         }
 
@@ -330,18 +319,16 @@ buildDirectory layout shared = distBuildDirectory layout . distDirParams shared
 
 -- | Where a unit's sources are, or will be unpacked to; see
 -- 'unitSourceDirectory'.
-sourceDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> Maybe FilePath
+sourceDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
 sourceDirectory layout elab =
     case elabPkgSourceLocation elab of
-        LocalUnpackedPackage path -> Just path
-        RepoTarballPackage _repo pkgid
-            | isInplaceBuildStyle (elabBuildStyle elab) -> Just (distUnpackedSrcDirectory layout pkgid)
-            | otherwise -> Nothing
+        LocalUnpackedPackage path -> path
+        RepoTarballPackage _repo pkgid -> distUnpackedSrcDirectory layout pkgid
 
--- | The directories where the executables of a plan package end up: the
--- store's bin directory, or for an inplace unit one directory per
--- executable under its build directory. Pre-existing packages contribute
--- nothing; their executables are assumed to be on the PATH already.
+-- | The directories where the executables of a plan package end up: one
+-- directory per executable under its build directory. Pre-existing
+-- packages contribute nothing; their executables are assumed to be on
+-- the PATH already.
 planPackageExePaths :: DistDirLayout -> BuildEnvironment -> ElaboratedPlanPackage -> [FilePath]
 planPackageExePaths layout env =
     InstallPlan.foldPlanPackage (const []) $ \elab ->
@@ -366,99 +353,47 @@ componentExecutable :: DistDirLayout -> BuildEnvironment -> ConcreteUnit -> Stri
 componentExecutable layout env ConcreteUnit{unitPlan} name =
     binDirectoryFor layout env unitPlan name </> name <.> exeExtension
 
--- | The directory that holds one executable of a unit. For an inplace
--- unit the install dirs are meaningless; the executable is where Cabal's
--- build puts it, under the unit's build directory.
+-- | The directory that holds one executable of a unit: where the link
+-- writes it, under the unit's build directory.
 binDirectoryFor :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath -> FilePath
-binDirectoryFor layout env@BuildEnvironment{envShared} elab exe =
-    case elabBuildStyle elab of
-        BuildAndInstall -> InstallDirs.bindir (installDirs env elab)
-        BuildInplaceOnly{} ->
-            buildDirectory layout envShared elab </> "build" </> exe
+binDirectoryFor layout BuildEnvironment{envShared} elab exe =
+    buildDirectory layout envShared elab </> "build" </> exe
 
--- | Where a unit's files go once built: a store directory named by the unit
--- id, or the project's install-dir templates for an inplace unit.
-installDirs :: BuildEnvironment -> ElaboratedConfiguredPackage -> InstallDirs.InstallDirs FilePath
-installDirs BuildEnvironment{envShared, envStoreDirLayout, envInstallDirTemplates} elab
-    | isInplaceBuildStyle (elabBuildStyle elab) =
-        -- use the ordinary default install dirs
-        ( InstallDirs.absoluteInstallDirs
-            (elabPkgSourceId elab)
-            (elabUnitId elab)
-            (compilerInfo compiler)
-            InstallDirs.NoCopyDest
-            (pkgConfigPlatform envShared)
-            envInstallDirTemplates
-        )
-            { -- absoluteInstallDirs sets these as 'undefined' but we have
-              -- to use them as "Setup.hs configure" args
-              InstallDirs.libsubdir = ""
-            , InstallDirs.libexecsubdir = ""
-            , InstallDirs.datasubdir = ""
-            }
-    | otherwise =
-        -- use special simplified install dirs
-        storePackageInstallDirs envStoreDirLayout compiler (elabUnitId elab)
-  where
-    compiler = pkgConfigCompiler envShared
-
--- | The install directories of a unit in the store: a directory named by
--- the unit id, with a fixed layout underneath.
-storePackageInstallDirs ::
-    StoreDirLayout ->
-    Compiler ->
-    UnitId ->
-    InstallDirs.InstallDirs FilePath
-storePackageInstallDirs
-    StoreDirLayout
-        { storePackageDirectory
-        , storeDirectory
+-- | The layout inside a unit's directory, as install directories: what
+-- @Paths_<pkg>@ bakes in and a Setup is configured with. The build writes
+-- under @build/@, the register into @package.db/@, the install-includes
+-- copies into @include/@ and the data-files copies into @data/@
+-- (DESIGN.md §17, 2026-10-15); the others are named and never written.
+unitDirs :: FilePath -> InstallDirs.InstallDirs FilePath
+unitDirs dir =
+    InstallDirs.InstallDirs
+        { InstallDirs.prefix = dir
+        , InstallDirs.bindir = build
+        , InstallDirs.libdir = build
+        , InstallDirs.libsubdir = ""
+        , InstallDirs.dynlibdir = build
+        , InstallDirs.bytecodelibdir = build
+        , InstallDirs.flibdir = build
+        , InstallDirs.libexecdir = dir </> "libexec"
+        , InstallDirs.libexecsubdir = ""
+        , InstallDirs.includedir = dir </> "include"
+        , InstallDirs.datadir = dir </> "data"
+        , InstallDirs.datasubdir = ""
+        , InstallDirs.docdir = doc
+        , InstallDirs.mandir = doc </> "man"
+        , InstallDirs.htmldir = doc </> "html"
+        , InstallDirs.haddockdir = doc </> "html"
+        , InstallDirs.sysconfdir = dir </> "etc"
         }
-    compiler
-    unitid =
-        InstallDirs.InstallDirs
-            { InstallDirs.prefix = prefix
-            , InstallDirs.bindir = bindir
-            , InstallDirs.libdir = libdir
-            , InstallDirs.libsubdir = ""
-            , -- Note: on macOS, we place libraries into
-              --       @store/lib@ to work around the load
-              --       command size limit of macOSs mach-o linker.
-              --       See also @PackageHash.hashedInstalledPackageIdVeryShort@
-              InstallDirs.dynlibdir =
-                if buildOS == OSX then store </> "lib" else libdir
-            , InstallDirs.bytecodelibdir = libdir
-            , InstallDirs.flibdir = libdir
-            , InstallDirs.libexecdir = prefix </> "libexec"
-            , InstallDirs.libexecsubdir = ""
-            , InstallDirs.includedir = libdir </> "include"
-            , InstallDirs.datadir = datadir
-            , InstallDirs.datasubdir = ""
-            , InstallDirs.docdir = docdir
-            , InstallDirs.mandir = datadir </> "man"
-            , InstallDirs.htmldir = htmldir
-            , InstallDirs.haddockdir = htmldir
-            , InstallDirs.sysconfdir = prefix </> "etc"
-            }
-      where
-        store = storeDirectory compiler
-        prefix = storePackageDirectory compiler unitid
-        bindir = prefix </> "bin"
-        libdir = prefix </> "lib"
-        datadir = prefix </> "share"
-        docdir = datadir </> "doc"
-        htmldir = docdir </> "html"
+  where
+    build = dir </> "build"
+    doc = dir </> "doc"
 
 -- | The package db a unit registers its libraries into, 'unitPackageDB':
--- @package.db@ under its store directory, which is its install prefix, or
--- under its build directory for an inplace unit. One directory per unit,
--- so a register has one writer and no two units share a @package.cache@
--- (DESIGN.md §9); the store unit's is written inside the incoming entry
--- and published by the entry's rename.
+-- @package.db@ under its directory. One directory per unit, so a register
+-- has one writer and no two units share a @package.cache@ (DESIGN.md §9).
 packageDB :: DistDirLayout -> BuildEnvironment -> ElaboratedConfiguredPackage -> FilePath
-packageDB layout env@BuildEnvironment{envShared} elab
-    | isInplaceBuildStyle (elabBuildStyle elab) = buildDirectory layout envShared elab </> "package.db"
-    | otherwise = InstallDirs.prefix (installDirs env elab) </> "package.db"
+packageDB layout BuildEnvironment{envShared} elab = buildDirectory layout envShared elab </> "package.db"
 
 -- | The db a plan package registers into, when it registers a library:
 -- what a dependent puts on its stack ('unitPackageDBStack'). A
@@ -494,28 +429,19 @@ distDirParams shared elab =
         , distParamOptimization = LBC.withOptimization $ elabBuildOptions elab
         }
 
--- | The environment that makes the data files of the plan's inplace units
--- findable: one @<pkg>_datadir@ variable per inplace unit, pointing into
--- its source directory. Store units need none; their data directory was
--- baked in when they were built.
+-- | The environment that makes the data files of the plan's units
+-- findable wherever the tree is: one @<pkg>_datadir@ variable per unit
+-- with @data-files@, pointing at the unit's @data/@, where the build
+-- copies them (DESIGN.md §17). @Paths_<pkg>@ bakes the same directory
+-- in; the variable is what makes a relocated tree work.
 dataDirsEnvironment :: ConcreteInstallPlan -> [(String, Maybe FilePath)]
 dataDirsEnvironment =
     mapMaybe (InstallPlan.foldPlanPackage (const Nothing) dataDirEnvVar)
         . InstallPlan.toList
   where
     dataDirEnvVar :: ConcreteUnit -> Maybe (String, Maybe FilePath)
-    dataDirEnvVar ConcreteUnit{unitPlan = elab, unitSourceDirectory} =
-        case (elabBuildStyle elab, unitSourceDirectory) of
-            (BuildInplaceOnly{}, Just pkgDir) ->
-                Just
-                    ( pkgPathEnvVar (elabPkgDescription elab) "datadir"
-                    , Just (dataDirPath pkgDir)
-                    )
-            _ -> Nothing
+    dataDirEnvVar ConcreteUnit{unitPlan = elab, unitInstallDirs}
+        | null (PD.dataFiles pkg) = Nothing
+        | otherwise = Just (pkgPathEnvVar pkg "datadir", Just (InstallDirs.datadir unitInstallDirs))
       where
-        rawDataDir = getSymbolicPath $ PD.dataDir (elabPkgDescription elab)
-        -- rawDataDir may be absolute, in which case (</>) drops its first
-        -- argument.
-        dataDirPath pkgDir
-            | null rawDataDir = pkgDir
-            | otherwise = pkgDir </> rawDataDir
+        pkg = elabPkgDescription elab

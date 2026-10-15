@@ -179,7 +179,6 @@ import Data.Set (Set)
 import Latti.Directories (
     defaultLogsDir,
     defaultPackageCacheDir,
-    defaultStoreDir,
  )
 import Latti.ProjectFile (
     PackageEntry (..),
@@ -466,7 +465,6 @@ resolveBuildTimeSettings
 defaultProjectConfig :: IO ProjectConfig
 defaultProjectConfig = do
     cacheDir <- defaultPackageCacheDir
-    storeDir <- defaultStoreDir
     logsDir <- defaultLogsDir
     return
         mempty
@@ -474,7 +472,6 @@ defaultProjectConfig = do
                 mempty
                     { projectConfigHcFlavor = Flag GHC
                     , projectConfigRemoteRepos = toNubList [hackageRepo]
-                    , projectConfigStoreDir = Flag storeDir
                     }
             , projectConfigBuildOnly =
                 mempty

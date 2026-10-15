@@ -1,6 +1,6 @@
 -- | End-to-end check of the @latti@ executable on the projects under
 -- @test/projects@. Each project is copied to a scratch directory and built
--- against an empty store; the steps a project promises are checked, and so
+-- with a fresh build directory; the steps a project promises are checked, and so
 -- is that a second run is "Up to date". The first build writes @latti.lock@;
 -- later steps run with @--locked@, so they plan from the lock without
 -- solving, and a second run being "Up to date" shows the plan from the lock

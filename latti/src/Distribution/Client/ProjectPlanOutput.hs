@@ -24,7 +24,6 @@ import Distribution.Client.Version (cabalInstallVersion)
 
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import qualified Distribution.Client.Utils.Json as J
-import qualified Distribution.Simple.InstallDirs as InstallDirs
 
 import qualified Distribution.Solver.Types.ComponentDeps as ComponentDeps
 
@@ -160,7 +159,7 @@ encodePlanAsJson elaboratedSharedConfig plan =
                     [ PD.unFlagName fn J..= v
                     | (fn, v) <- PD.unFlagAssignment (elabFlagAssignment elab)
                     ]
-            , "style" J..= J.String (style2str (elabLocalToProject elab) (elabBuildStyle elab))
+            , "style" J..= J.String (if elabLocalToProject elab then "local" else "inplace")
             , "pkg-src" J..= packageLocationToJ (elabPkgSourceLocation elab)
             ]
                 ++ [ "pkg-cabal-sha256" J..= J.String (showHashValue hash)
@@ -169,13 +168,7 @@ encodePlanAsJson elaboratedSharedConfig plan =
                 ++ [ "pkg-src-sha256" J..= J.String (showHashValue hash)
                    | Just hash <- [elabPkgSourceHash elab]
                    ]
-                ++ ( case elabBuildStyle elab of
-                        BuildInplaceOnly{} ->
-                            ["dist-dir" J..= J.String dist_dir] ++ [buildInfoFileLocation]
-                        BuildAndInstall ->
-                            -- TODO: install dirs?
-                            []
-                   )
+                ++ ["dist-dir" J..= J.String dist_dir, buildInfoFileLocation]
                 ++ case elabPkgOrComp elab of
                     ElabPackage pkg ->
                         let components =
@@ -263,27 +256,16 @@ encodePlanAsJson elaboratedSharedConfig plan =
         bin_file' s =
             ["bin-file" J..= J.String bin]
           where
-            bin =
-                if isInplaceBuildStyle (elabBuildStyle elab)
-                    then dist_dir </> "build" </> prettyShow s </> prettyShow s <.> exeExtension plat
-                    else InstallDirs.bindir (unitInstallDirs unit) </> prettyShow s <.> exeExtension plat
+            bin = dist_dir </> "build" </> prettyShow s </> prettyShow s <.> exeExtension plat
 
         flib_file' :: Pretty a => a -> [J.Pair]
         flib_file' s =
             ["bin-file" J..= J.String bin]
           where
-            bin =
-                if isInplaceBuildStyle (elabBuildStyle elab)
-                    then dist_dir </> "build" </> prettyShow s </> ("lib" ++ prettyShow s) <.> dllExtension plat
-                    else InstallDirs.bindir (unitInstallDirs unit) </> ("lib" ++ prettyShow s) <.> dllExtension plat
+            bin = dist_dir </> "build" </> prettyShow s </> ("lib" ++ prettyShow s) <.> dllExtension plat
 
     comp2str :: ComponentDeps.Component -> String
     comp2str = prettyShow
-
-    style2str :: Bool -> BuildStyle -> String
-    style2str True _ = "local"
-    style2str False BuildInplaceOnly = "inplace"
-    style2str False BuildAndInstall = "global"
 
     jdisplay :: Pretty a => a -> J.Value
     jdisplay = J.String . prettyShow
@@ -629,7 +611,7 @@ postBuildProjectStatus
             selectPlanPackageIdSet $ \case
                 InstallPlan.PreExisting _ -> False
                 InstallPlan.Installed _ -> False
-                InstallPlan.Configured srcpkg -> isInplaceBuildStyle (elabBuildStyle srcpkg)
+                InstallPlan.Configured _ -> True
 
         packagesAlreadyInStore :: Set UnitId
         packagesAlreadyInStore =

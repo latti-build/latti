@@ -20,8 +20,6 @@ module Latti.Analysis (
     SetupMode (..),
     ConfigureStep (..),
     BuildStep (..),
-    Install (..),
-    CopyStep (..),
     RegisterStep (..),
     TestStep (..),
 
@@ -50,14 +48,14 @@ import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.LibraryName (LibraryName (..))
-import Distribution.Utils.Path (CWD, Dist, FileOrDir (..), Pkg, SymbolicPath, makeRelativePathEx, makeSymbolicPath, relativeSymbolicPath)
+import Distribution.Utils.Path (CWD, Dist, FileOrDir (..), Pkg, SymbolicPath, makeSymbolicPath)
 import Distribution.Version (Version)
 import Latti.ConcretePlan
+import Latti.Provider (unitDistDirectory)
 
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Functor.Identity (Identity (..))
-import System.FilePath (makeRelative, normalise, (</>))
 
 --------------------------------------------------------------------------------
 -- The unit record
@@ -76,7 +74,8 @@ data UnitBuild = UnitBuild
     , unitConfigure :: ConfigureStep
     , unitBuildStep :: Maybe BuildStep
     -- ^ 'Nothing' when the unit has no build, test or benchmark targets.
-    , unitInstall :: Install
+    , unitRegister :: Maybe RegisterStep
+    -- ^ 'Nothing' when the unit has no library to register.
     , unitTest :: Maybe TestStep
     -- ^ 'Nothing' when the unit has no test targets.
     }
@@ -91,10 +90,6 @@ data Source
         , sourceHash :: Maybe HashValue
         -- ^ The SHA-256 the plan pins for the tarball; one that does not
         -- match is refused rather than unpacked.
-        , sourceScratch :: Bool
-        -- ^ A store unit is unpacked under the scratch directory and its
-        -- directory removed after the build; an inplace tarball is
-        -- unpacked once, under the project's build directory.
         }
 
 -- | How the unit's phases run.
@@ -133,32 +128,15 @@ data BuildStep = BuildStep
     , buildArgs :: [String]
     }
 
--- | The install phase, which also says which build style the unit has.
-data Install
-    = -- | An inplace unit: register into its own db, when the unit has a
-      -- library.
-      RegisterInplace (Maybe RegisterStep)
-    | -- | A store unit: copy into an image directory, register into the
-      -- image's db when the unit has a library, and commit the image to
-      -- the store.
-      InstallIntoStore CopyStep (Maybe RegisterStep)
-
--- | @Setup copy@; the destination, an image directory under the scratch
--- directory, is chosen when it runs.
-data CopyStep = CopyStep
-    { copyCommonFlags :: Cabal.CommonSetupFlags
-    , copyArgs :: [String]
-    }
-
--- | Registration: @Setup register@ writes the unit's registration file,
--- latti reads it back, sets the unit id, and writes it into the unit's
--- own package db, @\<unit\>.conf@ and @package.cache@ (DESIGN.md §9).
--- The file's path is chosen when it runs.
+-- | Registration into the unit's own package db, @\<unit\>.conf@ and
+-- @package.cache@ (DESIGN.md §9). In-library, the records are the unit's
+-- providers ('Latti.Provider.unitRecords'), written @${pkgroot}@-relative;
+-- a Setup executable writes its registration file, which latti reads
+-- back, giving it the unit id, and writes the same way.
 data RegisterStep = RegisterStep
     { registerCommonFlags :: Cabal.CommonSetupFlags
     , registerDB :: FilePath
-    -- ^ The unit's db, 'unitPackageDB'. A store unit's is written where
-    -- its entry is assembled and moves into the store with it.
+    -- ^ The unit's db, 'unitPackageDB'.
     }
 
 -- | The test phase: what @Setup test@ is given.
@@ -187,8 +165,8 @@ analysePlan env settings plan =
 -- | The record of one unit: a pure function of the plan, the environment
 -- and the settings. A Hooks package whose setup closure lacks Cabal is
 -- refused here, as the Setup compile used to. The package db paths a
--- Setup executable is given are absolute already: the store's are, and
--- the project's are under its root, which is found absolute.
+-- Setup executable is given are absolute already: every unit's is under
+-- the project's build directory, whose root is found absolute.
 analyseUnit ::
     BuildEnvironment ->
     BuildTimeSettings ->
@@ -196,7 +174,7 @@ analyseUnit ::
     ConcreteUnit ->
     Either String UnitBuild
 analyseUnit
-    env@BuildEnvironment{envTempDirectory}
+    env
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
     plan
     unit@ConcreteUnit{unitPlan = pkg} = do
@@ -233,7 +211,7 @@ analyseUnit
                 , unitSetup
                 , unitConfigure
                 , unitBuildStep
-                , unitInstall
+                , unitRegister
                 , unitTest
                 }
       where
@@ -256,20 +234,12 @@ analyseUnit
             ElabComponent _ -> False
 
         -- Where the sources are, or go, and the build directory relative
-        -- to there. A store unit is unpacked under the scratch directory
-        -- with @dist@ inside, because a few custom Setup.hs scripts
-        -- ignore @--builddir@ and look for @./dist@.
-        (unitSource, unitWorkDir, unitDistDir) =
-            case (elabPkgSourceLocation pkg, unitSourceDirectory unit) of
-                (LocalUnpackedPackage dir, _) -> (LocalSource, makeSymbolicPath dir, distUnder dir)
-                (loc@RepoTarballPackage{}, Just dir) ->
-                    (TarballSource loc (elabPkgSourceHash pkg) False, makeSymbolicPath dir, distUnder dir)
-                (loc@RepoTarballPackage{}, Nothing) ->
-                    ( TarballSource loc (elabPkgSourceHash pkg) True
-                    , makeSymbolicPath (envTempDirectory </> ("src-" ++ prettyShow (installedUnitId pkg)) </> prettyShow (packageId pkg))
-                    , relativeSymbolicPath (makeRelativePathEx "dist")
-                    )
-        distUnder dir = makeSymbolicPath (makeRelative (normalise dir) (unitBuildDirectory unit))
+        -- to there: one layout for every unit (DESIGN.md §17, 2026-10-15).
+        unitSource = case elabPkgSourceLocation pkg of
+            LocalUnpackedPackage _ -> LocalSource
+            loc@RepoTarballPackage{} -> TarballSource loc (elabPkgSourceHash pkg)
+        unitWorkDir = makeSymbolicPath (unitSourceDirectory unit)
+        unitDistDir = unitDistDirectory unit
 
         commonFlags targets =
             setupHsCommonFlags buildSettingToolVerbosity (Just unitWorkDir) unitDistDir targets buildSettingKeepTempFiles
@@ -278,21 +248,15 @@ analyseUnit
 
         buildArgs = setupHsBuildArgs pkg
         buildStep = BuildStep{buildFlags = setupHsBuildFlags (commonFlags buildArgs), buildArgs}
-        unitBuildStep = case elabBuildStyle pkg of
-            -- A store unit is built whatever its targets say.
-            BuildAndInstall -> Just buildStep
-            BuildInplaceOnly{}
-                | null (elabBuildTargets pkg)
-                , -- NB: the test and benchmark suites have to be built too.
-                  null (elabTestTargets pkg)
-                , null (elabBenchTargets pkg) ->
-                    Nothing
-                | otherwise -> Just buildStep
+        unitBuildStep
+            | null (elabBuildTargets pkg)
+            , -- NB: the test and benchmark suites have to be built too.
+              null (elabTestTargets pkg)
+            , null (elabBenchTargets pkg) =
+                Nothing
+            | otherwise = Just buildStep
 
-        -- The copy copies what was built, no less.
-        copyArgs = buildArgs
-
-        register
+        unitRegister
             | elabRequiresRegistration pkg =
                 Just
                     RegisterStep
@@ -300,10 +264,6 @@ analyseUnit
                         , registerDB = unitPackageDB unit
                         }
             | otherwise = Nothing
-        unitInstall = case elabBuildStyle pkg of
-            BuildInplaceOnly{} -> RegisterInplace register
-            BuildAndInstall ->
-                InstallIntoStore CopyStep{copyCommonFlags = commonFlags copyArgs, copyArgs} register
 
         testArgs = setupHsTestArgs pkg
         unitTest
@@ -312,7 +272,7 @@ analyseUnit
 
 -- | The packages a Setup executable is compiled against, and the only ones
 -- it sees: other packages in the environment are hidden, so the Setup
--- has no access to the rest of the store or the local package dbs. They
+-- has no access to the rest of the plan's units. They
 -- are the package's own @setup-depends@, as the solver resolved them,
 -- and, for a Hooks package, the @Cabal@ library that its @Cabal-hooks@
 -- brings into the setup closure: the generated @Setup.hs@
@@ -370,8 +330,6 @@ unitSteps UnitBuild{..} =
             ConfigureScript -> ["configure script"]
             SetupConfigure{} -> ["configure"]
         , ["build" | Just _ <- [unitBuildStep]]
-        , case unitInstall of
-            RegisterInplace mreg -> ["register" | Just _ <- [mreg]]
-            InstallIntoStore _ mreg -> "copy" : ["register" | Just _ <- [mreg]]
+        , ["register" | Just _ <- [unitRegister]]
         , ["test" | Just _ <- [unitTest]]
         ]

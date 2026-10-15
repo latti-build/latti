@@ -56,7 +56,6 @@ import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
 import Data.Set (Set)
 import qualified Data.Set as Set
-import System.Directory (makeAbsolute)
 import System.Exit (ExitCode (..))
 
 import Distribution.Package (
@@ -110,7 +109,6 @@ import Distribution.Client.ProjectConfig.Types (
     PackageConfig (..),
     ProjectConfig (..),
     ProjectConfigBuildOnly (..),
-    ProjectConfigShared (..),
  )
 import Distribution.Client.ProjectPlanning (
     ComponentTarget,
@@ -169,8 +167,8 @@ data BaseContext = BaseContext
 -- * create the dist directory and its cache directory (cabal-install does
 --   this while reading the local packages, and 'rebuildInstallPlan' assumes
 --   it has happened);
--- * lay out the store and logs directories from @projectConfigStoreDir@ and
---   @projectConfigLogsDir@, falling back to the defaults of 'mkCabalDirLayout';
+-- * lay out the logs directory from @projectConfigLogsDir@, falling back
+--   to the default of 'mkCabalDirLayout';
 -- * resolve the 'BuildTimeSettings' with 'resolveBuildTimeSettings'.
 mkBaseContext ::
     Logger ->
@@ -183,10 +181,8 @@ mkBaseContext logger ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
         die' ("There are no packages in the project at " ++ distProjectRootDirectory ctxDistDirLayout ++ ".")
     createDirectoryIfMissing True (distDirectory ctxDistDirLayout)
     createDirectoryIfMissing True (distProjectCacheDirectory ctxDistDirLayout)
-    let ProjectConfigShared{projectConfigStoreDir} = projectConfigShared ctxProjectConfig
-        ProjectConfigBuildOnly{projectConfigLogsDir} = projectConfigBuildOnly ctxProjectConfig
-    mstoreDir <- traverse makeAbsolute (flagToMaybe projectConfigStoreDir)
-    ctxCabalDirLayout <- mkCabalDirLayout mstoreDir (flagToMaybe projectConfigLogsDir)
+    let ProjectConfigBuildOnly{projectConfigLogsDir} = projectConfigBuildOnly ctxProjectConfig
+    ctxCabalDirLayout <- mkCabalDirLayout (flagToMaybe projectConfigLogsDir)
     let ctxBuildSettings = resolveBuildTimeSettings logger ctxCabalDirLayout ctxProjectConfig
     pure BaseContext{..}
 
@@ -260,29 +256,26 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             | otherwise -> pure (LockOrResolve lock)
 
     -- Phase 1: plan the whole project, independently of the targets, and
-    -- bring the lock up to date with the plan. The lock comes from the plan
-    -- with source packages: in the improved plan, packages already in the
-    -- store are no longer 'Configured'.
-    (elaboratedPlan, sourcePlan, elaboratedShared, env, totalIndexState, _) <-
+    -- bring the lock up to date with the plan.
+    (elaboratedPlan, elaboratedShared, env, totalIndexState, _) <-
         rebuildInstallPlan
             logger
             ctxDistDirLayout
-            ctxCabalDirLayout
             ctxProjectConfig
             ctxLocalPackages
             lockUse
             Nothing
     newLock <-
         either die' pure $
-            lockFromPlan root sourcePlan elaboratedShared totalIndexState
+            lockFromPlan root elaboratedPlan elaboratedShared totalIndexState
     updateLock logger root optDryRun optLocked oldLock newLock
-    -- plan.json describes the plan with source packages in this build
-    -- environment; it is maintained on every run, not cached with the plan,
-    -- because the environment is not.
+    -- plan.json describes the plan in this build environment; it is
+    -- maintained on every run, not cached with the plan, because the
+    -- environment is not.
     writePlanExternalRepresentation
         (distProjectCacheFile ctxDistDirLayout "plan.json")
         elaboratedShared
-        (concretise ctxDistDirLayout env sourcePlan)
+        (concretise ctxDistDirLayout env elaboratedPlan)
     pure (elaboratedPlan, env)
 
 -- | Phases 3 to 5 for the units a selection names: prune the plan to them,

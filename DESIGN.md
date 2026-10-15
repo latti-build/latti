@@ -975,20 +975,22 @@ Per component, in the package's component order:
 
 Per unit, after its components:
 
-- *copy*: store units only, and gone once outputs land in place (§13).
-  Per library: the interfaces per way, `extra-compilation-artifacts`, the
-  archives, the shared libraries per flavour and per
-  `extra-bundled-libraries` entry, the bytecode library, the
-  `install-includes` headers. Per executable: the binary into `bin/`
+- *copy*: gone (2026-10-15): there is one build style and every unit's
+  outputs land in its own directory, where its record points (§17).
+  Cabal's copy had, per library: the interfaces per way,
+  `extra-compilation-artifacts`, the archives, the shared libraries per
+  flavour and per `extra-bundled-libraries` entry, the bytecode library,
+  the `install-includes` headers. Per executable: the binary into `bin/`
   with its prefix and suffix. Per foreign library: the file, with
   versioned symlinks off Windows. Per package: `data-files` by glob into
   the data directory, license files into the doc directory. Then
   `cabal-hash.txt`, and the move of the image into the store under a
-  lock. What survives when nothing is copied: *strip*, a node of its
-  own over a binary or a shared library when stripping is on; and
-  `data-files` and `install-includes`, planning queries (a glob, a
-  lookup) whose results are inputs of the environment (§9), not of any
-  compile.
+  lock. What survives: *install includes* and *install data files*, one
+  copy node per file into the unit's `include/` and `data/`, from
+  planning queries (the header lookup, the glob), so that a dependent
+  sees exactly what an installed package would (§17); and *strip*, a
+  node of its own over a binary or a static library when stripping is
+  on.
 - *abi hash*: store units: `ghc --abi-hash` over the library's modules,
   reading its interfaces; writes the hash into `abi-hash` in the
   component's build directory, which the register node reads
@@ -1505,10 +1507,10 @@ matters in teams where some members use cabal.
 from cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of
 cabal-install cut away. It is a temporary exception to this document, not a
 change to it. It knowingly departs from §1 and §7 (it carries and runs
-`Cabal`'s build code and `cabal-install-solver`, see below), §9 (local packages build into a per-project
-`dist-latti/`, and the store is cabal's unit-level store, kept under latti's
-own cache root) and §10 (it builds through the `Setup` interface, so `ghc
---make` runs per component). The decisions above stand. The prototype is a
+`Cabal`'s build code and `cabal-install-solver`, see below), §9 (every
+unit builds into the per-project `dist-latti/`; there is no store, see
+2026-10-15 below) and §10 (it builds through the `Setup` interface, so
+`ghc --make` runs per component). The decisions above stand. The prototype is a
 base to replace piece by piece as the milestones in `PLAN.md` land.
 
 Where the prototype follows this document: it reads the §4 subset of
@@ -1676,6 +1678,52 @@ the export the bootstrapped latti produces must equal the committed one,
 which proves the export fresh and the exporter deterministic, as the §9
 digests need. That check is a Ninja validation on the link edge of
 `latti`, which is what validations are for.
+
+**Decided (2026-10-15).** One build style, and no store in the prototype.
+The two styles inherited from cabal-install, the store build (unpack
+under scratch, build, copy an image, rename it into the store, register
+into the store's db) and the inplace build (build in the project's
+directory, register in place), become one: every unit, workspace package
+or dependency, has a directory under the project's build directory,
+builds in a `dist` inside it, and registers a record pointing at that
+directory. A dependency's tarball is unpacked under the build directory
+and built there as a checkout is. Gone with the distinction: the
+unit-level store, its incoming directory, locks and `cabal-hash.txt`,
+the copy phase and the image, the `Installed` improvement of the plan,
+the `-inplace` unit ids and the `BuildStyle` field. Every unit id is the
+hash of the same inputs as before; a workspace package has no source
+hash, so its id is stable across edits, as `-inplace` was, and distinct
+per configuration, as `-inplace` was not. Reasons: the distinction hid a
+second build path, a second record shape and a second notion of being up
+to date, and the store it served is not the §9 store, which is
+action-keyed; a stand-in needs a completion protocol worth designing
+once, with the real one. This is cargo's model for the interim: sources
+cached globally (`packages/`), builds per project. The cost is a cold
+build of every dependency per checkout; §9's global store stays the
+destination, caching matters for usability and is to be designed well,
+not here, and the cost measured on the self-host build is input to it.
+
+The result of building a unit is the same whether its sources came from a
+source distribution or from a checkout. A checkout may hold files the
+distribution would not (a header beside a source, a data file not
+listed), and cabal-install guards against them by building an sdist for
+`cabal install`; latti guards in the record instead, so a checkout need
+not be packed to be built. What a dependent sees of a unit is what an
+installed package exposes and nothing more: the interfaces and libraries
+in the unit's build directory, the `install-includes` headers copied into
+the unit's `include/`, and the `data-files` copied by their globs into
+the unit's `data/`, which `Paths_<pkg>` names. Nothing in a record points
+into a source tree. The copies are actions with declared outputs (§8).
+
+Records are relocatable: every path is `${pkgroot}`-relative, the unit's
+db being inside the unit's directory, which the Ninja export needs, since
+a committed export holds no absolute path. The pragmatic exclusions:
+dynamic ways carry absolute rpaths (`$ORIGIN` only where Cabal supports
+it), and `Paths_<pkg>` bakes absolute directories, overridden by
+`<pkg>_datadir` in the environments latti makes. The index a unit is
+compiled against holds the records with their paths resolved.
+Setup-mode units keep their Setup phases, copy included, and the record
+their Setup writes; they are M4's.
 
 **Noted (2026-10-15).** Per-unit package dbs (§9) are in the prototype
 (`PLAN.md`, step 5). A store unit's db is `package.db` inside its store
