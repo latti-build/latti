@@ -258,7 +258,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
 
     -- Phase 1: plan the whole project, independently of the targets, and
     -- bring the lock up to date with the plan.
-    (elaboratedPlan, elaboratedShared, env, totalIndexState, _) <-
+    (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, _) <-
         rebuildInstallPlan
             logger
             ctxDistDirLayout
@@ -268,7 +268,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             Nothing
     planned <-
         either die' pure $
-            lockFromPlan root elaboratedPlan elaboratedShared totalIndexState
+            lockFromPlan root elaboratedPlan namespaces elaboratedShared totalIndexState
     -- With a lock, planning read the index at the lock's index state, which
     -- need not be the timestamp of an entry: then the plan's state is the
     -- last entry before it. Both name the same index, and the lock keeps

@@ -1,0 +1,476 @@
+-- | Resolution with PubGrub (@DESIGN.md@ §5), through @pubgrub-cabal@.
+--
+-- The answer is a 'Resolution': a version and an assignment of automatic
+-- flags per package, and the namespaces each package is in. It is not a
+-- plan; "Latti.LockedPlan" builds the plan from it, as it does from a
+-- lock, so solving and reading a lock end in the same place.
+--
+-- One solve per namespace (@DESIGN.md@ §5, 2026-10-14):
+--
+-- * __The main plan__ is one solve, with the project's packages as its
+--   roots (their test suites and benchmarks included, §6) and the
+--   project's @constraints:@.
+-- * __Setup dependencies and build tools__ are not goals of the main
+--   plan. Each distinct requirement set ("Latti.Namespace") that a package
+--   of the resolution has is a solve of its own: a set of setup
+--   dependencies only when the compiler's installed packages do not
+--   satisfy it, a set of build tools always, since tools are built. Such a
+--   solve prefers the versions and flags the main plan chose, and a
+--   preference cannot make it fail. Packages it adds have namespaces of
+--   their own, solved in turn.
+--
+-- Releases are read from the descriptions the index gives the planner,
+-- with the project's packages shadowing the index: a name that is a
+-- project package has the project's version and no other. Packages
+-- installed with the compiler are instances of their own, and those that
+-- cannot be reinstalled have no other.
+--
+-- The host platform only, as the inherited solver; universal resolution
+-- follows (@PLAN.md@ M3).
+module Latti.Solve (
+    World (..),
+    solve,
+    resolveAroundLock,
+) where
+
+import Colog.Core (LogAction (..))
+import Control.Exception (toException)
+import Control.Monad (foldM)
+import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.List (intercalate, nub)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Set (Set)
+import qualified Data.Set as Set
+import qualified Data.Text as T
+
+import Distribution.Compiler (CompilerInfo)
+import qualified Distribution.InstalledPackageInfo as IPI
+import Distribution.Package (Package (..), packageName)
+import Distribution.PackageDescription.Configuration (finalizePD)
+import Distribution.Pretty (prettyShow)
+import qualified Distribution.Simple.PackageIndex as SI
+import Distribution.System (Platform)
+import Distribution.Types.Dependency (Dependency (..))
+import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
+import Distribution.Types.ExeDependency (ExeDependency (..))
+import Distribution.Types.Flag (
+    FlagAssignment,
+    PackageFlag (..),
+    insertFlagAssignment,
+    lookupFlagAssignment,
+    mkFlagAssignment,
+    unFlagAssignment,
+ )
+import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
+import Distribution.Types.PackageId (PackageIdentifier (..))
+import Distribution.Types.PackageName (PackageName)
+import Distribution.Types.PkgconfigDependency (PkgconfigDependency (..))
+import Distribution.Types.Version (Version)
+import Distribution.Types.VersionRange (withinRange)
+
+import qualified PubGrub
+import PubGrub.Cabal (Cabal, flagConstraint, request)
+import PubGrub.Cabal.Flatten (FlagModel (..), PkgConfigPresent, allStanzas, noStanzas)
+import PubGrub.Cabal.InstanceSet (InstanceSet (..), sourceInstances)
+import PubGrub.Cabal.Installed (InstalledDb, InstalledPkg (..), mkInstalledDb)
+import PubGrub.Cabal.Provider (
+    ParseError (..),
+    Preference,
+    ReleaseSource (..),
+    constrainTo,
+    mkExpand,
+    releaseOf,
+    widenTo,
+ )
+import PubGrub.Cabal.Report (reportConflict, reportHeadline)
+import PubGrub.Cabal.Value (Resolved (..), foldFlags)
+import PubGrub.Cabal.Variable (Flag (Flag), varPackage)
+import qualified PubGrub.Cabal.Version as V
+import qualified PubGrub.Cabal.VersionSet as VS
+
+import Distribution.Client.Types.PackageLocation (PackageLocation (..))
+import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
+import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
+import Distribution.Solver.Types.OptionalStanza (OptionalStanza (..), enableStanzas, optStanzaSetFromList)
+import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToPackageName)
+import qualified Distribution.Solver.Types.PackageIndex as CI
+import Distribution.Solver.Types.PkgConfigDb (PkgConfigDb, pkgConfigPkgIsPresent)
+import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
+
+import Latti.Lock (Lock (..), LockedPackage (..), LockedSource (..))
+import Latti.LockedPlan (Choice (..), Resolution (..))
+import Latti.Logger (Logger, logDebug, logInfo)
+import Latti.Namespace (Namespace (..), renderNamespace, setupNamespace, toolsNamespace)
+
+-- | What a solve reads.
+data World = World
+    { wPlatform :: Platform
+    , wCompiler :: CompilerInfo
+    , wPkgConfig :: Maybe PkgConfigDb
+    -- ^ 'Nothing' when there is no @pkg-config@; every @pkgconfig-depends@
+    -- then fails, as it does for the inherited solver
+    , wInstalled :: SI.InstalledPackageIndex
+    , wSources :: CI.PackageIndex (SourcePackage PackageLocation)
+    -- ^ the index at its index state, with the project's packages added
+    -- and bounds relaxed as the project asks
+    , wRoots :: [PackageSpecifier (SourcePackage PackageLocation)]
+    -- ^ the project's packages
+    , wConstraints :: [LabeledPackageConstraint]
+    -- ^ the project's @constraints:@, which apply to the main plan
+    }
+
+-- | Packages held at their locked versions: by name, the version and its
+-- automatic flags.
+type Held = Map.Map PackageName (Version, FlagAssignment)
+
+-- | Resolve the project.
+solve :: Logger -> World -> IO (Either String Resolution)
+solve logger world = do
+    env <- newEnv world
+    main <- solveMain logger env Map.empty Map.empty
+    case main of
+        Left (msg, _) -> pure (Left msg)
+        Right chosen -> solveNamespaces logger env (\_ _ -> Nothing) chosen
+
+-- | Resolve a project the lock does not fit, moving as little of the lock
+-- as the solver allows (@DESIGN.md@ §5, 2026-10-10).
+--
+-- Every package the lock has in the main plan is held: the solver may only
+-- take it at its locked version, from source, with its locked automatic
+-- flags. Local packages are not held, since their versions come from their
+-- @.cabal@ files. When the solver finds no plan, the held packages in its
+-- conflict set are released and it runs again. It stops when it finds a
+-- plan, or when the conflict set holds no held package: then no change to
+-- the lock would help, and the solver's proof says why.
+--
+-- A conflict set also names the packages on the path to a conflict, not
+-- only those in it, so a released package is not left free: the solver
+-- prefers its locked version, and moves it only if it has to. The other
+-- namespaces prefer their locked versions, then the main plan's.
+--
+-- Returns the resolution and the packages released, in order. Pins are
+-- not checked here; planning checks those of the packages that kept their
+-- locked version.
+resolveAroundLock :: Logger -> World -> Lock -> IO (Either String (Resolution, [PackageName]))
+resolveAroundLock logger world lock = do
+    env <- newEnv world
+    let go released = do
+            let held = Map.withoutKeys locked released
+                preferred = Map.restrictKeys locked released
+            main <- solveMain logger env held preferred
+            case main of
+                Right chosen -> pure (Right (chosen, Set.toList released))
+                Left (msg, conflict)
+                    | Set.null blocking -> pure (Left msg)
+                    | otherwise -> do
+                        logInfo logger ("Releasing from the lock: " ++ unwords (map prettyShow (Set.toList blocking)))
+                        go (Set.union released blocking)
+                  where
+                    blocking = conflict `Set.intersection` Map.keysSet held
+    result <- go Set.empty
+    case result of
+        Left msg -> pure (Left msg)
+        Right (chosen, released) ->
+            fmap (\r -> (r, released)) <$> solveNamespaces logger env lockedIn chosen
+  where
+    -- The main plan's locked packages, local ones aside. A name locked at
+    -- several versions in the main plan cannot be held; it is left free.
+    locked :: Held
+    locked =
+        Map.mapMaybe single $
+            Map.fromListWith
+                (++)
+                [ (pkgName pid, [(pkgVersion pid, lpFlags lp)])
+                | (pid, lp) <- Map.toList (lockPackages lock)
+                , not (isPath (lpSource lp))
+                , MainPlan `Set.member` lpFor lp
+                ]
+    single [x] = Just x
+    single _ = Nothing
+    isPath (SourcePath _) = True
+    isPath _ = False
+
+    lockedIn ns name =
+        listToMaybe
+            [ (pkgVersion pid, lpFlags lp)
+            | (pid, lp) <- Map.toList (lockPackages lock)
+            , pkgName pid == name
+            , ns `Set.member` lpFor lp
+            ]
+
+-------------------------------------------------------------------------------
+-- The world, as the provider reads it
+-------------------------------------------------------------------------------
+
+data Env = Env
+    { envWorld :: World
+    , envInstalledDb :: InstalledDb
+    , envSource :: ReleaseSource IO
+    , envLocals :: Map.Map PackageName (SourcePackage PackageLocation)
+    , envPackage :: PackageName -> V.Version -> Maybe (SourcePackage PackageLocation)
+    -- ^ the release a solver version stands for; versions compare with
+    -- trailing zeros insignificant there, so this is the way back to the
+    -- version as the index spells it
+    , envReads :: IO (Int, Int)
+    -- ^ how many releases have been reduced so far, and how many reads
+    -- were answered from those
+    }
+
+newEnv :: World -> IO Env
+newEnv world = do
+    memo <- newIORef Map.empty
+    repeats <- newIORef (0 :: Int)
+    let readRelease name v = do
+            seen <- readIORef memo
+            case Map.lookup (name, v) seen of
+                Just r -> modifyIORef' repeats (+ 1) >> pure r
+                Nothing -> do
+                    let r = case package name v of
+                            Nothing ->
+                                Left (ParseException (toException (userError (prettyShow name ++ " has no release " ++ T.unpack (PubGrub.pretty v)))))
+                            Just srcpkg ->
+                                Right (releaseOf FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present (srcpkgDescription srcpkg))
+                    modifyIORef' memo (Map.insert (name, v) r)
+                    pure r
+    pure
+        Env
+            { envWorld = world
+            , envInstalledDb = installedDb
+            , envSource =
+                ReleaseSource
+                    { rsVersionsOf = \name -> maybe Set.empty Map.keysSet (Map.lookup name releases)
+                    , rsReadRelease = readRelease
+                    }
+            , envLocals = locals
+            , envPackage = package
+            , envReads = (,) <$> (Map.size <$> readIORef memo) <*> readIORef repeats
+            }
+  where
+    locals = Map.fromList [(packageName p, p) | SpecificSourcePackage p <- wRoots world]
+
+    stanzas name = if Map.member name locals then allStanzas else noStanzas
+
+    -- Every release of every name, by the solver's version, built for a
+    -- name the first time the solver asks about it. A project package
+    -- shadows the index. Where two releases are one solver version (1.2
+    -- and 1.2.0), the newer is kept.
+    releases :: Map.Map PackageName (Map.Map V.Version (SourcePackage PackageLocation))
+    releases =
+        Map.union
+            (Map.map (\p -> Map.singleton (V.fromCabalVersion (pkgVersion (packageId p))) p) locals)
+            ( Map.fromList
+                [ (packageName p0, Map.fromListWith newer [(V.fromCabalVersion (pkgVersion (packageId p)), p) | p <- ps])
+                | ps@(p0 : _) <- CI.allPackagesByName (wSources world)
+                ]
+            )
+    newer a b = if packageId a >= packageId b then a else b
+
+    package name v = Map.lookup v =<< Map.lookup name releases
+
+    present :: PkgConfigPresent
+    present (PkgconfigDependency n range) = maybe False (\db -> pkgConfigPkgIsPresent db n range) (wPkgConfig world)
+
+    installedDb =
+        mkInstalledDb
+            [ InstalledPkg (IPI.installedUnitId ipi) n v (IPI.depends ipi)
+            | ipi <- SI.allPackages (wInstalled world)
+            , let PackageIdentifier n v = IPI.sourcePackageId ipi
+            ]
+
+-------------------------------------------------------------------------------
+-- One solve
+-------------------------------------------------------------------------------
+
+-- | Solve one namespace from its seeds. A failure is the proof, and the
+-- names in its conflict set.
+solveWith :: Logger -> Env -> Preference -> [PubGrub.Incompatibility Cabal] -> IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
+solveWith logger env preference seeds = do
+    let provider = PubGrub.Provider (mkExpand textLog preference (envInstalledDb env) (envSource env))
+    result <- PubGrub.solve (LogAction (const (pure ()))) provider seeds
+    (reduced, repeated) <- envReads env
+    logDebug logger ("Reduced " ++ show reduced ++ " releases so far, and served " ++ show repeated ++ " repeat reads")
+    pure $ case result of
+        Right decided -> Right (foldFlags decided)
+        Left (PubGrub.NoSolution inc) ->
+            Left
+                ( T.unpack (reportHeadline inc) ++ "\n" ++ T.unpack (reportConflict inc)
+                , Set.map varPackage (PubGrub.conflictSet inc)
+                )
+        Left (PubGrub.NoSatisfier var _) ->
+            Left ("the solver lost track of " ++ T.unpack (PubGrub.pretty var) ++ "; this is a bug in the solver", Set.empty)
+  where
+    textLog = LogAction (logDebug logger . T.unpack)
+
+-- | The main plan: the project's packages, the project's constraints, the
+-- held packages and the preferred ones. The answer is the source packages
+-- chosen, each with every automatic flag it declares.
+solveMain :: Logger -> Env -> Held -> Held -> IO (Either (String, Set PackageName) (Map.Map PackageIdentifier FlagAssignment))
+solveMain logger env held preferred = do
+    logDebug logger ("Solving the main plan, holding " ++ show (Map.size held) ++ " locked packages")
+    fmap (sourcePackages env) <$> solveWith logger env (fromHeld env preferred) seeds
+  where
+    world = envWorld env
+    db = envInstalledDb env
+    seeds =
+        [ request (packageName p) (sourceInstances (VS.singletonVersionSet (V.fromCabalVersion (pkgVersion (packageId p)))))
+        | p <- Map.elems (envLocals env)
+        ]
+            ++ [request name (widenTo db name VS.fullVersionSet) | NamedPackage name _ <- wRoots world]
+            ++ concatMap constraintSeeds (wConstraints world)
+            ++ concat [hold name v flags | (name, (v, flags)) <- Map.toList held]
+
+    hold name v flags =
+        constrainTo db name (sourceInstances (VS.singletonVersionSet (V.fromCabalVersion v)))
+            : [ flagConstraint name (Flag f d) b
+              | Just srcpkg <- [envPackage env name (V.fromCabalVersion v)]
+              , f' <- genPackageFlags (srcpkgDescription srcpkg)
+              , not (flagManual f')
+              , let f = flagName f'
+                    d = flagDefault f'
+              , Just b <- [lookupFlagAssignment f flags]
+              ]
+
+    -- A constraint names a package; its scope is not read, and it applies
+    -- to the main plan only. A flag's variable is keyed by its declared
+    -- default, which a constraint does not know, so both are constrained.
+    constraintSeeds (LabeledPackageConstraint (PackageConstraint scope prop) _) =
+        let name = scopeToPackageName scope
+         in case prop of
+                PackagePropertyVersion range -> [constrainTo db name (widenTo db name (VS.fromVersionRange range))]
+                PackagePropertyInstalled -> [constrainTo db name (installedOnly name)]
+                PackagePropertyInstalledSpecificUnitId _ -> [constrainTo db name (installedOnly name)]
+                PackagePropertySource -> [constrainTo db name (sourceInstances VS.fullVersionSet)]
+                PackagePropertyFlags flags ->
+                    [flagConstraint name (Flag f d) b | (f, b) <- unFlagAssignment flags, d <- [False, True]]
+                PackagePropertyStanzas _ -> []
+
+    installedOnly name = (widenTo db name VS.fullVersionSet){isSource = VS.emptyVersionSet}
+
+-- | A preference for each package held: its version and flags.
+fromHeld :: Env -> Held -> Preference
+fromHeld _ held name = (\(v, flags) -> (V.fromCabalVersion v, Map.fromList (unFlagAssignment flags))) <$> Map.lookup name held
+
+-- | The source packages of an answer, at the versions the index spells,
+-- each with every automatic flag it declares: one the solver did not
+-- decide is at its default.
+sourcePackages :: Env -> Map.Map PackageName Resolved -> Map.Map PackageIdentifier FlagAssignment
+sourcePackages env resolved =
+    Map.fromList
+        [ (packageId srcpkg, complete srcpkg flags)
+        | (name, Built v flags) <- Map.toList resolved
+        , Just srcpkg <- [envPackage env name v]
+        ]
+  where
+    complete srcpkg flags =
+        mkFlagAssignment
+            [ (flagName f, fromMaybe (flagDefault f) (lookupFlagAssignment (flagName f) flags))
+            | f <- genPackageFlags (srcpkgDescription srcpkg)
+            , not (flagManual f)
+            ]
+
+-------------------------------------------------------------------------------
+-- The other namespaces
+-------------------------------------------------------------------------------
+
+-- | Solve the namespaces the main plan's packages need, and those their
+-- packages need in turn, until none is left. @lockedIn@ gives a
+-- namespace's locked version of a name, which is preferred over the main
+-- plan's.
+solveNamespaces ::
+    Logger ->
+    Env ->
+    (Namespace -> PackageName -> Maybe (Version, FlagAssignment)) ->
+    Map.Map PackageIdentifier FlagAssignment ->
+    IO (Either String Resolution)
+solveNamespaces logger env lockedIn main = do
+    let start = Map.map (\flags -> Choice flags (Set.singleton MainPlan)) main
+    result <- go start Set.empty (Map.keys main)
+    pure (resolution <$> result)
+  where
+    world = envWorld env
+    db = envInstalledDb env
+    mainByName = Map.fromList [(pkgName pid, (pkgVersion pid, flags)) | (pid, flags) <- Map.toList main]
+
+    -- The packages chosen so far, the namespaces solved, and the packages
+    -- whose own namespaces are still to be looked at.
+    go chosen _ [] = pure (Right chosen)
+    go chosen solved (pid : rest) = case namespacesOf pid (choiceFlags (chosen Map.! pid)) of
+        Left err -> pure (Left err)
+        Right nss -> do
+            let new = [ns | ns <- nss, ns `Set.notMember` solved, needsSolve ns]
+            step <- foldM (solveOne pid) (Right (chosen, [])) new
+            case step of
+                Left err -> pure (Left err)
+                Right (chosen', added) -> go chosen' (Set.union solved (Set.fromList new)) (rest ++ added)
+
+    solveOne _ (Left err) _ = pure (Left err)
+    solveOne owner (Right (chosen, added)) ns = do
+        logDebug logger ("Solving " ++ renderNamespace ns)
+        answer <- solveWith logger env (preferenceIn ns) (seedsOf ns)
+        pure $ case answer of
+            Left (msg, _) ->
+                Left ("Cannot resolve " ++ renderNamespace ns ++ ", which " ++ prettyShow owner ++ " needs:\n" ++ msg)
+            Right resolved -> foldM (place ns) (chosen, added) (Map.toList (sourcePackages env resolved))
+
+    -- A package of a namespace solve joins the resolution, or gains the
+    -- namespace if it is there already. The lock has one flag assignment
+    -- per package, so the solves must agree on it.
+    place ns (chosen, added) (pid, flags) = case Map.lookup pid chosen of
+        Nothing -> Right (Map.insert pid (Choice flags (Set.singleton ns)) chosen, added ++ [pid])
+        Just c
+            | choiceFlags c == flags -> Right (Map.insert pid c{choiceFor = Set.insert ns (choiceFor c)} chosen, added)
+            | otherwise ->
+                Left
+                    ( prettyShow pid
+                        ++ " is resolved with different flags in "
+                        ++ renderNamespace ns
+                        ++ " and in "
+                        ++ intercalate ", " (map renderNamespace (Set.toList (choiceFor c)))
+                    )
+
+    -- The namespaces a package's Setup and tools are resolved in, from its
+    -- configured description.
+    namespacesOf pid flags = case envPackage env (pkgName pid) (V.fromCabalVersion (pkgVersion pid)) of
+        Nothing -> Left (prettyShow pid ++ " is not in the package index")
+        Just srcpkg -> do
+            let gpd = srcpkgDescription srcpkg
+                local = Map.member (pkgName pid) (envLocals env)
+                stanzas
+                    | local =
+                        optStanzaSetFromList $
+                            [TestStanzas | not (null (condTestSuites gpd))]
+                                ++ [BenchStanzas | not (null (condBenchmarks gpd))]
+                    | otherwise = mempty
+                manual = [(flagName f, flagDefault f) | f <- genPackageFlags gpd, flagManual f]
+                assignment = foldr (uncurry insertFlagAssignment) flags manual
+            (pd, _) <-
+                either (const (Left ("cannot finalise " ++ prettyShow pid ++ " with the flags the solver chose"))) Right $
+                    finalizePD assignment (enableStanzas stanzas) (const Satisfied) (wPlatform world) (wCompiler world) [] gpd
+            pure
+                ( maybe [] pure (setupNamespace (pkgName pid) gpd)
+                    ++ maybe [] pure (toolsNamespace gpd pd (enableStanzas stanzas))
+                )
+
+    -- A set of setup dependencies the installed packages satisfy is not
+    -- solved: each goes to an installed package. Tools are always built.
+    needsSolve (SetupOf deps) = not (all installedSatisfies deps)
+    needsSolve _ = True
+
+    installedSatisfies (Dependency name range _) =
+        any (\(v, _) -> v `withinRange` range) (SI.lookupPackageName (wInstalled world) name)
+
+    seedsOf (SetupOf deps) = [request name (widenTo db name (VS.fromVersionRange range)) | Dependency name range _ <- deps]
+    seedsOf (ToolsOf tools) =
+        [request name (sourceInstances (VS.fromVersionRange range)) | (name, range) <- nub [(n, r) | ExeDependency n _ r <- tools]]
+    seedsOf MainPlan = []
+
+    preferenceIn ns name =
+        (\(v, flags) -> (V.fromCabalVersion v, Map.fromList (unFlagAssignment flags)))
+            <$> maybe (Map.lookup name mainByName) Just (lockedIn ns name)
+
+    resolution chosen =
+        Resolution
+            { resPackages = Map.filterWithKey (\pid _ -> Map.notMember (pkgName pid) (envLocals env)) chosen
+            , resLocals = Map.fromList [(pkgName pid, c) | (pid, c) <- Map.toList chosen, Map.member (pkgName pid) (envLocals env)]
+            }

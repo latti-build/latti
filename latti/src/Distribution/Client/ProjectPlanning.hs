@@ -94,7 +94,10 @@ import Text.PrettyPrint (
  )
 
 import Latti.Lock (Lock)
-import Latti.LockedPlan (LockProblem (..), canonicalOrder, planFromLock, resolveAroundLock)
+import Latti.LockedPlan (LockProblem (..), checkPin, planFromLock, planFromResolution)
+import Latti.Namespace (Namespaces)
+import Latti.Solve (World (..), resolveAroundLock)
+import qualified Latti.Solve
 import Latti.Locking (LockUse (..), lockFileName, lockSourceHashes, lockTotalIndexState, lockUseKey, usedLock)
 import Distribution.Client.Dependency
 import Distribution.Client.DistDirLayout
@@ -464,6 +467,7 @@ rebuildInstallPlan ::
     Maybe InstalledPackageIndex ->
     IO
         ( ElaboratedInstallPlan
+        , Namespaces
         , ElaboratedSharedConfig
         , BuildEnvironment
         , IndexUtils.TotalIndexState
@@ -486,7 +490,7 @@ rebuildInstallPlan
             -- inputs do. There is no store, so no improvement of the plan
             -- by what is already built: the dry run finds that per unit
             -- (DESIGN.md §17, 2026-10-15).
-            (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos) <-
+            (elaboratedPlan, namespaces, elaboratedShared, totalIndexState, activeRepos) <-
                 rerunIfChanged
                     logger
                     fileMonitorElaboratedPlan
@@ -500,7 +504,7 @@ rebuildInstallPlan
                     $ do
                         compilerEtc <- phaseConfigureCompiler projectConfig
                         progdb <- phaseConfigurePrograms projectConfig compilerEtc
-                        (solverPlan, pkgConfigDB, totalIndexState, activeRepos) <-
+                        (solverPlan, namespaces, pkgConfigDB, totalIndexState, activeRepos) <-
                             phaseRunSolver
                                 projectConfig
                                 compilerEtc
@@ -519,14 +523,14 @@ rebuildInstallPlan
                                 localPackages
                                 (usedLock lockUse)
 
-                        return (elaboratedPlan, elaboratedShared, totalIndexState, activeRepos)
+                        return (elaboratedPlan, namespaces, elaboratedShared, totalIndexState, activeRepos)
 
             -- The build environment is where this plan is executed, not
             -- part of it: it is built every run, from the compiler and
             -- programs (cached on their own) and the layouts, and never
             -- cached with the plan.
             env <- phaseBuildEnvironment projectConfig elaboratedShared elaboratedPlan
-            return (elaboratedPlan, elaboratedShared, env, totalIndexState, activeRepos)
+            return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
       where
         fileMonitorSolverPlan = newFileMonitorInCacheDir "solver-plan"
         fileMonitorSourceHashes = newFileMonitorInCacheDir "source-hashes"
@@ -644,7 +648,7 @@ rebuildInstallPlan
             [PackageSpecifier (SourcePackage PackageLocation)] ->
             LockUse ->
             InstalledPackageIndex ->
-            Rebuild (SolverInstallPlan, Maybe PkgConfigDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
+            Rebuild (SolverInstallPlan, Namespaces, Maybe PkgConfigDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
         phaseRunSolver
             projectConfig@ProjectConfig
                 { projectConfigShared
@@ -694,13 +698,39 @@ rebuildInstallPlan
                         -- since we don't need to depend on all the programs here, just the
                         -- ones relevant for the compiler.
 
-                        let solve = do
-                                planOrError <-
-                                    foldProgress logMsg (pure . Left) (pure . Right) $
-                                        resolveDependencies platform (compilerInfo compiler) pkgConfigDB params
-                                case planOrError of
-                                    Left failure -> dieWithException . PhaseRunSolverErr $ resolverFailureMessage failure
-                                    Right plan -> return (canonicalOrder plan)
+                        let world =
+                                World
+                                    { wPlatform = platform
+                                    , wCompiler = compilerInfo compiler
+                                    , wPkgConfig = pkgConfigDB
+                                    , wInstalled = depResolverInstalledPkgIndex params
+                                    , wSources = depResolverSourcePkgIndex params
+                                    , wRoots = localPackages
+                                    , wConstraints = depResolverConstraints params
+                                    }
+                            -- A resolution the solver just made: the pins
+                            -- of the packages it kept from an old lock are
+                            -- checked, and nothing else is.
+                            planResolution pinCheck resolution =
+                                case planFromResolution
+                                    platform
+                                    (compilerInfo compiler)
+                                    (depResolverInstalledPkgIndex params)
+                                    (depResolverSourcePkgIndex params)
+                                    localPackages
+                                    pinCheck
+                                    resolution of
+                                    Right plan -> return plan
+                                    Left problems ->
+                                        dieWithException . PhaseRunSolverErr . unlines $
+                                            "the solver's resolution does not give a plan:"
+                                                : map (("  " ++) . lockProblemText) problems
+                            lockProblemText (Misfit m) = m
+                            lockProblemText (PinMismatch m) = m
+                            solve =
+                                Latti.Solve.solve logger world >>= \case
+                                    Left msg -> dieWithException (PhaseRunSolverErr msg)
+                                    Right resolution -> planResolution (const (Right ())) resolution
                             fromLock lock onMisfit =
                                 case planFromLock
                                     platform
@@ -719,7 +749,7 @@ rebuildInstallPlan
                             doesNotFit misfits =
                                 (lockFileName ++ " does not fit the project:") : map ("  " ++) misfits
 
-                        plan <- liftIO $ case lockUse of
+                        (plan, namespaces) <- liftIO $ case lockUse of
                             NoLock -> do
                                 logInfo logger "Resolving dependencies..."
                                 solve
@@ -733,19 +763,16 @@ rebuildInstallPlan
                                     logInfo logger . unlines $
                                         doesNotFit misfits
                                             ++ ["Resolving dependencies, keeping the locked versions the solver does not have to move..."]
-                                    planOrError <-
-                                        foldProgress logMsg (pure . Left) (pure . Right) $
-                                            resolveAroundLock platform (compilerInfo compiler) pkgConfigDB params lock
-                                    case planOrError of
+                                    resolveAroundLock logger world lock >>= \case
                                         Left msg -> dieWithException $ PhaseRunSolverErr msg
-                                        Right (plan, _released) -> return plan
+                                        Right (resolution, _released) -> planResolution (checkPin lock) resolution
                         -- Solved or read from the lock, the plan may not
                         -- use a Custom or Hooks package that does not say
                         -- what its Setup is compiled against.
                         case checkCustomSetup plan of
                             [] -> return ()
                             problems -> liftIO . dieWithException . PhaseRunSolverErr $ unlines problems
-                        return (plan, pkgConfigDB, tis, ar)
+                        return (plan, namespaces, pkgConfigDB, tis, ar)
               where
                 corePackageDbs :: PackageDBStackCWD
                 corePackageDbs =
@@ -759,8 +786,6 @@ rebuildInstallPlan
                         projectConfigBuildOnly
 
                 solverSettings = resolveSolverSettings projectConfig
-                logMsg :: String -> IO a -> IO a
-                logMsg message rest = logDebug logger message >> rest
 
                 localPackagesEnabledStanzas =
                     Map.fromList

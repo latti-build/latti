@@ -45,6 +45,7 @@ import Control.Monad (foldM)
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
+import qualified Data.Set as Set
 import System.Directory (doesFileExist)
 import System.FilePath (isRelative, makeRelative, normalise, splitDirectories, (</>))
 import Text.Read (readMaybe)
@@ -89,6 +90,7 @@ import Distribution.Client.Types.Repo (repoName)
 import Distribution.Client.Types.RepoName (RepoName (..))
 
 import Latti.Lock
+import Latti.Namespace (Namespace (..), Namespaces, renderNamespace)
 
 -- | The lock's file name, in the project root.
 lockFileName :: FilePath
@@ -176,16 +178,17 @@ lockSourceHashes lock =
 -------------------------------------------------------------------------------
 
 -- | The lock for a plan. Takes the elaborated plan (not the improved one),
--- the shared configuration, the index state planning reports, and the
--- project root. Fails, naming the package, if a package lacks what its pin
+-- the namespaces planning reached each package in, the shared
+-- configuration, the index state planning reports, and the project root. Fails, naming the package, if a package lacks what its pin
 -- needs; that would be a bug in the planner, not a user error.
 lockFromPlan ::
     FilePath ->
     ElaboratedInstallPlan ->
+    Namespaces ->
     ElaboratedSharedConfig ->
     TotalIndexState ->
     Either String Lock
-lockFromPlan root plan ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} totalIndexState = do
+lockFromPlan root plan namespaces ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} totalIndexState = do
     entries <- traverse entry [elab | InstallPlan.Configured elab <- InstallPlan.toList plan]
     packages <- foldM insert Map.empty entries
     pure
@@ -218,7 +221,10 @@ lockFromPlan root plan ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatfo
     entry :: ElaboratedConfiguredPackage -> Either String (PackageIdentifier, LockedPackage)
     entry elab = do
         src <- lockedSource root elab
-        pure (packageId elab, LockedPackage src (automaticFlags elab))
+        pure
+            ( packageId elab
+            , LockedPackage src (automaticFlags elab) (Map.findWithDefault (Set.singleton MainPlan) (packageId elab) namespaces)
+            )
 
 lockedSource :: FilePath -> ElaboratedConfiguredPackage -> Either String LockedSource
 lockedSource root elab = case elabPkgSourceLocation elab of
@@ -339,6 +345,9 @@ lockChanges old new =
                 ++ [ "flags " ++ showFlags (lpFlags a) ++ " -> " ++ showFlags (lpFlags b)
                    | lpFlags a /= lpFlags b
                    ]
+                ++ [ "for " ++ showFor (lpFor a) ++ " -> " ++ showFor (lpFor b)
+                   | lpFor a /= lpFor b
+                   ]
         sourceChange
             | moved && sourceKind (lpSource a) == sourceKind (lpSource b) = Nothing
             | showSource (lpSource a) == showSource (lpSource b) = Just "pin changed"
@@ -349,6 +358,7 @@ lockChanges old new =
     sourceKind (SourceGit _ _) = 2
     sourceKind (SourceTarball _ _) = 3
     showFlags f = orNone (showFlagAssignment f)
+    showFor = intercalate "; " . map renderNamespace . Set.toAscList
     showSource (SourcePath p) = "path " ++ p
     showSource (SourceHackage pin) = "hackage revision " ++ show (hpRevision pin)
     showSource (SourceGit url c) = "git " ++ url ++ " " ++ gitCommitHex c
