@@ -287,9 +287,22 @@ newEnv world = do
 solveWith :: Logger -> Env -> Preference -> [PubGrub.Incompatibility Cabal] -> IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
 solveWith logger env preference seeds = do
     let provider = PubGrub.Provider (mkExpand textLog preference (envInstalledDb env) (envSource env))
-    result <- PubGrub.solve (LogAction (const (pure ()))) provider seeds
+    counts <- newIORef (0 :: Int, 0 :: Int)
+    let count (PubGrub.Chose _ _) = modifyIORef' counts (\(d, c) -> (d + 1, c))
+        count (PubGrub.Conflict _) = modifyIORef' counts (\(d, c) -> (d, c + 1))
+        count _ = pure ()
+    result <- PubGrub.solve (LogAction count) provider seeds
+    (decisions, conflicts) <- readIORef counts
     (reduced, repeated) <- envReads env
-    logDebug logger ("Reduced " ++ show reduced ++ " releases so far, and served " ++ show repeated ++ " repeat reads")
+    logDebug logger $
+        show decisions
+            ++ " decisions, "
+            ++ show conflicts
+            ++ " conflicts; reduced "
+            ++ show reduced
+            ++ " releases so far, and served "
+            ++ show repeated
+            ++ " repeat reads"
     pure $ case result of
         Right decided -> Right (foldFlags decided)
         Left (PubGrub.NoSolution inc) ->
