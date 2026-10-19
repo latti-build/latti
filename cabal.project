@@ -7,3 +7,7 @@ packages:
   latti-parsing
   cabal-parsing-description
   latti
+  -- The solver, from a sibling checkout until how latti depends on it is
+  -- settled (PLAN.md, "the solver in latti/"). Not to be pushed as is.
+  ../pubgrub-hs/pubgrub
+  ../pubgrub-hs/pubgrub-cabal
