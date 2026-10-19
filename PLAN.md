@@ -411,7 +411,10 @@ settled, which happens before anything is pushed.
    seeds and releasing those in PubGrub's conflict set. Each distinct
    `setup-depends` and `build-tool-depends` requirement set the compiler's
    installed packages do not satisfy is a solve of its own, preferring the
-   main plan's choices. Host platform only, as decided.
+   main plan's choices. Host platform only, as decided. The lock goes to
+   format version 2, whose entries name the namespaces they are in
+   (`DESIGN.md` §5, 2026-10-19), and `planFromLock` resolves each edge
+   within the depender's namespace.
 3. **The old solver as oracle, once.** Before it is deleted, both solve
    this repository, every `latti-projects` fixture and the `hls` harness,
    and the locks are compared. A difference is allowed when both answers

@@ -601,6 +601,34 @@ turns those into the plan, as it does for a lock today.
   prototype does; universal resolution (above) follows by passing the
   declared platforms to the same reduction.
 
+**Decided (2026-10-19): a lock entry names the namespaces it belongs to.**
+The lock records no edges, and planning recovers each one by taking the
+locked version of the dependency's name that fits its range. With one
+solve per namespace, a tool or a Setup may get `text-2.0` while the main
+plan has `text-2.1`, and an edge whose range admits both cannot be
+recovered from versions alone. So an entry that is not only in the main
+plan says which namespaces it is in, and planning resolves each edge among
+the entries of the depender's namespace.
+
+- A namespace is named by its requirement set, as the solve is: `setup:`
+  followed by a package's `setup-depends`, or `tools:` followed by the
+  `build-tool-depends` of a package's enabled components, after flags,
+  in either case sorted and printed canonically. Packages with the same
+  set share the namespace, as they share the solve. A tool's own Setup and
+  tools are namespaces by the same rule.
+- An entry with no `for:` field is in the main plan only. Otherwise `for:`
+  lists, one per line, every namespace the entry is in, `main` among them
+  when it is. Most entries have no `for:`, since most setup and tool
+  closures are the compiler's installed packages, which are not entries.
+- This is the lock's format version 2. It records namespaces, not edges:
+  the edges are still recovered from the pinned `.cabal` files, and the
+  namespaces are what the recovery cannot derive once two solves disagree.
+- Rejected: forcing a tool or Setup solve to take the main plan's version
+  whenever it fits, which turns the preference above into a constraint and
+  brings back the coupling it was chosen to avoid; and leaving the
+  ambiguity an error, which a tool needing an older `text` would hit at
+  once.
+
 **Decided (2026-10-13): HTTP is in-process.** Lattice fetches the index,
 tarballs and URL sources with one HTTP client in its own process,
 `http-client` with `http-client-tls`, and runs no external program to do
