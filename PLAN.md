@@ -13,7 +13,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 |---|---|---|---|
 | `.cabal` → `GenericPackageDescription` | this repository | done; identical to Cabal on all 199,633 Hackage files | none |
 | exact printing and editing of the fields format | `latti-parsing` (`EXACT.md`, 2026-10-09; rebuilt 2026-10-12 with the parser building the lossless tree directly, trivia as tokens, `readFields` a projection; cursors and XPath-style paths added 2026-10-12, §15) | done; byte-for-byte round trip, edit laws, cursor laws and style checks on every Hackage file | the package-description layer on top (`latti add`, `latti remove`), which knows each field's value syntax |
-| PubGrub solver | `../pubgrub-hs` | proof of concept; solves real Hackage packages; shorter failure proofs than cabal on 17 of 17 harvested failures; less memory than cabal on every measured problem | flags applied at their defaults, not searched; no `build-tool-depends` or `setup-depends`; no public sublibraries; one source, not an ordered list |
+| PubGrub solver | `../pubgrub-hs` | split into `pubgrub` (the solver over any domain) and `pubgrub-cabal` (the cabal domain); solves real Hackage packages; automatic flags searched on request; constraint seeds and the conflict set of a failure; `build-tool-depends` and `setup-depends` carried for a namespace solve of their own with a preference (all as of 2026-10-19); less memory than cabal on every measured problem | no public sublibraries; one source, not an ordered list; host platform only; being integrated into `latti/` (§3, "the solver in `latti/`") |
 | Hackage index reader | inside `pubgrub-hs` | reads the cached `01-index.tar`; every release parsed once into a CBOR derived index | reads through `hackage-security`; should become its own package over `haskell-tuf` |
 | TUF client | `../haskell-tuf` | four packages (`tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`), 251 tests, one scenario per attack in the specification | never run against real Hackage; interoperability with python-tuf metadata untested |
 | module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12` | a driver that builds it against the project GHC and invokes it |
@@ -385,6 +385,45 @@ M0's engine then takes the action graph as its input, and the Ninja
 export of the per-module plan (static compile edges, one dyndep edge per
 unit from the plugin's JSON) is its oracle: the engine's build and the
 Ninja build of one plan must agree.
+
+### Before M0: the solver in `latti/` (2026-10-19)
+
+Brought forward from M3, as the lock was: the lock-first planner is the
+seam the decided solver design needs (`DESIGN.md` §5, 2026-10-14), and
+`pubgrub-hs` now has automatic-flag search, constraint seeds, conflict
+sets and setup and build-tool dependencies as other namespaces'. The
+inherited modular solver goes; `pubgrub` and `pubgrub-cabal` replace it,
+as path packages from `../pubgrub-hs` until how `latti` depends on them is
+settled, which happens before anything is pushed.
+
+1. **What `pubgrub-hs` owes** (asked of it 2026-10-19). `Cabal-syntax`
+   3.18; the reduction from a `GenericPackageDescription` to a `Release`
+   in the library, not only in its bridge; test-suite and benchmark
+   dependencies on request, per package, for local packages (`DESIGN.md`
+   §6); `buildable:` under a flag.
+2. **`Latti.Solve`.** A release source over the descriptions `latti`
+   already reads from its index, the compiler's installed packages and
+   pkg-config, with the local packages as roots. The answer is an
+   assignment (version and automatic flags per package), which becomes
+   lock entries, and `Latti.LockedPlan.planFromLock` builds the plan from
+   them: solving and reading a lock end in one way of building a plan.
+   `resolveAroundLock` keeps its loop, holding lock entries as constraint
+   seeds and releasing those in PubGrub's conflict set. Each distinct
+   `setup-depends` and `build-tool-depends` requirement set the compiler's
+   installed packages do not satisfy is a solve of its own, preferring the
+   main plan's choices. Host platform only, as decided.
+3. **The old solver as oracle, once.** Before it is deleted, both solve
+   this repository, every `latti-projects` fixture and the `hls` harness,
+   and the locks are compared. A difference is allowed when both answers
+   are valid; each one is explained.
+4. **Deletion.** `Distribution.Solver.Modular*` and the solver half of
+   `Distribution.Client.Dependency` go; resolution errors are PubGrub's
+   proofs. `Distribution.Solver.Types.*` stays as the plan's types until
+   the target graph (piece 7) replaces them.
+
+M3 then adds what this leaves: universal resolution over the declared
+platforms, public sublibraries, ordered sources, `constraints:` and
+`latti why`.
 
 ### M3. Solver and lock
 
