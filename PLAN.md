@@ -396,12 +396,12 @@ inherited modular solver goes; `pubgrub` and `pubgrub-cabal` replace it,
 as path packages from `../pubgrub-hs` until how `latti` depends on them is
 settled, which happens before anything is pushed.
 
-1. **What `pubgrub-hs` owes** (asked of it 2026-10-19). `Cabal-syntax`
+1. **What `pubgrub-hs` owes** (done 2026-10-19, in `pubgrub-hs`). `Cabal-syntax`
    3.18; the reduction from a `GenericPackageDescription` to a `Release`
    in the library, not only in its bridge; test-suite and benchmark
    dependencies on request, per package, for local packages (`DESIGN.md`
    §6); `buildable:` under a flag.
-2. **`Latti.Solve`.** A release source over the descriptions `latti`
+2. **`Latti.Solve`** (done 2026-10-19). A release source over the descriptions `latti`
    already reads from its index, the compiler's installed packages and
    pkg-config, with the local packages as roots. The answer is an
    assignment (version and automatic flags per package), which becomes
@@ -415,11 +415,17 @@ settled, which happens before anything is pushed.
    format version 2, whose entries name the namespaces they are in
    (`DESIGN.md` §5, 2026-10-19), and `planFromLock` resolves each edge
    within the depender's namespace.
-3. **The old solver as oracle, once.** Before it is deleted, both solve
-   this repository, every `latti-projects` fixture and the `hls` harness,
-   and the locks are compared. A difference is allowed when both answers
-   are valid; each one is explained.
-4. **Deletion.** `Distribution.Solver.Modular*` and the solver half of
+3. **The old solver as oracle, once** (run 2026-10-19). Before it is
+   deleted, both solve this repository, every `latti-projects` fixture and
+   the `hls` harness, and the locks are compared. A difference is allowed
+   when both answers are valid; each one is explained. Result: this
+   repository (98 packages) and every fixture give the same lock apart
+   from `for:`. `hls` (248 packages) differs in one: `open-browser`
+   0.4.0.0 for 0.3.0.1, because `preferred-versions` deprecates 0.4.0.0
+   and `pubgrub-cabal` does not read it; whether Lattice honours Hackage
+   deprecations is open. PubGrub takes 30 s on `hls` against 6.7 s, in
+   its core (version comparison, unit propagation); with `pubgrub-hs`.
+4. **Deletion** (waits on the two findings of step 3). `Distribution.Solver.Modular*` and the solver half of
    `Distribution.Client.Dependency` go; resolution errors are PubGrub's
    proofs. `Distribution.Solver.Types.*` stays as the plan's types until
    the target graph (piece 7) replaces them.
