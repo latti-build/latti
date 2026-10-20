@@ -58,8 +58,9 @@ this repository:
 - **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
   for the field grammars and the `GenericPackageDescription` type (decided
   2026-09-18). Do not spread that dependency, and do not reimplement the value
-  layer unless the decision is revisited. The `latti/` prototype is the one
-  documented exception (`DESIGN.md` §17); it does not license others.
+  layer unless the decision is revisited. The `latti/` prototype
+  (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7,
+  2026-10-21), are the documented exceptions; they do not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
   of Setup executables for Custom packages (and Hooks packages until
   `latti-hooks` exists) and of `latti-hooks` itself. Lattice never links it.
@@ -73,13 +74,14 @@ this repository:
 
 ## Repository layout
 
-Four Haskell packages. Three form one cabal project (`cabal.project` at the
+Five Haskell packages. Four form one cabal project (`cabal.project` at the
 root). `differential/` has its own `cabal.project`.
 
 | directory | what it is |
 |---|---|
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
+| `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
 | `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and all of `cabal-install-solver` as source, cut down the same way; depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
 
@@ -122,9 +124,9 @@ writes the committed export back unchanged. `mise run bootstrap-cabal`
 is the old way, for a machine without an export.
 
 ```console
-# from the repository root: latti-parsing, cabal-parsing-description, latti
+# from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti
 cabal build all
-cabal test all                 # golden suites and latti's project-file suite; no reference needed
+cabal test all                 # golden suites, latti's project-file and lock suites, the store's suite; no reference needed
 
 # field-layer differential tests and benchmark
 cd differential

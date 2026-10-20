@@ -703,18 +703,27 @@ every component continuously anyway.
 
 ## 7. Where Cabal code is still involved
 
-**Decided.** Two places, both quarantined.
+**Decided.** Two places, both quarantined, and one exception for types.
 
 1. `cabal-parsing-description` depends on **`Cabal-syntax`** for the field
    grammars and the `GenericPackageDescription` type. This is the only
-   package that does. Keep it that way; do not spread the dependency, and
-   do not reimplement the value layer unless this is revisited. Whether
-   `Cabal-syntax`'s *types* may serve as Lattice's package model above this
-   package is open (§16, item 8).
+   package that parses with it, and apart from the exception in item 3 the
+   only one that depends on it. Keep it that way; do not spread the
+   dependency, and do not reimplement the value layer unless this is
+   revisited. Whether `Cabal-syntax`'s *types* may serve as Lattice's
+   package model above this package is open (§16, item 8).
 2. The **`Cabal` library appears as source in the store**, as a dependency
    of Setup executables and of `latti-hooks`, the Hooks shim (§3). Lattice
    never links it; `latti` links `latti-hooks-protocol`, which does not
    depend on it.
+3. **`latti-hackage` depends on `Cabal-syntax` for types only** (decided
+   2026-10-21). Its derived index stores `pubgrub-cabal`'s `StoredRelease`,
+   which is made of `Cabal-syntax` types (names, versions, ranges,
+   conditions), and its codec has to name them. It parses nothing: every
+   `.cabal` it stores is parsed by `cabal-parsing-description`, through
+   `latti`. Like the prototype's (§17), the exception follows §16 item 8:
+   answered (a), it is no exception; answered (b), the store's types change
+   when `pubgrub-cabal`'s do.
 
 ## 8. Target graph and build graph
 
@@ -1600,7 +1609,8 @@ matters in teams where some members use cabal.
    Lattice's own types at its boundary and nothing above it imports
    `Cabal-syntax`. Fact bearing on it: `pubgrub-hs` already uses
    `Cabal-syntax` types throughout (package names, versions, ranges, flags,
-   descriptions, conditional trees), so (b) means converting there too.
+   descriptions, conditional trees), so (b) means converting there too, and
+   in `latti-hackage`'s store (§7, item 3).
    Must be settled before the target graph is built (`PLAN.md` M1).
 9. Per-component Setup mode on a package whose hooks reach across
    components, `cabal-doctest` first (§3, "The Setup contract"; `PLAN.md`

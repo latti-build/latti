@@ -1,0 +1,55 @@
+cabal-version: 3.6
+name:          latti-hackage
+version:       0.1.0.0
+synopsis:      The derived index: every Hackage revision, parsed once
+description:
+    A cache of every @.cabal@ revision in a repository's index, reduced to
+    the pre-environment form the solver reads (@pubgrub-cabal@'s
+    @StoredRelease@) and keyed by the tar block it was parsed from. A copy of
+    @pubgrub-hs@'s @Bridge.Hackage.Store@; see the README.
+
+license:       BSD-3-Clause
+license-file:  LICENSE
+author:        Andrea Bedini
+maintainer:    andrea@bedini.au
+build-type:    Simple
+extra-doc-files: README.md
+
+common warnings
+    ghc-options: -Wall -Widentities -Wcompat -Wincomplete-uni-patterns
+
+library
+    import:           warnings
+    hs-source-dirs:   src
+    default-language: Haskell2010
+    ghc-options:      -O2
+    exposed-modules:
+        Latti.Hackage.Store
+    build-depends:
+        , base          >=4.17 && <5
+        , bytestring    >=0.11 && <0.13
+        , Cabal-syntax  ^>=3.18
+        , containers    >=0.6  && <0.9
+        , directory     >=1.3.7.0 && <1.4
+        , filepath      >=1.4  && <1.6
+        , pubgrub-cabal ^>=0.1
+        , serialise     >=0.2.6 && <0.3
+
+test-suite store
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Store.hs
+    default-language: GHC2021
+    ghc-options:      -threaded
+    build-depends:
+        , base
+        , bytestring
+        , Cabal-syntax
+        , cabal-parsing-description
+        , containers
+        , directory
+        , filepath
+        , latti-hackage
+        , pubgrub-cabal
+        , serialise
