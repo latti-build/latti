@@ -43,8 +43,10 @@ printf '# This machine, from ghc --print-libdir; written by bootstrap.sh.\nghc_l
 ninja -f "$export/build.ninja"
 
 # The executable unit's directory is named by its unit id, and the link
-# writes into its bin/, beside the response file.
-built=$(ls dist-latti/build/latti-*-e-latti-*/bin/latti dist-latti/build/latti-*-e-latti-*/bin/latti.exe 2>/dev/null | head -n 1)
+# writes into its bin/, beside the response file. A build directory that
+# has seen an older export keeps that latti too, under its own unit id, so
+# the one just built is the newest, not the first by name.
+built=$(ls -t dist-latti/build/latti-*-e-latti-*/bin/latti dist-latti/build/latti-*-e-latti-*/bin/latti.exe 2>/dev/null | head -n 1)
 if [ -z "$built" ]; then
     echo "bootstrap: ninja finished but the latti executable is not where the export puts it." >&2
     exit 1
