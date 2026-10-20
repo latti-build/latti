@@ -723,7 +723,7 @@ setupCommandArgs cmd getCommonFlags flags extraArgs =
     -- The 'setupWorkingDir' flag corresponds to a global argument which needs to
     -- be passed before the individual command (e.g. 'configure' or 'build').
     let globalFlags = mempty{Cabal.globalWorkingDir = Cabal.setupWorkingDir (getCommonFlags flags)}
-     in commandShowOptions (Cabal.globalCommand []) globalFlags
+     in commandShowOptions Cabal.globalCommand globalFlags
             ++ (commandName cmd : commandShowOptions cmd flags ++ extraArgs)
 
 -- | The Setup executable for a package, compiled if it is out of date:

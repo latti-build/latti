@@ -59,8 +59,8 @@ defaultGlobalFlags =
     , globalWorkingDir = NoFlag
     }
 
-globalCommand :: [Command action] -> CommandUI GlobalFlags
-globalCommand commands =
+globalCommand :: CommandUI GlobalFlags
+globalCommand =
   CommandUI
     { commandName = ""
     , commandSynopsis = ""
@@ -71,28 +71,7 @@ globalCommand commands =
           ++ "Usage: "
           ++ pname
           ++ " [GLOBAL FLAGS] [COMMAND [FLAGS]]\n"
-    , commandDescription = Just $ \pname ->
-        let
-          commands' = commands ++ [commandAddAction helpCommandUI undefined]
-          cmdDescs = getNormalCommandDescriptions commands'
-          maxlen = maximum $ [length name | (name, _) <- cmdDescs]
-          align str = str ++ replicate (maxlen - length str) ' '
-         in
-          "Commands:\n"
-            ++ unlines
-              [ "  " ++ align name ++ "    " ++ descr
-              | (name, descr) <- cmdDescs
-              ]
-            ++ "\n"
-            ++ "For more information about a command use\n"
-            ++ "  "
-            ++ pname
-            ++ " COMMAND --help\n\n"
-            ++ "Typical steps for installing Cabal packages:\n"
-            ++ concat
-              [ "  " ++ pname ++ " " ++ x ++ "\n"
-              | x <- ["configure", "build", "install"]
-              ]
+    , commandDescription = Nothing
     , commandNotes = Nothing
     , commandDefaultFlags = defaultGlobalFlags
     , commandOptions = \_ ->

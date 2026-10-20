@@ -328,7 +328,7 @@ programDbOptions progDb showOrParseArgs get set =
 
 -- ------------------------------------------------------------
 
--- * GetOpt Utils
+-- * Option Utils
 
 -- ------------------------------------------------------------
 

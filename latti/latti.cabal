@@ -179,7 +179,6 @@ library
         Distribution.Backpack.PreModuleShape
         Distribution.Backpack.ReadyComponent
         Distribution.Backpack.UnifyM
-        Distribution.GetOpt
         Distribution.Lex
         Distribution.ReadE
         Distribution.Simple.Build
