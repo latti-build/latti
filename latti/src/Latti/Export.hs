@@ -1048,7 +1048,10 @@ sourceEdges dist unitGraphs =
 absolutePath :: Context -> SymbolicPath Pkg to -> FilePath
 absolutePath Context{ctxWorkDir} p = normalise (interpretSymbolicPath (Just ctxWorkDir) p)
 
--- | Whether a path is the directory or under it.
+-- | Whether a path is the directory or under it, as written: a path package
+-- outside the project, @root/../pubgrub-hs/pubgrub@, counts as under the
+-- root, so the export names it from the root (@../pubgrub-hs/pubgrub@)
+-- rather than by an absolute path of this machine.
 isUnder :: FilePath -> FilePath -> Bool
 isUnder path dir = splitDirectories (normalise dir) `isPrefixOf` splitDirectories (normalise path)
 
@@ -1060,13 +1063,26 @@ relativePath from to
     | null ups && null downs = "."
     | otherwise = joinPath (ups ++ downs)
   where
-    fromParts = splitDirectories (normalise from)
-    toParts = splitDirectories (normalise to)
+    fromParts = pathComponents from
+    toParts = pathComponents to
     common = commonPrefix fromParts toParts
     ups = map (const "..") (drop (length common) fromParts)
     downs = drop (length common) toParts
     commonPrefix (x : xs) (y : ys) | x == y = x : commonPrefix xs ys
     commonPrefix _ _ = []
+
+-- | A path's components, with each @..@ taken back against the component
+-- before it, as @cd@ does, since 'normalise' keeps them. A path package
+-- outside the project is @root/../pubgrub-hs/pubgrub@ here, and without
+-- this 'relativePath' would count three directories from it up to
+-- @root/dist-latti@ rather than two. A leading @..@, and one at the top of
+-- an absolute path, stays.
+pathComponents :: FilePath -> [FilePath]
+pathComponents = reverse . foldl step [] . splitDirectories . normalise
+  where
+    step (prev : rest) ".."
+        | prev /= "..", not (isAbsolute prev) = rest
+    step acc part = part : acc
 
 -- | A path under the root, relative to it; others as they are.
 relativeToRoot :: FilePath -> FilePath -> FilePath
