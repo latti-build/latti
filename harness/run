@@ -166,13 +166,14 @@ cp "$spec/cabal.project" "$src/cabal.project"
 
 # latti's project file has no index-state. A lock with a header and no
 # packages carries it: latti plans at the lock's index state and solves
-# around the lock for the packages it lacks.
+# around the lock for the packages it lacks. The header's lock-version is
+# Latti.Lock's lockFormatVersion, and latti refuses any other.
 if [ -n "${index_state:-}" ] && [ ! -f "$src/latti.lock" ]; then
     p=$(platform)
     if [ -n "$p" ]; then
         say "seeding latti.lock with index-state $index_state"
         cat >"$src/latti.lock" <<EOF
-lock-version: 1
+lock-version: 2
 compiler: ghc-$("$ghc" --numeric-version)
 platforms: $p
 index-state: $index_state
