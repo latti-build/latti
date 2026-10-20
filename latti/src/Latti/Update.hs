@@ -27,6 +27,7 @@ import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..), repoName)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Utils (die')
+import Latti.DerivedIndex (extendDerivedIndex)
 import Latti.Logger (Logger, logInfo, logWarn, quieter)
 import qualified Hackage.Security.Client as Sec
 
@@ -67,6 +68,10 @@ updateIndex logger repoCtxt = mapM_ update (repoContextRepos repoCtxt)
                 Sec.HasUpdates -> do
                     updateRepoIndexCache logger index
                     logInfo logger $ "Package list of " ++ rname ++ " has been updated."
+
+            -- Whether or not anything was downloaded: a store that is missing
+            -- or behind the index is extended either way.
+            extendDerivedIndex logger index
 
             newTs <- currentIndexTimestamp quiet index
             when (currentTs /= NoTimestamp && newTs /= currentTs)

@@ -96,7 +96,9 @@ import Text.PrettyPrint (
 import Latti.Lock (Lock)
 import Latti.LockedPlan (LockProblem (..), checkPin, planFromLock, planFromResolution)
 import Latti.Namespace (Namespaces)
+import Latti.DerivedIndex (storedLookup)
 import Latti.Solve (World (..), resolveAroundLock)
+import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import qualified Latti.Solve
 import Latti.Locking (LockUse (..), lockFileName, lockSourceHashes, lockTotalIndexState, lockUseKey, usedLock)
 import Distribution.Client.Dependency
@@ -684,6 +686,18 @@ rebuildInstallPlan
                                 (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
                                 (solverSettingActiveRepos solverSettings)
                         pkgConfigDB <- getPkgConfigDb logger progdb
+                        -- The derived index stores the bounds each release's
+                        -- author wrote, which allow-newer and allow-older
+                        -- rewrite (removeBounds); it is not consulted for a
+                        -- release they may apply to.
+                        stored <-
+                            liftIO $
+                                storedLookup
+                                    ( \pid ->
+                                        relaxesPackage (unAllowNewer (solverSettingAllowNewer solverSettings)) pid
+                                            || relaxesPackage (unAllowOlder (solverSettingAllowOlder solverSettings)) pid
+                                    )
+                                    sourcePkgDb
                         let params =
                                 solverParams
                                     (fromFlag (projectConfigVerbosity projectConfigBuildOnly))
@@ -707,6 +721,7 @@ rebuildInstallPlan
                                     , wSources = depResolverSourcePkgIndex params
                                     , wRoots = localPackages
                                     , wConstraints = depResolverConstraints params
+                                    , wStored = stored
                                     }
                             -- A resolution the solver just made: the pins
                             -- of the packages it kept from an old lock are

@@ -61,6 +61,7 @@ module Distribution.Client.Dependency (
     setSolverVerbosity,
     removeLowerBounds,
     removeUpperBounds,
+    relaxesPackage,
     addSetupCabalProfiledDynamic,
     PreSolver(..)
 ) where
@@ -622,6 +623,23 @@ relaxPackageDeps relKind (RelaxDepsSome depsToRelax0) gpd =
             Dependency depName (removeBound relKind relMod verRange) cs
         | otherwise = d -- no-op
 
+-- | Whether 'relaxPackageDeps' may rewrite the description of this release:
+-- under @all@, under an entry not scoped to a package, or under one scoped to
+-- this package or this release. Whether the release depends on the entry's
+-- subject is not looked at, since that needs its description, so an answer of
+-- 'True' may be a rewrite that changes nothing. The derived index
+-- ("Latti.DerivedIndex") holds the descriptions as their authors wrote them,
+-- and answers only where this is 'False'.
+relaxesPackage :: RelaxDeps -> PackageId -> Bool
+relaxesPackage rd _ | not (isRelaxDeps rd) = False
+relaxesPackage RelaxDepsAll _ = True
+relaxesPackage (RelaxDepsSome deps) pid = any inScope deps
+  where
+    inScope (RelaxedDep scope _ _) = case scope of
+        RelaxDepScopeAll -> True
+        RelaxDepScopePackage p0 -> p0 == packageName pid
+        RelaxDepScopePackageId p0 -> p0 == pid
+
 -- | Internal helper for 'relaxPackageDeps'
 removeBound :: RelaxKind -> RelaxDepMod -> VersionRange -> VersionRange
 removeBound RelaxLower RelaxDepModNone = removeLowerBound
@@ -660,7 +678,7 @@ basicInstallPolicy ::
     DepResolverParams
 basicInstallPolicy
     installedPkgIndex
-    (SourcePackageDb sourcePkgIndex sourcePkgPrefs)
+    (SourcePackageDb sourcePkgIndex sourcePkgPrefs _)
     pkgSpecifiers =
         addPreferences
             [ PackageVersionPreference name ver

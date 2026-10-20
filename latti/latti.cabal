@@ -36,6 +36,7 @@ library
         Latti.Analysis.Component
         Latti.Analysis.Sources
         Latti.ConcretePlan
+        Latti.DerivedIndex
         Latti.Directories
         Latti.Execute
         Latti.Export
@@ -280,6 +281,7 @@ library
       , Cabal-syntax ^>=3.18
       , latti-parsing
       , cabal-parsing-description
+      , latti-hackage
       , async      >= 2.0      && < 2.3
       , array      >= 0.4      && < 0.6
       , base16-bytestring >= 1.0 && < 1.1

@@ -21,7 +21,9 @@
 --
 -- Releases are read from the descriptions the index gives the planner,
 -- with the project's packages shadowing the index: a name that is a
--- project package has the project's version and no other. Packages
+-- project package has the project's version and no other. Where the
+-- derived index ("Latti.DerivedIndex") has a release, its stored form is
+-- read instead of the description, which is then never parsed. Packages
 -- installed with the compiler are instances of their own, and those that
 -- cannot be reinstalled have no other.
 --
@@ -81,6 +83,7 @@ import PubGrub.Cabal.Provider (
     constrainTo,
     mkExpand,
     releaseOf,
+    releaseOfStored,
     widenTo,
  )
 import PubGrub.Cabal.Report (reportConflict, reportHeadline)
@@ -98,6 +101,7 @@ import qualified Distribution.Solver.Types.PackageIndex as CI
 import Distribution.Solver.Types.PkgConfigDb (PkgConfigDb, pkgConfigPkgIsPresent)
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
+import Latti.DerivedIndex (StoredLookup (..))
 import Latti.Lock (Lock (..), LockedPackage (..), LockedSource (..))
 import Latti.LockedPlan (Choice (..), Resolution (..))
 import Latti.Logger (Logger, logDebug, logInfo)
@@ -118,6 +122,9 @@ data World = World
     -- ^ the project's packages
     , wConstraints :: [LabeledPackageConstraint]
     -- ^ the project's @constraints:@, which apply to the main plan
+    , wStored :: StoredLookup
+    -- ^ the derived index, which answers for a release of 'wSources' in
+    -- place of parsing its description
     }
 
 -- | Packages held at their locked versions: by name, the version and its
@@ -212,9 +219,10 @@ data Env = Env
     -- ^ the release a solver version stands for; versions compare with
     -- trailing zeros insignificant there, so this is the way back to the
     -- version as the index spells it
-    , envReads :: IO (Int, Int)
-    -- ^ how many releases have been reduced so far, and how many reads
-    -- were answered from those
+    , envReads :: IO (Int, Int, Int)
+    -- ^ how many releases have been reduced so far, how many of those the
+    -- derived index answered for, and how many reads were answered from
+    -- those reduced
     }
 
 newEnv :: World -> IO Env
@@ -226,11 +234,16 @@ newEnv world = do
             case Map.lookup (name, v) seen of
                 Just r -> modifyIORef' repeats (+ 1) >> pure r
                 Nothing -> do
-                    let r = case package name v of
-                            Nothing ->
-                                Left (ParseException (toException (userError (prettyShow name ++ " has no release " ++ T.unpack (PubGrub.pretty v)))))
-                            Just srcpkg ->
-                                Right (releaseOf FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present (srcpkgDescription srcpkg))
+                    r <- case package name v of
+                        Nothing ->
+                            pure (Left (ParseException (toException (userError (prettyShow name ++ " has no release " ++ T.unpack (PubGrub.pretty v))))))
+                        Just srcpkg -> do
+                            -- The stored form, where the derived index has
+                            -- it; the description, which parses, where not.
+                            stored <- lookupStored (wStored world) srcpkg
+                            pure . Right $ case stored of
+                                Just sr -> releaseOfStored FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present sr
+                                Nothing -> releaseOf FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present (srcpkgDescription srcpkg)
                     modifyIORef' memo (Map.insert (name, v) r)
                     pure r
     pure
@@ -244,7 +257,7 @@ newEnv world = do
                     }
             , envLocals = locals
             , envPackage = package
-            , envReads = (,) <$> (Map.size <$> readIORef memo) <*> readIORef repeats
+            , envReads = (,,) <$> (Map.size <$> readIORef memo) <*> storedServed (wStored world) <*> readIORef repeats
             }
   where
     locals = Map.fromList [(packageName p, p) | SpecificSourcePackage p <- wRoots world]
@@ -293,14 +306,16 @@ solveWith logger env preference seeds = do
         count _ = pure ()
     result <- PubGrub.solve (LogAction count) provider seeds
     (decisions, conflicts) <- readIORef counts
-    (reduced, repeated) <- envReads env
+    (reduced, stored, repeated) <- envReads env
     logDebug logger $
         show decisions
             ++ " decisions, "
             ++ show conflicts
             ++ " conflicts; reduced "
             ++ show reduced
-            ++ " releases so far, and served "
+            ++ " releases so far, "
+            ++ show stored
+            ++ " of them from the derived index, and served "
             ++ show repeated
             ++ " repeat reads"
     pure $ case result of

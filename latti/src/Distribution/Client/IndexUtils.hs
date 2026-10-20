@@ -34,6 +34,10 @@ module Distribution.Client.IndexUtils (
     RepoIndexState (..),
     PackageEntry (..),
     updateRepoIndexCache,
+    readIndexCache,
+    Cache (..),
+    IndexCacheEntry (..),
+    indexFile,
     updatePackageIndexCacheFile,
     writeIndexTimestamp,
     currentIndexTimestamp,
@@ -266,6 +270,7 @@ getSourcePackagesAtIndexState logger repoCtxt _ _
             ( SourcePackageDb
                 { packageIndex = mempty
                 , packagePreferences = mempty
+                , packageBlocks = mempty
                 }
             , headTotalIndexState
             , ActiveRepos []
@@ -310,7 +315,7 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
                 RepoSecure{} -> idxState
                 _ -> IndexStateHead
 
-        (pis, deps, isi) <- readRepoIndex logger repoCtxt r idxState'
+        (pis, deps, isi, blocks) <- readRepoIndex logger repoCtxt r idxState'
 
         case idxState' of
             IndexStateHead -> do
@@ -347,6 +352,7 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
                 , rdTimeStamp = isiMaxTime isi
                 , rdIndex = pis
                 , rdPreferences = deps
+                , rdBlocks = blocks
                 }
 
     let activeRepos :: ActiveRepos
@@ -368,7 +374,7 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
             makeTotalIndexState IndexStateHead $
                 Map.fromList
                     [ (n, IndexStateTime ts)
-                    | (RepoData n ts _idx _prefs, _strategy) <- pkgss'
+                    | (RepoData n ts _idx _prefs _blocks, _strategy) <- pkgss'
                     , -- e.g. file+noindex have nullTimestamp as their timestamp
                     ts /= NoTimestamp
                     ]
@@ -382,7 +388,7 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
             Map.fromListWith
                 intersectVersionRanges
                 [ (name, range)
-                | (RepoData _n _ts _idx prefs', _strategy) <- pkgss'
+                | (RepoData _n _ts _idx prefs' _blocks, _strategy) <- pkgss'
                 , Dependency name range _ <- prefs'
                 ]
 
@@ -393,6 +399,7 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
         ( SourcePackageDb
             { packageIndex = pkgs
             , packagePreferences = prefs
+            , packageBlocks = Map.fromList [(rdRepoName rd, rdBlocks rd) | (rd, _strategy) <- pkgss']
             }
         , totalIndexState
         , activeRepos'
@@ -404,6 +411,7 @@ data RepoData = RepoData
     , rdTimeStamp :: Timestamp
     , rdIndex :: PackageIndex (SourcePackage PackageLocation)
     , rdPreferences :: [Dependency]
+    , rdBlocks :: Map PackageId BlockNo
     }
 
 -- | Fold one package index into an accumulator according to a 'CombineStrategy'.
@@ -469,10 +477,10 @@ readRepoIndex ::
     RepoContext ->
     Repo ->
     RepoIndexState ->
-    IO (PackageIndex (SourcePackage PackageLocation), [Dependency], IndexStateInfo)
+    IO (PackageIndex (SourcePackage PackageLocation), [Dependency], IndexStateInfo, Map PackageId BlockNo)
 readRepoIndex logger repoCtxt repo idxState =
     handleNotFound $ do
-        ret@(_, _, isi) <-
+        ret@(_, _, isi, _) <-
             readPackageIndexCacheFile
                 logger
                 mkAvailablePackage
@@ -502,7 +510,7 @@ readRepoIndex logger repoCtxt repo idxState =
                                 ++ unRepoName (localRepoName local)
                                 ++ " repository index: "
                                 ++ show e
-                return (mempty, mempty, emptyStateInfo)
+                return (mempty, mempty, emptyStateInfo, mempty)
             else ioError e
 
     isOldThreshold :: Double
@@ -887,17 +895,17 @@ readPackageIndexCacheFile ::
     (PackageEntry -> pkg) ->
     Index ->
     RepoIndexState ->
-    IO (PackageIndex pkg, [Dependency], IndexStateInfo)
+    IO (PackageIndex pkg, [Dependency], IndexStateInfo, Map PackageId BlockNo)
 readPackageIndexCacheFile logger mkPkg index idxState
     | localNoIndex index = do
         cache0 <- readNoIndexCache logger index
         (pkgs, prefs) <- packageNoIndexFromCache mkPkg cache0
-        pure (pkgs, prefs, emptyStateInfo)
+        pure (pkgs, prefs, emptyStateInfo, mempty)
     | otherwise = do
         (cache, isi) <- getIndexCache logger index idxState
         indexHnd <- openFile (indexFile index) ReadMode
-        (pkgs, deps) <- packageIndexFromCache mkPkg indexHnd cache
-        pure (pkgs, deps, isi)
+        (pkgs, deps, blocks) <- packageIndexFromCache mkPkg indexHnd cache
+        pure (pkgs, deps, isi, blocks)
 
 -- | Read 'Cache' and 'IndexStateInfo' from the repository index file.
 -- Throws IOException if any arise (e.g. the index or its cache are missing).
@@ -911,11 +919,11 @@ packageIndexFromCache ::
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
-    IO (PackageIndex pkg, [Dependency])
+    IO (PackageIndex pkg, [Dependency], Map PackageId BlockNo)
 packageIndexFromCache mkPkg hnd cache = do
-    (pkgs, prefs) <- packageListFromCache mkPkg hnd cache
+    (pkgs, prefs, blocks) <- packageListFromCache mkPkg hnd cache
     pkgIndex <- evaluate $ PackageIndex.fromList pkgs
-    return (pkgIndex, prefs)
+    return (pkgIndex, prefs, blocks)
 
 packageNoIndexFromCache ::
     forall pkg.
@@ -941,7 +949,9 @@ packageNoIndexFromCache mkPkg cache = do
 -- | Read package list
 --
 -- The result package releases and preference entries are guaranteed
--- to be unique.
+-- to be unique. With them comes the tar block of each release's entry, the
+-- revision the masking below keeps, which is what the derived index
+-- ("Latti.Hackage.Store") is keyed by.
 --
 -- Note: 01-index.tar is an append-only index and therefore contains
 -- all .cabal edits and preference-updates. The masking happens
@@ -951,11 +961,11 @@ packageListFromCache ::
     (PackageEntry -> pkg) ->
     Handle ->
     Cache ->
-    IO ([pkg], [Dependency])
-packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
+    IO ([pkg], [Dependency], Map PackageId BlockNo)
+packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty mempty cacheEntries
   where
-    accum !srcpkgs !prefs [] = return (Map.elems srcpkgs, Map.elems prefs)
-    accum srcpkgs prefs (CachePackageId pkgid blockno _ : entries) = do
+    accum !srcpkgs !prefs !blocks [] = return (Map.elems srcpkgs, Map.elems prefs, blocks)
+    accum srcpkgs prefs blocks (CachePackageId pkgid blockno _ : entries) = do
         -- Given the cache entry, make a package index entry.
         -- The magic here is that we use lazy IO to read the .cabal file
         -- from the index tarball if it turns out that we need it.
@@ -966,9 +976,9 @@ packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty cacheEntries
             return (pkg, pkgtxt)
 
         let srcpkg = mkPkg (NormalPackage pkgid pkg pkgtxt blockno)
-        accum (Map.insert pkgid srcpkg srcpkgs) prefs entries
-    accum srcpkgs prefs (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
-        accum srcpkgs (Map.insert pn pref prefs) entries
+        accum (Map.insert pkgid srcpkg srcpkgs) prefs (Map.insert pkgid blockno blocks) entries
+    accum srcpkgs prefs blocks (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
+        accum srcpkgs (Map.insert pn pref prefs) blocks entries
 
     getEntryContent :: BlockNo -> IO ByteString
     getEntryContent blockno = do
