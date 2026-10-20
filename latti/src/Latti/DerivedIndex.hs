@@ -21,13 +21,16 @@ import Control.Exception (bracket, displayException)
 import Control.Exception.Safe (tryAny)
 import Control.Monad (when)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Word (Word32)
 import GHC.Clock (getMonotonicTime)
 import GHC.Conc (getNumProcessors)
+import System.Directory (getFileSize)
+import System.FilePath ((<.>), (</>))
 import System.IO (Handle, IOMode (ReadMode), withBinaryFile)
 import Text.Printf (printf)
 
@@ -36,12 +39,12 @@ import qualified Codec.Archive.Tar.Index as Tar
 import Distribution.PackageDescription.Flat (parseGenericPackageDescriptionMaybe)
 import Distribution.Types.PackageId (PackageIdentifier (..))
 
-import Distribution.Client.IndexUtils (Cache (..), Index (..), IndexCacheEntry (..), indexFile, readIndexCache)
+import Distribution.Client.IndexUtils (Cache (..), Index (..), IndexCacheEntry (..), cacheFile, indexFile, readIndexCache)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (Repo (..), repoName)
 import Distribution.Client.Types.SourcePackageDb (SourcePackageDb (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
-import Latti.Hackage.Store (StoreReader (..), extendStore, openStore)
+import Latti.Hackage.Store (StorePaths (..), StoreReader (..), extendStore, openStore, storePaths)
 import Latti.Logger (Logger, logInfo, logWarn)
 import PubGrub.Cabal.Flatten (StoredRelease, toStored)
 
@@ -49,33 +52,64 @@ import PubGrub.Cabal.Flatten (StoredRelease, toStored)
 -- @.cabal@ revision the index cache lists, parsing on every processor.
 --
 -- The first extension parses the whole index; each later one parses only the
--- revisions added since.
+-- revisions added since. When the store is already current ('sourceStamp')
+-- nothing is read at all: finding out from the index cache what the store
+-- lacks costs ~0.7 s and ~190 MB of peak memory, on an update that otherwise
+-- takes ~0.7 s.
 extendDerivedIndex :: Logger -> Index -> IO ()
 extendDerivedIndex logger index@(RepoIndex _ repo) = do
-    outcome <- tryAny $ do
-        Cache{cacheEntries} <- readIndexCache logger index
-        let wanted = [(blk, pkgName pid, pkgVersion pid) | CachePackageId pid blk _ <- cacheEntries]
-        announced <- newIORef False
-        let progress _ total = do
-                first <- atomicModifyIORef' announced (\seen -> (True, not seen))
-                when first $
-                    logInfo logger $
-                        "Parsing " ++ show total ++ " new .cabal revisions into the derived index..."
-        start <- getMonotonicTime
-        added <-
-            withBinaryFile (indexFile index) ReadMode $ \h ->
-                onEveryProcessor $
-                    extendStore (repoLocalDir repo) wanted (entryBytes h) reduce progress
-        end <- getMonotonicTime
-        when (added > 0) $
-            logInfo logger (printf "Added %d revisions to the derived index in %.0f s." added (end - start))
-    case outcome of
-        Right () -> pure ()
-        Left e ->
-            logWarn logger $
-                "The derived index was not extended ("
-                    ++ displayException e
-                    ++ "); solving parses the .cabal files it lacks until the next latti update."
+    let stampFile = repoLocalDir repo </> "derived-index" <.> "source"
+    before <- sourceStamp index
+    recorded <- either (const Nothing) (Just . B8.unpack) <$> tryAny (BS.readFile stampFile)
+    when (isNothing before || before /= recorded) $ extend stampFile
+  where
+    extend stampFile = do
+        outcome <- tryAny $ do
+            Cache{cacheEntries} <- readIndexCache logger index
+            let wanted = [(blk, pkgName pid, pkgVersion pid) | CachePackageId pid blk _ <- cacheEntries]
+            announced <- newIORef False
+            let progress _ total = do
+                    first <- atomicModifyIORef' announced (\seen -> (True, not seen))
+                    when first $
+                        logInfo logger $
+                            "Parsing " ++ show total ++ " new .cabal revisions into the derived index..."
+            start <- getMonotonicTime
+            added <-
+                withBinaryFile (indexFile index) ReadMode $ \h ->
+                    onEveryProcessor $
+                        extendStore (repoLocalDir repo) wanted (entryBytes h) reduce progress
+            end <- getMonotonicTime
+            when (added > 0) $
+                logInfo logger (printf "Added %d revisions to the derived index in %.0f s." added (end - start))
+            -- Taken after the extension, which rewrote the store's index.
+            after <- sourceStamp index
+            mapM_ (writeFile stampFile) after
+        case outcome of
+            Right () -> pure ()
+            Left e ->
+                logWarn logger $
+                    "The derived index was not extended ("
+                        ++ displayException e
+                        ++ "); solving parses the .cabal files it lacks until the next latti update."
+
+-- | What the store was last extended from, as it is recorded beside it: the
+-- sizes of the index tarball, of its cache and of the store's own index.
+-- 'Nothing' when one of them is missing.
+--
+-- The tarball is append-only, so it grows whenever it gains an entry; the
+-- cache is rewritten from it, so a cache regenerated after an interrupted
+-- update is a different size; and the store's index changes size with every
+-- entry added, so a store deleted or rebuilt by hand never matches a stamp
+-- written before. Equal sizes therefore mean the store holds every revision it
+-- held when they were last recorded. The stamp can only make a store look
+-- behind, which costs one reading of the cache, and never current when it is
+-- not, short of a tarball replaced by another of the same size.
+sourceStamp :: Index -> IO (Maybe String)
+sourceStamp index@(RepoIndex _ repo) = do
+    sizes <-
+        tryAny $
+            mapM getFileSize [indexFile index, cacheFile index, spIndex (storePaths (repoLocalDir repo))]
+    pure (either (const Nothing) (Just . unwords . map show) sizes)
 
 -- | One revision's @.cabal@, at its block in the index tarball. Anything but a
 -- file is no bytes, which no reduction accepts.

@@ -77,6 +77,8 @@ Yes. The same plan, three runs each, alternating, on one machine:
 
 The first `latti update` parses all 201,378 revisions in the index in 69 s
 on 16 processors, and writes 132 MB of data and a 3.2 MB index. A later one
-parses only what the index gained; when it gained nothing, the update takes
-~0.7 s and ~190 MB of peak memory more than without the store, which is
-reading the index cache to find out.
+parses only what the index gained. When it gained nothing, `latti` knows
+without reading the index cache, from the sizes it recorded beside the store
+(`Latti.DerivedIndex`), and the update costs what it did without the store
+(~0.6 s and ~207 MB, three runs each); reading the cache to find out cost
+~0.7 s and ~190 MB of peak memory more.

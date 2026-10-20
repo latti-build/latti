@@ -38,6 +38,7 @@ module Distribution.Client.IndexUtils (
     Cache (..),
     IndexCacheEntry (..),
     indexFile,
+    cacheFile,
     updatePackageIndexCacheFile,
     writeIndexTimestamp,
     currentIndexTimestamp,
