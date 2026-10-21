@@ -1510,7 +1510,8 @@ below (2026-10-21).
   `latti run`.
 
 **Proposed (2026-10-21): the session, `latti repl` and the editor helper.**
-Pending the experiments below; nothing here is implemented.
+Not implemented. The experiments that closed its open questions are at the
+end of this list.
 
 - *One query, the session.* A session is a set of home units, one unit
   file of GHC arguments per home unit, and the package-db stack, computed
@@ -1536,20 +1537,50 @@ Pending the experiments below; nothing here is implemented.
   check against the installed package db. Lattice has no configure step:
   a unit's provider exists before it is built (§8), so a session needs no
   promise.
-- *Unit files.* Per home unit: `-this-unit-id` with the planned unit id,
-  `-working-dir` the package directory, source and include paths relative
-  to it, `-hide-all-packages` and a `-package-id` per direct dependency
-  (GHC resolves one naming a home unit to that unit), the component's
-  extensions, CPP options and module targets. The package-db stack is the
-  non-home closure's per-unit dbs (§9), never a home unit's, so a home
-  library built earlier is not also seen as a package. A project unit's id
-  has no source hash, so the home unit and the built unit have one id.
-  Unit files are written under the project's cache, named by digest, so
-  two calls give the same arguments byte for byte.
+- *Unit files.* Per home unit: the arguments of the component's compile
+  action (§8), less what only a build needs (`--make`, the output
+  directories, the way suffixes, `-O`, `-j`, `-v`), plus
+  `-working-dir` the package directory, against which GHC resolves the
+  relative source and include paths; `-this-package-name`, without which
+  a `PackageImports` import of a home unit (`import "latti-parsing"
+  Latti.Fields.Parser`) finds nothing; and `-hidden-module` for each of a
+  library's `other-modules` and `-reexported-module` for each of its
+  `reexported-modules`, so that a dependent home unit sees what an
+  installed package would expose. `-this-unit-id` is the planned unit id
+  and a `-package-id` names each direct dependency; GHC resolves one
+  naming a home unit to that unit. The package-db stack is the non-home
+  closure's per-unit dbs (§9), never a home unit's. GHC would pick the
+  home unit over a built one of the same id anyway; leaving the db out
+  keeps one unit from having two definitions in the session. A project
+  unit's id has no source hash, so the home unit and the built unit have
+  one id. Unit files are written under the project's cache, named by
+  digest, so two calls give the same arguments byte for byte.
+- *One way for the whole session.* Every unit must be compiled the same
+  way: a unit given `-prof` or `-dynamic` makes the *other* units fail,
+  reading `base`'s interfaces of the wrong way ("mismatched interface
+  file profile tag"). `-O`, `-threaded`, `-fexternal-interpreter` and the
+  extensions may differ per unit. A plan has one profile (§12), so the
+  session checks this rather than arranging it.
+- *Backpack.* An indefinite unit is a home unit like any other. A home
+  unit that instantiates one needs cabal's model in the session: the
+  indefinite unit, one definite unit per instantiation (the component
+  again, with `-this-component-id` and `-instantiated-with`), and the
+  implementing unit, all home; a dependent naming the instantiation as
+  `sig[Str=impl:Str]` against the indefinite home unit is refused by GHC.
+  That session typechecks with `-fno-code -fwrite-interface`; with object
+  code or bytecode GHC 9.12.2 fails (`unknown unit`). So the editor helper
+  supports Backpack, and `latti repl` refuses a session with an
+  instantiation, naming it.
 - *`latti repl [TARGET...]`* builds what the session needs and runs ghci
   with a `-unit @file` per home unit, the first target the active unit.
-  With no target, the package in the current directory, its library
-  active. On GHC before 9.4 it loads one component. It is not `latti run
+  GHCi takes the *last* `-unit` as the active one, so latti passes that
+  unit last. The prompt sees the active unit's own modules only, not those of the
+  home units it depends on, and of the commands `import`, evaluation,
+  `:type` and `:reload` work while `:load` and `:module` are refused
+  ("not supported (yet) in multi-mode", GHC 9.12.2): to evaluate in
+  another component, start `latti repl` on it. With no target, the
+  package in the current directory, its library active. On GHC before 9.4
+  it loads one component. It is not `latti run
   ghci`: that is ghci over built packages, the project as its users see
   it, with no component's flags, no access to `other-modules`, and no
   `:reload` of project code. uv needs only `run python` because an
@@ -1575,13 +1606,18 @@ Pending the experiments below; nothing here is implemented.
   file gets the `latti run ghci` environment. A no-op plan of this
   repository takes about 0.5 s, and HLS asks once per session, not per
   edit.
-- *To be checked by experiment before any of this is decided:* that
-  ghcide accepts `-unit @file` arguments from a `bios` cradle as it does
-  from cabal's; that GHC accepts a home unit whose id is not in any db of
-  the stack while a dependent names it by `-package-id`; which flags GHC
-  requires to agree across units; whether indefinite (Backpack) units can
-  be home units, and if not, that such a component is built instead, a
-  session that this breaks the closure rule for being refused.
+- *Experiments (2026-10-21, GHC 9.12.2, HLS 2.14.0.0)*, on this
+  repository's `latti-parsing` and `cabal-parsing-description` libraries,
+  with unit files made by hand from `latti plan --format json`. GHC typechecks the two
+  as home units (16 and 5 modules) with `latti-parsing`'s own db off the
+  stack, and a change to `latti-parsing` reaches the dependent whether
+  its db is on the stack or not. HLS, given a `bios` program that writes
+  the two `-unit @file` pairs for any file, calls it once for files of
+  both packages, makes one session with both units in place ("Making new
+  HscEnv. In-place unit ids: [...]"), typechecks both in 3.7 s from an
+  empty cache, and reports a renamed `latti-parsing` export as an error
+  in `cabal-parsing-description` with nothing rebuilt. The way, Backpack
+  and GHCi results are in the items above.
 
 ## 14. Windows rules
 
