@@ -392,6 +392,10 @@ package latti
     version: 0.1.0.0
     source: path latti
 
+package latti-engine
+    version: 0.1.0.0
+    source: path latti-engine
+
 package latti-hackage
     version: 0.1.0.0
     source: path latti-hackage
