@@ -882,6 +882,37 @@ function of the plan that happened to be written as IO (filtering
 monitors, is the executor's, wrapped around the actions, never inside
 them.
 
+**Decided (2026-10-21). No incremental query layer; edges are paths.**
+The write-up *Incremental computation, build systems, and inspectable
+graphs* (2026-10-14) separates three responsibilities: an incremental
+query engine for planning (Acar, Adapton, DICE), a symbolic graph
+constructor (Chris Done's applicative-wired monad), and an executor
+(*Build Systems à la Carte*). Lattice builds the executor (§11) and
+neither of the other two now.
+
+- *No query engine.* The planner is the plain function above. What
+  cabal-install's `Rebuild` monad caches between runs is obsolete (the
+  solver plan and the source hashes: the lock is the solver's output,
+  §5, and a workspace unit's id has no source hash), cheap (the project
+  file and the `.cabal` files), or a toolchain probe, which wants one
+  memo keyed by the installation fingerprint (§10), not an engine. If
+  planning time is ever measured to matter, the first remedy is a trace
+  entry per unit's analysis, keyed by the digest of its plan node and the
+  environment fingerprint, in the executor's own trace database (§11):
+  analysis as a cached action, with no second mechanism.
+- *Edges are paths.* A node's inputs and outputs are paths, and the graph
+  is the producer-of-path relation over them, which is Ninja's and
+  Buck2's shape and what the export (§13) proved complete. A symbolic
+  `Value` applicative would be a second edge language saying the same
+  thing, and the identity it leaves open is the key above.
+
+**Proposed, later.** An internal eDSL in the applicative-wired shape, a
+monad that registers nodes and an applicative that wires their outputs
+into inputs, for the analysis to construct the graph with, if it reads
+better than building the IR by hand. It would produce the same
+first-order IR, with the paths derived from the wiring, and change
+nothing in the executor.
+
 **The proof that the graph is complete is that Ninja can run it (§13).**
 A Ninja file is a first-order action graph and nothing else: rules with
 a command line, build statements with explicit, implicit and order-only
@@ -1285,9 +1316,62 @@ exists, and packages on Hackage would not fill it), and treating every
 file under the package directory as an input of every module (one edit
 rebuilds the unit).
 
+**Decided (2026-10-21). The executor.** The primitives above, applied to
+the action graph of §8, replace cabal-install's `Rebuild` monad, its
+file monitors, its dry run and its two-level job control. It is M0's
+engine, built in the prototype before per-module compilation
+(`PLAN.md`, "Before M0: the executor").
+
+- *One scheduler over the whole graph.* The paper's `Tasks` function is a
+  lookup in the graph. A unit boundary is an ordinary edge (a dependent's
+  compile reads the register node's db), so a dependent's modules compile
+  while the dependency's test suite links. cabal-install schedules units
+  topologically and runs a unit's phases in sequence; that is gone.
+- *Suspending on STM.* One thread per demanded key, claim-or-wait on the
+  key's state, so two demands of one key share one run; a job semaphore
+  bounds the spawned processes.
+- *The one monadic fetch* is the discovery node's edge file (§8): a node
+  fetches its static inputs, then the edge file its graph entry names,
+  then the inputs that file adds. The same mechanism as the export's
+  `dyndep`, so the engine and Ninja cannot disagree about the graph.
+- *Constructive traces, one per action.* A trace holds the digests of the
+  static inputs, the discovered inputs with their digests, and the
+  digests of the outputs; lookup is the two-step one above. A dependent's
+  trace holds its producer's output digest (an interface by its ABI hash,
+  anything else by content), which is early cutoff. Nothing is keyed by
+  path and modification time, so there is no configure/build/register
+  split and no `fileMonitorKeyValid`.
+- *The store behind an interface.* The prototype's instance is the output
+  path under its build directory; §9's is the action-keyed
+  content-addressed store with materialisation a separate step. The
+  engine is the same in both.
+- *The dry run and the plan report* read the traces: which are invalid,
+  and which input changed. That replaces `BuildStatusMap` and gives a
+  better reason than it did.
+- *The engine is its own package*, generic over the action type (what to
+  run, its inputs, its outputs, its discovery edge, as a record of
+  functions), with nothing of Cabal in it, so that M0's test, two clones
+  sharing one store and the second build compiling nothing, has a home
+  outside the prototype.
+- *The `--make` compile node's inputs*, until per-module compilation:
+  first the hashed source tree of a checkout (what the file monitor
+  watches today; a tarball's hash is in the lock), then the module-graph
+  plugin as the unit's discovery node, whose JSON names each module's
+  imports and CPP includes, so the inputs are exact with `--make` still
+  compiling. Per-module compiles then only split the node. Discovered
+  Template Haskell inputs (above) come with the second step.
+
+Why not Shake, which has dynamic dependencies, typed oracles and early
+cutoff: Shake keys its database by path and rule in a per-project
+`.shake` directory, while §9 keys the store by action digest, globally,
+with no project build directory; and its rules are closures, so a Shake
+build cannot be the value the export is. The engine is the part of Shake
+Lattice uses, over a graph it already has as data.
+
 **Open.** Whether the unit of an action is one module or one module in all
 its ways. The on-disk format of the trace database (likely a single embedded
-database rather than a journal).
+database rather than a journal); the engine starts with an in-memory map
+serialised on exit and the format is chosen after measuring.
 
 **Later.** Cross-process or cross-machine task execution (an orchestrator
 and builder protocol), which constructive traces make an addition rather

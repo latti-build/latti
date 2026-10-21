@@ -98,12 +98,16 @@ one-shot `ghc -c` through response files (piece 2, minimal); outputs land in
 a global store (piece 1). No `.cabal` reading, no linking beyond one
 executable, no worker.
 
-**Shape.** Start from `Build.System.cloudShake` in the reference library and
-make each part real: a `Key` GADT indexed by value type; `Task` in the
-paper's form over `Monad`; a `Store` interface with a content-addressed file
-area beside it; a suspending scheduler on threads and STM; constructive
-traces that survive the process; values that are digests, with bytes in the
-store and materialisation a separate cheap step.
+**Shape.** The engine is `latti-engine`, built before M0 against the
+prototype's action graph ("Before M0: the executor", below), in
+`Build.System.cloudShake`'s shape: a `Key` GADT indexed by value type;
+`Task` in the paper's form over `Monad`, here a lookup in the graph with
+one monadic fetch for the discovery edge; a `Store` interface; a
+suspending scheduler on threads and STM; constructive traces that survive
+the process. M0 adds the content-addressed file area behind the `Store`
+interface, with values that are digests, bytes in the store and
+materialisation a separate cheap step, and splits the compile node per
+module.
 
 **Questions it must answer.**
 
@@ -386,6 +390,58 @@ M0's engine then takes the action graph as its input, and the Ninja
 export of the per-module plan (static compile edges, one dyndep edge per
 unit from the plugin's JSON) is its oracle: the engine's build and the
 Ninja build of one plan must agree.
+
+### Before M0: the executor in `latti/` (2026-10-21)
+
+Decided in `DESIGN.md` §8 and §11 (2026-10-21): the executor of §11 is
+built now, over the action graph, and replaces cabal-install's `Rebuild`
+monad, `FileMonitor`, `PackageFileMonitor`, `rebuildTargetsDryRun` with
+its `BuildStatusMap`, and `JobControl`; no incremental query layer is
+built, and the symbolic-wiring eDSL is kept for later. Each step is one
+or more commits that build and pass `cabal test all` and
+`latti-projects`. The oracles: `latti-projects` still finds a second
+build up to date, `latti build --dry-run` lists the same units (its
+reasons change), and the export is unchanged.
+
+1. **`latti-engine`.** A new package, nothing of Cabal in it: `Key`,
+   `Digest`, `Trace`; the suspending scheduler on STM with a job
+   semaphore; the constructive-trace rebuilder with the two-step lookup
+   for discovered inputs; the `Store` interface; the trace database as
+   an in-memory map serialised on exit. Generic over the action type
+   through a record of functions: run it, its static inputs, its
+   outputs, its discovery edge, how to read the edges the discovery
+   wrote, and how to read its discovered inputs after it ran. A test
+   suite over a toy graph: early cutoff, a discovery edge, two demands
+   of one key sharing one run, failure stopping dependents and nothing
+   else, and a trace surviving a restart.
+2. **One graph.** The unit kinds (fetch, unpack, configure, setup
+   compile, setup phases, register, test) join the components' actions
+   in one graph keyed as `DESIGN.md` §8 keys them, with the producer map
+   derived from outputs and the unit edges running through the per-unit
+   dbs. `Latti.Execute.execute` is the engine's run function; the
+   modification-time checks inside it go, since the rebuilder is outside
+   it. A checkout's `--make` compile node declares the hashed source tree
+   as its inputs; a tarball's hash is in the lock.
+3. **Replace the builder.** One `build` over the graph replaces
+   `buildUnpackedPackage`'s phase loop and monitors, `rebuildTargetsDryRun`
+   and `JobControl`; the dry run and the plan report read trace validity
+   and the changed input. `RebuildMonad`, `FileMonitor`,
+   `FileMonitor.Types` and `PackageFileMonitor` are deleted.
+4. **Planning without `Rebuild`.** The `rerunIfChanged` sites in
+   `ProjectPlanning` go; the plan is computed every run from the lock,
+   and the toolchain probes (`ghc --info`, `ghc-pkg dump`, program
+   versions) become one memo keyed by the installation fingerprint
+   (`DESIGN.md` §10).
+5. **The plugin as discovery node.** The module-graph plugin (piece 3,
+   brought forward) runs as each unit's discovery node, and its JSON
+   gives the `--make` compile node its exact inputs: the modules'
+   sources, imports and CPP includes. Discovered Template Haskell inputs
+   are read from the `.hi` usages after the compile (`DESIGN.md` §11).
+   This replaces the hashed source tree of step 2. The export's dyndep
+   edge per unit is the oracle.
+
+M0 then splits the compile node per module and puts the
+content-addressed store behind the `Store` interface.
 
 ### Before M0: the solver in `latti/` (2026-10-19)
 
