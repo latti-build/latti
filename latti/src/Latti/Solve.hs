@@ -72,7 +72,7 @@ import Distribution.Types.Version (Version)
 import Distribution.Types.VersionRange (withinRange)
 
 import qualified PubGrub
-import PubGrub.Cabal (Cabal, flagConstraint, request)
+import PubGrub.Cabal (Flag (Flag), Var, flagConstraint, foldFlags, request, varPackage)
 import PubGrub.Cabal.Flatten (FlagModel (..), PkgConfigPresent, allStanzas, noStanzas)
 import PubGrub.Cabal.InstanceSet (InstanceSet (..), sourceInstances)
 import PubGrub.Cabal.Installed (InstalledDb, InstalledPkg (..), mkInstalledDb)
@@ -87,8 +87,7 @@ import PubGrub.Cabal.Provider (
     widenTo,
  )
 import PubGrub.Cabal.Report (reportConflict, reportHeadline)
-import PubGrub.Cabal.Value (Resolved (..), foldFlags)
-import PubGrub.Cabal.Variable (Flag (Flag), varPackage)
+import PubGrub.Cabal.Value (Resolved (..))
 import qualified PubGrub.Cabal.Version as V
 import qualified PubGrub.Cabal.VersionSet as VS
 
@@ -297,7 +296,7 @@ newEnv world = do
 
 -- | Solve one namespace from its seeds. A failure is the proof, and the
 -- names in its conflict set.
-solveWith :: Logger -> Env -> Preference -> [PubGrub.Incompatibility Cabal] -> IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
+solveWith :: Logger -> Env -> Preference -> [PubGrub.Incompatibility Var] -> IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
 solveWith logger env preference seeds = do
     let provider = PubGrub.Provider (mkExpand textLog preference (envInstalledDb env) (envSource env))
     counts <- newIORef (0 :: Int, 0 :: Int)
@@ -327,6 +326,18 @@ solveWith logger env preference seeds = do
                 )
         Left (PubGrub.NoSatisfier var _) ->
             Left ("the solver lost track of " ++ T.unpack (PubGrub.pretty var) ++ "; this is a bug in the solver", Set.empty)
+        -- A seed that is not a request or a constraint, or a value the
+        -- provider chose outside the set it was offered: bugs in this
+        -- module or in pubgrub-cabal, not verdicts on the project.
+        Left (PubGrub.BadSeed inc) ->
+            Left
+                ( "the solver refused a seed about "
+                    ++ unwords (map prettyShow (Set.toList (Set.map varPackage (PubGrub.conflictSet inc))))
+                    ++ "; this is a bug in latti"
+                , Set.empty
+                )
+        Left (PubGrub.BadValue var _ _) ->
+            Left ("the provider chose a value for " ++ T.unpack (PubGrub.pretty var) ++ " outside the set it was offered; this is a bug in latti", Set.empty)
   where
     textLog = LogAction (logDebug logger . T.unpack)
 
