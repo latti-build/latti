@@ -1449,8 +1449,7 @@ from cabal's default. Leaning yes.
   stores the verbosity inside its exceptions, and shares its handles
   between messages and child output. The prototype inherited all of that
   (§17), and every rule in this bullet was blocked by it.
-**Proposed (not yet reviewed as a whole).** `bench`, `repl` (multiple home
-units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
+**Proposed (not yet reviewed as a whole).** `bench`, `check` (typecheck only, `-fno-code`),
 `clean` (workspace environment only, never the store), `doc` (`--open`),
 `new` and `init` (minimal templates), `add` and `remove` (edit
 `build-depends` preserving formatting, through the editing layer above),
@@ -1459,9 +1458,9 @@ units for workspace-wide sessions), `check` (typecheck only, `-fno-code`),
 2026-10-14, above),
 `sdist`, `tool run` (the `uvx` analogue),
 `--watch` on `build` and `test`, `--offline`, `--locked`,
-shell completions. Editor integration via a
-hie-bios cradle or generated `hie.yaml`. Cargo-like output: one line per
-package, errors rendered once.
+shell completions. Cargo-like output: one line per
+package, errors rendered once. `repl` and editor integration are proposed
+below (2026-10-21).
 
 **Proposed (2026-10-14): the rest of `latti run`.**
 
@@ -1509,6 +1508,80 @@ package, errors rendered once.
   source with each component's flags is `latti repl`'s job.
 - §12's open question (dev profile at `-O0`) is most visible through
   `latti run`.
+
+**Proposed (2026-10-21): the session, `latti repl` and the editor helper.**
+Pending the experiments below; nothing here is implemented.
+
+- *One query, the session.* A session is a set of home units, one unit
+  file of GHC arguments per home unit, and the package-db stack, computed
+  by one module (`Latti.Session`) from the plan. `latti repl` and the
+  editor helper are its two consumers, so the editor and the repl cannot
+  disagree about flags.
+- *Home units by GHC's closure rule.* No non-home dependency may depend,
+  transitively, on a home unit. From the requested components, every unit
+  on a dependency path between two home units is a home unit too, a
+  dependency from a repository included (a project that overrides `text`
+  and depends on `aeson` loads `aeson` from its unpacked source). This is
+  cabal's rule (`cabal/doc/internal/multi-repl.md`); the alternative, a
+  built `text`, loses live edits in exactly the case where `text` is being
+  edited.
+- *Build what is not home, and nothing of what is.* Every unit of the
+  session's closure that is not home is built; of each home unit, the
+  actions its compile depends on (autogen, preprocessing and the build
+  tools it needs, C sources to objects) and not its compile. In the action
+  graph (§8): the edges the home units' compile edges depend on, less the
+  other home units' edges.
+- *No promised units.* cabal configures a unit before its dependencies
+  are built with `--promised-dependency`, a waiver of `Setup configure`'s
+  check against the installed package db. Lattice has no configure step:
+  a unit's provider exists before it is built (§8), so a session needs no
+  promise.
+- *Unit files.* Per home unit: `-this-unit-id` with the planned unit id,
+  `-working-dir` the package directory, source and include paths relative
+  to it, `-hide-all-packages` and a `-package-id` per direct dependency
+  (GHC resolves one naming a home unit to that unit), the component's
+  extensions, CPP options and module targets. The package-db stack is the
+  non-home closure's per-unit dbs (§9), never a home unit's, so a home
+  library built earlier is not also seen as a package. A project unit's id
+  has no source hash, so the home unit and the built unit have one id.
+  Unit files are written under the project's cache, named by digest, so
+  two calls give the same arguments byte for byte.
+- *`latti repl [TARGET...]`* builds what the session needs and runs ghci
+  with a `-unit @file` per home unit, the first target the active unit.
+  With no target, the package in the current directory, its library
+  active. On GHC before 9.4 it loads one component. It is not `latti run
+  ghci`: that is ghci over built packages, the project as its users see
+  it, with no component's flags, no access to `other-modules`, and no
+  `:reload` of project code. uv needs only `run python` because an
+  editable install makes the environment the source; in Haskell a built
+  library is a snapshot, which is why cabal (`repl`, `exec ghci`) and
+  stack (`ghci`, `exec ghci`) both have two commands. Making `run ghci`
+  load source would make ghci a special case of `run`; exposing only the
+  flags leaves the build of the session's prerequisites to the user,
+  which is cabal's failure mode.
+- *The editor helper, `latti ide hie-bios [FILE]`.* A hie-bios `bios`
+  program: it reads `HIE_BIOS_ARG`, `HIE_BIOS_OUTPUT` and `HIE_BIOS_DEPS`
+  from the environment, so one `hie.yaml` (`cradle: {bios: {shell:
+  "latti ide hie-bios"}}`) works under `sh` and `cmd.exe` (§14); without
+  them it takes `FILE` and writes to stdout. It writes the session's
+  `-unit @file` arguments for every file, so the whole project session is
+  set up on the first load, and as dependencies the `.cabal` files,
+  `cabal.project` and `latti.lock`. Locking is as in `build` (cargo's
+  `metadata` writes `Cargo.lock` too). Files that belong to no component:
+  the `Setup.hs` or `SetupHooks.hs` of a Custom or Hooks package gets the
+  Setup unit's compile options, interactive; the `Setup.hs` of a Simple
+  or Configure package is an error saying Lattice does not use it, since
+  there is no `Cabal` in its plan to compile it against (§3); any other
+  file gets the `latti run ghci` environment. A no-op plan of this
+  repository takes about 0.5 s, and HLS asks once per session, not per
+  edit.
+- *To be checked by experiment before any of this is decided:* that
+  ghcide accepts `-unit @file` arguments from a `bios` cradle as it does
+  from cabal's; that GHC accepts a home unit whose id is not in any db of
+  the stack while a dependent names it by `-package-id`; which flags GHC
+  requires to agree across units; whether indefinite (Backpack) units can
+  be home units, and if not, that such a component is built instead, a
+  session that this breaks the closure rule for being refused.
 
 ## 14. Windows rules
 
