@@ -30,7 +30,9 @@ Numbered for reference; the order here is not the build order (see §3).
    monadic tasks bounded per unit, suspending parallel scheduler,
    constructive-trace rebuilder, content-addressed output store,
    multi-output actions, self-tracking, persistent traces, cancellation and
-   error propagation.
+   error propagation. Inputs discovered after an action runs (Template
+   Haskell's dependent files, from the `.hi` usages) and the two-step
+   lookup they need in the store (`DESIGN.md` §11, 2026-10-21).
 2. **Toolchain layer.** GHC discovery and fingerprinting via `ghc --info`;
    one-shot compile and link invocations through response files; package
    database writing; the mechanism that builds a GHC-side helper against

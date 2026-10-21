@@ -1243,6 +1243,48 @@ In the paper's table Lattice is **cloud Shake**:
 - Traces persist on disk, shared with the output store, so a fresh clone
   starts warm.
 
+**Decided (2026-10-21). What a compile reads, and when Lattice learns it.**
+`ghc --make` cannot say in advance which files it will read, which is one
+more reason it is not used (§10). With one compile per module, a module's
+inputs fall into three classes, each known at a different time:
+
+- *Before the build:* the module's source, from the static module list
+  (`exposed-modules`, `other-modules`, `hs-source-dirs`, or the
+  preprocessor's output), the generated modules, the flags, and the
+  providers of the unit's dependencies.
+- *After discovery:* the interfaces of the home modules it imports, its
+  boot dependencies, and the files CPP `#include`s. All three come from the
+  module-graph plugin, which runs GHC's own downsweep after CPP and, with
+  `-include-cpp-deps`, reports each module's included files
+  (`pm_extra_src_files`) in the `cpp` array of its JSON. They are edges
+  added by the discovery node (§8), never nodes.
+- *After the compile:* files Template Haskell declares through
+  `addDependentFile`, which is also how `embedFile` and its kin declare
+  theirs. They cannot be known until the splice runs. GHC records each one,
+  with its hash, among the usages of the module's `.hi` file. Lattice reads
+  them back after the compile and records them in the trace as *discovered
+  inputs*, as Ninja's `deps = gcc` and Shake's `needed` do.
+
+The output store looks a compile with discovered inputs up in two steps,
+as Buck2's dep files and ccache's direct mode do: the digest of the inputs
+known beforehand finds the list of paths the last compile discovered, and
+the digest of those paths' contents, added to it, finds the outputs. A
+first compile is never wrong, since there is nothing to hit; afterwards,
+every file the compile declared is in its key. Verifying traces use the
+same list. In the Ninja export (§13) the same inputs need a `depfile` per
+compile edge, which GHC does not write; until a helper writes one from the
+usages, the export does not track them.
+
+What no build system catches without a sandbox: a splice that reads a file
+through `runIO` without declaring it. Lattice does not support it; such a
+module rebuilds only when something it declared changes. Lattice may warn
+when a discovered input under the package directory is missing from
+`extra-source-files`, since `sdist` would then drop it. Alternatives
+rejected: declaring Template Haskell inputs in the `.cabal` file (no field
+exists, and packages on Hackage would not fill it), and treating every
+file under the package directory as an input of every module (one edit
+rebuilds the unit).
+
 **Open.** Whether the unit of an action is one module or one module in all
 its ways. The on-disk format of the trace database (likely a single embedded
 database rather than a journal).
