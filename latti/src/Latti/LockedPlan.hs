@@ -115,6 +115,7 @@ import Distribution.Solver.Types.SolverId (SolverId (..))
 import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
+import Latti.Component (renderComponent)
 import Latti.Lock
 import Latti.Locking (cabalRevision, lockFileName)
 import Latti.Namespace (Namespace (..), Namespaces, renderNamespace, setupNamespace, toolsNamespace)
@@ -366,19 +367,19 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
                 , componentEnabled (enableStanzas stanzas) c
                 ]
             libEdges =
-                [ (CD.componentNameToComponent (componentName c), tagged ns (libraryDep ns pid dep))
+                [ (CD.componentNameToComponent (componentName c), tagged ns (libraryDep ns (depender c) dep))
                 | c <- components
                 , dep@(Dependency name _ _) <- targetBuildDepends (componentBuildInfo c)
                 , name /= self
                 ]
-                    ++ [ (CD.ComponentSetup, tagged sns (setupDep sns pid dep))
+                    ++ [ (CD.ComponentSetup, tagged sns (setupDep sns (prettyShow pid) dep))
                        | Just sbi <- [setupBuildInfo (packageDescription gpd)]
                        , Just sns <- [setupNs]
                        , dep@(Dependency name _ _) <- setupDepends sbi
                        , name /= self
                        ]
             exeEdges =
-                [ (CD.componentNameToComponent (componentName c), tagged tns (exeDep tns pid dep))
+                [ (CD.componentNameToComponent (componentName c), tagged tns (exeDep tns (depender c) dep))
                 | Just tns <- [toolsNs]
                 , c <- components
                 , dep@(ExeDependency name _ _) <- buildToolDepends (componentBuildInfo c)
@@ -398,6 +399,14 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
         pure (spkg, nub (concat [ids | (_, Right ids) <- libEdges ++ exeEdges]), depErrs)
       where
         tagged n = fmap (map (\sid -> (sid, n)))
+        -- Who needs a dependency, in a message. A local package's
+        -- components all count (DESIGN.md §6), so the message names the
+        -- one that asks, a test suite included, in the target syntax. A
+        -- dependency's are its library and executables, and its version
+        -- is what matters.
+        depender c = case local of
+            Just _ -> renderComponent (pkgName pid) (componentName c)
+            Nothing -> prettyShow pid
 
     componentDeps :: [(CD.Component, [SolverId])] -> CD.ComponentDeps [SolverId]
     componentDeps edges =
@@ -428,42 +437,42 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
     -- A library dependency, in the namespace of its depender: the version
     -- the namespace has; failing that, a package installed with the
     -- compiler.
-    libraryDep :: Namespace -> PackageIdentifier -> Dependency -> Either String [SolverId]
+    libraryDep :: Namespace -> String -> Dependency -> Either String [SolverId]
     libraryDep ns from dep@(Dependency name range libs) =
         case versionsIn ns name of
             Nothing -> installedDep from dep name range (toList libs)
             Just vs -> case filter (`withinRange` range) vs of
                 [v] -> Right [PlannedId (PackageIdentifier name v)]
-                [] -> Left (prettyShow from ++ " needs " ++ prettyShow dep ++ ", and " ++ renderNamespace ns ++ " has " ++ unwords [prettyShow (PackageIdentifier name v) | v <- vs])
-                _ -> Left (prettyShow from ++ " needs " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
+                [] -> Left (from ++ " needs " ++ prettyShow dep ++ ", and " ++ renderNamespace ns ++ " has " ++ unwords [prettyShow (PackageIdentifier name v) | v <- vs])
+                _ -> Left (from ++ " needs " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
 
     -- A setup dependency, in the namespace of the package's setup
     -- dependencies. When the compiler's installed packages satisfy every
     -- one of them, that namespace is not solved and has no packages, and
     -- each goes to an installed package.
-    setupDep :: Namespace -> PackageIdentifier -> Dependency -> Either String [SolverId]
+    setupDep :: Namespace -> String -> Dependency -> Either String [SolverId]
     setupDep = libraryDep
 
-    installedDep :: PackageIdentifier -> Dependency -> PackageName -> VersionRange -> [LibraryName] -> Either String [SolverId]
+    installedDep :: String -> Dependency -> PackageName -> VersionRange -> [LibraryName] -> Either String [SolverId]
     installedDep from dep name range libs =
         case sortBy (\a b -> compare (fst b) (fst a)) [(v, ipis) | (v, ipis) <- SI.lookupPackageName installed name, v `withinRange` range] of
             (_, ipis) : _ ->
                 traverse
                     ( \lib -> case [ipi | ipi <- ipis, IPI.sourceLibName ipi == lib] of
                         ipi : _ -> Right (PreExistingId (packageId ipi) (IPI.installedUnitId ipi))
-                        [] -> Left (prettyShow from ++ " needs " ++ prettyShow dep ++ ", and the installed " ++ prettyShow name ++ " lacks that library")
+                        [] -> Left (from ++ " needs " ++ prettyShow dep ++ ", and the installed " ++ prettyShow name ++ " lacks that library")
                     )
                     libs
-            [] -> Left (prettyShow from ++ " needs " ++ prettyShow dep ++ ", which is neither in the resolution nor installed with the compiler")
+            [] -> Left (from ++ " needs " ++ prettyShow dep ++ ", which is neither in the resolution nor installed with the compiler")
 
     -- An executable dependency, in the namespace of the package's tools:
     -- tools are always built, so only the resolution can provide one.
-    exeDep :: Namespace -> PackageIdentifier -> ExeDependency -> Either String [SolverId]
+    exeDep :: Namespace -> String -> ExeDependency -> Either String [SolverId]
     exeDep ns from dep@(ExeDependency name _ range) =
         case filter (`withinRange` range) (fromMaybe [] (versionsIn ns name)) of
             [v] -> Right [PlannedId (PackageIdentifier name v)]
-            [] -> Left (prettyShow from ++ " needs the tool " ++ prettyShow dep ++ ", which the resolution does not provide in " ++ renderNamespace ns)
-            vs -> Left (prettyShow from ++ " needs the tool " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
+            [] -> Left (from ++ " needs the tool " ++ prettyShow dep ++ ", which the resolution does not provide in " ++ renderNamespace ns)
+            vs -> Left (from ++ " needs the tool " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
 
     collect :: [Either String a] -> Either [String] [a]
     collect xs = case [e | Left e <- xs] of

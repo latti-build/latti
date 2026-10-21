@@ -36,6 +36,7 @@ library
         Latti.Analysis.Component
         Latti.Analysis.Sources
         Latti.BuildTools
+        Latti.Component
         Latti.ConcretePlan
         Latti.DerivedIndex
         Latti.Directories
