@@ -8,7 +8,7 @@
 -- once and kept in the __pre-environment__ form
 -- ('PubGrub.Cabal.Flatten.StoredRelease').
 --
--- A copy of @pubgrub-hs@'s @Bridge.Hackage.Store@ (storage format 10 there),
+-- A copy of @pubgrub-hs@'s @Bridge.Hackage.Store@ (storage format 11 there),
 -- kept under the same names so that the two can be compared until latti is
 -- published and @pubgrub-hs@ depends on this package instead. What differs is
 -- said where it differs: the store is extended in place rather than rebuilt,
@@ -138,9 +138,10 @@ import           System.IO                               (IOMode (..),
 -- a different version is ignored rather than misread: a generic CBOR encoding
 -- is positional, so reordering a constructor silently changes meaning.
 --
--- latti's own numbering, from 1. The encoding is @pubgrub-hs@'s format 10.
+-- latti's own numbering, from 1. The encoding is @pubgrub-hs@'s format 11.
+-- 2 since @pubgrub-cabal@ stopped translating @build-tools: greencard@.
 storeFormatVersion :: Int
-storeFormatVersion = 1
+storeFormatVersion = 2
 
 -- These are orphans. They belong here rather than in Cabal-syntax, and wrapping
 -- every type in a newtype to avoid the orphan would cost more clarity than it

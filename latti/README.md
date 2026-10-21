@@ -309,7 +309,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Latti.Orchestration` | plan, select, prune, dry run, build, report; the reduced `ProjectOrchestration`, `CmdBuild` and `CmdTest`; `Latti.Plan` and `Latti.Run` use its phases |
 | `Latti.Run` | `latti run`: what the program is, what to build for it, the GHC package environment, the PATH and data-dir variables, and the spawned program's exit status (`DESIGN.md` §13) |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate`; it then extends the derived index (`Latti.DerivedIndex`) |
-| `Latti.DerivedIndex` | the derived index (`latti-hackage`) as latti uses it: `latti update` extends a repository's store with every `.cabal` revision in its index cache, parsing on every processor, unless the sizes of the tarball, the cache and the store's index, recorded beside the store (`derived-index.source`), say it is already current; a solve reads a release's stored form, by the block `IndexUtils` kept, instead of parsing its description, except for a release `allow-newer` or `allow-older` may rewrite |
+| `Latti.DerivedIndex` | the derived index (`latti-hackage`) as latti uses it: `latti update` extends a repository's store with every `.cabal` revision in its index cache, parsing on every processor, unless the store's format version and the sizes of the tarball, the cache and the store's index, recorded beside the store (`derived-index.source`), say it is already current; a solve reads a release's stored form, by the block `IndexUtils` kept, instead of parsing its description, except for a release `allow-newer` or `allow-older` may rewrite |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
 
 ## What was taken from Cabal and cabal-install-solver, and what changed

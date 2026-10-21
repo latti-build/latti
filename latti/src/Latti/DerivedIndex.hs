@@ -44,7 +44,7 @@ import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (Repo (..), repoName)
 import Distribution.Client.Types.SourcePackageDb (SourcePackageDb (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
-import Latti.Hackage.Store (StorePaths (..), StoreReader (..), extendStore, openStore, storePaths)
+import Latti.Hackage.Store (StorePaths (..), StoreReader (..), extendStore, openStore, storeFormatVersion, storePaths)
 import Latti.Logger (Logger, logInfo, logWarn)
 import PubGrub.Cabal.Flatten (StoredRelease, toStored)
 
@@ -93,8 +93,12 @@ extendDerivedIndex logger index@(RepoIndex _ repo) = do
                         ++ "); solving parses the .cabal files it lacks until the next latti update."
 
 -- | What the store was last extended from, as it is recorded beside it: the
--- sizes of the index tarball, of its cache and of the store's own index.
--- 'Nothing' when one of them is missing.
+-- store's format version, and the sizes of the index tarball, of its cache
+-- and of the store's own index. 'Nothing' when one of them is missing.
+--
+-- The version, because a store of another format is ignored by every lookup
+-- and rebuilt only by an extension: with sizes alone, a latti that bumped the
+-- format would find the stamp current and never rebuild it.
 --
 -- The tarball is append-only, so it grows whenever it gains an entry; the
 -- cache is rewritten from it, so a cache regenerated after an interrupted
@@ -109,7 +113,7 @@ sourceStamp index@(RepoIndex _ repo) = do
     sizes <-
         tryAny $
             mapM getFileSize [indexFile index, cacheFile index, spIndex (storePaths (repoLocalDir repo))]
-    pure (either (const Nothing) (Just . unwords . map show) sizes)
+    pure (either (const Nothing) (Just . unwords . (show storeFormatVersion :) . map show) sizes)
 
 -- | One revision's @.cabal@, at its block in the index tarball. Anything but a
 -- file is no bytes, which no reduction accepts.

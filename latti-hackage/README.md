@@ -11,7 +11,7 @@ replaced (`PLAN.md`, the inventory).
 
 ## Where it comes from
 
-A copy of `pubgrub-hs`'s `Bridge.Hackage.Store` (its storage format 10), under
+A copy of `pubgrub-hs`'s `Bridge.Hackage.Store` (its storage format 11), under
 the same names so that the two can be compared, until latti is published and
 `pubgrub-hs` depends on this package instead. The codec, the record layout and
 the deferred test suites and benchmarks are the same. What differs:
@@ -22,7 +22,7 @@ the deferred test suites and benchmarks are the same. What differs:
 | building | from nothing, by `pubgrub-index` | extended in place by `latti update`, with what is new |
 | parsing | Cabal-syntax's parser, in the store's builder | the caller's; `latti` uses `cabal-parsing-description` |
 | reading | the data file held open for a solve | opened per lookup |
-| format version | 10 | 1 (its own numbering) |
+| format version | 11 | 2 (its own numbering) |
 
 Every revision, because a lock pins an index state, and a release revised
 after that state has a newer block than the one the lock's state reads.
