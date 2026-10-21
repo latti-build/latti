@@ -1,4 +1,4 @@
--- Four of the five packages of this repository, in one project.
+-- Five of the six packages of this repository, in one project.
 -- Cabal-syntax comes from Hackage, so nothing outside the repository is
 -- needed to build these.
 --
@@ -7,6 +7,7 @@ packages:
   latti-parsing
   cabal-parsing-description
   latti-hackage
+  latti-engine
   latti
   -- The solver, from a sibling checkout until how latti depends on it is
   -- settled (PLAN.md, "the solver in latti/"). Not to be pushed as is.

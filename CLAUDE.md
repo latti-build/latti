@@ -74,7 +74,7 @@ this repository:
 
 ## Repository layout
 
-Five Haskell packages. Four form one cabal project (`cabal.project` at the
+Six Haskell packages. Five form one cabal project (`cabal.project` at the
 root). `differential/` has its own `cabal.project`.
 
 | directory | what it is |
@@ -82,6 +82,7 @@ root). `differential/` has its own `cabal.project`.
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
+| `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti` will run its actions through it (`PLAN.md`, "Before M0: the executor"). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
 | `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and all of `cabal-install-solver` as source, cut down the same way; depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
 
@@ -124,9 +125,9 @@ writes the committed export back unchanged. `mise run bootstrap-cabal`
 is the old way, for a machine without an export.
 
 ```console
-# from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti
+# from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti-engine, latti
 cabal build all
-cabal test all                 # golden suites, latti's project-file, lock and build-tools suites, the store's suite; no reference needed
+cabal test all                 # golden suites, latti's project-file, lock and build-tools suites, the store's suite, the engine's suite; no reference needed
 
 # field-layer differential tests and benchmark
 cd differential

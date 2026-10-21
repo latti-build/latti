@@ -403,7 +403,7 @@ or more commits that build and pass `cabal test all` and
 build up to date, `latti build --dry-run` lists the same units (its
 reasons change), and the export is unchanged.
 
-1. **`latti-engine`.** A new package, nothing of Cabal in it: `Key`,
+1. **`latti-engine`** (done 2026-10-21). A new package, nothing of Cabal in it: `Key`,
    `Digest`, `Trace`; the suspending scheduler on STM with a job
    semaphore; the constructive-trace rebuilder with the two-step lookup
    for discovered inputs; the `Store` interface; the trace database as

@@ -1,0 +1,147 @@
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+
+-- | Values hash (DESIGN.md §11). A 'Digest' is the SHA-256 of a value: of a
+-- file's bytes, or of a list of digests, which is how a key is made from
+-- many. The digests of files on disk go through 'FileDigests', a cache in
+-- front of the hashing keyed by a file's modification time and size, so
+-- that a build re-hashes a file only when it looks changed. The cache is
+-- part of the database the build keeps between runs ("Latti.Engine.Trace").
+module Latti.Engine.Digest (
+    -- * Digests
+    Digest,
+    digestHex,
+    hashBytes,
+    hashString,
+    hashDigests,
+    hashFile,
+
+    -- * Files on disk
+    FileStamp (..),
+    FileCache,
+    FileDigests,
+    newFileDigests,
+    snapshotFileDigests,
+    fileDigest,
+    fileDigestAfterWrite,
+) where
+
+import Codec.Serialise (Serialise)
+import Control.Concurrent.STM
+import Control.Exception (IOException, try)
+import qualified Crypto.Hash.SHA256 as SHA256
+import Data.Bits (shiftR, (.&.))
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as Builder
+import qualified Data.ByteString.Short as SBS
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import GHC.Generics (Generic)
+import System.Directory (getFileSize, getModificationTime)
+import System.IO (IOMode (..), withBinaryFile)
+
+-- | A SHA-256, 32 bytes.
+newtype Digest = Digest SBS.ShortByteString
+    deriving stock (Eq, Ord)
+    deriving newtype (Serialise)
+
+instance Show Digest where
+    show = digestHex
+
+digestHex :: Digest -> String
+digestHex (Digest d) = concatMap hex (SBS.unpack d)
+  where
+    hex w = [digit (w `shiftR` 4), digit (w .&. 15)]
+    digit n = "0123456789abcdef" !! fromIntegral n
+
+hashBytes :: BS.ByteString -> Digest
+hashBytes = Digest . SBS.toShort . SHA256.hash
+
+-- | The digest of a string's UTF-8 encoding: paths, mostly.
+hashString :: String -> Digest
+hashString = Digest . SBS.toShort . SHA256.hashlazy . Builder.toLazyByteString . Builder.stringUtf8
+
+-- | One digest from many, in the order given.
+hashDigests :: [Digest] -> Digest
+hashDigests ds =
+    Digest . SBS.toShort . SHA256.finalize $
+        foldl' (\ctx (Digest d) -> SHA256.update ctx (SBS.fromShort d)) SHA256.init ds
+
+-- | The digest of a file's bytes, read in chunks so that the whole file is
+-- never in memory and the handle is closed when the function returns, which
+-- Windows wants before the file can be replaced.
+hashFile :: FilePath -> IO Digest
+hashFile path = withBinaryFile path ReadMode $ \h -> go h SHA256.init
+  where
+    go h ctx = do
+        chunk <- BS.hGetSome h 65536
+        if BS.null chunk
+            then return (Digest (SBS.toShort (SHA256.finalize ctx)))
+            else go h (SHA256.update ctx chunk)
+
+-------------------------------------------------------------------------------
+-- Files on disk
+-------------------------------------------------------------------------------
+
+-- | What a file looked like when it was last hashed: modification time in
+-- nanoseconds since the epoch, and size.
+data FileStamp = FileStamp
+    { stampModified :: Integer
+    , stampSize :: Integer
+    }
+    deriving (Eq, Show, Generic, Serialise)
+
+-- | The cache as a value, for the database.
+type FileCache = Map FilePath (FileStamp, Digest)
+
+-- | The cache in use by a build.
+newtype FileDigests = FileDigests (TVar FileCache)
+
+newFileDigests :: FileCache -> IO FileDigests
+newFileDigests cache = FileDigests <$> newTVarIO cache
+
+snapshotFileDigests :: FileDigests -> IO FileCache
+snapshotFileDigests (FileDigests var) = readTVarIO var
+
+stamp :: FilePath -> IO (Maybe FileStamp)
+stamp path = do
+    r <- try $ do
+        modified <- getModificationTime path
+        size <- getFileSize path
+        return (FileStamp (floor (utcTimeToPOSIXSeconds modified * 1000000000)) size)
+    return (either (\(_ :: IOException) -> Nothing) Just r)
+
+-- | The digest of a file, from the cache when its stamp has not changed,
+-- or 'Nothing' when there is no such file.
+fileDigest :: FileDigests -> FilePath -> IO (Maybe Digest)
+fileDigest files@(FileDigests var) path = do
+    mstamp <- stamp path
+    case mstamp of
+        Nothing -> return Nothing
+        Just st -> do
+            cache <- readTVarIO var
+            case Map.lookup path cache of
+                Just (st', d) | st' == st -> return (Just d)
+                _ -> fileDigestAfterWrite files path
+
+-- | The digest of a file an action has just written: hashed afresh, since
+-- the stamp alone cannot tell a write within the clock's resolution.
+fileDigestAfterWrite :: FileDigests -> FilePath -> IO (Maybe Digest)
+fileDigestAfterWrite (FileDigests var) path = do
+    r <- try (hashFile path)
+    case r of
+        Left (_ :: IOException) -> return Nothing
+        Right d -> do
+            -- The stamp is taken after the hash: if the file changes between
+            -- the two, the stamp is newer than the hashed bytes and the next
+            -- lookup still misses, which is the safe side.
+            mstamp <- stamp path
+            case mstamp of
+                Nothing -> return Nothing
+                Just st -> do
+                    atomically (modifyTVar' var (Map.insert path (st, d)))
+                    return (Just d)
