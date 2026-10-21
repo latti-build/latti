@@ -435,6 +435,227 @@ M3 then adds what this leaves: universal resolution over the declared
 platforms, public sublibraries, ordered sources, `constraints:` and
 `latti why`.
 
+### Before M0: the session, `latti repl` and the editor helper in `latti/` (2026-10-21)
+
+Draft, not started. Proposed in `DESIGN.md` §13 (2026-10-21), after the
+experiments recorded there: a multiple-home-unit session made from the
+plan, `latti repl` and `latti ide hie-bios` as its two consumers. The
+prototype's inherited code stays as it is where the session can use it;
+everything new is `Latti.*`. Each step is one or more commits that build
+and pass `cabal test all`, `latti-projects` and `mise run
+bootstrap-check`; a step that adds modules to `latti.cabal` rewrites the
+bootstrap export in the same commit, since the module list is in the
+plan. Nothing changes what `latti build` produces, except step 1, which
+makes it wait for another latti on the same project.
+
+**What exists.** The compile of a component is data: the `Compile`
+action of `Latti.Action` holds its `GhcOptions`, made by
+`Latti.Analysis.Component.componentActions` from the unit's projected
+`LocalBuildInfo` (`Latti.Provider.localBuildInfo`) and the inventory of
+its sources (`Latti.Analysis.Sources.inventory`). Two callers make that
+list today, each its own way: `InLibrary.build`, from the build flags,
+and `Latti.Export.inLibraryGraph`, from the unit record. The inherited
+`GhcOptions` has `ghcOptUnitFiles` (`-unit @file`) and the Backpack
+fields, and lacks `-working-dir`, `-this-package-name`, `-hidden-module`
+and `-reexported-module`. `Latti.Run` has the spawn, the exit status and
+the environment file a fallback needs. Two latti processes on one project
+are not serialised: nothing locks `dist-latti/`.
+
+0. **Questions left open by the experiments** (scratch, no code in the
+   repository; a day). Each answer goes into `DESIGN.md` §13, and steps 4
+   to 6 follow it. With hand-made unit files, as in the 2026-10-21
+   experiments:
+   - what ghcide does with a file that no unit of the returned session
+     contains (a script, a Simple package's `Setup.hs`): whether it
+     reports it, adds it to some unit, or breaks the session. This
+     decides whether the helper returns one session for every file or a
+     different answer for those files;
+   - a library, its test suite and an executable of one package as three
+     home units (`with-split`): several units with a `Main`, and a
+     package's components depending on its own library;
+   - Template Haskell in one home unit that runs code from another, in
+     HLS and in `ghci`;
+   - C sources in a home library, their objects given on the command
+     line, used through Template Haskell and from the GHCi prompt; and a
+     C source that includes a `foreign export` stub, which exists only
+     after the Haskell compile;
+   - HLS over the `backpack` fixture's session (typechecks in GHC; HLS
+     untested);
+   - what HLS does when the bios program fails, and whether it reloads
+     when a file in `HIE_BIOS_DEPS` changes after a failure: a `.cabal`
+     file being edited fails to parse half of the time;
+   - the interpreter's way: whether a session on this machine's dynamic
+     GHC loads the dependencies' shared libraries as built (`-static
+     -dynamic-too`), and what fails if a dependency was built without
+     them.
+
+1. **A lock on the project's build directory.** `latti` takes an
+   exclusive lock on a file in `dist-latti/` for as long as it plans or
+   builds, and says so when it waits ("Waiting for another latti on this
+   project"), as cargo does on its build directory. An editor runs the
+   helper while the user runs `latti build`; without the lock both build
+   the same unit into the same directory. `GHC.IO.Handle.Lock` (`hLock`)
+   in `base` works on Windows too. `latti run` holds it while it builds,
+   not while the program runs. Every command but `update` takes it:
+   even a dry run writes `plan.json`, and `latti plan` unpacks sources,
+   so no command only reads. A decision of its own: recorded in `DESIGN.md` §9
+   before the code, with the store's locking in mind (the store will need
+   one per output, not per project).
+
+2. **The missing GHC flags.** `GhcOptions` gains `ghcOptWorkingDir`,
+   `ghcOptThisPackageName`, `ghcOptHiddenModules` and
+   `ghcOptReexportedModules`, rendered by `renderGhcOptions` for GHC 9.4
+   and later. A test in `cabal test` renders each and checks the
+   arguments. Nothing sets them yet. Response-file quoting: a unit file is
+   a response file, so arguments go through the same escaping as
+   `runGHCWithResponseFile`'s (`escapeArgs`), with a test for a path with
+   a space, which every Windows home directory with a full name has.
+
+3. **One function from a unit to its components' actions.** Factor out
+   of `InLibrary.build` and `Latti.Export.inLibraryGraph` the function
+   both compute: a concrete in-library unit, its providers and its
+   programs to the `LocalBuildInfo` (with the configure action's
+   `.buildinfo` merged for a Configure unit), and per component, in build
+   order, its `TargetInfo`, inventory and actions. The builder, the
+   export and the session (step 5) call it. A refactor: the export of
+   this repository and of every fixture is unchanged, which
+   `bootstrap-check` and `latti-projects` show.
+
+4. **`Latti.Session.Select`: the home units.** A pure function over the
+   plan's unit graph (an adjacency map and what each unit is, so that its
+   tests need no plan): given the requested components, the home units by
+   GHC's closure rule (every unit on a path between two home units is
+   home), and the reasons a session cannot be made, each naming the unit:
+   - a unit the rule makes home that has no actions: a pre-existing unit
+     of the compiler's db, or a Custom or Hooks package, which builds
+     through its Setup executable. Such a package of the project is built
+     like a dependency instead, and its own files get no flags (step 6
+     says so to the editor);
+   - for `repl` only, an instantiation of an indefinite unit (code
+     generation fails, `DESIGN.md` §13).
+
+   The requested components: for the helper, every component of every
+   project package that builds in-library, test suites and benchmarks
+   included (§6); for `repl`, its targets. A unit from a repository the
+   rule makes home is shown in the plan printout as such ("home: depends
+   on `text`, which is a project package"). Tests: the `p → q → r`
+   example of GHC's guide, a project override with dependents from a
+   repository, a Custom package on a path between two home units,
+   Backpack.
+
+5. **`Latti.Session`: the session made and written.** From the plan and
+   the home units:
+   1. *Build what is not home.* The direct non-home dependencies of the
+      home units, libraries and `build-tool-depends` executables, are
+      the targets of `buildSelected`, unchanged: by the closure rule their
+      closure contains no home unit. A unit from a repository that is
+      home has its sources fetched and unpacked (`Latti.Plan.ensureSources`).
+   2. *Prepare each home unit.* Step 3's function, then every action
+      before the component's `Compile` (autogen, preprocessing, the
+      `.hs-boot` copies, `Discover`), run by `Latti.Execute.execute`,
+      and the extra sources as step 0 found they must be. Nothing is
+      compiled. Every step is the build's own action, so the rebuilder
+      that skips a preprocessed module that is up to date applies.
+   3. *The unit file.* The `Compile` action's `GhcOptions` with the mode,
+      the output directories, the way and its suffixes, the optimisation
+      level, the job count and the verbosity removed; `-working-dir` the
+      unit's package directory; `-this-package-name` the package name
+      the unit's provider registers (for a sublibrary, as its record
+      names it, which step 0 or a fixture settles); `-hidden-module` for
+      each module a library does not expose, `other-modules` and
+      autogen modules among them, and `-reexported-module` for each
+      reexport; the package-db stack without any home unit's own db.
+      Rendered, escaped, and written to `dist-latti/cache/session/`
+      under its digest, so an unchanged session is the same files.
+   4. *The checks.* One way for the session: the interpreter's, with
+      the dependencies built in it (step 0's last question).
+
+   The result, `Session`, is the home units, in order, with their unit
+   files, and for each source file of a home component, the unit it
+   belongs to. `latti plan` gains nothing: the session is not an action
+   graph.
+
+6. **`latti ide hie-bios [FILE]`.** A new command group, `ide`, with
+   one command, following `cli-guidelines`. The file is `HIE_BIOS_ARG`,
+   else the argument; the arguments go to `HIE_BIOS_OUTPUT`, else to
+   standard output; the dependencies (every project `.cabal` file,
+   `cabal.project`, `latti.lock`) go to `HIE_BIOS_DEPS` when it is set,
+   written before planning, so that a `.cabal` file that fails to parse
+   is still watched. Messages go to standard error, which HLS logs. The
+   lock is written as `build` writes it, so a second call finds it
+   unchanged and HLS does not reload for it. The answer by file:
+   - in a home unit: the session, `-unit @file` per home unit;
+   - the `Setup.hs` of a Custom package, or the `SetupHooks.hs` of a
+     Hooks one, in the project: the Setup executable's compile options
+     (`setupCompileOptions`), interactive, with the setup closure built
+     and the setup macros header written, naming the package's own file
+     rather than the copy the build compiles;
+   - a file of a Custom or Hooks package's components: an error saying
+     latti builds that package through its Setup and cannot give its
+     flags;
+   - the `Setup.hs` of a Simple or Configure package: an error saying
+     latti does not use it;
+   - any other file: what step 0 found. Either the session, or the
+     `latti run ghci` environment as flags (the environment file's dbs and
+     `-package-id`s), with the file as the target.
+
+   With GHC before 9.4 the answer is the owning component's flags alone.
+   The repository's `README.md` gains the `hie.yaml`, and the `with-ghc:`
+   line a project with `with-compiler:` needs. `latti ide init`, which
+   would write that file, waits until the two lines prove too few.
+
+7. **`latti repl [TARGET...]`.** Targets as `build` takes them; with
+   none, the package in the current directory, its library first, as
+   `latti run` picks its program. Build the session for those components
+   (step 5), then run `ghc --interactive` with the unit files, the first
+   target's unit last, since GHCi makes the last `-unit` the active one.
+   An instantiation of an indefinite unit is refused, naming it. The
+   spawn, the Ctrl-C handling and the exit status are `latti run`'s,
+   moved into one function both use. With GHC before 9.4, the first
+   target alone, with its flags.
+
+8. **Tests.** `cabal test`: step 2's rendering and step 4's selection.
+   `latti-projects`:
+   - `with-split`: `latti ide hie-bios` on a library module, the test
+     suite's main and the executable's main gives one session; `ghc
+     --make -fno-code` with those arguments succeeds; an edit to the
+     library that breaks the test suite fails that compile with nothing
+     rebuilt; a module the test suite imports from the library's
+     `other-modules` fails, as it fails `latti build`; `latti repl` with
+     a script on standard input evaluates a library function and exits
+     with ghci's status;
+   - `configure`: the session sees what the `.buildinfo` adds;
+   - `custom` and `hooks`: `Setup.hs` and `SetupHooks.hs` get flags
+     that typecheck them; a file of the package's library gets step 6's
+     error;
+   - `backpack`: the helper's session typechecks; `latti repl` refuses,
+     naming the instantiation;
+   - a new fixture, `multi`: two packages, one importing the other with
+     `PackageImports`, a sublibrary, `reexported-modules`, a C source,
+     and Template Haskell that crosses units;
+   - a new fixture for the closure rule: a project package that
+     overrides a Hackage package another dependency of the project
+     depends on, so the session makes that dependency home.
+
+   A local script, `harness/hls-session` (not CI, like the harnesses),
+   runs `haskell-language-server` headless over a fixture and over this
+   repository with `hie.yaml` pointing at the helper, and checks that every
+   file loads.
+
+9. **Dogfooding and documentation.** This repository gets a `hie.yaml`
+   using the helper, once step 8 passes on it. `latti/README.md` lists
+   the two commands with their departures from `DESIGN.md`, and the
+   session's place among the build directory's caches. If the user
+   decides, the `DESIGN.md` §13 entry moves from proposed to decided.
+   The Windows VM runs step 8's fixtures once it has GHC; `-working-dir`
+   with drive letters and the `shell:` form under `cmd.exe` are what is
+   untested there.
+
+The session is a consumer of the plan and the actions, so M0 changes its
+internals and not its interface: once the engine schedules modules,
+"every action before the compile" becomes "every action the home units'
+module compiles depend on", and the unit files stay as they are.
+
 ### M3. Solver and lock
 
 **Proves** resolution, `latti.lock`, and explanations.
