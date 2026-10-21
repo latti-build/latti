@@ -482,10 +482,24 @@ settled, which happens before anything is pushed.
    and `pubgrub-cabal` does not read it; whether Lattice honours Hackage
    deprecations is open. PubGrub takes 30 s on `hls` against 6.7 s, in
    its core (version comparison, unit propagation); with `pubgrub-hs`.
-4. **Deletion** (waits on the two findings of step 3). `Distribution.Solver.Modular*` and the solver half of
-   `Distribution.Client.Dependency` go; resolution errors are PubGrub's
-   proofs. `Distribution.Solver.Types.*` stays as the plan's types until
-   the target graph (piece 7) replaces them.
+   Run again 2026-10-21, before the deletion, with the derived index and
+   `pubgrub-hs`'s speed work, the modular solver called in the same
+   process on the same `DepResolverParams` as PubGrub, every project from
+   a lock holding only its index state: this repository (102 packages)
+   and every fixture give the same packages, versions and automatic
+   flags; `hls` (248) differs in `open-browser` alone, as before. The
+   solve takes 4.8 s on `hls` against the modular solver's 3.8 s (medians
+   of three); on the smaller projects it is below the noise of a run.
+4. **Deletion** (done 2026-10-21). `Distribution.Solver.Modular*` (27
+   modules, about 5,700 lines), the types only it read, the solver half
+   of `Distribution.Client.Dependency` and the solver settings of the
+   project configuration are gone; resolution errors are PubGrub's
+   proofs. The rest of `Distribution.Solver.Types.*` (17 modules) stays as
+   the plan's types until the target graph (piece 7) replaces them. The
+   comparison of step 3 can be run again from the revision before the
+   deletion. Open: whether Lattice honours Hackage deprecations
+   (`preferred-versions`), which the modular solver read as preferences
+   and PubGrub does not.
 
 M3 then adds what this leaves: universal resolution over the declared
 platforms, public sublibraries, ordered sources, `constraints:` and

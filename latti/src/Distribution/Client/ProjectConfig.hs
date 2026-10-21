@@ -68,9 +68,6 @@ import Distribution.Pretty (prettyShow)
 import Latti.BuildTools (desugarBuildTools)
 import Latti.Logger (Logger, logWarn)
 
-import Distribution.Client.Dependency (
-    PreSolver (AlwaysModular),
- )
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
     DistDirLayout (..),
@@ -136,7 +133,6 @@ import Distribution.Simple.Utils (
 import Distribution.Solver.Types.ConstraintSource
 import Distribution.Solver.Types.PackageConstraint
 import Distribution.Solver.Types.ProjectConfigPath
-import Distribution.Solver.Types.Settings
 import Distribution.Solver.Types.SourcePackage
 import Distribution.System (
     Platform,
@@ -294,54 +290,23 @@ resolveSolverSettings
         solverSettingRemoteRepos = fromNubList projectConfigRemoteRepos
         solverSettingLocalNoIndexRepos = fromNubList projectConfigLocalNoIndexRepos
         solverSettingConstraints = solverCabalLibConstraints ++ projectConfigConstraints
-        solverSettingPreferences = projectConfigPreferences
         solverSettingFlagAssignment = packageConfigFlagAssignment projectConfigLocalPackages
         solverSettingFlagAssignments =
             fmap
                 packageConfigFlagAssignment
                 (getMapMappend projectConfigSpecificPackage)
-        solverSettingCabalVersion = flagToMaybe projectConfigCabalVersion
-        solverSettingSolver = fromFlag projectConfigSolver
         solverSettingAllowOlder = fromMaybe mempty projectConfigAllowOlder
         solverSettingAllowNewer = fromMaybe mempty projectConfigAllowNewer
-        solverSettingMaxBackjumps = case fromFlag projectConfigMaxBackjumps of
-            n
-                | n < 0 -> Nothing
-                | otherwise -> Just n
-        solverSettingReorderGoals = fromFlag projectConfigReorderGoals
-        solverSettingCountConflicts = fromFlag projectConfigCountConflicts
-        solverSettingFineGrainedConflicts = fromFlag projectConfigFineGrainedConflicts
-        solverSettingMinimizeConflictSet = fromFlag projectConfigMinimizeConflictSet
-        solverSettingStrongFlags = fromFlag projectConfigStrongFlags
-        solverSettingAllowBootLibInstalls = fromFlag projectConfigAllowBootLibInstalls
-        solverSettingOnlyConstrained = fromFlag projectConfigOnlyConstrained
         solverSettingIndexState = flagToMaybe projectConfigIndexState
         solverSettingActiveRepos = flagToMaybe projectConfigActiveRepos
-        solverSettingIndependentGoals = fromFlag projectConfigIndependentGoals
-        solverSettingPreferOldest = fromFlag projectConfigPreferOldest
 
         ProjectConfigShared{..} = defaults <> projectConfigShared
 
         defaults =
             mempty
-                { projectConfigSolver = Flag AlwaysModular
-                , projectConfigAllowOlder = Just (AllowOlder mempty)
+                { projectConfigAllowOlder = Just (AllowOlder mempty)
                 , projectConfigAllowNewer = Just (AllowNewer mempty)
-                , projectConfigMaxBackjumps = Flag defaultMaxBackjumps
-                , projectConfigReorderGoals = Flag (ReorderGoals False)
-                , projectConfigCountConflicts = Flag (CountConflicts True)
-                , projectConfigFineGrainedConflicts = Flag (FineGrainedConflicts True)
-                , projectConfigMinimizeConflictSet = Flag (MinimizeConflictSet False)
-                , projectConfigStrongFlags = Flag (StrongFlags False)
-                , projectConfigAllowBootLibInstalls = Flag (AllowBootLibInstalls False)
-                , projectConfigOnlyConstrained = Flag OnlyConstrainedNone
-                , projectConfigIndependentGoals = Flag (IndependentGoals False)
-                , projectConfigPreferOldest = Flag (PreferOldest False)
                 }
-
--- | cabal-install's default limit on solver backjumps.
-defaultMaxBackjumps :: Int
-defaultMaxBackjumps = 4000
 
 -- | Resolve the project configuration, with all its optional fields, into
 -- 'BuildTimeSettings' with no optional fields (by applying defaults).

@@ -16,7 +16,6 @@ module Distribution.Solver.Types.ProjectConfigPath
     -- * Messages
     , docProjectConfigPath
     , docProjectImportedBy
-    , docProjectConfigPathFailReason
     , quoteUntrimmed
 
     -- * Checks and Normalization
@@ -43,7 +42,6 @@ import qualified System.FilePath as FP (splitPath)
 import qualified System.FilePath.Posix as Posix
 import qualified System.FilePath.Windows as Windows
 import qualified Data.List.NonEmpty as NE
-import Distribution.Solver.Modular.Version (VR)
 import Distribution.Pretty (prettyShow, Pretty(..))
 import Distribution.Utils.String (trim)
 import Text.PrettyPrint
@@ -193,18 +191,6 @@ docProjectImportedBy (ProjectConfigPath (_ :| ps)) = vcat $
 -- | If the path has leading or trailing spaces then show it quoted.
 quoteUntrimmed :: FilePath -> Doc
 quoteUntrimmed s = if trim s /= s then quotes (text s) else text s
-
-docProjectConfigPathFailReason :: VR -> ProjectConfigPath -> Doc
-docProjectConfigPathFailReason vr pcp
-    | ProjectConfigPath (p :| []) <- pcp =
-        constraint p
-    | ProjectConfigPath (p :| ps) <- pcp = vcat
-        [ constraint p
-        , cat [nest 2 $ text "imported by:" <+> text l | l <- ps ]
-        ]
-    where
-        pathRequiresVersion p = text p <+> text "requires" <+> text (prettyShow vr)
-        constraint p = parens $ text "constraint from" <+> pathRequiresVersion p
 
 -- | The root of the path, the project itself.
 projectConfigPathRoot :: ProjectConfigPath -> FilePath

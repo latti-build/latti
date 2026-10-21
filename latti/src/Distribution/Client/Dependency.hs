@@ -14,85 +14,55 @@
 --
 -- Top level interface to dependency resolution.
 module Distribution.Client.Dependency (
-    -- * The main package dependency resolver
+    -- * The solver's inputs
     DepResolverParams (..),
-    resolveDependencies,
-    ResolverFailure (..),
-    validateSolverResult,
-    Progress (..),
-    foldProgress,
-
-    -- * Alternate, simple resolver that does not do dependencies recursively
-    resolveWithoutDependencies,
-
-    -- * Constructing resolver policies
+    basicInstallPolicy,
+    PackageSpecifier (..),
     PackageProperty (..),
     PackageConstraint (..),
     scopeToplevel,
-    PackagesPreferenceDefault (..),
-    PackagePreference (..),
-
-    -- ** Standard policy
-    basicInstallPolicy,
-    PackageSpecifier (..),
-
-    -- ** Extra policy options
-    upgradeDependencies,
-    reinstallTargets,
-
-    -- ** Policy utils
     addConstraints,
-    addPreferences,
-    setPreferenceDefault,
-    setReorderGoals,
-    setCountConflicts,
-    setFineGrainedConflicts,
-    setMinimizeConflictSet,
-    setIndependentGoals,
-    setAvoidReinstalls,
-    setShadowPkgs,
-    setStrongFlags,
-    setAllowBootLibInstalls,
-    setOnlyConstrained,
-    setMaxBackjumps,
-    setEnableBackjumping,
-    setSolveExecutables,
-    setGoalOrder,
-    setSolverVerbosity,
     removeLowerBounds,
     removeUpperBounds,
     relaxesPackage,
-    addSetupCabalProfiledDynamic,
-    PreSolver(..)
+
+    -- * Checking a plan
+    validateSolverResult,
+    Progress (..),
+    foldProgress,
 ) where
 
-import Distribution.Verbosity (VerbosityLevel (..))
-import Distribution.Pretty ( prettyShow, Pretty(..) )
+import Distribution.Pretty (prettyShow)
+
 import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
 import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
-import Distribution.Client.Types.AllowNewer
-    ( AllowNewer(..),
-      AllowOlder(..),
-      RelaxDepMod(..),
-      RelaxDepScope(..),
-      RelaxDepSubject(..),
-      RelaxDeps(..),
-      RelaxedDep(..),
-      isRelaxDeps )
-import Distribution.Client.Types.PackageLocation
-    ( PackageLocation )
-import Distribution.Client.Types.PackageSpecifier
-    ( PackageSpecifier(..),
-      pkgSpecifierConstraints,
-      pkgSpecifierTarget )
-import Distribution.Client.Types.SourcePackageDb
-    ( SourcePackageDb(SourcePackageDb) )
+import Distribution.Client.Types.AllowNewer (
+    AllowNewer (..),
+    AllowOlder (..),
+    RelaxDepMod (..),
+    RelaxDepScope (..),
+    RelaxDepSubject (..),
+    RelaxDeps (..),
+    RelaxedDep (..),
+    isRelaxDeps,
+ )
+import Distribution.Client.Types.PackageLocation (
+    PackageLocation,
+ )
+import Distribution.Client.Types.PackageSpecifier (
+    PackageSpecifier (..),
+    pkgSpecifierConstraints,
+ )
+import Distribution.Client.Types.SourcePackageDb (
+    SourcePackageDb (SourcePackageDb),
+ )
 import Distribution.Client.Utils (
     MergeResult (..),
     duplicatesBy,
     mergeBy,
  )
 import qualified Distribution.Utils.Graph as Graph
+
 import Distribution.Compiler (
     CompilerInfo (..),
  )
@@ -101,9 +71,7 @@ import Distribution.Package (
     PackageId,
     PackageIdentifier (PackageIdentifier),
     PackageName,
-    mkPackageName,
     packageName,
-    packageVersion,
  )
 import qualified Distribution.PackageDescription as PD
 import Distribution.PackageDescription.Configuration (
@@ -112,20 +80,6 @@ import Distribution.PackageDescription.Configuration (
 import qualified Distribution.PackageDescription.Configuration as PD
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as InstalledPackageIndex
-import Distribution.Simple.Setup (
-    asBool,
- )
-import Distribution.Solver.Modular (
-    PruneAfterFirstSuccess (..),
-    SolverConfig (..),
-    modularResolver,
- )
-import Distribution.Solver.Modular.Message (
-    renderSummarizedMessage,
- )
-import Distribution.Solver.Types.SummarizedMessage (
-    SummarizedMessage (..),
- )
 import Distribution.System (
     Platform,
  )
@@ -135,19 +89,12 @@ import Distribution.Types.DependencySatisfaction (
  )
 import Distribution.Version
 
-import Distribution.Simple.Utils (ordNub)
 import Distribution.Solver.Types.ComponentDeps (ComponentDeps)
 import qualified Distribution.Solver.Types.ComponentDeps as CD
-import Distribution.Solver.Types.ConstraintSource
-import Distribution.Solver.Types.DependencyResolver
-import Distribution.Solver.Types.InstalledPreference as Preference
 import Distribution.Solver.Types.LabeledPackageConstraint
 import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PackageConstraint
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
-import Distribution.Solver.Types.PackagePath
-import Distribution.Solver.Types.PackagePreferences
-import Distribution.Solver.Types.PkgConfigDb (PkgConfigDb)
 import Distribution.Solver.Types.Progress
 import Distribution.Solver.Types.ResolverPackage
 import Distribution.Solver.Types.Settings
@@ -156,146 +103,38 @@ import Distribution.Solver.Types.SolverPackage (
     SolverPackage (SolverPackage),
  )
 import Distribution.Solver.Types.SourcePackage
-import Distribution.Solver.Types.Variable
 
 import Control.Exception (
     assert,
  )
-import Data.Either (partitionEithers)
 import Data.Foldable (Foldable (..), fold)
 import Data.Function (on)
 import Data.List (
     intercalate,
-    maximumBy,
     nubBy,
     sort,
     sortBy,
  )
 import qualified Data.Map as Map
-import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, isJust, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Ord (comparing)
-import Data.Set (Set)
-import qualified Data.Set as Set
-
-import Distribution.Parsec (Parsec (..))
-import Text.PrettyPrint (text)
-
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
-import Data.Char (isAlpha, toLower)
-import qualified Distribution.Compat.CharParsing as P
-import Distribution.Utils.Structured (Structured)
-import GHC.Generics (Generic)
 
 -- ------------------------------------------------------------
 
--- * High level planner policy
+-- * The solver's inputs
 
 -- ------------------------------------------------------------
 
--- | The set of parameters to the dependency resolver. These parameters are
--- relatively low level but many kinds of high level policies can be
--- implemented in terms of adjustments to the parameters.
+-- | What the planner gives the solver ("Latti.Solve"): the constraints, and
+-- the installed and source packages it chooses from. cabal-install's modular
+-- solver also took targets, preferences and its search settings here; latti
+-- resolves with PubGrub, whose roots are the project's packages and which
+-- reads none of those, so they went with the modular solver (2026-10-21).
 data DepResolverParams = DepResolverParams
-    { depResolverTargets :: Set PackageName
-    , depResolverConstraints :: [LabeledPackageConstraint]
-    , depResolverPreferences :: [PackagePreference]
-    , depResolverPreferenceDefault :: PackagesPreferenceDefault
+    { depResolverConstraints :: [LabeledPackageConstraint]
     , depResolverInstalledPkgIndex :: InstalledPackageIndex
     , depResolverSourcePkgIndex :: PackageIndex.PackageIndex (SourcePackage PackageLocation)
-    , depResolverReorderGoals :: ReorderGoals
-    , depResolverCountConflicts :: CountConflicts
-    , depResolverFineGrainedConflicts :: FineGrainedConflicts
-    , depResolverMinimizeConflictSet :: MinimizeConflictSet
-    , depResolverIndependentGoals :: IndependentGoals
-    , depResolverAvoidReinstalls :: AvoidReinstalls
-    , depResolverShadowPkgs :: ShadowPkgs
-    , depResolverStrongFlags :: StrongFlags
-    , depResolverAllowBootLibInstalls :: AllowBootLibInstalls
-    -- ^ Whether to allow base and its dependencies to be installed.
-    , depResolverOnlyConstrained :: OnlyConstrained
-    -- ^ Whether to only allow explicitly constrained packages plus
-    -- goals or to allow any package.
-    , depResolverMaxBackjumps :: Maybe Int
-    , depResolverEnableBackjumping :: EnableBackjumping
-    , depResolverSolveExecutables :: SolveExecutables
-    -- ^ Whether or not to solve for dependencies on executables.
-    -- This should be true, except in the legacy code path where
-    -- we can't tell if an executable has been installed or not,
-    -- so we shouldn't solve for them.  See #3875.
-    , depResolverGoalOrder :: Maybe (Variable QPN -> Variable QPN -> Ordering)
-    -- ^ Function to override the solver's goal-ordering heuristics.
-    , depResolverVerbosity :: VerbosityLevel
     }
-
-showDepResolverParams :: DepResolverParams -> String
-showDepResolverParams p =
-    "targets: "
-        ++ intercalate ", " (map prettyShow $ Set.toList (depResolverTargets p))
-        ++ "\nconstraints: "
-        ++ concatMap
-            (("\n  " ++) . showLabeledConstraint)
-            (depResolverConstraints p)
-        ++ "\npreferences: "
-        ++ concatMap
-            (("\n  " ++) . showPackagePreference)
-            (depResolverPreferences p)
-        ++ "\nstrategy: "
-        ++ show (depResolverPreferenceDefault p)
-        ++ "\nreorder goals: "
-        ++ show (asBool (depResolverReorderGoals p))
-        ++ "\ncount conflicts: "
-        ++ show (asBool (depResolverCountConflicts p))
-        ++ "\nfine grained conflicts: "
-        ++ show (asBool (depResolverFineGrainedConflicts p))
-        ++ "\nminimize conflict set: "
-        ++ show (asBool (depResolverMinimizeConflictSet p))
-        ++ "\nindependent goals: "
-        ++ show (asBool (depResolverIndependentGoals p))
-        ++ "\navoid reinstalls: "
-        ++ show (asBool (depResolverAvoidReinstalls p))
-        ++ "\nshadow packages: "
-        ++ show (asBool (depResolverShadowPkgs p))
-        ++ "\nstrong flags: "
-        ++ show (asBool (depResolverStrongFlags p))
-        ++ "\nallow boot library installs: "
-        ++ show (asBool (depResolverAllowBootLibInstalls p))
-        ++ "\nonly constrained packages: "
-        ++ show (depResolverOnlyConstrained p)
-        ++ "\nmax backjumps: "
-        ++ maybe
-            "infinite"
-            show
-            (depResolverMaxBackjumps p)
-  where
-    showLabeledConstraint :: LabeledPackageConstraint -> String
-    showLabeledConstraint (LabeledPackageConstraint pc src) =
-        showPackageConstraint pc ++ " (" ++ showConstraintSource src ++ ")"
-
--- | A package selection preference for a particular package.
---
--- Preferences are soft constraints that the dependency resolver should try to
--- respect where possible. It is not specified if preferences on some packages
--- are more important than others.
-data PackagePreference
-    = -- | A suggested constraint on the version number.
-      PackageVersionPreference PackageName VersionRange
-    | -- | If we prefer versions of packages that are already installed.
-      PackageInstalledPreference PackageName InstalledPreference
-    | -- | If we would prefer to enable these optional stanzas
-      -- (i.e. test suites and/or benchmarks)
-      PackageStanzasPreference PackageName [OptionalStanza]
-
--- | Provide a textual representation of a package preference
--- for debugging purposes.
-showPackagePreference :: PackagePreference -> String
-showPackagePreference (PackageVersionPreference pn vr) =
-    prettyShow pn ++ " " ++ prettyShow (simplifyVersionRange vr)
-showPackagePreference (PackageInstalledPreference pn ip) =
-    prettyShow pn ++ " " ++ show ip
-showPackagePreference (PackageStanzasPreference pn st) =
-    prettyShow pn ++ " " ++ show st
 
 basicDepResolverParams ::
     InstalledPackageIndex ->
@@ -303,36 +142,9 @@ basicDepResolverParams ::
     DepResolverParams
 basicDepResolverParams installedPkgIndex sourcePkgIndex =
     DepResolverParams
-        { depResolverTargets = Set.empty
-        , depResolverConstraints = []
-        , depResolverPreferences = []
-        , depResolverPreferenceDefault = PreferLatestForSelected
+        { depResolverConstraints = []
         , depResolverInstalledPkgIndex = installedPkgIndex
         , depResolverSourcePkgIndex = sourcePkgIndex
-        , depResolverReorderGoals = ReorderGoals False
-        , depResolverCountConflicts = CountConflicts True
-        , depResolverFineGrainedConflicts = FineGrainedConflicts True
-        , depResolverMinimizeConflictSet = MinimizeConflictSet False
-        , depResolverIndependentGoals = IndependentGoals False
-        , depResolverAvoidReinstalls = AvoidReinstalls False
-        , depResolverShadowPkgs = ShadowPkgs False
-        , depResolverStrongFlags = StrongFlags False
-        , depResolverAllowBootLibInstalls = AllowBootLibInstalls False
-        , depResolverOnlyConstrained = OnlyConstrainedNone
-        , depResolverMaxBackjumps = Nothing
-        , depResolverEnableBackjumping = EnableBackjumping True
-        , depResolverSolveExecutables = SolveExecutables True
-        , depResolverGoalOrder = Nothing
-        , depResolverVerbosity = Normal
-        }
-
-addTargets ::
-    [PackageName] ->
-    DepResolverParams ->
-    DepResolverParams
-addTargets extraTargets params =
-    params
-        { depResolverTargets = Set.fromList extraTargets `Set.union` depResolverTargets params
         }
 
 addConstraints ::
@@ -345,169 +157,6 @@ addConstraints extraConstraints params =
             extraConstraints
                 ++ depResolverConstraints params
         }
-
-addPreferences ::
-    [PackagePreference] ->
-    DepResolverParams ->
-    DepResolverParams
-addPreferences extraPreferences params =
-    params
-        { depResolverPreferences =
-            extraPreferences
-                ++ depResolverPreferences params
-        }
-
-setPreferenceDefault ::
-    PackagesPreferenceDefault ->
-    DepResolverParams ->
-    DepResolverParams
-setPreferenceDefault preferenceDefault params =
-    params
-        { depResolverPreferenceDefault = preferenceDefault
-        }
-
-setReorderGoals :: ReorderGoals -> DepResolverParams -> DepResolverParams
-setReorderGoals reorder params =
-    params
-        { depResolverReorderGoals = reorder
-        }
-
-setCountConflicts :: CountConflicts -> DepResolverParams -> DepResolverParams
-setCountConflicts count params =
-    params
-        { depResolverCountConflicts = count
-        }
-
-setFineGrainedConflicts :: FineGrainedConflicts -> DepResolverParams -> DepResolverParams
-setFineGrainedConflicts fineGrained params =
-    params
-        { depResolverFineGrainedConflicts = fineGrained
-        }
-
-setMinimizeConflictSet :: MinimizeConflictSet -> DepResolverParams -> DepResolverParams
-setMinimizeConflictSet minimize params =
-    params
-        { depResolverMinimizeConflictSet = minimize
-        }
-
-setIndependentGoals :: IndependentGoals -> DepResolverParams -> DepResolverParams
-setIndependentGoals indep params =
-    params
-        { depResolverIndependentGoals = indep
-        }
-
-setAvoidReinstalls :: AvoidReinstalls -> DepResolverParams -> DepResolverParams
-setAvoidReinstalls avoid params =
-    params
-        { depResolverAvoidReinstalls = avoid
-        }
-
-setShadowPkgs :: ShadowPkgs -> DepResolverParams -> DepResolverParams
-setShadowPkgs shadow params =
-    params
-        { depResolverShadowPkgs = shadow
-        }
-
-setStrongFlags :: StrongFlags -> DepResolverParams -> DepResolverParams
-setStrongFlags sf params =
-    params
-        { depResolverStrongFlags = sf
-        }
-
-setAllowBootLibInstalls :: AllowBootLibInstalls -> DepResolverParams -> DepResolverParams
-setAllowBootLibInstalls i params =
-    params
-        { depResolverAllowBootLibInstalls = i
-        }
-
-setOnlyConstrained :: OnlyConstrained -> DepResolverParams -> DepResolverParams
-setOnlyConstrained i params =
-    params
-        { depResolverOnlyConstrained = i
-        }
-
-setMaxBackjumps :: Maybe Int -> DepResolverParams -> DepResolverParams
-setMaxBackjumps n params =
-    params
-        { depResolverMaxBackjumps = n
-        }
-
-setEnableBackjumping :: EnableBackjumping -> DepResolverParams -> DepResolverParams
-setEnableBackjumping b params =
-    params
-        { depResolverEnableBackjumping = b
-        }
-
-setSolveExecutables :: SolveExecutables -> DepResolverParams -> DepResolverParams
-setSolveExecutables b params =
-    params
-        { depResolverSolveExecutables = b
-        }
-
-setGoalOrder ::
-    Maybe (Variable QPN -> Variable QPN -> Ordering) ->
-    DepResolverParams ->
-    DepResolverParams
-setGoalOrder order params =
-    params
-        { depResolverGoalOrder = order
-        }
-
-setSolverVerbosity :: VerbosityLevel -> DepResolverParams -> DepResolverParams
-setSolverVerbosity verbosity params =
-    params
-        { depResolverVerbosity = verbosity
-        }
-
-dependOnWiredIns :: CompilerInfo -> DepResolverParams -> DepResolverParams
-dependOnWiredIns compiler params = addConstraints extraConstraints params
-  where
-    extraConstraints =
-        [ LabeledPackageConstraint
-            (PackageConstraint (ScopeAnyQualifier pkgName) (PackagePropertyInstalledSpecificUnitId unitId))
-            ConstraintSourceNonReinstallablePackage
-        | (pkgName, unitId) <- fromMaybe [] $ compilerInfoWiredInUnitIds compiler
-        ]
-
--- | Some packages are specific to a given compiler version and should never be
--- reinstalled.
-dontInstallNonReinstallablePackages :: DepResolverParams -> DepResolverParams
-dontInstallNonReinstallablePackages params =
-    addConstraints extraConstraints params
-  where
-    extraConstraints =
-        [ LabeledPackageConstraint
-            (PackageConstraint (ScopeAnyQualifier pkgname) PackagePropertyInstalled)
-            ConstraintSourceNonReinstallablePackage
-        | pkgname <- nonReinstallablePackages
-        ]
-
--- | The set of non-reinstallable packages includes those which cannot be
--- rebuilt using a GHC installation and Hackage-published source distribution.
--- There are a few reasons why this might be true:
---
---  * the package overrides its unit ID (e.g. with ghc's @-this-unit-id@ flag),
---    which can result in multiple indistinguishable packages (having potentially
---    different ABIs) with the same unit ID.
---
---  * the package contains definitions of wired-in declarations which tie
---    it to a particular compiler (e.g. we can't build link against
---    @base-4.18.0.0@ using GHC 9.6.1).
---
---  * the package does not have a complete (that is, buildable) source distribution.
---    For instance, some packages provided by GHC rely on files outside of the
---    source tree generated by GHC's build system.
-nonReinstallablePackages :: [PackageName]
-nonReinstallablePackages =
-    [ mkPackageName "base"
-    , mkPackageName "ghc-bignum"
-    , mkPackageName "ghc-internal"
-    , mkPackageName "ghc-prim"
-    , mkPackageName "ghc"
-    , mkPackageName "integer-gmp"
-    , mkPackageName "integer-simple"
-    , mkPackageName "template-haskell"
-    ]
 
 addSourcePackages ::
     [SourcePackage PackageLocation] ->
@@ -534,20 +183,6 @@ hideInstalledPackagesSpecificBySourcePackageId pkgids params =
                 (flip InstalledPackageIndex.deleteSourcePackageId)
                 (depResolverInstalledPkgIndex params)
                 pkgids
-        }
-
-hideInstalledPackagesAllVersions ::
-    [PackageName] ->
-    DepResolverParams ->
-    DepResolverParams
-hideInstalledPackagesAllVersions pkgnames params =
-    -- TODO: this should work using exclude constraints instead
-    params
-        { depResolverInstalledPkgIndex =
-            foldl'
-                (flip InstalledPackageIndex.deletePackageName)
-                (depResolverInstalledPkgIndex params)
-                pkgnames
         }
 
 -- | Remove upper bounds in dependencies using the policy specified by the
@@ -647,30 +282,9 @@ removeBound RelaxUpper RelaxDepModNone = removeUpperBound
 removeBound RelaxLower RelaxDepModCaret = transformCaretLower
 removeBound RelaxUpper RelaxDepModCaret = transformCaretUpper
 
--- | Add an a lower bound @setup.Cabal >= 3.13@ labeled with 'ConstraintSourceProfiledDynamic'
-addSetupCabalProfiledDynamic ::
-    DepResolverParams ->
-    DepResolverParams
-addSetupCabalProfiledDynamic =
-    addConstraints
-        [ LabeledPackageConstraint
-            ( PackageConstraint
-                (ScopeAnySetupQualifier cabalPkgname)
-                (PackagePropertyVersion $ orLaterVersion (mkVersion [3, 13, 0]))
-            )
-            ConstraintSourceProfiledDynamic
-        ]
-  where
-    cabalPkgname = mkPackageName "Cabal"
-
-upgradeDependencies :: DepResolverParams -> DepResolverParams
-upgradeDependencies = setPreferenceDefault PreferAllLatest
-
-reinstallTargets :: DepResolverParams -> DepResolverParams
-reinstallTargets params =
-    hideInstalledPackagesAllVersions (Set.toList $ depResolverTargets params) params
-
--- | A basic solver policy on which all others are built.
+-- | A basic solver policy on which all others are built: the constraints
+-- the package specifiers carry, and the specific source packages among
+-- them in place of any installed instance of the same package id.
 basicInstallPolicy ::
     InstalledPackageIndex ->
     SourcePackageDb ->
@@ -678,16 +292,10 @@ basicInstallPolicy ::
     DepResolverParams
 basicInstallPolicy
     installedPkgIndex
-    (SourcePackageDb sourcePkgIndex sourcePkgPrefs _)
+    (SourcePackageDb sourcePkgIndex _ _)
     pkgSpecifiers =
-        addPreferences
-            [ PackageVersionPreference name ver
-            | (name, ver) <- Map.toList sourcePkgPrefs
-            ]
-            . addConstraints
-                (concatMap pkgSpecifierConstraints pkgSpecifiers)
-            . addTargets
-                (map pkgSpecifierTarget pkgSpecifiers)
+        addConstraints
+            (concatMap pkgSpecifierConstraints pkgSpecifiers)
             . hideInstalledPackagesSpecificBySourcePackageId
                 [packageId pkg | SpecificSourcePackage pkg <- pkgSpecifiers]
             . addSourcePackages
@@ -695,145 +303,6 @@ basicInstallPolicy
             $ basicDepResolverParams
                 installedPkgIndex
                 sourcePkgIndex
-
--- ------------------------------------------------------------
-
--- * Interface to the standard resolver
-
--- ------------------------------------------------------------
-
-runSolver :: SolverConfig -> DependencyResolver PackageLocation
-runSolver = modularResolver
-
--- | Run the dependency solver.
---
--- Since this is potentially an expensive operation, the result is wrapped in a
--- a 'Progress' structure that can be unfolded to provide progress information,
--- logging messages and the final result or an error.
-resolveDependencies ::
-    Platform ->
-    CompilerInfo ->
-    Maybe PkgConfigDb ->
-    DepResolverParams ->
-    Progress String ResolverFailure SolverInstallPlan
-resolveDependencies platform comp pkgConfigDB params = do
-    step (showDepResolverParams finalparams)
-    pkgs <-
-        formatProgress $
-            runSolver
-                ( SolverConfig
-                    reordGoals
-                    cntConflicts
-                    fineGrained
-                    minimize
-                    indGoals
-                    noReinstalls
-                    shadowing
-                    strFlags
-                    onlyConstrained_
-                    maxBkjumps
-                    enableBj
-                    solveExes
-                    order
-                    verbosity
-                    (PruneAfterFirstSuccess False)
-                )
-                platform
-                comp
-                installedPkgIndex
-                sourcePkgIndex
-                pkgConfigDB
-                preferences
-                constraints
-                targets
-    foldProgress Step (\msg -> Fail (ResolverFailure msg Set.empty)) Done $
-        validateSolverResult platform comp indGoals pkgs
-  where
-    finalparams@( DepResolverParams
-                        targets
-                        constraints
-                        prefs
-                        defpref
-                        installedPkgIndex
-                        sourcePkgIndex
-                        reordGoals
-                        cntConflicts
-                        fineGrained
-                        minimize
-                        indGoals
-                        noReinstalls
-                        shadowing
-                        strFlags
-                        _allowBootLibs
-                        onlyConstrained_
-                        maxBkjumps
-                        enableBj
-                        solveExes
-                        order
-                        verbosity
-                    ) =
-            if isJust (compilerInfoWiredInUnitIds comp) || asBool (depResolverAllowBootLibInstalls params)
-                then dependOnWiredIns comp params
-                else dontInstallNonReinstallablePackages params
-
-    formatProgress :: Progress SummarizedMessage ResolverFailure a -> Progress String ResolverFailure a
-    formatProgress p = foldProgress (\x xs -> Step (renderSummarizedMessage x) xs) Fail Done p
-
-    preferences :: PackageName -> PackagePreferences
-    preferences = interpretPackagesPreference targets defpref prefs
-
--- | Give an interpretation to the global 'PackagesPreference' as
---  specific per-package 'PackageVersionPreference'.
-interpretPackagesPreference ::
-    Set PackageName ->
-    PackagesPreferenceDefault ->
-    [PackagePreference] ->
-    (PackageName -> PackagePreferences)
-interpretPackagesPreference selected defaultPref prefs =
-    \pkgname ->
-        PackagePreferences
-            (versionPref pkgname)
-            (installPref pkgname)
-            (stanzasPref pkgname)
-  where
-    versionPref :: PackageName -> [VersionRange]
-    versionPref pkgname =
-        Map.findWithDefault [anyVersion] pkgname versionPrefs
-    versionPrefs =
-        Map.fromListWith
-            (++)
-            [ (pkgname, [pref])
-            | PackageVersionPreference pkgname pref <- prefs
-            ]
-
-    installPref :: PackageName -> InstalledPreference
-    installPref pkgname =
-        Map.findWithDefault (installPrefDefault pkgname) pkgname installPrefs
-    installPrefs =
-        Map.fromList
-            [ (pkgname, pref)
-            | PackageInstalledPreference pkgname pref <- prefs
-            ]
-    installPrefDefault = case defaultPref of
-        PreferAllLatest -> const Preference.PreferLatest
-        PreferAllOldest -> const Preference.PreferOldest
-        PreferAllInstalled -> const Preference.PreferInstalled
-        PreferLatestForSelected -> \pkgname ->
-            -- When you say cabal install foo, what you really mean is, prefer the
-            -- latest version of foo, but the installed version of everything else
-            if pkgname `Set.member` selected
-                then Preference.PreferLatest
-                else Preference.PreferInstalled
-
-    stanzasPref :: PackageName -> [OptionalStanza]
-    stanzasPref pkgname =
-        Map.findWithDefault [] pkgname stanzasPrefs
-    stanzasPrefs =
-        Map.fromListWith
-            (\a b -> ordNub (a ++ b))
-            [ (pkgname, pref)
-            | PackageStanzasPreference pkgname pref <- prefs
-            ]
 
 -- ------------------------------------------------------------
 
@@ -1046,175 +515,3 @@ configuredPackageProblems
                         ++ maybe [] PD.setupDepends (PD.setupBuildInfo resolvedPkg)
                 Left _ ->
                     error "configuredPackageInvalidDeps internal error"
-
--- ------------------------------------------------------------
-
--- * Simple resolver that ignores dependencies
-
--- ------------------------------------------------------------
-
--- | A simplistic method of resolving a list of target package names to
--- available packages.
---
--- Specifically, it does not consider package dependencies at all. Unlike
--- 'resolveDependencies', no attempt is made to ensure that the selected
--- packages have dependencies that are satisfiable or consistent with
--- each other.
---
--- It is suitable for tasks such as selecting packages to download for user
--- inspection. It is not suitable for selecting packages to install.
---
--- Note: if no installed package index is available, it is OK to pass 'mempty'.
--- It simply means preferences for installed packages will be ignored.
-resolveWithoutDependencies ::
-    DepResolverParams ->
-    Either [ResolveNoDepsError] [SourcePackage PackageLocation]
-resolveWithoutDependencies
-    ( DepResolverParams
-            targets
-            constraints
-            prefs
-            defpref
-            installedPkgIndex
-            sourcePkgIndex
-            _reorderGoals
-            _countConflicts
-            _fineGrained
-            _minimizeConflictSet
-            _indGoals
-            _avoidReinstalls
-            _shadowing
-            _strFlags
-            _maxBjumps
-            _enableBj
-            _solveExes
-            _allowBootLibInstalls
-            _onlyConstrained
-            _order
-            _verbosity
-        ) =
-        collectEithers $ map selectPackage (Set.toList targets)
-      where
-        selectPackage :: PackageName -> Either ResolveNoDepsError (SourcePackage PackageLocation)
-        selectPackage pkgname
-            | null choices = Left $! ResolveUnsatisfiable pkgname requiredVersions
-            | otherwise = Right $! maximumBy bestByPrefs choices
-          where
-            -- Constraints
-            requiredVersions :: VersionRange
-            requiredVersions = packageConstraints pkgname
-            choices :: [SourcePackage PackageLocation]
-            choices =
-                PackageIndex.lookupDependency
-                    sourcePkgIndex
-                    pkgname
-                    requiredVersions
-
-            -- Preferences
-            PackagePreferences preferredVersions preferInstalled _ =
-                packagePreferences pkgname
-
-            bestByPrefs :: SourcePackage PackageLocation -> SourcePackage PackageLocation -> Ordering
-            bestByPrefs = comparing $ \pkg ->
-                (installPref pkg, versionPref pkg, packageVersion pkg)
-            installPref :: SourcePackage PackageLocation -> Bool
-            installPref = case preferInstalled of
-                Preference.PreferLatest -> const False
-                Preference.PreferOldest -> const False
-                Preference.PreferInstalled ->
-                    not
-                        . null
-                        . InstalledPackageIndex.lookupSourcePackageId
-                            installedPkgIndex
-                        . packageId
-            versionPref :: Package a => a -> Int
-            versionPref pkg =
-                length . filter (packageVersion pkg `withinRange`) $
-                    preferredVersions
-
-        packageConstraints :: PackageName -> VersionRange
-        packageConstraints pkgname =
-            Map.findWithDefault anyVersion pkgname packageVersionConstraintMap
-        packageVersionConstraintMap :: Map PackageName VersionRange
-        packageVersionConstraintMap =
-            let pcs = map unlabelPackageConstraint constraints
-             in Map.fromList
-                    [ (scopeToPackageName scope, range)
-                    | PackageConstraint
-                        scope
-                        (PackagePropertyVersion range) <-
-                        pcs
-                    ]
-
-        packagePreferences :: PackageName -> PackagePreferences
-        packagePreferences = interpretPackagesPreference targets defpref prefs
-
-collectEithers :: [Either a b] -> Either [a] [b]
-collectEithers = collect . partitionEithers
-  where
-    collect ([], xs) = Right xs
-    collect (errs, _) = Left errs
-
--- | Errors for 'resolveWithoutDependencies'.
-data ResolveNoDepsError
-    = -- | A package name which cannot be resolved to a specific package.
-      -- Also gives the constraint on the version and whether there was
-      -- a constraint on the package being installed.
-      ResolveUnsatisfiable PackageName VersionRange
-
-instance Show ResolveNoDepsError where
-    show (ResolveUnsatisfiable name ver) =
-        "There is no available version of "
-            ++ prettyShow name
-            ++ " that satisfies "
-            ++ prettyShow (simplifyVersionRange ver)
-
--- | All the solvers that can be selected.
-data PreSolver = AlwaysModular
-    deriving (Bounded, Enum, Eq, Generic, Ord, Show)
-
--- | All the solvers that can be used.
-data Solver = Modular
-    deriving (Bounded, Enum, Eq, Generic, Ord, Show)
-
-instance Binary PreSolver
-instance Binary Solver
-
-instance NFData PreSolver
-
-instance Structured PreSolver
-instance Structured Solver
-
-instance Pretty PreSolver where
-    pretty AlwaysModular = text "modular"
-
-instance Parsec PreSolver where
-    parsec = do
-        name <- P.munch1 isAlpha
-        case map toLower name of
-            "modular" -> return AlwaysModular
-            _ -> P.unexpected $ "PreSolver: " ++ name
-
--- | Global policy for all packages to say if we prefer package versions that
--- are already installed locally or if we just prefer the latest available.
-data PackagesPreferenceDefault
-    = -- | Always prefer the latest version irrespective of any existing
-      -- installed version.
-      --
-      -- * This is the standard policy for upgrade.
-      PreferAllLatest
-    | -- | Always prefer the oldest version irrespective of any existing
-      -- installed version or packages explicitly requested.
-      --
-      -- * This is enabled by --prefer-oldest.
-      PreferAllOldest
-    | -- | Always prefer the installed versions over ones that would need to be
-      -- installed. Secondarily, prefer latest versions (eg the latest installed
-      -- version or if there are none then the latest source version).
-      PreferAllInstalled
-    | -- | Prefer the latest version for packages that are explicitly requested
-      -- but prefers the installed version for any other packages.
-      --
-      -- * This is the standard policy for install.
-      PreferLatestForSelected
-    deriving Show

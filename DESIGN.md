@@ -1858,7 +1858,8 @@ matters in teams where some members use cabal.
 from cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of
 cabal-install cut away. It is a temporary exception to this document, not a
 change to it. It knowingly departs from §1 and §7 (it carries and runs
-`Cabal`'s build code and `cabal-install-solver`, see below), §9 (every
+`Cabal`'s build code, and carries `cabal-install-solver`'s types, see
+below), §9 (every
 unit builds into the per-project `dist-latti/`; there is no store, see
 2026-10-15 below) and §10 (it builds through the `Setup` interface, so
 `ghc --make` runs per component). The decisions above stand. The prototype is a
@@ -1897,7 +1898,9 @@ promised-dependency flags that exist only for it. `repl` stays proposed in
 
 **Decided (2026-10-09).** The prototype no longer depends on the `Cabal`
 and `cabal-install-solver` packages. The modules it runs from them are
-source in `latti/`, under their original names, cut down the same way the
+source in `latti/` (of `cabal-install-solver`, since 2026-10-21, only the
+types the plan is made of: PubGrub replaced the modular solver, which was
+deleted after a second comparison, `PLAN.md`), under their original names, cut down the same way the
 cabal-install modules were: no other compilers, no `defaultMain`, no
 package checker, no haddock, bench or sdist (`latti/README.md` lists what
 was removed). The solver came along because it links `Cabal` itself and

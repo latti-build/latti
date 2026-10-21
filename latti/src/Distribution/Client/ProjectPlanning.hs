@@ -78,7 +78,6 @@ module Distribution.Client.ProjectPlanning (
 ) where
 
 import System.Directory (createDirectoryIfMissing)
-import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty (Pretty (..), prettyShow)
 import Text.PrettyPrint (
     colon,
@@ -180,7 +179,6 @@ import Distribution.Types.DependencySatisfaction (
  )
 import Distribution.Types.LibraryName
 import qualified Distribution.Types.LocalBuildConfig as LBC
-import Distribution.Types.PackageVersionConstraint
 import Distribution.Types.PkgconfigDependency
 import Distribution.Types.UnqualComponentName
 
@@ -704,7 +702,6 @@ rebuildInstallPlan
                                     sourcePkgDb
                         let params =
                                 solverParams
-                                    (fromFlag (projectConfigVerbosity projectConfigBuildOnly))
                                     solverSettings
                                     (installedPackages <> installedPkgIndex)
                                     sourcePkgDb
@@ -1164,7 +1161,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
 -- that a plan built from a lock sees the same source packages the solver
 -- would ('phaseRunSolver').
 solverParams ::
-    VerbosityLevel ->
     SolverSettings ->
     InstalledPackageIndex ->
     SourcePackageDb ->
@@ -1172,7 +1168,6 @@ solverParams ::
     Map PackageName (Map OptionalStanza Bool) ->
     DepResolverParams
 solverParams
-    toolLevel
     SolverSettings{..}
     installedPkgIndex
     sourcePkgDb
@@ -1180,65 +1175,14 @@ solverParams
     pkgStanzasEnable =
         resolverParams
       where
-        -- TODO: [nice to have] disable multiple instances restriction in
-        -- the solver, but then make sure we can cope with that in the
-        -- output.
         resolverParams :: DepResolverParams
         resolverParams =
-            setMaxBackjumps solverSettingMaxBackjumps
-                . setIndependentGoals solverSettingIndependentGoals
-                . setReorderGoals solverSettingReorderGoals
-                . setCountConflicts solverSettingCountConflicts
-                . setFineGrainedConflicts solverSettingFineGrainedConflicts
-                . setMinimizeConflictSet solverSettingMinimizeConflictSet
-                -- TODO: [required eventually] should only be configurable for
-                -- custom installs
-                -- . setAvoidReinstalls solverSettingAvoidReinstalls
-
-                -- TODO: [required eventually] should only be configurable for
-                -- custom installs
-                -- . setShadowPkgs solverSettingShadowPkgs
-
-                . setStrongFlags solverSettingStrongFlags
-                . setAllowBootLibInstalls solverSettingAllowBootLibInstalls
-                . setOnlyConstrained solverSettingOnlyConstrained
-                . setSolverVerbosity toolLevel
-                -- TODO: [required eventually] decide if we need to prefer
-                -- installed for global packages, or prefer latest even for
-                -- global packages. Perhaps should be configurable but with a
-                -- different name than "upgrade-dependencies".
-                . setPreferenceDefault
-                    ( if Cabal.asBool solverSettingPreferOldest
-                        then PreferAllOldest
-                        else PreferLatestForSelected
-                    )
-                {-(if solverSettingUpgradeDeps
-                     then PreferAllLatest
-                     else PreferLatestForSelected)-}
-
-                . removeLowerBounds solverSettingAllowOlder
+            removeLowerBounds solverSettingAllowOlder
                 . removeUpperBounds solverSettingAllowNewer
-                . addPreferences
-                    -- preferences from the config file or command line
-                    [ PackageVersionPreference name ver
-                    | PackageVersionConstraint name ver <- solverSettingPreferences
-                    ]
                 . addConstraints
                     -- version constraints from the config file or command line
                     [ LabeledPackageConstraint (userToPackageConstraint pc) src
                     | (pc, src) <- solverSettingConstraints
-                    ]
-                . addPreferences
-                    -- enable stanza preference unilaterally, regardless if the user asked
-                    -- accordingly or expressed no preference, to help hint the solver
-                    [ PackageStanzasPreference pkgname stanzas
-                    | pkg <- localPackages
-                    , let pkgname = pkgSpecifierTarget pkg
-                          stanzaM = Map.findWithDefault Map.empty pkgname pkgStanzasEnable
-                          stanzas =
-                            [ stanza | stanza <- [minBound .. maxBound], Map.lookup stanza stanzaM /= Just False
-                            ]
-                    , not (null stanzas)
                     ]
                 . addConstraints
                     -- enable stanza constraints where the user asked to enable

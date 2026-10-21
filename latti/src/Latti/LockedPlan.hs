@@ -41,7 +41,7 @@
 --
 -- The finished plan goes through the same check as a solver result
 -- ('validateSolverResult'), so a plan built here meets the same
--- invariants as one the inherited solver built.
+-- invariants as one the solver's resolution gave.
 module Latti.LockedPlan (
     LockProblem (..),
     Resolution (..),

@@ -202,7 +202,7 @@ lockFromPlan root plan namespaces ElaboratedSharedConfig{pkgConfigCompiler, pkgC
             }
   where
     -- A package is split into several units (one per component); they all
-    -- share its source and flags. The inherited solver may still configure
+    -- share its source and flags. A plan may still configure
     -- one package twice (as a setup dependency, say); the lock has room for
     -- one assignment per version.
     insert m (pid, lp) = case Map.lookup pid m of

@@ -24,9 +24,6 @@ module Distribution.Client.ProjectConfig.Types (
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Logger (Logger)
 
-import Distribution.Client.Dependency (
-    PreSolver
- )
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import Distribution.Client.Types.Repo (LocalRepo, RemoteRepo)
 import Distribution.Client.UserConstraint (
@@ -41,7 +38,6 @@ import Distribution.Client.IndexUtils.IndexState (
  )
 
 import Distribution.Solver.Types.ConstraintSource
-import Distribution.Solver.Types.Settings
 
 import Distribution.Package (
     PackageId,
@@ -76,9 +72,6 @@ import Distribution.Types.PackageVersionConstraint (
  )
 import Distribution.Utils.NubList (
     NubList,
- )
-import Distribution.Version (
-    Version,
  )
 
 import Control.DeepSeq (NFData (..))
@@ -177,24 +170,12 @@ data ProjectConfigShared = ProjectConfigShared
     , projectConfigLocalNoIndexRepos :: NubList LocalRepo
     , projectConfigActiveRepos :: Flag ActiveRepos
     , projectConfigIndexState :: Flag TotalIndexState
-    , -- solver configuration
+    , -- solver configuration: what PubGrub reads ("Latti.Solve"). The
+      -- modular solver's settings went with it (2026-10-21).
       projectConfigConstraints :: [(UserConstraint, ConstraintSource)]
-    , projectConfigPreferences :: [PackageVersionConstraint]
-    , projectConfigCabalVersion :: Flag Version -- TODO: [required eventually] unused
-    , projectConfigSolver :: Flag PreSolver
     , projectConfigAllowOlder :: Maybe AllowOlder
     , projectConfigAllowNewer :: Maybe AllowNewer
-    , projectConfigMaxBackjumps :: Flag Int
-    , projectConfigReorderGoals :: Flag ReorderGoals
-    , projectConfigCountConflicts :: Flag CountConflicts
-    , projectConfigFineGrainedConflicts :: Flag FineGrainedConflicts
-    , projectConfigMinimizeConflictSet :: Flag MinimizeConflictSet
-    , projectConfigStrongFlags :: Flag StrongFlags
-    , projectConfigAllowBootLibInstalls :: Flag AllowBootLibInstalls
-    , projectConfigOnlyConstrained :: Flag OnlyConstrained
     , projectConfigPerComponent :: Flag Bool
-    , projectConfigIndependentGoals :: Flag IndependentGoals
-    , projectConfigPreferOldest :: Flag PreferOldest
     , projectConfigProgPathExtra :: NubList FilePath
     -- More things that only make sense for manual mode, not --local mode
     -- too much control!
@@ -378,33 +359,13 @@ data SolverSettings = SolverSettings
     -- ^ Available Hackage servers.
     , solverSettingLocalNoIndexRepos :: [LocalRepo]
     , solverSettingConstraints :: [(UserConstraint, ConstraintSource)]
-    , solverSettingPreferences :: [PackageVersionConstraint]
     , solverSettingFlagAssignment :: FlagAssignment
     -- ^ For all local packages
     , solverSettingFlagAssignments :: Map PackageName FlagAssignment
-    , solverSettingCabalVersion :: Maybe Version -- TODO: [required eventually] unused
-    , solverSettingSolver :: PreSolver
     , solverSettingAllowOlder :: AllowOlder
     , solverSettingAllowNewer :: AllowNewer
-    , solverSettingMaxBackjumps :: Maybe Int
-    , solverSettingReorderGoals :: ReorderGoals
-    , solverSettingCountConflicts :: CountConflicts
-    , solverSettingFineGrainedConflicts :: FineGrainedConflicts
-    , solverSettingMinimizeConflictSet :: MinimizeConflictSet
-    , solverSettingStrongFlags :: StrongFlags
-    , solverSettingAllowBootLibInstalls :: AllowBootLibInstalls
-    , solverSettingOnlyConstrained :: OnlyConstrained
     , solverSettingIndexState :: Maybe TotalIndexState
     , solverSettingActiveRepos :: Maybe ActiveRepos
-    , solverSettingIndependentGoals :: IndependentGoals
-    , solverSettingPreferOldest :: PreferOldest
-    -- Things that only make sense for manual mode, not --local mode
-    -- too much control!
-    -- solverSettingShadowPkgs        :: Bool,
-    -- solverSettingReinstall         :: Bool,
-    -- solverSettingAvoidReinstalls   :: Bool,
-    -- solverSettingOverrideReinstall :: Bool,
-    -- solverSettingUpgradeDeps       :: Bool
     }
     deriving (Eq, Generic, Show)
 

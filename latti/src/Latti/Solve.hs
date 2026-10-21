@@ -27,7 +27,7 @@
 -- installed with the compiler are instances of their own, and those that
 -- cannot be reinstalled have no other.
 --
--- The host platform only, as the inherited solver; universal resolution
+-- The host platform only, as cabal-install's solver; universal resolution
 -- follows (@PLAN.md@ M3).
 module Latti.Solve (
     World (..),
@@ -112,7 +112,7 @@ data World = World
     , wCompiler :: CompilerInfo
     , wPkgConfig :: Maybe PkgConfigDb
     -- ^ 'Nothing' when there is no @pkg-config@; every @pkgconfig-depends@
-    -- then fails, as it does for the inherited solver
+    -- then fails, as it does for cabal-install's solver
     , wInstalled :: SI.InstalledPackageIndex
     , wSources :: CI.PackageIndex (SourcePackage PackageLocation)
     -- ^ the index at its index state, with the project's packages added
