@@ -287,6 +287,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | module | what |
 |---|---|
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
+| `Latti.BuildTools` | the legacy `build-tools` field, rewritten once as a description is parsed (`IndexUtils`, `ProjectConfig`): an entry that names one of the package's executables or one of the eight known tools moves to `build-tool-depends`; what stays is a program found on the PATH. The project-config cache is named `config-2` since, so that one written before is not read |
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
 | `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks |
 | `Latti.LockedPlan` | the solver's plan built from a lock without solving, with edges recovered from the pinned `.cabal` files: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so a Custom package's Setup gets the compiler's Cabal, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs); solving around a lock that does not fit, releasing only the locked packages in the solver's conflict sets |
@@ -381,6 +382,15 @@ module names and in their original formatting (2026-10-09). The `Cabal` and
 - `sdist`: `Distribution.Simple.SrcDist` keeps only `listPackageSources`,
   which the file monitor uses; the `Clean`, `SDist` and `Hscolour` flag
   modules go with it;
+- `Distribution.Simple.BuildToolDepends` (2026-10-21). Each reader
+  translated legacy `build-tools` entries again, and not against the same
+  executables: the lock's edges and the tools namespace against none,
+  because cabal's modular solver did so, the configured components and
+  pubgrub against all of them. `Latti.BuildTools` translates them once, as
+  a description is parsed, and every reader takes `build-tool-depends` as
+  it stands. On the Hackage index no package has an executable named like
+  one of the known tools in a package of another name, the one case where
+  the two answers differed;
 - the configure phase of `Distribution.Simple.Configure` (2026-10-13):
   `configure` and `preConfigurePackage`, the `Setup.hs` entry point that
   rediscovers the compiler and re-solves the package, and with them

@@ -13,7 +13,6 @@ import qualified Data.Set as S
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Compiler
 import Distribution.Package                          -- from Cabal
-import Distribution.Simple.BuildToolDepends          -- from Cabal
 import Distribution.Types.ExeDependency              -- from Cabal
 import Distribution.Types.PkgconfigDependency        -- from Cabal
 import Distribution.Types.ComponentName              -- from Cabal
@@ -355,8 +354,8 @@ convCondTree flags dr pkg os arch cinfo pn fds comp getInfo solveExes@(SolveExec
               -- an executable we need.
               ++ [ D.Simple (convExeDep dr exeDep) comp
                  | solveExes'
-                 , exeDep <- getAllToolDependencies pkg bi
-                 , not $ isInternal pkg exeDep
+                 , exeDep@(ExeDependency name _ _) <- buildToolDepends bi
+                 , name /= packageName pkg
                  ]
   where
     bi = getInfo info

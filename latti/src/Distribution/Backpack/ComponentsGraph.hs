@@ -16,7 +16,6 @@ import Distribution.Utils.Graph (Graph, Node (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Package
 import Distribution.PackageDescription
-import Distribution.Simple.BuildToolDepends
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Types.ComponentRequestedSpec
 import Distribution.Utils.Generic
@@ -70,7 +69,11 @@ mkComponentsGraph enabled pkg_descr =
       where
         bi = componentBuildInfo component
 
-        toolDependencies = CExeName <$> getAllInternalToolDependencies pkg_descr bi
+        toolDependencies =
+          [ CExeName toolname
+          | ExeDependency pn toolname _ <- buildToolDepends bi
+          , pn == packageName pkg_descr
+          ]
 
         libDependencies = do
           Dependency pkgname _ lns <- targetBuildDepends bi

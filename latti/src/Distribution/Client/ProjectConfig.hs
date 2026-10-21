@@ -65,6 +65,7 @@ module Distribution.Client.ProjectConfig (
 
 import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
 import Distribution.Pretty (prettyShow)
+import Latti.BuildTools (desugarBuildTools)
 import Latti.Logger (Logger, logWarn)
 
 import Distribution.Client.Dependency (
@@ -776,7 +777,8 @@ mkSpecificSourcePackage location pkg =
             }
 
 -- | Wrapper for the @.cabal@ file parser. It reports warnings through the
--- logger and throws 'CabalFileParseError' on failure.
+-- logger and throws 'CabalFileParseError' on failure. The description
+-- comes back with its legacy @build-tools@ rewritten ("Latti.BuildTools").
 readSourcePackageCabalFile ::
     Logger ->
     FilePath ->
@@ -799,7 +801,7 @@ readSourcePackageCabalFile' logWarnings pkgfilename content =
         (warnings, Right pkg) -> do
             unless (null warnings) $
                 logWarnings (formatWarnings . map (fmap renderCabalFileSource) $ warnings)
-            return pkg
+            return (desugarBuildTools pkg)
         (warnings, Left (mspecVersion, errors)) ->
             throwIO $ CabalFileParseError pkgfilename content errors mspecVersion warnings
   where

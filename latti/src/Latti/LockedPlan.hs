@@ -68,7 +68,6 @@ import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Package (Package (..), UnitId, packageName)
 import Distribution.PackageDescription.Configuration (finalizePD)
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.BuildToolDepends (getAllToolDependencies)
 import qualified Distribution.Simple.PackageIndex as SI
 import Distribution.System (Platform)
 import Distribution.Types.Component (componentBuildInfo, componentBuildable, componentName)
@@ -359,7 +358,7 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
                 finalizePD flags (enableStanzas stanzas) (const Satisfied) platform cinfo [] gpd
         let self = pkgName pid
             setupNs = setupNamespace self gpd
-            toolsNs = toolsNamespace gpd pd (enableStanzas stanzas)
+            toolsNs = toolsNamespace pd (enableStanzas stanzas)
             components =
                 [ c
                 | c <- pkgComponents pd
@@ -378,14 +377,11 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
                        , dep@(Dependency name _ _) <- setupDepends sbi
                        , name /= self
                        ]
-            -- The solver desugars legacy build-tools against the
-            -- unconfigured description, which lists no executables; so
-            -- does this, to find the same tools.
             exeEdges =
                 [ (CD.componentNameToComponent (componentName c), tagged tns (exeDep tns pid dep))
                 | Just tns <- [toolsNs]
                 , c <- components
-                , dep@(ExeDependency name _ _) <- getAllToolDependencies (packageDescription gpd) (componentBuildInfo c)
+                , dep@(ExeDependency name _ _) <- buildToolDepends (componentBuildInfo c)
                 , name /= self
                 ]
             depErrs = [e | (_, Left e) <- libEdges ++ exeEdges]

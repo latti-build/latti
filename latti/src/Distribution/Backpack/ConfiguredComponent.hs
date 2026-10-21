@@ -22,7 +22,6 @@ import Distribution.Backpack.Id
 import Distribution.CabalSpecVersion
 import Distribution.Package
 import Distribution.PackageDescription
-import Distribution.Simple.BuildToolDepends
 import Distribution.Simple.Flag (Flag)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Types.AnnotatedId
@@ -221,14 +220,15 @@ toConfiguredComponent pkg_descr this_cid lib_dep_map exe_dep_map component = do
       , (cn, e) <- Map.toList comp_map
       , cn == CLibName LMainLibName
       ]
-    -- We have to nub here, because 'getAllToolDependencies' may return
-    -- duplicates (see #4986).  (NB: This is not needed for lib_deps,
+    -- We have to nub here, because 'buildToolDepends' may hold duplicates
+    -- once "Latti.BuildTools" has added @build-tools@ to it (see #4986).
+    -- (NB: This is not needed for lib_deps,
     -- since those elaborate into includes, for which there explicitly
     -- may be multiple instances of a package)
     exe_deps =
       ordNub $
         [ exe
-        | ExeDependency pn cn _ <- getAllToolDependencies pkg_descr bi
+        | ExeDependency pn cn _ <- buildToolDepends bi
         , -- The error suppression here is important, because in general
         -- we won't know about external dependencies (e.g., 'happy')
         -- which the package is attempting to use (those deps are only

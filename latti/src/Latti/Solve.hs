@@ -477,7 +477,7 @@ solveNamespaces logger env lockedIn main = do
                     finalizePD assignment (enableStanzas stanzas) (const Satisfied) (wPlatform world) (wCompiler world) [] gpd
             pure
                 ( maybe [] pure (setupNamespace (pkgName pid) gpd)
-                    ++ maybe [] pure (toolsNamespace gpd pd (enableStanzas stanzas))
+                    ++ maybe [] pure (toolsNamespace pd (enableStanzas stanzas))
                 )
 
     -- A set of setup dependencies the installed packages satisfy is not

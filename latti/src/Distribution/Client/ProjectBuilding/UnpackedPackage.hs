@@ -86,7 +86,6 @@ import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.Macros ( generatePackageVersionMacros )
 import Distribution.Simple.BuildPaths ( exeExtension )
-import Distribution.Simple.BuildToolDepends (desugarBuildTool, getAllToolDependencies, isInternal)
 import Distribution.Simple.Command (CommandUI (..), commandShowOptions)
 import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Cabal
@@ -136,7 +135,6 @@ import qualified System.Process as Process
 
 import Control.Monad (filterM, unless, when)
 import Data.Foldable (for_)
-import Data.Maybe (isNothing)
 import Text.PrettyPrint (render)
 import Data.Traversable (for)
 
@@ -608,22 +606,17 @@ unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = 
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
 
     -- Cabal's configure required these; 'requiredBuildTools' in
-    -- 'Distribution.Simple.Configure.configurePackage'.
+    -- 'Distribution.Simple.Configure.configurePackage'. What is left in
+    -- @build-tools@ after "Latti.BuildTools" is a program on the PATH.
     requiredBuildTools :: [LegacyExeDependency]
     requiredBuildTools = do
         bi <- PD.enabledBuildInfos pkgDescr (elabEnabledSpec pkg)
         let externBuildToolDeps =
                 [ LegacyExeDependency (unUnqualComponentName eName) versionRange
-                | buildTool@(ExeDependency _ eName versionRange) <-
-                    getAllToolDependencies pkgDescr bi
-                , not $ isInternal pkgDescr buildTool
+                | ExeDependency name eName versionRange <- PD.buildToolDepends bi
+                , name /= packageName pkgDescr
                 ]
-            unknownBuildTools =
-                [ buildTool
-                | buildTool <- PD.buildTools bi
-                , isNothing (desugarBuildTool pkgDescr buildTool)
-                ]
-        externBuildToolDeps ++ unknownBuildTools
+        externBuildToolDeps ++ PD.buildTools bi
       where
         pkgDescr = elabPkgDescription pkg
 

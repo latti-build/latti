@@ -70,6 +70,7 @@ import Distribution.Client.Types.Repo
 import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
+import Latti.BuildTools (desugarBuildTools)
 import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
 import Distribution.Client.GlobalFlags (
@@ -787,7 +788,7 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
             Just pkgid | cabalPath `Set.member` contentSet -> do
                 contents <- BSS.readFile (localDir </> cabalPath)
                 for (parseGenericPackageDescriptionMaybe contents) $ \gpd ->
-                    return (CacheGPD gpd contents)
+                    return (CacheGPD (desugarBuildTools gpd) contents)
               where
                 cabalPath = prettyShow pkgid ++ ".cabal"
             Just pkgId -> do
@@ -991,7 +992,7 @@ packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty mempty cacheEntri
     readPackageDescription :: PackageIdentifier -> ByteString -> IO GenericPackageDescription
     readPackageDescription pkgid content =
         case snd $ PackageDesc.Parse.runParseResult $ parseGenericPackageDescription $ BS.toStrict content of
-            Right gpd -> return gpd
+            Right gpd -> return (desugarBuildTools gpd)
             Left (Just specVer, _) | specVer >= mkVersion [2, 2] -> return (dummyPackageDescription specVer)
             Left _ -> interror "failed to parse .cabal file"
       where
@@ -1240,7 +1241,7 @@ instance Binary NoIndexCacheEntry where
             0 -> do
                 bs <- get
                 case parseGenericPackageDescriptionMaybe bs of
-                    Just gpd -> return (CacheGPD gpd bs)
+                    Just gpd -> return (CacheGPD (desugarBuildTools gpd) bs)
                     Nothing -> fail "Failed to parse GPD"
             1 -> do
                 NoIndexCachePreference <$> get

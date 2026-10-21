@@ -30,7 +30,7 @@ import Data.Set (Set)
 import Distribution.Package (PackageIdentifier (..))
 import Distribution.Parsec (Parsec, explicitEitherParsec, parsec, parsecCommaList)
 import Distribution.Pretty (Pretty, prettyShow)
-import Distribution.Simple.BuildToolDepends (getAllToolDependencies)
+import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.Component (componentBuildInfo, componentBuildable)
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec, componentEnabled)
 import Distribution.Types.Dependency (Dependency (..))
@@ -107,11 +107,10 @@ setupNamespace self gpd = case setupBuildInfo (packageDescription gpd) of
 -- | The namespace a package's build tools are resolved in: the tools of
 -- its components that are buildable and enabled once it is configured
 -- (the description given, and the components requested), less its own
--- executables. Legacy @build-tools@ are desugared against the unconfigured
--- description, which lists no executables, as the solver desugars them.
--- 'Nothing' when there are none.
-toolsNamespace :: GenericPackageDescription -> PackageDescription -> ComponentRequestedSpec -> Maybe Namespace
-toolsNamespace gpd configured enabled =
+-- executables. Legacy @build-tools@ are among them, rewritten as the
+-- description was read ("Latti.BuildTools"). 'Nothing' when there are none.
+toolsNamespace :: PackageDescription -> ComponentRequestedSpec -> Maybe Namespace
+toolsNamespace configured enabled =
     case tools of
         [] -> Nothing
         _ -> Just (ToolsOf (canonical tools))
@@ -122,7 +121,7 @@ toolsNamespace gpd configured enabled =
         | c <- pkgComponents configured
         , componentBuildable c
         , componentEnabled enabled c
-        , t@(ExeDependency name _ _) <- getAllToolDependencies (packageDescription gpd) (componentBuildInfo c)
+        , t@(ExeDependency name _ _) <- buildToolDepends (componentBuildInfo c)
         , name /= self
         ]
 

@@ -260,7 +260,11 @@ rebuildProjectConfig
         , distProjectFile
         }
     cliConfig = do
-        let fileMonitorProjectConfig = newFileMonitor (distProjectCacheFile "config")
+        -- The cache holds the project packages' descriptions as parsed. Its
+        -- name changes when what a parse returns does, so that a cache
+        -- written by an older latti is not read: "config-2" since the
+        -- rewrite of build-tools ("Latti.BuildTools").
+        let fileMonitorProjectConfig = newFileMonitor (distProjectCacheFile "config-2")
 
         (projectConfig, localPackages) <-
             runRebuild distProjectRootDirectory

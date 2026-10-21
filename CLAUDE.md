@@ -126,7 +126,7 @@ is the old way, for a machine without an export.
 ```console
 # from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti
 cabal build all
-cabal test all                 # golden suites, latti's project-file and lock suites, the store's suite; no reference needed
+cabal test all                 # golden suites, latti's project-file, lock and build-tools suites, the store's suite; no reference needed
 
 # field-layer differential tests and benchmark
 cd differential

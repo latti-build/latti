@@ -35,6 +35,7 @@ library
         Latti.Analysis
         Latti.Analysis.Component
         Latti.Analysis.Sources
+        Latti.BuildTools
         Latti.ConcretePlan
         Latti.DerivedIndex
         Latti.Directories
@@ -190,7 +191,6 @@ library
         Distribution.Simple.Build.PathsModule.Z
         Distribution.Simple.BuildPaths
         Distribution.Simple.BuildTarget
-        Distribution.Simple.BuildToolDepends
         Distribution.Simple.BuildWay
         Distribution.Simple.CCompiler
         Distribution.Simple.Command
@@ -351,6 +351,20 @@ test-suite projectfile
     build-depends:
       , base
       , bytestring
+      , latti
+
+-- The rewrite of legacy build-tools, case by case.
+test-suite buildtools
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          BuildTools.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , Cabal-syntax
+      , cabal-parsing-description
       , latti
 
 -- latti.lock: rendering, reading, and every error the reader reports.
