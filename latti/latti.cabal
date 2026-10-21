@@ -41,7 +41,6 @@ library
         Latti.ConcretePlan
         Latti.DerivedIndex
         Latti.Directories
-        Latti.Execute
         Latti.Export
         Latti.Export.Json
         Latti.Export.Ninja
@@ -59,7 +58,6 @@ library
         Latti.Run
         Latti.Solve
         Latti.Targets
-        Latti.Test
         Latti.Update
 
         Distribution.Client.Dependency
@@ -80,8 +78,6 @@ library
         Distribution.Client.IndexUtils.Timestamp
         Distribution.Client.InstallPlan
         Distribution.Client.PackageHash
-        Distribution.Client.ProjectBuilding
-        Distribution.Client.ProjectBuilding.PackageFileMonitor
         Distribution.Client.ProjectBuilding.SetupFlags
         Distribution.Client.ProjectBuilding.Types
         Distribution.Client.ProjectBuilding.UnpackedPackage
@@ -96,8 +92,6 @@ library
         Distribution.Client.Security.HTTP
         Distribution.Client.SetupCompat
         Distribution.Client.SolverInstallPlan
-        Distribution.Client.SourceFiles
-        Distribution.Client.SrcDist
         Distribution.Client.Tar
         Distribution.Client.Types.AllowNewer
         Distribution.Client.Types.BuildResults
@@ -219,7 +213,6 @@ library
         Distribution.Simple.SetupHooks.Errors
         Distribution.Simple.SetupHooks.Internal
         Distribution.Simple.SetupHooks.Rule
-        Distribution.Simple.SrcDist
         Distribution.Simple.Test.Log
         Distribution.Simple.Utils
         Distribution.TestSuite

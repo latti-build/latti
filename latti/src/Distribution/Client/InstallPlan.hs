@@ -59,9 +59,6 @@ module Distribution.Client.InstallPlan (
 
     -- * Traversal
     executionOrder,
-    execute,
-    BuildOutcomes,
-    lookupBuildOutcome,
 
     -- ** Traversal helpers
     -- $traversal
@@ -122,17 +119,8 @@ import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 -- TODO: Need this when we compute final UnitIds
 -- import qualified Distribution.Simple.Configure as Configure
 
-import Control.Exception (
-    assert,
-    bracket_,
-    fromException,
-    throwIO,
- )
-import Control.Concurrent.Async (Async, AsyncCancelled (..), async, cancel, waitAnyCatch)
-import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
-import Control.Monad (foldM, unless)
-import Data.Foldable (traverse_)
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Control.Exception (assert)
+import Control.Monad (foldM)
 import Data.Binary (Binary (..))
 import qualified Data.Foldable as Foldable (all, toList)
 import Data.List (intercalate)
@@ -903,116 +891,6 @@ executionOrder plan =
         p : tryNewTasks processing' (todo ++ nextpkgs)
       where
         (nextpkgs, processing') = completed plan processing (nodeKey p)
-
--- ------------------------------------------------------------
-
--- * Executing plans
-
--- ------------------------------------------------------------
-
--- | The set of results we get from executing an install plan.
-type BuildOutcomes failure result = Map UnitId (Either failure result)
-
--- | Lookup the build result for a single package.
-lookupBuildOutcome ::
-    HasUnitId pkg =>
-    pkg ->
-    BuildOutcomes failure result ->
-    Maybe (Either failure result)
-lookupBuildOutcome = Map.lookup . installedUnitId
-
--- | Execute an install plan. This traverses the plan in dependency order.
---
--- Executing each individual package can fail and if so all dependents fail
--- too. The result for each package is collected as a 'BuildOutcomes' map.
---
--- Each package runs in its own thread, with at most the given number running
--- at once. By default, after any failure we stop as soon as possible: the
--- packages that have not started yet are cancelled, and those that have are
--- left to finish. This behaviour can be reversed to keep going and build as
--- many packages as possible.
---
--- Note that the 'BuildOutcomes' is /not/ guaranteed to cover all the packages
--- in the plan. In particular in the default mode where we stop as soon as
--- possible after a failure then there may be packages which are skipped and
--- these will have no 'BuildOutcome'.
-execute ::
-    forall ipkg srcpkg result failure.
-    ( IsUnit ipkg
-    , IsUnit srcpkg
-    ) =>
-    -- | How many packages may build at once
-    Int ->
-    -- | Keep going after failure
-    Bool ->
-    -- | Value for dependents of failed packages
-    (srcpkg -> failure) ->
-    GenericInstallPlan ipkg srcpkg ->
-    (GenericReadyPackage srcpkg -> IO (Either failure result)) ->
-    IO (BuildOutcomes failure result)
-execute numJobs keepGoing depFailure plan installPkg = do
-    slots <- newQSem (max 1 numJobs)
-    let (newpkgs, processing) = ready plan
-    loop slots Map.empty False processing [] newpkgs
-  where
-    -- A job is the thread building one package, and whether it has taken a
-    -- slot yet. Only jobs that have not are cancelled after a failure.
-    loop ::
-        QSem ->
-        BuildOutcomes failure result ->
-        Bool ->
-        Processing ->
-        [(Async (UnitId, Either failure result), IORef Bool)] ->
-        [GenericReadyPackage srcpkg] ->
-        IO (BuildOutcomes failure result)
-    loop slots !results tasksFailed !processing running newpkgs = do
-        spawned <-
-            if tasksFailed && not keepGoing
-                then return []
-                else traverse (spawn slots) newpkgs
-        let running' = running ++ spawned
-        if null running'
-            then return results
-            else do
-                (done, outcome) <- waitAnyCatch (map fst running')
-                let running'' = filter ((/= done) . fst) running'
-                case outcome of
-                    Left e
-                        | Just AsyncCancelled <- fromException e ->
-                            -- a job we cancelled: it has no outcome
-                            loop slots results tasksFailed processing running'' []
-                        | otherwise -> throwIO e
-                    Right (pkgid, result@(Right _success)) ->
-                        let (nextpkgs, processing') = completed plan processing pkgid
-                         in loop slots (Map.insert pkgid result results) tasksFailed processing' running'' nextpkgs
-                    Right (pkgid, result@(Left _failure)) -> do
-                        -- if this is the first failure and we're not trying to keep
-                        -- going then cancel the jobs that have not started
-                        unless (tasksFailed || keepGoing) $
-                            traverse_ cancelUnlessStarted running''
-                        let (depsfailed, processing') = failed plan processing pkgid
-                            results' =
-                                Map.insert pkgid result results
-                                    `Map.union` Map.fromList
-                                        [ (nodeKey deppkg, Left (depFailure deppkg))
-                                        | deppkg <- depsfailed
-                                        ]
-                        loop slots results' True processing' running'' []
-
-    spawn :: QSem -> GenericReadyPackage srcpkg -> IO (Async (UnitId, Either failure result), IORef Bool)
-    spawn slots pkg = do
-        started <- newIORef False
-        job <-
-            async $
-                bracket_ (waitQSem slots >> writeIORef started True) (signalQSem slots) $ do
-                    result <- installPkg pkg
-                    return (nodeKey pkg, result)
-        return (job, started)
-
-    cancelUnlessStarted :: (Async a, IORef Bool) -> IO ()
-    cancelUnlessStarted (job, started) = do
-        hasStarted <- readIORef started
-        unless hasStarted (cancel job)
 
 -- ------------------------------------------------------------
 

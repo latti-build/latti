@@ -438,13 +438,19 @@ reasons change), and the export is unchanged.
    first stale edge's), `buildGraph`, save the traces
    (`dist-latti/cache/traces`), report. Left for step 3: the inherited
    builder is dead code.
-3. **Delete the builder.** `buildUnpackedPackage` and its phases,
-   `InLibrary.build`, `Latti.Execute`, `rebuildTargets`,
-   `rebuildTargetsDryRun`, `JobControl`, `RebuildMonad`, `FileMonitor`,
-   `FileMonitor.Types` and `PackageFileMonitor`; `withUnpackedSources`
-   moves to `Latti.Build`. `Latti.Execute` goes because the export's
-   edges carry the same invocations as commands; what it knew that the
-   edges do not (nothing, the export proved) would have been found here.
+3. **Delete the builder** (done 2026-10-21). Gone: `ProjectBuilding`
+   (`rebuildTargets`, `rebuildTargetsDryRun`, `rebuildTarget`, the
+   async downloads), `InstallPlan.execute`, `buildUnpackedPackage` and
+   its phases, `InLibrary.build`, `Latti.Execute`, `Latti.Test`,
+   `PackageFileMonitor`, `SourceFiles`, both `SrcDist`s, the dry-run
+   status types and `ProjectPlanOutput`'s project status. Kept:
+   `UnpackedPackage`'s `unitProgramDb` and the Setup executable's
+   options, `InLibrary`'s configure action and targets, which the
+   export reads; the unpacking moved to `Latti.Build.unpackSources`.
+   `RebuildMonad`, `FileMonitor` and `Glob` stay until step 4, since
+   `ProjectPlanning` still caches through them. Two things the deleted
+   test phase did are not edges yet: the package log of a test run and
+   the `hpc markup` report.
 4. **Planning without `Rebuild`.** The `rerunIfChanged` sites in
    `ProjectPlanning` go; the plan is computed every run from the lock,
    and the toolchain probes (`ghc --info`, `ghc-pkg dump`, program

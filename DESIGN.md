@@ -878,9 +878,9 @@ query*, resolved before the graph is built and recorded as a plan field
 which sources need which preprocessor, and whether an `.hsc` has a
 `#def`; where a program is on the unit's search path, above); a *dynamic output*, the node kind above; or a plain
 function of the plan that happened to be written as IO (filtering
-`extra-lib-dirs` by existence). The rebuilder, today the package file
-monitors, is the executor's, wrapped around the actions, never inside
-them.
+`extra-lib-dirs` by existence). The rebuilder (the engine's traces since
+2026-10-21; cabal-install's package file monitors before) is the
+executor's, wrapped around the actions, never inside them.
 
 **Decided (2026-10-21). No incremental query layer; edges are paths.**
 The write-up *Incremental computation, build systems, and inspectable

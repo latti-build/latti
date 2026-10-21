@@ -52,15 +52,15 @@ import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Distribution.Client.FetchUtils (checkFetched, fetchPackage)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectBuilding (withUnpackedSources)
 import Distribution.Client.ProjectBuilding.Types (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, BuildResult (..))
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
-import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..), elabLocalToProject)
+import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride)
+import qualified Distribution.Client.Tar as Tar
 import Distribution.Client.Types.BuildResults (DocsResult (..), TestsResult (..))
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
 import Distribution.Client.Utils (ProgressPhase (..), progressMessage)
-import Distribution.Package (UnitId, installedUnitId, packageId)
+import Distribution.Package (UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Program.ResponseFile (withResponseFile)
 import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', removeFileForcibly, toUTF8LBS, writeFileAtomic)
@@ -81,7 +81,7 @@ import Data.Time.Clock (getCurrentTime)
 import System.Directory
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
-import System.FilePath (takeDirectory, takeFileName, (</>))
+import System.FilePath (takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (readFile', stderr)
 import System.Process (CreateProcess (..), proc)
 
@@ -114,8 +114,35 @@ ensureSources logger ctxProjectConfig ctxBuildSettings plan builds =
                         actual <- readFileHashValue tarball
                         when (actual /= pinned) $
                             die' (tarball ++ " has SHA-256 " ++ showHashValue actual ++ ", and the plan pins " ++ showHashValue pinned ++ " for " ++ prettyShow (packageId unit) ++ ".")
-                    withUnpackedSources logger unit record tarball (return ())
+                    unpackSources logger unit record tarball
         _ -> return ()
+
+-- | Unpack a unit's tarball where its record says ('unitWorkDir'), under
+-- the project's build directory: the tarball's own @.cabal@ file is
+-- replaced by the revision the plan chose, and a @dist/@ of preprocessed
+-- sources some packages ship is moved into the unit's build directory,
+-- where the build looks for them (a hack cabal-install keeps for old
+-- packages, kept here for the same ones).
+unpackSources :: Logger -> ConcreteUnit -> UnitBuild -> FilePath -> IO ()
+unpackSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball = do
+    let srcdir = getSymbolicPath unitWorkDir
+        parentdir = takeDirectory srcdir
+        pkgid = packageId pkg
+        cabalFile = parentdir </> prettyShow pkgid </> prettyShow (packageName pkgid) <.> "cabal"
+        shippedDist = parentdir </> prettyShow pkgid </> "dist"
+    createDirectoryIfMissing True parentdir
+    logDebug logger ("Extracting " ++ tarball ++ " to " ++ parentdir ++ "...")
+    Tar.extractTarGzFile parentdir (prettyShow pkgid) tarball
+    exists <- doesFileExist cabalFile
+    unless exists $
+        die' (tarball ++ " does not contain " ++ cabalFile)
+    for_ (elabPkgDescriptionOverride pkg :: Maybe CabalFileText) $ \text -> do
+        logDebug logger ("Updating " ++ prettyShow (packageName pkgid) <.> "cabal" ++ " with the latest revision from the index.")
+        writeFileAtomic cabalFile text
+    shipped <- doesDirectoryExist shippedDist
+    when shipped $ do
+        logDebug logger ("Moving '" ++ shippedDist ++ "' to '" ++ unitBuildDirectory unit ++ "'")
+        renameDirectory shippedDist (unitBuildDirectory unit)
 
 --------------------------------------------------------------------------------
 -- The graph as actions
