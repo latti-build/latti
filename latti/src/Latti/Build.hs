@@ -1,0 +1,518 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+
+-- | Building the plan: the action graph of "Latti.Export", run by the
+-- engine (@latti-engine@; DESIGN.md §11; PLAN.md, "Before M0: the
+-- executor", step 2).
+--
+-- The graph @latti build@ runs is the graph @latti plan@ exports, so the
+-- two cannot disagree: every unit's edges, from a Configure unit's script
+-- to its test runs, with their inputs and outputs as paths and their
+-- commands as data. The engine decides what has to run, from its traces,
+-- and runs it concurrently; this module gives it the edges as actions
+-- ('edgeRules'), interprets an edge's commands ('runCommands'), and turns
+-- what happened to the edges into what happened to the units
+-- ('unitOutcomes'), for the failure report.
+--
+-- The fetch and unpack edges are the export's: @latti build@ fetches and
+-- unpacks in-process before the graph is made ('ensureSources'), since
+-- the inventory of a component reads the sources (DESIGN.md §8, /fetch/).
+module Latti.Build (
+    -- * Sources
+    ensureSources,
+
+    -- * The graph as actions
+    EdgeKey,
+    edgeKey,
+    edgeRules,
+    engineGraph,
+
+    -- * Running it
+    tracesFile,
+    loadTraces,
+    saveTraces,
+    demandTests,
+    buildGraph,
+    checkGraph,
+    UnitStatus (..),
+) where
+
+import Latti.Analysis (Source (..), UnitBuild (..))
+import Latti.ConcretePlan
+import Latti.Engine hiding (Graph, graph)
+import qualified Latti.Engine as Engine
+import Latti.Export
+import Latti.Invocation (EnvValue, resolveEnvironment)
+import Latti.Logger (Logger, logDebug, logWarn)
+import Latti.Process (Stdio, detached, runProcess, terminal, withBuildLog)
+
+import Distribution.Client.DistDirLayout (DistDirLayout (..))
+import Distribution.Client.FetchUtils (checkFetched, fetchPackage)
+import Distribution.Client.HashValue (readFileHashValue, showHashValue)
+import qualified Distribution.Client.InstallPlan as InstallPlan
+import Distribution.Client.ProjectBuilding (withUnpackedSources)
+import Distribution.Client.ProjectBuilding.Types (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, BuildResult (..))
+import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
+import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..), elabLocalToProject)
+import Distribution.Client.Types.BuildResults (DocsResult (..), TestsResult (..))
+import Distribution.Client.Types.PackageLocation (FetchedSource (..))
+import Distribution.Client.Utils (ProgressPhase (..), progressMessage)
+import Distribution.Package (UnitId, installedUnitId, packageId)
+import Distribution.Pretty (prettyShow)
+import Distribution.Simple.Program.ResponseFile (withResponseFile)
+import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', removeFileForcibly, toUTF8LBS, writeFileAtomic)
+import Distribution.Utils.Path (getSymbolicPath)
+
+import Control.Concurrent.MVar
+import Control.Exception (throwIO)
+import Control.Monad (unless, when)
+import qualified Data.ByteString.Lazy as LBS
+import Data.Foldable (for_)
+import Data.IORef
+import Data.List (isPrefixOf, stripPrefix)
+import Data.Map (Map)
+import qualified Data.Map as Map
+import Data.Maybe (fromMaybe, mapMaybe)
+import qualified Data.Set as Set
+import Data.Time.Clock (getCurrentTime)
+import System.Directory
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
+import System.FilePath (takeDirectory, takeFileName, (</>))
+import System.IO (readFile', stderr)
+import System.Process (CreateProcess (..), proc)
+
+--------------------------------------------------------------------------------
+-- Sources
+
+-- | Fetch and unpack the sources of every unit from a repository whose
+-- source directory is not there yet.
+ensureSources :: Logger -> ProjectConfig -> BuildTimeSettings -> ConcreteInstallPlan -> Map UnitId UnitBuild -> IO ()
+ensureSources logger ctxProjectConfig ctxBuildSettings plan builds =
+    for_ (InstallPlan.toList plan) $ \node -> case node of
+        InstallPlan.Configured unit
+            | Just record@UnitBuild{unitSource = TarballSource{sourceLocation, sourceHash}, unitWorkDir} <- Map.lookup (installedUnitId unit) builds -> do
+                unpacked <- doesDirectoryExist (getSymbolicPath unitWorkDir)
+                unless unpacked $ do
+                    fetched <- checkFetched sourceLocation
+                    tarball <- case fetched of
+                        Just (SourceTarball path) -> return path
+                        Just (SourceDirectory dir) -> return dir
+                        Nothing
+                            | buildSettingOfflineMode ctxBuildSettings ->
+                                die' (prettyShow (packageId unit) ++ " is not in the package cache, and --offline does not allow downloading it.")
+                            | otherwise ->
+                                projectConfigWithSolverRepoContext logger (projectConfigShared ctxProjectConfig) (projectConfigBuildOnly ctxProjectConfig) $ \repoctx -> do
+                                    source <- fetchPackage logger repoctx sourceLocation
+                                    case source of
+                                        SourceTarball path -> return path
+                                        SourceDirectory dir -> return dir
+                    for_ sourceHash $ \pinned -> do
+                        actual <- readFileHashValue tarball
+                        when (actual /= pinned) $
+                            die' (tarball ++ " has SHA-256 " ++ showHashValue actual ++ ", and the plan pins " ++ showHashValue pinned ++ " for " ++ prettyShow (packageId unit) ++ ".")
+                    withUnpackedSources logger unit record tarball (return ())
+        _ -> return ()
+
+--------------------------------------------------------------------------------
+-- The graph as actions
+
+-- | An edge's key: its first output. Stable across runs, as DESIGN.md §8
+-- wants of a key, since every path in the graph is a function of the
+-- plan; and what Ninja keys an edge by.
+type EdgeKey = FilePath
+
+edgeKey :: Edge -> EdgeKey
+edgeKey Edge{edgeOutputs} = case edgeOutputs of
+    out : _ -> out
+    [] -> error "edgeKey: an edge without an output"
+
+-- | What running the edges needs that the edges do not say.
+data Runtime = Runtime
+    { rtLogger :: Logger
+    , rtSettings :: BuildTimeSettings
+    , rtShared :: ElaboratedSharedConfig
+    , rtUnitOf :: Map EdgeKey (ConcreteUnit, UnitBuild)
+    , rtExtraInputs :: Map EdgeKey [FilePath]
+    -- ^ The source tree of a workspace unit, as the inputs of its edges
+    -- that read it (below).
+    , rtStarted :: IORef (Set.Set UnitId)
+    -- ^ The units an edge has run for: the first starts the unit's log.
+    , rtConsole :: MVar ()
+    -- ^ The terminal, held by one test run at a time.
+    }
+
+-- | The engine's rules for an edge.
+edgeRules :: Runtime -> Rules EdgeKey Edge
+edgeRules rt =
+    Rules
+        { ruleKey = edgeKey
+        , ruleInputs = \e -> edgeInputs e ++ edgeImplicitInputs e ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt)
+        , ruleOrderOnly = edgeOrderOnly
+        , ruleOutputs = \e -> edgeOutputs e ++ edgeImplicitOutputs e
+        , ruleDiscovery = edgeDyndep
+        , ruleReadEdges = \e -> maybe (return []) (readDyndep (edgeKey e)) (edgeDyndep e)
+        , ruleRun = runEdge rt
+        , -- Discovered inputs come with the module-graph plugin (PLAN.md,
+          -- step 5).
+          ruleDiscovered = const (return [])
+        }
+
+-- | The engine's graph: every unit's edges. The fetch and unpack edges
+-- are left out (above).
+engineGraph :: Runtime -> Graph -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey Edge)
+engineGraph rt g = Engine.graph (edgeRules rt) (concatMap unitGraphEdges (graphUnits g))
+
+-- | The edges by their unit.
+unitsByEdge :: Graph -> Map EdgeKey (ConcreteUnit, UnitBuild)
+unitsByEdge g =
+    Map.fromList
+        [ (edgeKey e, (unitGraphUnit u, unitGraphBuild u))
+        | u <- graphUnits g
+        , e <- unitGraphEdges u
+        ]
+
+-- | A workspace unit's sources, as inputs of the edges of the unit that
+-- read them: with one @ghc --make@ per component, the files a compile
+-- reads beyond the sources it names (CPP includes, Template Haskell's
+-- files) cannot be known, so until the module-graph plugin says
+-- (PLAN.md, step 5) every file under the unit's source directory is an
+-- input of every edge that runs a program over the tree, which is what
+-- cabal-install's file monitor watched. A tarball's sources do not
+-- change under the build: its hash is in the lock.
+localSourceInputs :: Graph -> IO (Map EdgeKey [FilePath])
+localSourceInputs g = do
+    -- The graph's paths are absolute; the walk's must be too, or a
+    -- package at the project root would find the build directory's
+    -- files, its own outputs among them, and call them sources.
+    dist <- makeAbsolute (graphDistDirectory g)
+    let written = Set.fromList (concat [edgeOutputs e ++ edgeImplicitOutputs e | u <- graphUnits g, e <- unitGraphEdges u])
+    fmap (Map.fromList . concat) . sequence $
+        [ do
+            source <- makeAbsolute (getSymbolicPath unitWorkDir)
+            files <- filter (`Set.notMember` written) <$> sourceTree dist source
+            return [(edgeKey e, files) | e <- unitGraphEdges u, edgeRule e `elem` ["ghc", "setup", "preprocess", "configure"]]
+        | u <- graphUnits g
+        , UnitBuild{unitSource = LocalSource, unitWorkDir} <- [unitGraphBuild u]
+        ]
+
+-- | Every file under a directory, both absolute, except under the
+-- project's build directory and under directories whose name starts
+-- with a dot (version control, editors).
+sourceTree :: FilePath -> FilePath -> IO [FilePath]
+sourceTree dist = go
+  where
+    go dir = do
+        entries <- listDirectory dir
+        fmap concat . sequence $
+            [ do
+                isDir <- doesDirectoryExist path
+                if isDir then go path else return [path]
+            | entry <- entries
+            , not ("." `isPrefixOf` entry)
+            , let path = dir </> entry
+            , path /= dist
+            , not (path `isUnder` dist)
+            ]
+
+--------------------------------------------------------------------------------
+-- Running an edge
+
+-- | Run an edge's commands in order, with the directories of its outputs
+-- in place first, as Ninja makes them, and its output where the unit's
+-- goes: a workspace unit's to the terminal, a dependency's to its log
+-- file, and a test run's to the terminal, one at a time.
+runEdge :: Runtime -> Edge -> IO ()
+runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
+    let (unit, _) = unitOf rt e
+        uid = installedUnitId unit
+        logFile = unitLogFile rtSettings rtShared unit
+    for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
+    -- The first edge of a unit starts its log, and says so in a parallel
+    -- build, as cabal-install's store builds did.
+    first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
+    when first $ do
+        for_ logFile $ \f -> do
+            createDirectoryIfMissing True (takeDirectory f)
+            removeFileForcibly f
+        when (buildSettingNumJobs rtSettings > 1 && not (elabLocalToProject (unitPlan unit))) $
+            progressMessage rtLogger ProgressBuilding (prettyShow (packageId unit))
+    let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
+    case (edgePool, logFile) of
+        (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
+        (_, Just f) -> withBuildLog rtLogger f run
+        (_, Nothing) -> run rtLogger (detached stderr)
+
+unitOf :: Runtime -> Edge -> (ConcreteUnit, UnitBuild)
+unitOf Runtime{rtUnitOf} e = fromMaybe (error ("runEdge: no unit for " ++ edgeKey e)) (Map.lookup (edgeKey e) rtUnitOf)
+
+-- | A unit that is not the project's own builds to a log file.
+unitLogFile :: BuildTimeSettings -> ElaboratedSharedConfig -> ConcreteUnit -> Maybe FilePath
+unitLogFile BuildTimeSettings{buildSettingLogFile} ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} unit
+    | elabLocalToProject (unitPlan unit) = Nothing
+    | otherwise = fmap (\mk -> mk pkgConfigCompiler pkgConfigPlatform (packageId unit) (installedUnitId unit)) buildSettingLogFile
+
+-- | One command. A program that exits with a failure throws its exit
+-- code, which the failure report renders when it adds anything.
+runCommand :: Logger -> Stdio -> Runtime -> Edge -> Command -> IO ()
+runCommand logger stdio _ e cmd = case cmd of
+    Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment} -> do
+        env <- getEnvironment
+        let program = case runProgram of
+                Tool _ path -> path
+                Path path -> path
+            env' = overrideEnvironment env runEnvironment
+            exec extra = do
+                code <- runProcess logger stdio (proc program (runArguments ++ extra)){cwd = Just runDirectory, env = Just env'}
+                case code of
+                    ExitSuccess -> return ()
+                    ExitFailure _ -> throwIO code
+        case runResponseFile of
+            Nothing -> exec []
+            Just responseArgs ->
+                withResponseFile logger defaultTempFileOptions (takeFileName program ++ ".rsp") Nothing responseArgs $ \path ->
+                    exec ['@' : path]
+    Write path bytes -> do
+        createDirectoryIfMissing True (takeDirectory path)
+        writeFileAtomic path bytes
+    Copy from to -> do
+        createDirectoryIfMissing True (takeDirectory to)
+        copyFile from to
+    CopyTree from to -> copyDirectoryRecursive logger from to
+    Move from to -> do
+        createDirectoryIfMissing True (takeDirectory to)
+        renamePath from to
+    RemoveFile path -> removeFileForcibly path
+    RemoveTree path -> do
+        exists <- doesDirectoryExist path
+        when exists (removeDirectoryRecursive path)
+    Touch path -> do
+        exists <- doesFileExist path
+        if exists
+            then setModificationTime path =<< getCurrentTime
+            else do
+                createDirectoryIfMissing True (takeDirectory path)
+                LBS.writeFile path LBS.empty
+    Fetch{} -> notRun "fetch"
+    Unpack{} -> notRun "unpack"
+    Dyndep{discoverEdges, discoverTo} -> do
+        entries <- sequence
+            [ do
+                written <- filterM' (\(src, _) -> doesFileExist src) candidates
+                return (target, map snd written)
+            | (target, candidates) <- discoverEdges
+            ]
+        createDirectoryIfMissing True (takeDirectory discoverTo)
+        writeFileAtomic discoverTo (toUTF8LBS (renderDyndep entries))
+  where
+    notRun what = die' (what ++ " is the export's: latti build " ++ what ++ "s in-process before the graph is made (" ++ edgeDescription e ++ ")")
+    filterM' p = fmap concat . mapM (\x -> do ok <- p x; return [x | ok])
+
+-- | The environment with the overrides applied.
+overrideEnvironment :: [(String, String)] -> [(String, EnvValue)] -> [(String, String)]
+overrideEnvironment env overrides =
+    foldl apply env (resolveEnvironment env overrides)
+  where
+    apply vars (name, value) = case value of
+        Just v -> (name, v) : filter ((/= name) . fst) vars
+        Nothing -> filter ((/= name) . fst) vars
+
+-- | A dyndep file, in Ninja's syntax, as the export's discovery script
+-- writes it: one line per edge, with the objects to add to its inputs.
+-- Paths are absolute here; the export's are relative to the root.
+renderDyndep :: [(FilePath, [FilePath])] -> String
+renderDyndep entries =
+    unlines $
+        "ninja_dyndep_version = 1"
+            : [ "build " ++ escape target ++ ": dyndep" ++ (if null objects then "" else " | " ++ unwords (map escape objects))
+              | (target, objects) <- entries
+              ]
+  where
+    escape = concatMap (\c -> case c of ' ' -> "$ "; '$' -> "$$"; ':' -> "$:"; _ -> [c])
+
+-- | The inputs a dyndep file adds to the edge with this output.
+readDyndep :: EdgeKey -> FilePath -> IO [FilePath]
+readDyndep target file = do
+    contents <- readFile' file
+    return $
+        concat
+            [ map unescape (splitArgs (drop 1 (dropWhile (/= '|') rest)))
+            | line <- lines contents
+            , Just entry <- [stripPrefix "build " line]
+            , let (name, rest) = breakOn ": dyndep" entry
+            , unescape name == target
+            , '|' `elem` rest
+            ]
+  where
+    unescape s = case s of
+        '$' : ' ' : cs -> ' ' : unescape cs
+        '$' : '$' : cs -> '$' : unescape cs
+        '$' : ':' : cs -> ':' : unescape cs
+        c : cs -> c : unescape cs
+        [] -> []
+    breakOn needle s = case s of
+        [] -> ([], [])
+        c : cs
+            | needle `isPrefixOf` s -> ([], drop (length needle) s)
+            | otherwise -> let (before, after) = breakOn needle cs in (c : before, after)
+    -- Ninja's escape of a space is "$ ", which 'words' splits; the
+    -- pieces are joined back before unescaping.
+    splitArgs = joinEscaped . words
+    joinEscaped ws = case ws of
+        w : rest
+            | not (null w) && last w == '$' -> case joinEscaped rest of
+                w' : rest' -> (w ++ " " ++ w') : rest'
+                [] -> [w]
+            | otherwise -> w : joinEscaped rest
+        [] -> []
+
+--------------------------------------------------------------------------------
+-- Building
+
+-- | Where the traces live: in the project's cache directory, until the
+-- store of DESIGN.md §9 holds them.
+tracesFile :: DistDirLayout -> FilePath
+tracesFile layout = distProjectCacheFile layout "traces"
+
+-- | The traces of the last build; none when there is no file, or when it
+-- cannot be read, which costs one rebuild and a warning.
+loadTraces :: Logger -> DistDirLayout -> IO (Database EdgeKey)
+loadTraces logger layout = do
+    r <- loadDatabase (tracesFile layout)
+    case r of
+        Right db -> return db
+        Left err -> do
+            logWarn logger ("Cannot read " ++ tracesFile layout ++ " (" ++ err ++ "); building everything.")
+            return emptyDatabase
+
+-- | Keep the traces for the next build.
+saveTraces :: DistDirLayout -> Database EdgeKey -> IO ()
+saveTraces layout db = do
+    createDirectoryIfMissing True (takeDirectory (tracesFile layout))
+    saveDatabase (tracesFile layout) db
+
+-- | What the engine needs to run a graph.
+newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph -> IO Runtime
+newRuntime logger settings BuildEnvironment{envShared} g = do
+    extra <- localSourceInputs g
+    Runtime logger settings envShared (unitsByEdge g) extra <$> newIORef Set.empty <*> newMVar ()
+
+-- | The targets: what building each unit means, and its test runs.
+targetsOf :: Graph -> [EdgeKey]
+targetsOf g = concat [unitGraphOutputs u ++ unitGraphTests u | u <- graphUnits g]
+
+-- | A test run is demanded every time it is asked for, as cabal runs tests
+-- every time: its stamp goes before the dry run and the build, so that
+-- the engine finds its output missing.
+demandTests :: Graph -> IO ()
+demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibly
+
+-- | Build the graph: every unit's outputs and test runs. Returns what
+-- happened to each unit, for the failure report, and the traces to keep.
+buildGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph -> IO (BuildOutcomes, Database EdgeKey)
+buildGraph logger settings env db g = do
+    rt <- newRuntime logger settings env g
+    engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
+    let config =
+            Config
+                { configJobs = buildSettingNumJobs settings
+                , configEvent = \case
+                    Started k reason -> logDebug logger (describe k ++ ": " ++ showReason (graphRoot g) reason)
+                    Finished k (Failed failure) -> logDebug logger (describe k ++ " failed: " ++ show failure)
+                    Finished _ _ -> return ()
+                }
+        describe k = maybe k edgeDescription (lookupAction engine k)
+        -- The targets whose producer the engine graph has: a unit's
+        -- outputs are its edges', so all of them.
+        targets = mapMaybe (producer engine) (targetsOf g)
+    (result, db') <- build config (edgeRules rt) engine db targets
+    return (unitOutcomes rt g result, db')
+
+-- | What happened to each unit, from what happened to its edges. A unit
+-- fails with the first of its edges that failed on its own; one whose
+-- edges only waited on another unit's failure did not build because of
+-- that dependency.
+unitOutcomes :: Runtime -> Graph -> Result EdgeKey -> BuildOutcomes
+unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
+    Map.fromList
+        [ (installedUnitId unit, outcome unit unitGraphEdges)
+        | UnitGraph{unitGraphUnit = unit, unitGraphEdges} <- graphUnits g
+        ]
+  where
+    outcome unit edges =
+        let logFile = unitLogFile rtSettings rtShared unit
+            failures = [(e, f) | e <- edges, Just (Failed f) <- [Map.lookup (edgeKey e) result]]
+            own = [r | (e, f) <- failures, Just r <- [direct e f]]
+            dependents =
+                [ DependentFailed (packageId dep)
+                | (_, Upstream k) <- failures
+                , Just (dep, _) <- [Map.lookup k (rtUnitOf rt)]
+                , installedUnitId dep /= installedUnitId unit
+                ]
+         in case own ++ dependents of
+                reason : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
+                [] -> Right BuildResult{buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = logFile}
+
+    direct e f = case f of
+        ActionFailed ex -> Just (phase e ex)
+        OutputNotWritten p -> Just (GracefulFailure (edgeDescription e ++ " did not write " ++ p))
+        MissingInput p -> Just (GracefulFailure (edgeDescription e ++ " reads " ++ p ++ ", which does not exist"))
+        Cycle ks -> Just (GracefulFailure ("the action graph has a cycle through the edges a discovery added: " ++ unwords ks))
+        UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ k))
+        Interrupted -> Just (GracefulFailure "interrupted")
+        Upstream _ -> Nothing
+
+    -- The phase the report names, from the kind of edge.
+    phase Edge{edgeRule, edgeDescription} ex
+        | edgeRule == "configure" || "setup configure" `isPrefixOf` edgeDescription = ConfigureFailed ex
+        | edgeRule == "ghc-pkg" || "setup register" `isPrefixOf` edgeDescription = InstallFailed ex
+        | edgeRule == "test" || "setup test" `isPrefixOf` edgeDescription = TestsFailed ex
+        | otherwise = BuildFailed ex
+
+--------------------------------------------------------------------------------
+-- The dry run
+
+-- | A unit in the plan report: up to date, or why it would build.
+data UnitStatus
+    = UnitUpToDate
+    | UnitStale String
+
+-- | What a build would do to each unit: the first of its edges that
+-- would run, and why, or that a dependency would.
+checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph -> IO (Map UnitId UnitStatus)
+checkGraph logger settings env db g = do
+    rt <- newRuntime logger settings env g
+    engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
+    let targets = mapMaybe (producer engine) (targetsOf g)
+    statuses <- check (edgeRules rt) engine db targets
+    return $
+        Map.fromList
+            [ (installedUnitId unit, status)
+            | UnitGraph{unitGraphUnit = unit, unitGraphEdges} <- graphUnits g
+            , let ofEdges = [(e, s) | e <- unitGraphEdges, Just s <- [Map.lookup (edgeKey e) statuses]]
+                  -- A test run is always stale ('demandTests'); its stamp is
+                  -- not the reason worth printing.
+                  stale = [if edgePool e == Just ConsolePool then "test run" else showReason (graphRoot g) r | (e, Stale r) <- ofEdges]
+                  downstream = [k | (_, Downstream k) <- ofEdges, maybe True ((/= installedUnitId unit) . installedUnitId . fst) (Map.lookup k (rtUnitOf rt))]
+                  status = case (stale, downstream) of
+                    (r : _, _) -> UnitStale r
+                    ([], _ : _) -> UnitStale "dependency rebuilt"
+                    ([], []) -> UnitUpToDate
+            ]
+
+-- | Why an edge runs, with paths relative to the root.
+showReason :: FilePath -> Reason -> String
+showReason root reason = case reason of
+    NeverBuilt -> "first build"
+    InputChanged p -> "file " ++ rel p ++ " changed"
+    InputAdded p -> "file " ++ rel p ++ " added"
+    InputRemoved p -> "file " ++ rel p ++ " removed"
+    DiscoveredChanged p -> "file " ++ rel p ++ " changed"
+    OutputMissing p -> rel p ++ " is missing"
+    OutputChanged p -> rel p ++ " changed"
+    InputMissing p -> rel p ++ " does not exist"
+  where
+    rel = relativePath root

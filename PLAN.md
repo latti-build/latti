@@ -414,19 +414,37 @@ reasons change), and the export is unchanged.
    suite over a toy graph: early cutoff, a discovery edge, two demands
    of one key sharing one run, failure stopping dependents and nothing
    else, and a trace surviving a restart.
-2. **One graph.** The unit kinds (fetch, unpack, configure, setup
-   compile, setup phases, register, test) join the components' actions
-   in one graph keyed as `DESIGN.md` §8 keys them, with the producer map
-   derived from outputs and the unit edges running through the per-unit
-   dbs. `Latti.Execute.execute` is the engine's run function; the
-   modification-time checks inside it go, since the rebuilder is outside
-   it. A checkout's `--make` compile node declares the hashed source tree
-   as its inputs; a tarball's hash is in the lock.
-3. **Replace the builder.** One `build` over the graph replaces
-   `buildUnpackedPackage`'s phase loop and monitors, `rebuildTargetsDryRun`
-   and `JobControl`; the dry run and the plan report read trace validity
-   and the changed input. `RebuildMonad`, `FileMonitor`,
-   `FileMonitor.Types` and `PackageFileMonitor` are deleted.
+2. **The engine runs the export graph** (done 2026-10-21; revised the
+   same day from "one graph joined from the unit kinds and the
+   components' actions, run by `Latti.Execute`"). The graph `latti
+   build` runs is the one `latti plan` exports: `Latti.Export.planGraph`
+   already has every unit's edges, from a Configure unit's script to its
+   test runs, with the unit edges through the per-unit dbs, and Ninja
+   proved it complete. A second assembly would have been a second thing
+   to keep in step with it. `Latti.Build` gives the engine the edges as
+   actions (key: the first output; the dyndep file as the discovery
+   edge), interprets each edge's commands in-process (a program through
+   `Latti.Process`, with its response file and environment; the writes,
+   copies and stamps; the dyndep file in Ninja's syntax), and turns the
+   edges' outcomes into the units' for the failure report. `latti build`
+   still fetches and unpacks in-process before the graph is made, so
+   the fetch and unpack edges stay the export's. A workspace unit's
+   whole source tree is an input of its edges that run a program over
+   it, as the file monitor watched it, until step 5; a tarball's hash
+   is in the lock. A test run's stamp is removed before the build, so
+   tests run every time, as cabal runs them.
+   `Orchestration.buildSelected` is now: analyse, sources, graph, load
+   the traces, `checkGraph` for the plan report (a unit's reason is its
+   first stale edge's), `buildGraph`, save the traces
+   (`dist-latti/cache/traces`), report. Left for step 3: the inherited
+   builder is dead code.
+3. **Delete the builder.** `buildUnpackedPackage` and its phases,
+   `InLibrary.build`, `Latti.Execute`, `rebuildTargets`,
+   `rebuildTargetsDryRun`, `JobControl`, `RebuildMonad`, `FileMonitor`,
+   `FileMonitor.Types` and `PackageFileMonitor`; `withUnpackedSources`
+   moves to `Latti.Build`. `Latti.Execute` goes because the export's
+   edges carry the same invocations as commands; what it knew that the
+   edges do not (nothing, the export proved) would have been found here.
 4. **Planning without `Rebuild`.** The `rerunIfChanged` sites in
    `ProjectPlanning` go; the plan is computed every run from the lock,
    and the toolchain probes (`ghc --info`, `ghc-pkg dump`, program

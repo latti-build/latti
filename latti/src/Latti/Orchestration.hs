@@ -18,10 +18,12 @@
 -- 2. Resolve the targets against the local packages of the plan
 --    ("Latti.Targets") and prune the plan to them with
 --    'pruneInstallPlanToTargets'.
--- 3. Dry run: 'rebuildTargetsDryRun' finds what is out of date, and
---    'improveInstallPlanWithUpToDatePackages' drops what is not.
--- 4. Print the plan. With @--dry-run@, stop here.
--- 5. Build with 'rebuildTargets' and report failures.
+-- 3. Analyse the plan into unit records ("Latti.Analysis") and its action
+--    graph ("Latti.Export"), the one @latti plan@ exports, with the
+--    sources of every unit in place first.
+-- 4. Dry run: the engine says which units it would build and why, from
+--    its traces ("Latti.Build"). Print the plan. With @--dry-run@, stop.
+-- 5. Build the graph with the engine and report failures.
 --
 -- Unlike cabal-install, nothing here reads a configuration or project file:
 -- the caller supplies the 'BaseContext'.
@@ -45,7 +47,7 @@ module Latti.Orchestration (
     buildSelected,
 ) where
 
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, makeAbsolute)
 import Control.Exception (SomeException, displayException, fromException)
 import Control.Monad (unless, when)
 import Data.Foldable (Foldable (..), traverse_)
@@ -54,6 +56,8 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
+import Latti.Build (UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
+import Latti.Export (planGraph)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import System.Exit (ExitCode (..))
@@ -90,18 +94,10 @@ import Distribution.Client.DistDirLayout (
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectPlanOutput (writePlanExternalRepresentation)
 import Latti.ConcretePlan
-import Distribution.Client.ProjectBuilding (
+import Distribution.Client.ProjectBuilding.Types (
     BuildFailure (..),
     BuildFailureReason (..),
     BuildOutcomes,
-    BuildReason (..),
-    BuildStatus (..),
-    BuildStatusMap,
-    BuildStatusRebuild (..),
-    MonitorChangedReason (..),
-    improveInstallPlanWithUpToDatePackages,
-    rebuildTargets,
-    rebuildTargetsDryRun,
  )
 import Distribution.Client.ProjectConfig (resolveBuildTimeSettings)
 import Distribution.Client.ProjectConfig.Types (
@@ -309,29 +305,31 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
     -- where things are, in this project and on this machine.
     let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
 
-    -- Phase 3: find out what is out of date.
-    pkgsBuildStatus <- rebuildTargetsDryRun prunedPlan
-    let planToExecute = improveInstallPlanWithUpToDatePackages pkgsBuildStatus prunedPlan
-    logDebug logger (InstallPlan.showInstallPlan planToExecute)
+    logDebug logger (InstallPlan.showInstallPlan prunedPlan)
 
-    -- Phase 4: the analysis of what is left, what building each unit
-    -- consists of (DESIGN.md §8), and say what will happen.
-    builds <- either die' return (analysePlan env ctxBuildSettings planToExecute)
-    unless (not reportUpToDate && null (InstallPlan.executionOrder planToExecute)) $
-        printPlan logger optVerbose ctx optDryRun (envShared env) planToExecute builds pkgsBuildStatus
+    -- Phase 3: the analysis, what building each unit consists of
+    -- (DESIGN.md §8), and the action graph, the one @latti plan@ exports.
+    -- The sources come first: the inventory of a component reads them.
+    builds <- either die' return (analysePlan env ctxBuildSettings prunedPlan)
+    ensureSources logger ctxProjectConfig ctxBuildSettings prunedPlan builds
+    root <- makeAbsolute (distProjectRootDirectory ctxDistDirLayout)
+    graph <- planGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings prunedPlan builds
 
-    -- Phase 5: do it.
+    -- Phase 4: what the engine would build, from its traces, and say so.
+    -- The test runs asked for run every time.
+    demandTests graph
+    traces <- loadTraces logger ctxDistDirLayout
+    statuses <- checkGraph logger ctxBuildSettings env traces graph
+    let stale = Map.filter (\s -> case s of UnitStale _ -> True; UnitUpToDate -> False) statuses
+    unless (not reportUpToDate && Map.null stale) $
+        printPlan logger optVerbose ctx optDryRun (envShared env) prunedPlan builds stale
+
+    -- Phase 5: do it. The traces are kept before the failures are
+    -- reported, which exits.
     unless optDryRun $ do
-        buildOutcomes <-
-            rebuildTargets
-                logger
-                ctxProjectConfig
-                env
-                planToExecute
-                builds
-                pkgsBuildStatus
-                ctxBuildSettings
-        reportBuildFailures optVerbose planToExecute buildOutcomes
+        (buildOutcomes, traces') <- buildGraph logger ctxBuildSettings env traces graph
+        saveTraces ctxDistDirLayout traces'
+        reportBuildFailures optVerbose prunedPlan buildOutcomes
     pure prunedPlan
 
 ------------------------------------------------------------------------------
@@ -385,9 +383,10 @@ printPlan ::
     ElaboratedSharedConfig ->
     ConcreteInstallPlan ->
     Map UnitId UnitBuild ->
-    BuildStatusMap ->
+    -- | The units that would build, and why.
+    Map UnitId UnitStatus ->
     IO ()
-printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan builds pkgsBuildStatus =
+printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan builds stale =
     logger
         <& PlanEvent
             PlanReport
@@ -395,7 +394,7 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
                 , planCompiler = showCompilerId (pkgConfigCompiler elaboratedShared)
                 , planOptimisation = optimisation
                 , planVerbose = verbose
-                , planUnits = map unit (InstallPlan.executionOrder plan)
+                , planUnits = [unit pkg | pkg <- InstallPlan.executionOrder plan, Map.member (installedUnitId pkg) stale]
                 }
   where
     optimisation =
@@ -418,7 +417,9 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
                 ElabPackage _ | verbose -> showStanzas (elabStanzasEnabled elab)
                 _ -> ""
             , unitFlags = showFlagAssignment (nonDefaultFlags elab)
-            , unitReason = maybe "unknown status" showBuildStatus (Map.lookup (installedUnitId elab) pkgsBuildStatus)
+            , unitReason = case Map.lookup (installedUnitId elab) stale of
+                Just (UnitStale why) -> why
+                _ -> "up to date"
             , unitSteps = maybe [] A.unitSteps (Map.lookup (installedUnitId elab) builds)
             }
 
@@ -431,29 +432,6 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
     targets elab =
         map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
             ++ map (("run " ++) . showComponentTarget (packageId elab)) (elabTestTargets elab)
-
-    showBuildStatus :: BuildStatus -> String
-    showBuildStatus status = case status of
-        BuildStatusPreExisting -> "existing package"
-        BuildStatusInstalled -> "already installed"
-        BuildStatusDownload{} -> "requires download & build"
-        BuildStatusUnpack{} -> "requires build"
-        BuildStatusRebuild _ rebuild -> case rebuild of
-            BuildStatusConfigure (MonitoredValueChanged _) -> "configuration changed"
-            BuildStatusConfigure mreason -> showMonitorChangedReason mreason
-            BuildStatusBuild _ buildreason -> case buildreason of
-                BuildReasonDepsRebuilt -> "dependency rebuilt"
-                BuildReasonFilesChanged mreason -> showMonitorChangedReason mreason
-                BuildReasonExtraTargets _ -> "additional components to build"
-                BuildReasonEphemeralTargets -> "ephemeral targets"
-        BuildStatusUpToDate{} -> "up to date" -- not reached: up-to-date units were dropped from the plan
-
-    showMonitorChangedReason :: MonitorChangedReason a -> String
-    showMonitorChangedReason reason = case reason of
-        MonitoredFileChanged file -> "file " ++ file ++ " changed"
-        MonitoredValueChanged _ -> "value changed"
-        MonitorFirstRun -> "first run"
-        MonitorCorruptCache -> "cannot read state cache"
 
 ------------------------------------------------------------------------------
 -- Reporting failures

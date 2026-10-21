@@ -35,6 +35,7 @@ library
         Latti.Analysis
         Latti.Analysis.Component
         Latti.Analysis.Sources
+        Latti.Build
         Latti.BuildTools
         Latti.Component
         Latti.ConcretePlan
@@ -249,6 +250,7 @@ library
       , latti-parsing
       , cabal-parsing-description
       , latti-hackage
+      , latti-engine
       , async      >= 2.0      && < 2.3
       , array      >= 0.4      && < 0.6
       , base16-bytestring >= 1.0 && < 1.1
