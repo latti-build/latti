@@ -170,6 +170,16 @@
   (major1) == 0 && (major2) <  6 || \
   (major1) == 0 && (major2) == 6 && (minor) <= 4)
 #endif /* MIN_VERSION_hackage_security */
+/* package latti-engine-0.1.0.0 */
+#ifndef VERSION_latti_engine
+#define VERSION_latti_engine "0.1.0.0"
+#endif /* VERSION_latti_engine */
+#ifndef MIN_VERSION_latti_engine
+#define MIN_VERSION_latti_engine(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  1 || \
+  (major1) == 0 && (major2) == 1 && (minor) <= 0)
+#endif /* MIN_VERSION_latti_engine */
 /* package latti-hackage-0.1.0.0 */
 #ifndef VERSION_latti_hackage
 #define VERSION_latti_hackage "0.1.0.0"
@@ -453,10 +463,10 @@
 #endif /* MIN_TOOL_VERSION_strip */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-dcedf1ace9967a29aef327d6b0399e709e8d5d3226a36cd73dc1f41bfac37a67"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-5eb7a28a758c61fb99859153df7d364169f08f164eb40e64bd12b1c03ba4814b"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-dcedf1ace9967a29aef327d6b0399e709e8d5d3226a36cd73dc1f41bfac37a67"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-5eb7a28a758c61fb99859153df7d364169f08f164eb40e64bd12b1c03ba4814b"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

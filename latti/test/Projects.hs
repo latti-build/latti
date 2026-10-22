@@ -141,6 +141,34 @@ projects =
         , ColdLock
         ]
     , Project
+        "discovered"
+        [ Latti ["build"]
+        , RunsAndPrints "discovered" "hello\nmessage\n42\n"
+        , UpToDate ["build", "--locked"]
+        , Export [("discovered", "hello\nmessage\n42\n")]
+        , -- A file of the package that nothing reads is no input.
+          Edit "NOTES.txt" "read by nothing" "still read by nothing"
+        , UpToDate ["build", "--locked"]
+        , -- A header CPP includes, which ghc -M reports.
+          Edit "include/greeting.h" "\"hello\"" "\"hello again\""
+        , Latti ["build", "--locked"]
+        , RunsAndPrints "discovered" "hello again\nmessage\n42\n"
+        , UpToDate ["build", "--locked"]
+        , -- A file a splice declares, which the interface dump reports.
+          Edit "data/message.txt" "message" "another message"
+        , Latti ["build", "--locked"]
+        , RunsAndPrints "discovered" "hello again\nanother message\n42\n"
+        , UpToDate ["build", "--locked"]
+        , -- A header a C source includes, which the C compiler reports;
+          -- only the library's objects change, and the executable
+          -- relinks through the db's stamp.
+          Edit "include/answer.h" "42" "43"
+        , Latti ["build", "--locked"]
+        , RunsAndPrints "discovered" "hello again\nanother message\n43\n"
+        , UpToDate ["build", "--locked"]
+        , ColdLock
+        ]
+    , Project
         "custom"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]

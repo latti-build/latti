@@ -1361,6 +1361,75 @@ engine, built in the prototype before per-module compilation
   compiling. Per-module compiles then only split the node. Discovered
   Template Haskell inputs (above) come with the second step.
 
+**Decided (2026-10-22). The prototype's discovery node is `ghc -M`.**
+The second step above, as built (`PLAN.md`, "Before M0: the executor",
+step 5). It applies to workspace units only; a tarball unit's sources
+do not change under the build, since the lock pins its hash.
+
+- *The discovery node is GHC's own `-M`, not the plugin.* GHC 9.12 runs
+  `-M` with `-include-cpp-deps` and `-dep-makefile FILE`, takes the
+  compile's own flags and module names, and writes, per module, its
+  source, its CPP includes (the force-included macros header, the
+  package's headers, `ghcversion.h`, system headers) and the interfaces
+  of the home modules it imports. That is everything the `--make` node
+  needs, and since it is a plain GHC command, no helper is built and the
+  export needs none. The plugin was tried first and does not work as
+  packaged: run as a frontend under GHC 9.12.2, its downsweep finds no
+  home module, neither a module named on the command line nor one a file
+  target imports, while `-M` with the same flags finds them all. Whether
+  M0 needs the plugin's JSON (per-module options, package dependencies,
+  preprocessor), or `-M`'s import edges suffice, is decided at M0; §10
+  stands until then.
+- *One discovery edge per component*, before its compile edges. It runs
+  `ghc -M` with the first compile's flags, then turns the makefile into
+  two files: the dyndep file every compile edge of the component names,
+  adding the sources and CPP includes (the interfaces are dropped: they
+  are the compile's own outputs), and a dependency file in Make's
+  syntax, its own read set, so that it runs again when an included file
+  changes. `latti build` does the conversion in-process; the export runs
+  a `sh` script, which makes the paths absolute.
+- *Template Haskell's files from interface dumps.* A workspace compile
+  also gets `-ddump-hi -ddump-to-file -dumpdir DIR`. GHC writes the
+  interface of each module it compiles, `addDependentFile` usages
+  included, and leaves the dumps of modules it did not recompile, so
+  the dumps are always every module's current usages, with no process
+  after the compile. Dump flags are not in GHC's recompilation
+  fingerprint. A dump is named after the module's source path as GHC
+  found it, so the directory is padded below the component's build
+  directory by as many components as the source paths have leading
+  `..`, and the engine reads each module's dump where GHC wrote it, from
+  the source the makefile names. A usage that is one of the edge's own
+  outputs (the object of a home module a splice loaded) is dropped.
+  `ghc --show-iface` per interface was the alternative: 0.07 s a module,
+  every time the node runs. The cost is disk: latti's own library leaves
+  120 MB of dumps, the static and the dynamic way's (measured
+  2026-10-22). If that matters, a dump of the usages alone needs a GHC
+  that writes one. The export does not track these (above).
+- *C and C++ sources get the C compiler's dependency file*: `-MD -MF
+  OBJ.d` through `-optc` or `-optcxx`, read after the compile. Its paths
+  are relative to the package directory, where GHC runs the C compiler,
+  and Ninja reads a depfile relative to its root, so the export names it
+  only for a package at the root.
+- *What keeps the source tree as an input:* the edges whose read set is
+  still unknown: preprocessing (`hsc2hs` reads headers), a configure
+  script, every Setup-mode edge, an extra source that is neither C nor
+  C++, and a link with an `extra-lib-dirs` entry inside the package. The
+  export marks them; links and Haskell and C compiles read only what
+  they name or discover.
+- *An edge between units is the dependency's db stamp too.* A dependent
+  read a library only through its db's `package.cache`, and `ghc-pkg
+  recache` writes the same cache when only the library's objects or
+  interfaces changed, so the engine, comparing contents, cut the
+  dependent's compiles and link off. Ninja, comparing times, did not.
+  Within one package the source tree hid it, across packages it was
+  there since the engine came. A registration now also writes
+  `package.db.stamp` beside the db, the digests of everything it
+  registers (the export touches it), and a dependent reads it with the
+  cache. It is coarser than an interface's ABI hash: a dependent's
+  `--make` runs again when only the library's objects changed, and
+  GHC's own check then compiles nothing. M0's per-module traces make it
+  exact.
+
 Why not Shake, which has dynamic dependencies, typed oracles and early
 cutoff: Shake keys its database by path and rule in a per-project
 `.shake` directory, while §9 keys the store by action digest, globally,

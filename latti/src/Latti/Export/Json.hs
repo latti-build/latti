@@ -64,6 +64,17 @@ edgeToJ Edge{..} =
         ]
             ++ ["pool" J..= J.String (case pool of ConsolePool -> "console"; FetchPool -> "fetch") | Just pool <- [edgePool]]
             ++ ["dyndep" J..= J.String file | Just file <- [edgeDyndep]]
+            ++ ["discovered" J..= map discoveredToJ edgeDiscovered | not (null edgeDiscovered)]
+            ++ ["reads-source-tree" J..= True | edgeReadsSourceTree]
+  where
+    discoveredToJ d = case d of
+        Depfile file dir -> J.object ["depfile" J..= J.String file, "directory" J..= J.String dir]
+        InterfaceDumps{..} ->
+            J.object
+                [ "interface-dumps" J..= J.String dumpsDirectory
+                , "makefile" J..= J.String dumpsMakefile
+                , "directory" J..= J.String dumpsRunDirectory
+                ]
 
 commandToJ :: Command -> J.Value
 commandToJ c = case c of
@@ -87,12 +98,21 @@ commandToJ c = case c of
     RemoveFile path -> J.object ["remove" J..= J.String path]
     RemoveTree path -> J.object ["remove-tree" J..= J.String path]
     Touch path -> J.object ["touch" J..= J.String path]
+    Stamp path -> J.object ["stamp" J..= J.String path]
     Fetch{..} -> J.object ["fetch" J..= J.String fetchUrl, "sha256" J..= fmap J.String fetchSha256, "to" J..= J.String fetchTo]
     Unpack{..} -> J.object ["unpack" J..= J.String unpackTarball, "into" J..= J.String unpackInto, "exclude" J..= fmap J.String unpackExclude]
     Dyndep{..} ->
         J.object
             [ "discover" J..= J.object [target J..= [J.Array [J.String src, J.String obj] | (src, obj) <- candidates] | (target, candidates) <- discoverEdges]
             , "to" J..= J.String discoverTo
+            ]
+    MakefileDyndep{..} ->
+        J.object
+            [ "dyndep-from-makefile" J..= J.String dyndepMakefile
+            , "directory" J..= J.String dyndepDirectory
+            , "targets" J..= map J.String dyndepTargets
+            , "to" J..= J.String dyndepTo
+            , "depfile" J..= J.String dyndepDepfile
             ]
   where
     envToJ value = case value of

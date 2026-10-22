@@ -467,13 +467,31 @@ reasons change), and the export is unchanged.
    goes (the index read, the graph, the traces) is the next thing to
    measure. The old cache files under `dist-latti/cache` are dead and
    may be deleted.
-5. **The plugin as discovery node.** The module-graph plugin (piece 3,
-   brought forward) runs as each unit's discovery node, and its JSON
-   gives the `--make` compile node its exact inputs: the modules'
-   sources, imports and CPP includes. Discovered Template Haskell inputs
-   are read from the `.hi` usages after the compile (`DESIGN.md` §11).
-   This replaces the hashed source tree of step 2. The export's dyndep
-   edge per unit is the oracle.
+5. **The module graph as discovery node** (done 2026-10-22; revised the
+   same day from "the plugin as discovery node", `DESIGN.md` §11). The
+   plugin, run as a frontend under GHC 9.12.2, finds no home module, and
+   GHC's own `ghc -M -include-cpp-deps -dep-makefile` does what this
+   step needs, so a workspace unit's component has one discovery edge
+   running it with the first compile's flags. Its makefile becomes the
+   dyndep file of the component's compiles, the modules' sources and
+   CPP includes, and a depfile of its own, so that it runs again when an
+   include changes (`Latti.Depfile`; a `sh` script in the export). The
+   compiles dump their interfaces, whose `addDependentFile` usages are
+   the Template Haskell inputs read after the compile; C and C++
+   sources write the C compiler's dependency file. The hashed source
+   tree stays only on the edges whose read set is still unknown
+   (preprocessing, configure, Setup, other extra sources, a link with a
+   library directory in the package). Found on the way: a dependent read
+   a library only through its db's `package.cache`, which is the same
+   when only the library's objects or interfaces change, so the engine
+   cut its compiles and link off; within one package the source tree
+   hid it, across packages it was there since step 2. A registration now
+   writes a stamp of its inputs beside the db, which dependents read.
+   Checked: the `discovered` fixture of `latti-projects` (a CPP header,
+   a file a splice declares, a C header, each rebuilding the library
+   and relinking the executable; an edit to a file nothing reads up to
+   date), its export (the two headers tracked, the splice's file not,
+   as decided), and the `depfile` suite.
 
 M0 then splits the compile node per module and puts the
 content-addressed store behind the `Store` interface.

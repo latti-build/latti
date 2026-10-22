@@ -1,0 +1,23 @@
+cabal-version: 3.0
+name:          discovered
+version:       0.1
+build-type:    Simple
+extra-source-files:
+    data/message.txt
+    include/greeting.h
+    include/answer.h
+
+library
+    hs-source-dirs:   src
+    exposed-modules:  Discovered
+                      Embed
+    include-dirs:     include
+    c-sources:        cbits/answer.c
+    build-depends:    base, template-haskell
+    default-language: Haskell2010
+
+executable discovered
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:    base, discovered
+    default-language: Haskell2010

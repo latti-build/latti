@@ -163,6 +163,7 @@ tools graph =
         Fetch{} -> [("curl", ("curl", "curl"))]
         Unpack{} -> [("tar", ("tar", "tar"))]
         Dyndep{} -> [("sh", ("sh", "sh"))]
+        MakefileDyndep{} -> [("sh", ("sh", "sh"))]
         _ -> []
 
     -- The file name, less a compiler version latti found it with:
@@ -205,6 +206,12 @@ statement r Edge{..} =
            ]
         ++ ["  pool = " ++ pool | Just pool <- [fmap poolName edgePool]]
         ++ ["  dyndep = " ++ npath r file | Just file <- [edgeDyndep]]
+        -- Ninja reads a depfile's paths from its root: one written
+        -- relative to another directory, as the C compiler writes them
+        -- relative to the package, cannot be named (DESIGN.md §11,
+        -- 2026-10-22). It is kept on disk, without @deps = gcc@, for
+        -- latti build to read too.
+        ++ ["  depfile = " ++ npath r file | Depfile file dir <- take 1 edgeDiscovered, dir `sameDirectory` rRoot r]
         ++ [""]
     , concatMap snd rendered
     )
@@ -236,6 +243,7 @@ generatedInputs :: Renderer -> Command -> [FilePath]
 generatedInputs r c = case c of
     Write path _ -> [stored r path]
     Dyndep{discoverTo} -> [stored r discoverTo <.> "sh"]
+    MakefileDyndep{dyndepTo} -> [stored r dyndepTo <.> "sh"]
     _ -> []
 
 -- | Where a generated input is kept in the export: under the directory
@@ -272,6 +280,7 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     RemoveFile path -> (removeFile path, [], cwd)
     RemoveTree path -> (removeTree path, [], cwd)
     Touch path -> (touch path, [], cwd)
+    Stamp path -> (touch path, [], cwd)
     Fetch{..} -> (fetch fetchUrl fetchSha256 fetchTo, [], cwd)
     Unpack{..} ->
         ( -- -m: the files get the time of the extraction, not the one
@@ -288,6 +297,16 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         )
       where
         script = stored r discoverTo <.> "sh"
+    MakefileDyndep{..} ->
+        ( (if cwd `sameDirectory` rRoot then "" else cd (spath r cwd rRoot) ++ " && ")
+            ++ tool "sh"
+            ++ " "
+            ++ spath r rRoot script
+        , [(script, toUTF8LBS (makefileDyndepScript r dyndepMakefile dyndepDirectory dyndepTargets dyndepTo dyndepDepfile))]
+        , rRoot
+        )
+      where
+        script = stored r dyndepTo <.> "sh"
   where
     windows = rOS == Windows
     -- A path in a command, from the shell's directory.
@@ -395,6 +414,48 @@ discoverScript r edges to =
                ]
   where
     q = shellQuote (rOS r) . relativeToRoot r
+
+-- | The script that turns the makefile @ghc -M@ wrote into the dyndep
+-- file of a component's compiles and the discovery edge's own depfile,
+-- as 'Latti.Build' does in-process: the files the modules read, their
+-- sources and CPP includes, once each, the interfaces of home modules
+-- left out, the paths made absolute from the package directory, where
+-- GHC ran. Run from the root.
+makefileDyndepScript :: Renderer -> FilePath -> FilePath -> [FilePath] -> FilePath -> FilePath -> String
+makefileDyndepScript r makefile dir targets to depfile =
+    unlines $
+        [ "#!/bin/sh"
+        , "# The files the modules of a component read, from the makefile of"
+        , "# ghc -M, as the dyndep file of its compiles (DESIGN.md §11)."
+        , "set -e"
+        , "dir=\"$PWD\"/" ++ q (relativePath (rRoot r) dir)
+        , "sed -e '/^#/d' -e 's/^.* : //' -e 's/\\\\ / /g' " ++ q makefile ++ " |"
+        , "  grep -v -E '\\.([A-Za-z0-9]*_)?hi(-boot)?$' |"
+        , "  while IFS= read -r f; do"
+        , "    case $f in"
+        , "      /* | [A-Za-z]:[/\\\\]*) printf '%s\\n' \"$f\" ;;"
+        , "      *) printf '%s\\n' \"$dir/$f\" ;;"
+        , "    esac"
+        , "  done | awk '!seen[$0]++' > " ++ list
+        , "deps=$(sed -e 's/\\$/$$/g' -e 's/ /$ /g' -e 's/:/$:/g' " ++ list ++ " | tr '\\n' ' ')"
+        , "{"
+        , "  echo 'ninja_dyndep_version = 1'"
+        ]
+            ++ [ "  printf '%s\\n' " ++ q ("build " ++ escapePath (relativeToRoot r target) ++ ": dyndep") ++ "\"${deps:+ | $deps}\""
+               | target <- targets
+               ]
+            ++ [ "} > " ++ q to
+               , "{"
+               , "  printf '%s:' " ++ q (escapeDepfile (relativeToRoot r to))
+               , "  sed -e 's/\\$/$$/g' -e 's/ /\\\\ /g' -e 's/^/ /' " ++ list ++ " | tr -d '\\n'"
+               , "  echo"
+               , "} > " ++ q depfile
+               , "rm -f " ++ list
+               ]
+  where
+    q = shellQuote (rOS r) . relativeToRoot r
+    list = q (to <.> "list")
+    escapeDepfile = concatMap (\c -> case c of ' ' -> "\\ "; '$' -> "$$"; _ -> [c])
 
 -- | An argument of a program run in a directory: the paths under the
 -- root in it made relative to that directory, then quoted for the

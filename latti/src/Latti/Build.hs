@@ -41,6 +41,7 @@ module Latti.Build (
 
 import Latti.Analysis (Source (..), UnitBuild (..))
 import Latti.ConcretePlan
+import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, moduleSources, parseMakefile, renderDepfile, resolvePath)
 import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
 import Latti.Export
@@ -63,12 +64,14 @@ import Distribution.Client.Utils (ProgressPhase (..), progressMessage)
 import Distribution.Package (UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Program.ResponseFile (withResponseFile)
-import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', removeFileForcibly, toUTF8LBS, writeFileAtomic)
+import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', ordNub, removeFileForcibly, toUTF8LBS, writeFileAtomic)
 import Distribution.Utils.Path (getSymbolicPath)
 
 import Control.Concurrent.MVar
 import Control.Exception (throwIO)
 import Control.Monad (unless, when)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (for_)
 import Data.IORef
@@ -77,11 +80,13 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import qualified Data.Set as Set
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.Time.Clock (getCurrentTime)
 import System.Directory
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
-import System.FilePath (takeDirectory, takeFileName, (<.>), (</>))
+import System.FilePath (normalise, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (readFile', stderr)
 import System.Process (CreateProcess (..), proc)
 
@@ -183,9 +188,7 @@ edgeRules rt =
         , ruleDiscovery = edgeDyndep
         , ruleReadEdges = \e -> maybe (return []) (readDyndep (edgeKey e)) (edgeDyndep e)
         , ruleRun = runEdge rt
-        , -- Discovered inputs come with the module-graph plugin (PLAN.md,
-          -- step 5).
-          ruleDiscovered = const (return [])
+        , ruleDiscovered = discoveredInputs
         }
 
 -- | The engine's graph: every unit's edges. The fetch and unpack edges
@@ -203,13 +206,13 @@ unitsByEdge g =
         ]
 
 -- | A workspace unit's sources, as inputs of the edges of the unit that
--- read them: with one @ghc --make@ per component, the files a compile
--- reads beyond the sources it names (CPP includes, Template Haskell's
--- files) cannot be known, so until the module-graph plugin says
--- (PLAN.md, step 5) every file under the unit's source directory is an
--- input of every edge that runs a program over the tree, which is what
--- cabal-install's file monitor watched. A tarball's sources do not
--- change under the build: its hash is in the lock.
+-- read files of the tree they neither name nor discover
+-- ('edgeReadsSourceTree'): every file under the unit's source directory,
+-- which is what cabal-install's file monitor watched. The compiles name
+-- their sources and discover the rest (DESIGN.md §11, 2026-10-22); a
+-- preprocessor, a configure script or a Setup does not say what it
+-- read. A tarball's sources do not change under the build: its hash is
+-- in the lock.
 localSourceInputs :: Graph -> IO (Map EdgeKey [FilePath])
 localSourceInputs g = do
     -- The graph's paths are absolute; the walk's must be too, or a
@@ -221,7 +224,7 @@ localSourceInputs g = do
         [ do
             source <- makeAbsolute (getSymbolicPath unitWorkDir)
             files <- filter (`Set.notMember` written) <$> sourceTree dist source
-            return [(edgeKey e, files) | e <- unitGraphEdges u, edgeRule e `elem` ["ghc", "setup", "preprocess", "configure"]]
+            return [(edgeKey e, files) | e <- unitGraphEdges u, edgeReadsSourceTree e]
         | u <- graphUnits g
         , UnitBuild{unitSource = LocalSource, unitWorkDir} <- [unitGraphBuild u]
         ]
@@ -323,6 +326,11 @@ runCommand logger stdio _ e cmd = case cmd of
             else do
                 createDirectoryIfMissing True (takeDirectory path)
                 LBS.writeFile path LBS.empty
+    Stamp path -> do
+        let inputs = ordNub (edgeInputs e ++ edgeImplicitInputs e)
+        digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> hashFile f) inputs
+        createDirectoryIfMissing True (takeDirectory path)
+        writeFileAtomic path (toUTF8LBS (unlines digests))
     Fetch{} -> notRun "fetch"
     Unpack{} -> notRun "unpack"
     Dyndep{discoverEdges, discoverTo} -> do
@@ -334,6 +342,11 @@ runCommand logger stdio _ e cmd = case cmd of
             ]
         createDirectoryIfMissing True (takeDirectory discoverTo)
         writeFileAtomic discoverTo (toUTF8LBS (renderDyndep entries))
+    MakefileDyndep{..} -> do
+        rules <- parseMakefile <$> readFile' dyndepMakefile
+        let deps = ordNub (map (resolvePath dyndepDirectory) (moduleDependencies rules))
+        writeFileAtomic dyndepTo (toUTF8LBS (renderDyndep [(t, deps) | t <- dyndepTargets]))
+        writeFileAtomic dyndepDepfile (toUTF8LBS (renderDepfile dyndepTo deps))
   where
     notRun what = die' (what ++ " is the export's: latti build " ++ what ++ "s in-process before the graph is made (" ++ edgeDescription e ++ ")")
     filterM' p = fmap concat . mapM (\x -> do ok <- p x; return [x | ok])
@@ -395,6 +408,43 @@ readDyndep target file = do
                 [] -> [w]
             | otherwise -> w : joinEscaped rest
         [] -> []
+
+-- | What an edge discovered it read, once it ran (DESIGN.md §11,
+-- 2026-10-22): the files its dependency files name, and the files its
+-- modules' splices declared, less what the edge wrote itself (the object
+-- of a home module a splice loaded). A file that is not there is left
+-- out, as is a dependency file that is not, since the edge read nothing
+-- from either.
+discoveredInputs :: Edge -> IO [FilePath]
+discoveredInputs e@Edge{edgeDiscovered, edgeOutputs, edgeImplicitOutputs} = do
+    found <- concat <$> mapM discovered edgeDiscovered
+    let own = Set.fromList (map normalise (edgeOutputs ++ edgeImplicitOutputs))
+    return (ordNub [f | f <- found, normalise f `Set.notMember` own, f /= edgeKey e])
+  where
+    discovered d = case d of
+        Depfile file dir -> do
+            text <- readIfPresent file
+            return [resolvePath dir dep | Rule _ deps <- maybe [] parseMakefile text, dep <- deps]
+        InterfaceDumps{dumpsMakefile, dumpsDirectory, dumpsRunDirectory} -> do
+            text <- readIfPresent dumpsMakefile
+            fmap concat . sequence $
+                [ map (resolvePath dumpsRunDirectory) <$> usages file
+                | (_, src) <- moduleSources (maybe [] parseMakefile text)
+                , file <- dumpFiles dumpsRunDirectory dumpsDirectory src
+                ]
+    readIfPresent file = do
+        exists <- doesFileExist file
+        if exists then Just <$> readFile' file else return Nothing
+    -- A dump is the whole interface, megabytes for a large module: its
+    -- usage lines are picked from the bytes before anything is decoded.
+    usages file = do
+        exists <- doesFileExist file
+        if not exists
+            then return []
+            else do
+                bytes <- BS.readFile file
+                let picked = BS8.unlines (filter (BS8.pack "addDependentFile" `BS.isInfixOf`) (BS8.lines bytes))
+                return (dependentFiles (T.unpack (T.decodeUtf8Lenient picked)))
 
 --------------------------------------------------------------------------------
 -- Building

@@ -28,6 +28,7 @@ module Latti.Export (
     UnitGraph (..),
     Edge (..),
     edge,
+    Discovered (..),
     Pool (..),
     Command (..),
     Run (..),
@@ -55,7 +56,7 @@ import Distribution.Client.Utils (readMaybe)
 import Latti.Action
 import Latti.Analysis
 import Latti.Analysis.Component (componentActions)
-import Latti.Analysis.Sources (ComponentSources (..), inventory)
+import Latti.Analysis.Sources (ComponentSources (..), buildTargetDirOf, inventory)
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
@@ -77,7 +78,7 @@ import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (GhcOptions (..), renderGhcOptions, splitRTSArgs)
+import Distribution.Simple.Program.GHC (GhcMode (..), GhcOptions (..), renderGhcOptions, splitRTSArgs)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -103,7 +104,7 @@ import Data.Maybe (fromMaybe, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
+import System.FilePath (isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
@@ -161,10 +162,37 @@ data Edge = Edge
     -- ^ Run in order; the first that fails fails the edge.
     , edgePool :: Maybe Pool
     , edgeDyndep :: Maybe FilePath
-    -- ^ A file, written by a 'Discover' command of an edge this one
-    -- depends on, that adds the objects of the candidate sources that
-    -- were written to this edge's inputs.
+    -- ^ A file, written by a discovery edge this one depends on, that
+    -- adds to this edge's inputs: the objects of the candidate sources
+    -- that were written ('Dyndep'), or the sources and CPP includes of a
+    -- component's modules ('MakefileDyndep').
+    , edgeDiscovered :: [Discovered]
+    -- ^ Where the edge says, once it ran, what it read that it could
+    -- not name before (DESIGN.md §11, 2026-10-22).
+    , edgeReadsSourceTree :: Bool
+    -- ^ The edge reads files of its unit's sources that it neither
+    -- names nor discovers, so the build takes a workspace unit's whole
+    -- source tree as its input: preprocessing, a configure script, the
+    -- Setup phases, an extra source that is neither C nor C++, a link
+    -- with a library directory inside the package.
     }
+
+-- | A file an edge writes about what it read.
+data Discovered
+    = -- | A dependency file in Make's syntax, its relative paths relative
+      -- to the directory: the C compiler's @-MD@, or a discovery edge's
+      -- own. Ninja's @depfile@, when the directory is the root.
+      Depfile FilePath FilePath
+    | -- | GHC's interface dumps (@-ddump-hi@), whose @addDependentFile@
+      -- usages are the files Template Haskell read: in the dump
+      -- directory, as GHC names them from each module's source, which
+      -- the makefile of the component's discovery edge names. GHC runs
+      -- in the last directory.
+      InterfaceDumps
+        { dumpsMakefile :: FilePath
+        , dumpsDirectory :: FilePath
+        , dumpsRunDirectory :: FilePath
+        }
 
 -- | An edge with nothing but its rule, description, outputs, inputs and
 -- commands; the rest is empty.
@@ -181,6 +209,8 @@ edge rule description outputs inputs commands =
         , edgeCommands = commands
         , edgePool = Nothing
         , edgeDyndep = Nothing
+        , edgeDiscovered = []
+        , edgeReadsSourceTree = False
         }
 
 data Pool
@@ -206,6 +236,10 @@ data Command
     | -- | Create the file, empty, or update its time: the output of an
       -- edge whose program writes nothing the graph can name.
       Touch FilePath
+    | -- | A file that changes whenever the edge's inputs do: @latti
+      -- build@ writes their digests into it, since the engine compares
+      -- contents; the export touches it, since Ninja compares times.
+      Stamp FilePath
     | -- | Download the URL to the file, which exists afterwards only if
       -- its SHA-256 is the one given.
       Fetch
@@ -227,6 +261,17 @@ data Command
       Dyndep
         { discoverEdges :: [(FilePath, [(FilePath, FilePath)])]
         , discoverTo :: FilePath
+        }
+    | -- | The dyndep file of a component's compile edges, from the
+      -- makefile @ghc -M@ wrote in the directory: each edge's output
+      -- gains the modules' sources and CPP includes. Also writes a
+      -- dependency file of the same files, the discovery edge's own.
+      MakefileDyndep
+        { dyndepMakefile :: FilePath
+        , dyndepDirectory :: FilePath
+        , dyndepTargets :: [FilePath]
+        , dyndepTo :: FilePath
+        , dyndepDepfile :: FilePath
         }
 
 -- | A program run in a directory.
@@ -306,6 +351,10 @@ data Context = Context
     , ctxSourceDir :: FilePath
     -- ^ Where its sources are: where its programs run.
     , ctxWorkDir :: SymbolicPath CWD (Dir Pkg)
+    , ctxLocal :: Bool
+    -- ^ A workspace unit, whose sources may change under the build: its
+    -- compiles discover what they read (DESIGN.md §11, 2026-10-22). A
+    -- tarball's sources are pinned by its hash in the lock.
     , ctxPlatform :: Platform
     , ctxCompiler :: Compiler
     , ctxImplicit :: [FilePath]
@@ -356,13 +405,17 @@ unitGraph logger root env settings plan provs done unit build@UnitBuild{..} = do
                 , ctxUnitDir = unitBuildDirectory unit
                 , ctxSourceDir = getSymbolicPath unitWorkDir
                 , ctxWorkDir = unitWorkDir
+                , ctxLocal = case unitSource of
+                    LocalSource -> True
+                    TarballSource{} -> False
                 , ctxPlatform = pkgConfigPlatform (envShared env)
                 , ctxCompiler = pkgConfigCompiler (envShared env)
                 , ctxImplicit =
-                    [ db </> "package.cache"
-                    | SpecificPackageDB db <- unitPackageDBStack unit
-                    , db `isUnder` root
-                    ]
+                    concat
+                        [ [db </> "package.cache", dbStamp db]
+                        | SpecificPackageDB db <- unitPackageDBStack unit
+                        , db `isUnder` root
+                        ]
                         ++ exeDependencyFiles
                 , ctxOrderOnly = maybeToList (unpackedStamp unit build)
                 , ctxDataDirs = [(var, EnvSet dir) | (var, Just dir) <- dataDirsEnvironment plan]
@@ -433,6 +486,7 @@ inLibraryGraph
                             { edgeImplicitOutputs = map (interpretSymbolicPath (Just ctxWorkDir)) (maybeToList buildinfo)
                             , edgeImplicitInputs = ctxImplicit
                             , edgeOrderOnly = ctxOrderOnly
+                            , edgeReadsSourceTree = True
                             , edgeCommands =
                                 [ Exec
                                     Run
@@ -537,9 +591,16 @@ withInstallDirTemplates f lbi =
 -- object; a strip is a command of the edge that wrote its target; a
 -- candidate object reaches an archive or a link through the dyndep file
 -- the 'Discover' edge writes.
+--
+-- A workspace unit's compiles also say what they read (DESIGN.md §11,
+-- 2026-10-22): a discovery edge runs @ghc -M@ before them and gives them
+-- the modules' sources and CPP includes through a dyndep file; each
+-- compile dumps its interfaces, whose usages name what Template Haskell
+-- read; a C or C++ source's compile writes the C compiler's dependency
+-- file.
 componentEdges :: Context -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action] -> [Edge]
-componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi target ComponentSources{sourcesFound} actions =
-    foldStrips (mapMaybe actionEdge actions)
+componentEdges ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxLocal, ctxSourceDir} lbi target ComponentSources{sourcesFound} actions =
+    discoveryEdges ++ foldStrips (mapMaybe actionEdge actions)
   where
     progdb = withPrograms lbi
     cname = showComponentName (componentLocalName (targetCLBI target))
@@ -558,6 +619,86 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
     isSuffixOfPath suffix p = reverse suffix `isPrefixOf` reverse p
     found = map a sourcesFound
     compileInputs = ordNub (found ++ preprocessOutputs ++ autogenOutputs)
+
+    -- The module graph, from @ghc -M@ with the flags of the first
+    -- compile, for a workspace unit: the makefile, and the dyndep file
+    -- that gives every compile edge of the component its modules'
+    -- sources and CPP includes.
+    componentDir = a (buildTargetDirOf lbi (targetCLBI target))
+    makefile = componentDir </> "modules.make"
+    dyndepFile = componentDir </> "modules.dyndep"
+    compiles = [(af out, opts) | step@Compile{compileOptions = opts} <- steps, out : _ <- [actionOutputs step]]
+    discovery = case compiles of
+        (_, opts) : _ | ctxLocal -> Just opts
+        _ -> Nothing
+    discoveryEdges =
+        [ (edge "depend" ("ghc -M: " ++ what) [dyndepFile] compileInputs [RemoveFile makefile, Exec (ghcRun ctx progdb (dependOptions opts)), dyndep])
+            { edgeImplicitOutputs = [makefile]
+            , edgeImplicitInputs = ctxImplicit
+            , edgeOrderOnly = ctxOrderOnly
+            , edgeDiscovered = [Depfile (dyndepFile <.> "d") ctxRoot]
+            }
+        | Just opts <- [discovery]
+        , let dyndep =
+                MakefileDyndep
+                    { dyndepMakefile = makefile
+                    , dyndepDirectory = ctxSourceDir
+                    , dyndepTargets = map fst compiles
+                    , dyndepTo = dyndepFile
+                    , dyndepDepfile = dyndepFile <.> "d"
+                    }
+        ]
+    dependOptions opts =
+        opts
+            { ghcOptMode = Flag GhcModeDepAnalysis
+            , ghcOptExtra = ghcOptExtra opts ++ ["-include-cpp-deps", "-dep-makefile", makefile]
+            }
+
+    -- The interface dumps, under the component's build directory. GHC
+    -- names a dump after the module's source path, so a source path that
+    -- climbs out of the package (@..@) would climb out of the dump
+    -- directory: it is padded by as many components as any of them
+    -- climbs, the export's build directory, relative to the package,
+    -- among them.
+    dumpDir = componentDir </> "dump-hi" </> joinPath (replicate climb "_")
+    climb =
+        maximum . (0 :) $
+            leadingUps (relativePath ctxSourceDir ctxRoot)
+                : [leadingUps (getSymbolicPath dir) | (_, opts) <- take 1 compiles, dir <- fromNubListR (ghcOptSourcePath opts), not (isAbsolute (getSymbolicPath dir))]
+    leadingUps = length . takeWhile (== "..") . splitDirectories . normalise
+    dumping opts
+        | Just _ <- discovery = opts{ghcOptExtra = ghcOptExtra opts ++ ["-ddump-hi", "-ddump-to-file", "-dumpdir", dumpDir]}
+        | otherwise = opts
+    withModuleGraph e
+        | Just _ <- discovery =
+            e
+                { edgeDyndep = Just dyndepFile
+                , edgeImplicitInputs = edgeImplicitInputs e ++ [dyndepFile]
+                , edgeDiscovered = [InterfaceDumps{dumpsMakefile = makefile, dumpsDirectory = dumpDir, dumpsRunDirectory = ctxSourceDir}]
+                }
+        | otherwise = e
+
+    -- A workspace unit's C or C++ source writes the C compiler's
+    -- dependency file beside its object; any other extra source reads
+    -- what it reads.
+    extraDepfile :: FilePath -> SymbolicPath Pkg File -> GhcOptions -> (GhcOptions, Edge -> Edge)
+    extraDepfile obj src opts
+        | not ctxLocal = (opts, id)
+        | ext `elem` [".c"] = (opts{ghcOptCcOptions = ghcOptCcOptions opts ++ depFlags}, discovered)
+        | ext `elem` [".cpp", ".cc", ".cxx", ".c++", ".C"] = (opts{ghcOptCxxOptions = ghcOptCxxOptions opts ++ depFlags}, discovered)
+        | otherwise = (opts, \e -> e{edgeReadsSourceTree = True})
+      where
+        ext = takeExtension (getSymbolicPath src)
+        depfile = obj <.> "d"
+        -- The target is the object: GHC has the C compiler write to a
+        -- temporary name, and Ninja wants the depfile to name the edge's
+        -- output.
+        depFlags = ["-MD", "-MF", depfile, "-MT", obj]
+        discovered e = e{edgeDiscovered = [Depfile depfile ctxSourceDir]}
+
+    -- A link reads a library in a directory of the package that nothing
+    -- names.
+    linkReadsTree opts = any (not . isAbsolute . getSymbolicPath) (fromNubListR (ghcOptLinkLibPath opts))
 
     -- The candidate objects an archive or link may gain, by its output.
     candidateEdges =
@@ -592,6 +733,7 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                 (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ shortName ppSource ++ ": " ++ what) (map a (ppOutput : ppExtraOutputs)) [a ppSource] [Exec (invocationRun ctx ppInvocation)])
                     { edgeImplicitInputs = autogenOutputs ++ ctxImplicit
                     , edgeOrderOnly = ctxOrderOnly
+                    , edgeReadsSourceTree = True
                     }
         CopyFile{copyFileFrom, copyFileTo} ->
             Just
@@ -604,22 +746,27 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                     { edgeOrderOnly = preprocessOutputs
                     }
         Compile{compileWays, compileOptions} ->
-            Just
-                (edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) (map af (actionOutputs step)) compileInputs [Exec (ghcRun ctx progdb compileOptions)])
-                    { edgeImplicitInputs = ctxImplicit
-                    , edgeOrderOnly = ctxOrderOnly
-                    }
+            Just $
+                withModuleGraph
+                    (edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) (map af (actionOutputs step)) compileInputs [Exec (ghcRun ctx progdb (dumping compileOptions))])
+                        { edgeImplicitInputs = ctxImplicit
+                        , edgeOrderOnly = ctxOrderOnly
+                        }
         CopyDirectory{copyFrom, copyTo} ->
             Just
                 (edge "copy" ("copy " ++ shortName copyFrom ++ ": " ++ what) [a copyTo] [] [CopyTree (a copyFrom) (a copyTo)])
                     { edgeImplicitInputs = compileOutputs
                     }
         CompileExtra{extraSource, extraWay, extraCandidate, extraOptions} ->
-            Just
-                (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) (map af (actionOutputs step)) [a extraSource] [Exec (ghcRun ctx progdb extraOptions)])
-                    { edgeImplicitInputs = autogenOutputs ++ compileOutputs ++ ctxImplicit
-                    , edgeOrderOnly = ctxOrderOnly ++ [o | Just _ <- [extraCandidate], o <- preprocessOutputs]
-                    }
+            let outputs = map af (actionOutputs step)
+                (options, discovered) = case outputs of
+                    obj : _ -> extraDepfile obj extraSource extraOptions
+                    [] -> (extraOptions, id)
+             in Just . discovered $
+                    (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) outputs [a extraSource] [Exec (ghcRun ctx progdb options)])
+                        { edgeImplicitInputs = autogenOutputs ++ compileOutputs ++ ctxImplicit
+                        , edgeOrderOnly = ctxOrderOnly ++ [o | Just _ <- [extraCandidate], o <- preprocessOutputs]
+                        }
         Archive{archiveTarget, archiveObjects, archiveCandidates} ->
             Just $
                 withDyndep archiveCandidates $
@@ -634,6 +781,7 @@ componentEdges ctx@Context{ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform} lbi 
                     (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ concatMap (takeFileName . getSymbolicPath) (flagToList (ghcOptOutputFile linkOptions)) ++ ": " ++ what) (map af (actionOutputs step)) (map a (fromNubListR (ghcOptInputFiles linkOptions))) [Exec (ghcRun ctx progdb linkOptions)])
                         { edgeImplicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ ctxImplicit
                         , edgeOrderOnly = ctxOrderOnly
+                        , edgeReadsSourceTree = linkReadsTree linkOptions
                         }
         Rename{renameFrom, renameTo} ->
             Just (edge "move" ("rename " ++ shortName renameFrom ++ ": " ++ what) [a renameTo] [a renameFrom] [Move (a renameFrom) (a renameTo)])
@@ -790,7 +938,7 @@ registrationEdges ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db buildOutputs reco
     [ edge "write" ("write " ++ takeFileName conf ++ ": " ++ what) [conf] [] [Write conf (toUTF8LBS (showInstalledPackageInfo (relocatableRecord ctxUnitDir ipi)))]
     | (conf, ipi) <- confs
     ]
-        ++ [ (edge "ghc-pkg" ("register " ++ what) [db </> "package.cache"] (map fst confs) [Exec recache])
+        ++ [ (edge "ghc-pkg" ("register " ++ what) [db </> "package.cache", dbStamp db] (map fst confs) [Exec recache, Stamp (dbStamp db)])
                 { edgeImplicitInputs = buildOutputs
                 }
            ]
@@ -806,6 +954,15 @@ registrationEdges ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db buildOutputs reco
             , runEnvironment = []
             , runAbsolute = False
             }
+
+-- | What a dependent reads of a unit's db besides its @package.cache@:
+-- a stamp the registration writes, which changes whenever what it
+-- registers does. The records are the same when only the library's
+-- objects or interfaces changed, and so is the cache @ghc-pkg recache@
+-- writes, which would cut a dependent's link and compiles off from a
+-- library they read through it.
+dbStamp :: FilePath -> FilePath
+dbStamp db = db <.> "stamp"
 
 -- | The compiler's @ghc-pkg@, configured with the environment's programs.
 ghcPkgOf :: Context -> ConfiguredProgram
@@ -892,7 +1049,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                 ]
         _ -> error "setupGraph: no Setup executable for this build type"
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
-        setupDbCaches = [db </> "package.cache" | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot]
+        setupDbCaches = concat [[db </> "package.cache", dbStamp db] | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot]
         compileEdge =
             (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (setupCompileOptions options buildType deps))])
                 { edgeImplicitInputs = macros : setupDbCaches ++ [setupHooksFile | buildType == Hooks]
@@ -934,7 +1091,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                  in [ (edge "setup" ("setup register: " ++ what) [conf] [buildStamp] [Exec (setupRun Cabal.registerCommand Cabal.registerCommonFlags flags [])])
                         { edgeImplicitInputs = [setupExe]
                         }
-                    , edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache"] [conf] [Exec (recacheRun ctx registerDB)]
+                    , edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache", dbStamp registerDB] [conf] [Exec (recacheRun ctx registerDB), Stamp (dbStamp registerDB)]
                     ]
         testEdges =
             [ (edge "setup" ("setup test: " ++ what) [stamp] [buildStamp] [Exec (setupRun Cabal.testCommand Cabal.testCommonFlags (filterTestFlags testFlags cabalVersion) testArgs), Touch stamp])
@@ -944,8 +1101,11 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
             | Just TestStep{testFlags, testArgs} <- [unitTest]
             , let stamp = ctxUnitDir </> "test.stamp"
             ]
+    -- A Setup reads the package as it likes, and so does the compile of
+    -- the script.
+    let readsTree e = e{edgeReadsSourceTree = edgeRule e `elem` ["setup", "ghc"]}
     return
-        ( scriptEdges ++ [macrosEdge, compileEdge] ++ configureEdge ++ buildEdge ++ registerEdges ++ testEdges
+        ( map readsTree (scriptEdges ++ [macrosEdge, compileEdge] ++ configureEdge ++ buildEdge ++ registerEdges ++ testEdges)
         , unitOutputs registerEdges (map (const buildStamp) buildEdge)
         , concatMap edgeOutputs testEdges
         )

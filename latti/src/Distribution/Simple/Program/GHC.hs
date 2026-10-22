@@ -622,9 +622,10 @@ data GhcMode
   | -- | @ghci@ \/ @ghc --interactive@
     GhcModeInteractive
   | -- | @ghc --abi-hash@
-    --             | GhcModeDepAnalysis -- ^ @ghc -M@
-    --             | GhcModeEvaluate    -- ^ @ghc -e@
     GhcModeAbiHash
+  | -- | @ghc -M@: the module graph, as a makefile (latti's discovery
+    -- node, DESIGN.md §11, 2026-10-22)
+    GhcModeDepAnalysis
   deriving (Show, Eq)
 
 data GhcOptimisation
@@ -777,10 +778,8 @@ renderGhcOptions comp _platform@(Platform _arch os) opts
             Just GhcModeMake -> ["--make"]
             Just GhcModeInteractive -> ["--interactive"]
             Just GhcModeAbiHash -> ["--abi-hash"]
-        , --     Just GhcModeDepAnalysis -> ["-M"]
-          --     Just GhcModeEvaluate    -> ["-e", expr]
-
-          ghcOptExtraDefault opts
+            Just GhcModeDepAnalysis -> ["-M"]
+        , ghcOptExtraDefault opts
         , ["-no-link" | flagBool ghcOptNoLink]
         , ["-flink-rts" | flagBool ghcOptLinkRts]
         , ---------------

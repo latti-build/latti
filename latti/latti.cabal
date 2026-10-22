@@ -39,6 +39,7 @@ library
         Latti.BuildTools
         Latti.Component
         Latti.ConcretePlan
+        Latti.Depfile
         Latti.DerivedIndex
         Latti.Directories
         Latti.Export
@@ -326,6 +327,18 @@ test-suite buildtools
       , bytestring
       , Cabal-syntax
       , cabal-parsing-description
+      , latti
+
+-- What GHC and the C compiler say a build read: dependency files, the
+-- makefile of ghc -M, interface dumps, case by case.
+test-suite depfile
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Depfile.hs
+    default-language: GHC2021
+    build-depends:
+      , base
       , latti
 
 -- latti.lock: rendering, reading, and every error the reader reports.
