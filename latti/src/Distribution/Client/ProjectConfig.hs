@@ -80,7 +80,6 @@ import Distribution.Client.GlobalFlags (
     withRepoContext',
  )
 import Distribution.Client.ProjectConfig.Types
-import Distribution.Client.RebuildMonad
 import Distribution.Client.Types.AllowNewer
     ( AllowNewer(AllowNewer), AllowOlder(AllowOlder), RelaxDeps )
 import Distribution.Client.Types.PackageLocation
@@ -149,7 +148,6 @@ import Distribution.Utils.NubList (
  )
 import Distribution.Version
 
-import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import Data.Either (lefts, partitionEithers, rights)
 import qualified Data.Map as Map
@@ -163,12 +161,13 @@ import System.Directory (
     doesFileExist,
     getCurrentDirectory,
     getHomeDirectory,
+    listDirectory,
  )
 import System.FilePath
 
 import Control.Exception (Exception (..), throwIO)
 import Control.Monad (unless)
-import Data.List (intercalate)
+import Data.List (intercalate, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
@@ -510,23 +509,21 @@ findProjectRoot = do
 -- Problems in the project file are fatal and reported all together.
 readProjectConfig ::
     DistDirLayout ->
-    Rebuild ProjectConfig
+    IO ProjectConfig
 readProjectConfig distDirLayout = do
     let projectFile = distProjectFile distDirLayout ""
-    exists <- liftIO $ doesFileExist projectFile
+    exists <- doesFileExist projectFile
     if exists
         then do
-            monitorFiles [monitorFileHashed projectFile]
-            content <- liftIO $ BS.readFile projectFile
+            content <- BS.readFile projectFile
             case parseProjectFile content of
                 Left errs ->
-                    liftIO $ die' $ unlines (map (renderProjectFileError projectFile) errs)
+                    die' $ unlines (map (renderProjectFileError projectFile) errs)
                 Right pf ->
                     case projectFileToConfig projectFile pf of
-                        Left errs -> liftIO $ die' $ unlines (map ((projectFile ++ ": ") ++) errs)
+                        Left errs -> die' $ unlines (map ((projectFile ++ ": ") ++) errs)
                         Right config -> return config
-        else do
-            monitorFiles [monitorNonExistentFile projectFile]
+        else
             return
                 mempty
                     { projectPackages = ["."]
@@ -624,30 +621,30 @@ instance Exception BadPackageLocations where
 findProjectPackages ::
     DistDirLayout ->
     ProjectConfig ->
-    Rebuild [ProjectPackageLocation]
+    IO [ProjectPackageLocation]
 findProjectPackages
     DistDirLayout{distProjectRootDirectory}
     ProjectConfig{..} = do
         (problems, localPkgs) <- partitionEithers <$> traverse findLocal projectPackages
         unless (null problems)
-            $ liftIO
             $ throwIO
             $ BadPackageLocations projectConfigProvenance problems
         return (localPkgs ++ map ProjectPackageNamed projectPackagesNamed)
       where
-        findLocal :: String -> Rebuild (Either String ProjectPackageLocation)
+        findLocal :: String -> IO (Either String ProjectPackageLocation)
         findLocal pkgloc = do
             -- The entry may be absolute or relative to the project root. Either
             -- way, </> does the right thing here. We keep relative paths
             -- relative.
             let abspath = distProjectRootDirectory </> pkgloc
-            isDir <- liftIO $ doesDirectoryExist abspath
-            isFile <- liftIO $ doesFileExist abspath
+            isDir <- doesDirectoryExist abspath
+            isFile <- doesFileExist abspath
             if
                 | isDir -> do
-                    -- matchFileGlob also monitors the directory, so adding or
-                    -- removing a .cabal file there is noticed.
-                    matches <- matchFileGlob (globStarDotCabal pkgloc)
+                    -- The directory's .cabal files, named relative to the
+                    -- project root as the entry is.
+                    entries <- listDirectory abspath
+                    let matches = sort [pkgloc </> entry | entry <- entries, takeExtension entry == ".cabal"]
                     return $ case matches of
                         [cabalFile] -> Right (ProjectPackageLocalDirectory pkgloc cabalFile)
                         [] -> Left ("The package directory '" ++ pkgloc ++ "' does not contain a .cabal file.")
@@ -656,25 +653,8 @@ findProjectPackages
                     return (Right (ProjectPackageLocalCabalFile pkgloc))
                 | isFile ->
                     return (Left ("The package location '" ++ pkgloc ++ "' is a file but not a .cabal file."))
-                | otherwise -> do
-                    monitorFiles [monitorNonExistentFile abspath]
+                | otherwise ->
                     return (Left ("The package location '" ++ pkgloc ++ "' does not exist."))
-
--- | A glob to find all the cabal files in a directory.
---
--- For a directory @some/dir/@, this is a glob of the form @some/dir/\*.cabal@.
--- The directory part can be either absolute or relative.
-globStarDotCabal :: FilePath -> RootedGlob
-globStarDotCabal dir =
-    RootedGlob
-        (if isAbsolute dir then FilePathRoot root else FilePathRelative)
-        ( foldr
-            (\d -> GlobDir [Literal d])
-            (GlobFile [WildCard, Literal ".cabal"])
-            dirComponents
-        )
-  where
-    (root, dirComponents) = fmap splitDirectories (splitDrive dir)
 
 -------------------------------------------------
 -- Reading packages in the project
@@ -686,12 +666,14 @@ globStarDotCabal dir =
 -- paths.
 fetchAndReadSourcePackages ::
     Logger ->
+    -- | The project root, which the locations are relative to.
+    FilePath ->
     [ProjectPackageLocation] ->
-    Rebuild [PackageSpecifier (SourcePackage PackageLocation)]
-fetchAndReadSourcePackages logger pkgLocations = do
+    IO [PackageSpecifier (SourcePackage PackageLocation)]
+fetchAndReadSourcePackages logger root pkgLocations = do
     pkgsLocalDirectory <-
         sequenceA
-            [ readSourcePackageLocalDirectory logger dir cabalFile
+            [ readSourcePackageLocalDirectory logger root dir cabalFile
             | location <- pkgLocations
             , (dir, cabalFile) <- projectPackageLocal location
             ]
@@ -712,19 +694,18 @@ fetchAndReadSourcePackages logger pkgLocations = do
 -- We simply read the @.cabal@ file.
 readSourcePackageLocalDirectory ::
     Logger ->
+    -- | The project root
+    FilePath ->
     -- | The package directory
     FilePath ->
     -- | The package @.cabal@ file
     FilePath ->
-    Rebuild (PackageSpecifier (SourcePackage PackageLocation))
-readSourcePackageLocalDirectory logger dir cabalFile = do
-    monitorFiles [monitorFileHashed cabalFile]
-    root <- askRoot
+    IO (PackageSpecifier (SourcePackage PackageLocation))
+readSourcePackageLocalDirectory logger root dir cabalFile = do
     let location = LocalUnpackedPackage (root </> dir)
-    liftIO $
-        fmap (mkSpecificSourcePackage location)
-            . readSourcePackageCabalFile logger cabalFile
-            =<< BS.readFile (root </> cabalFile)
+    fmap (mkSpecificSourcePackage location)
+        . readSourcePackageCabalFile logger cabalFile
+        =<< BS.readFile (root </> cabalFile)
 
 -- | Make an appropriate @'PackageSpecifier' ('SourcePackage' (..))@ for a
 -- given package from a given location.

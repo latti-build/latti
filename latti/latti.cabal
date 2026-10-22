@@ -58,6 +58,7 @@ library
         Latti.Run
         Latti.Solve
         Latti.Targets
+        Latti.Toolchain
         Latti.Update
 
         Distribution.Client.Dependency
@@ -65,9 +66,7 @@ library
         Distribution.Client.Errors
         Distribution.Client.Errors.Parser
         Distribution.Client.FetchUtils
-        Distribution.Client.FileMonitor
         Distribution.Client.GZipUtils
-        Distribution.Client.Glob
         Distribution.Client.GlobalFlags
         Distribution.Client.HashValue
         Distribution.Client.HttpUtils
@@ -87,7 +86,6 @@ library
         Distribution.Client.ProjectPlanning
         Distribution.Client.ProjectPlanning.SetupPolicy
         Distribution.Client.ProjectPlanning.Types
-        Distribution.Client.RebuildMonad
         Distribution.Client.Security.DNS
         Distribution.Client.Security.HTTP
         Distribution.Client.SetupCompat

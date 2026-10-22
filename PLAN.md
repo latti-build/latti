@@ -451,11 +451,22 @@ reasons change), and the export is unchanged.
    `ProjectPlanning` still caches through them. Two things the deleted
    test phase did are not edges yet: the package log of a test run and
    the `hpc markup` report.
-4. **Planning without `Rebuild`.** The `rerunIfChanged` sites in
-   `ProjectPlanning` go; the plan is computed every run from the lock,
-   and the toolchain probes (`ghc --info`, `ghc-pkg dump`, program
-   versions) become one memo keyed by the installation fingerprint
-   (`DESIGN.md` §10).
+4. **Planning without `Rebuild`** (done 2026-10-21). The six
+   `rerunIfChanged` caches of `ProjectPlanning` (`config-2`, `compiler`,
+   `programs`, `solver-plan`, `source-hashes`, `elaborated-plan`) are
+   gone, with `RebuildMonad`, `FileMonitor` and `Glob`; the project file,
+   the `.cabal` files, the index and the plan are read and computed every
+   run. The toolchain probes (`configCompiler`, the version of every
+   known program, `ghc-pkg dump` of the project's dbs, `pkg-config`) are
+   `Latti.Toolchain`, one record in `dist-latti/cache/toolchain` under a
+   fingerprint: the settings that choose the programs, and a stamp of
+   every file and directory the answer came from (the programs found,
+   the search path's directories, the package dbs, the `pkg-config`
+   directories). Measured on the `with-split` fixture, up to date: 2.8 s
+   when the toolchain is probed, 1.5 s when it is read; where the rest
+   goes (the index read, the graph, the traces) is the next thing to
+   measure. The old cache files under `dist-latti/cache` are dead and
+   may be deleted.
 5. **The plugin as discovery node.** The module-graph plugin (piece 3,
    brought forward) runs as each unit's discovery node, and its JSON
    gives the `--make` compile node its exact inputs: the modules'

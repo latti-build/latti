@@ -70,7 +70,6 @@ module Distribution.Client.ProjectPlanning (
     -- * Utils required for building
     pkgHasEphemeralBuildTargets,
     elabBuildTargetWholeComponents,
-    configureCompiler,
 
     -- * The unit hash
     packageHashInputs,
@@ -99,7 +98,7 @@ import Latti.DerivedIndex (storedLookup)
 import Latti.Solve (World (..), resolveAroundLock)
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import qualified Latti.Solve
-import Latti.Locking (LockUse (..), lockFileName, lockSourceHashes, lockTotalIndexState, lockUseKey, usedLock)
+import Latti.Locking (LockUse (..), lockFileName, lockSourceHashes, lockTotalIndexState, usedLock)
 import Distribution.Client.Dependency
 import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
@@ -108,6 +107,7 @@ import Distribution.Client.HashValue
 import Distribution.Client.PackageHash
 import Distribution.Client.ProjectConfig
 import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
+import Latti.Toolchain (Toolchain (..), probeToolchain)
 import System.Directory (makeAbsolute)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     NonSetupLibDepSolverPlanPackage (..),
@@ -116,7 +116,6 @@ import Distribution.Client.ProjectPlanning.SetupPolicy (
     packageSetupScriptStyle,
  )
 import Distribution.Client.ProjectPlanning.Types as Ty
-import Distribution.Client.RebuildMonad
 import Distribution.Client.Types.ConfiguredId
     ( ConfiguredId(..),
       HasConfiguredId(..),
@@ -168,7 +167,6 @@ import Distribution.Simple.BuildWay
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
-import Distribution.Simple.Program.Find
 import Distribution.System
 
 import Distribution.Types.AnnotatedId
@@ -206,15 +204,11 @@ import qualified Distribution.Utils.Graph as Graph
 
 import Control.Exception (assert)
 import Control.Monad (liftM2, when)
-import Control.Monad.IO.Class (liftIO)
 import Control.Monad.State as State (State, execState, gets, modify, state)
 import Data.Either (partitionEithers)
-import Data.Foldable (Foldable (..), for_, traverse_)
+import Data.Foldable (Foldable (..), for_)
 import Data.Function (on)
-import Data.Functor (
-    void,
-    (<&>),
- )
+import Data.Functor (void)
 import Data.List (deleteBy, find, groupBy, sortBy)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NE
@@ -253,29 +247,14 @@ rebuildProjectConfig
     distDirLayout@DistDirLayout
         { distProjectRootDirectory
         , distDirectory
-        , distProjectCacheFile
         , distProjectCacheDirectory
-        , distProjectFile
         }
     cliConfig = do
-        -- The cache holds the project packages' descriptions as parsed. Its
-        -- name changes when what a parse returns does, so that a cache
-        -- written by an older latti is not read: "config-2" since the
-        -- rewrite of build-tools ("Latti.BuildTools").
-        let fileMonitorProjectConfig = newFileMonitor (distProjectCacheFile "config-2")
-
-        (projectConfig, localPackages) <-
-            runRebuild distProjectRootDirectory
-                $ rerunIfChanged
-                    logger
-                    fileMonitorProjectConfig
-                    (distProjectFileMain distProjectFile)
-                $ do
-                    liftIO $ logDebug logger "Project settings changed, reconfiguring..."
-                    projectConfig <- readProjectConfig distDirLayout
-                    localPackages <- phaseReadLocalPackages projectConfig
-                    return (projectConfig, localPackages)
-
+        -- Read every run: the project file and the packages' .cabal files
+        -- are cheap to parse, and nothing is cached between runs but the
+        -- toolchain ("Latti.Toolchain") and the engine's traces.
+        projectConfig <- readProjectConfig distDirLayout
+        localPackages <- phaseReadLocalPackages projectConfig
         return (projectConfig <> cliConfig, localPackages)
       where
         -- Look for all the cabal packages in the project.
@@ -284,22 +263,20 @@ rebuildProjectConfig
         -- Whether or not they will be considered local to the project will be decided by `shouldBeLocal`.
         phaseReadLocalPackages ::
             ProjectConfig ->
-            Rebuild [PackageSpecifier (SourcePackage PackageLocation)]
+            IO [PackageSpecifier (SourcePackage PackageLocation)]
         phaseReadLocalPackages projectConfig = do
             pkgLocations <- findProjectPackages distDirLayout projectConfig
             -- Create folder only if findProjectPackages did not throw a
             -- BadPackageLocations exception.
-            liftIO $ do
-                createDirectoryIfMissing True distDirectory
-                createDirectoryIfMissing True distProjectCacheDirectory
+            createDirectoryIfMissing True distDirectory
+            createDirectoryIfMissing True distProjectCacheDirectory
 
-            sourcePackages <- fetchAndReadSourcePackages logger pkgLocations
+            sourcePackages <- fetchAndReadSourcePackages logger distProjectRootDirectory pkgLocations
 
             case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
                 [] -> return ()
                 duplicateSourcePkgs ->
-                    liftIO
-                        $ noticeDoc logger
+                    noticeDoc logger
                         $ vcat
                             [ text "the project has multiple sources for"
                                 Disp.<+> (pretty (srcpkgPackageId (NE.head dupeGroup)) <> text ":")
@@ -310,135 +287,6 @@ rebuildProjectConfig
 
             return sourcePackages
 
--- | Configure the compiler. This results in a program database that contains
--- the **configured** compiler (which is stored in a cache)
--- and **unconfigured** related programs (cannot be cached, as unconfigured).
---
--- This will be re-run when the compiler or @hc-pkg@ change, and when the
--- program search path or @extra-prog-path@ or @program-locations@ change.
---
--- In the case of @GHC@, we configure @ghc@ and @ghc-pkg@, and provide
--- unconfigured attendant programs such as @hsc2hs@, @haddock@ and toolchain
--- programs such as @ar@, @ld@. See 'Distribution.Simple.GHC.configure'.
-configureCompiler ::
-    Logger ->
-    DistDirLayout ->
-    ProjectConfig ->
-    Rebuild (Compiler, Platform, ProgramDb)
-configureCompiler
-    logger
-    DistDirLayout
-        { distProjectCacheFile
-        }
-    ProjectConfig
-        { projectConfigShared =
-            ProjectConfigShared
-                { projectConfigHcFlavor
-                , projectConfigHcPath
-                , projectConfigHcPkg
-                , projectConfigProgPathExtra
-                }
-        , projectConfigLocalPackages =
-            PackageConfig
-                { packageConfigProgramPaths
-                , packageConfigProgramPathExtra
-                }
-        } = do
-        let fileMonitorCompiler = newFileMonitor $ distProjectCacheFile "compiler"
-
-        progsearchpath <- liftIO getSystemSearchPath
-
-        (hc, plat, hcProgDb) <-
-            rerunIfChanged
-                logger
-                fileMonitorCompiler
-                ( hcFlavor
-                , hcPath
-                , hcPkg
-                , progsearchpath
-                , packageConfigProgramPaths
-                , packageConfigProgramPathExtra
-                )
-                $ do
-                    liftIO $ logDebug logger "Compiler settings changed, reconfiguring..."
-                    progdb <- liftIO $ do
-                        -- Add paths in the global config then paths in the local config
-                        let addPaths pathList = prependProgramSearchPath logger (fromNubList pathList) []
-                        let globalPaths :: IO ProgramDb = addPaths projectConfigProgPathExtra defaultProgramDb
-                        let localPaths :: ProgramDb -> IO ProgramDb = addPaths packageConfigProgramPathExtra
-                        let userPaths :: ProgramDb -> ProgramDb = userSpecifyPaths (Map.toList $ getMapLast packageConfigProgramPaths)
-                        (globalPaths >>= localPaths) <&> userPaths
-                    result@(_, _, progdb') <-
-                        liftIO $
-                            Cabal.configCompiler
-                                hcFlavor
-                                hcPath
-                                progdb
-                                logger
-                    -- Note that we added the user-supplied program locations and args
-                    -- for /all/ programs, not just those for the compiler prog and
-                    -- compiler-related utils. In principle we don't know which programs
-                    -- the compiler will configure (and it does vary between compilers).
-                    -- We do know however that the compiler will only configure the
-                    -- programs it cares about, and those are the ones we monitor here.
-                    monitorFiles (programsMonitorFiles progdb')
-                    return result
-
-        -- Now, **outside** of the caching logic of 'rerunIfChanged':
-        --
-        --  1. Call 'clearUnconfiguredPrograms' to ensure the consistency between
-        --     the first run (in-memory) and when deserialising from cache.
-        --  2. Add on auxiliary unconfigured programs to the ProgramDb
-        --     (e.g. hsc2hs, haddock, ar, ld...).
-        --
-        -- See Note [Caching the result of configuring the compiler]
-        finalProgDb <- liftIO $ Cabal.configCompilerProgDb logger hc (clearUnconfiguredPrograms hcProgDb) hcPkg
-        return (hc, plat, finalProgDb)
-      where
-        hcFlavor = flagToMaybe projectConfigHcFlavor
-        hcPath = flagToMaybe projectConfigHcPath
-        hcPkg = flagToMaybe projectConfigHcPkg
-
-{- Note [Caching the result of configuring the compiler]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-We can't straightforwardly cache anything that contains a 'ProgramDb', because
-the 'Binary' instance for 'ProgramDb' discards all unconfigured programs.
-See that instance, as well as 'restoreProgramDb', for a few more details.
-
-This means that if we try to cache the result of configuring the compiler (which
-contains a 'ProgramDb'):
-
- - On the first run, we will obtain a 'ProgramDb' which may contain several
-   unconfigured programs. In particular, configuring GHC will add tools such
-   as `ar` and `ld` as unconfigured programs to the 'ProgramDb', with custom
-   logic for finding their location based on the location of the GHC binary
-   and its associated settings file.
- - On subsequent runs, if we use the cache created by 'rerunIfChanged', we will
-   deserialise the 'ProgramDb' from disk, which means it won't include any
-   unconfigured programs, which might mean we are unable to find 'ar' or 'ld'.
-
-To solve this, we cache the ProgramDb containing the compiler (which will be
-a configured program, hence properly serialised/deserialised), and then
-re-compute any attendant unconfigured programs (such as hc-pkg, haddock or build
-tools such as ar, ld) using 'configCompilerProgDb'.
-We also call 'clearUnconfiguredPrograms' on the ProgramDb returned by
-'rerunIfChanged', so that the first-run (in-memory) result behaves the same as
-the cache hit result: always drop unconfigured programs.
-
-Another idea would be to simply eagerly configure all unconfigured programs,
-as was originally attempted. But this doesn't work, for a couple of reasons:
-
- - it does more work than necessary, by configuring programs that we may not
-   end up needing,
- - it means that we prioritise system executables for built-in build tools
-   (such as `alex` and `happy`), instead of using the proper version for a
-   package or package component, as specified by a `build-tool-depends` stanza
-   or by package-level `extra-prog-path` arguments.
-   This lead to bug reports #10633 and #10692.
-
-See #9840 for more information about the problems surrounding the lossy
-'Binary ProgramDb' instance.
--}
 
 ------------------------------------------------------------------------------
 
@@ -468,7 +316,6 @@ rebuildInstallPlan ::
     -- project the solver does not run: the plan is built from the lock
     -- ("Latti.LockedPlan").
     LockUse ->
-    Maybe InstalledPackageIndex ->
     IO
         ( ElaboratedInstallPlan
         , Namespaces
@@ -477,121 +324,21 @@ rebuildInstallPlan ::
         , IndexUtils.TotalIndexState
         , IndexUtils.ActiveRepos
         )
-rebuildInstallPlan
-    logger
-    distDirLayout@DistDirLayout
-        { distProjectRootDirectory
-        , distProjectCacheFile
-        } = \projectConfig localPackages lockUse mbInstalledPackages ->
-        runRebuild distProjectRootDirectory $ do
-            progsearchpath <- liftIO getSystemSearchPath
-            let projectConfigMonitored = projectConfig{projectConfigBuildOnly = mempty}
-                -- The lock is an input like the configuration: a changed lock
-                -- means a changed plan.
-                lockMonitored = lockUseKey lockUse
-
-            -- The elaborated plan is cached: it changes only when its
-            -- inputs do. There is no store, so no improvement of the plan
-            -- by what is already built: the dry run finds that per unit
-            -- (DESIGN.md §17, 2026-10-15).
-            (elaboratedPlan, namespaces, elaboratedShared, totalIndexState, activeRepos) <-
-                rerunIfChanged
-                    logger
-                    fileMonitorElaboratedPlan
-                    -- react to changes in the project config,
-                    -- the package .cabal files and the path
-                    ( projectConfigMonitored
-                    , localPackages
-                    , lockMonitored
-                    , progsearchpath
-                    )
-                    $ do
-                        compilerEtc <- phaseConfigureCompiler projectConfig
-                        progdb <- phaseConfigurePrograms projectConfig compilerEtc
-                        (solverPlan, namespaces, pkgConfigDB, totalIndexState, activeRepos) <-
-                            phaseRunSolver
-                                projectConfig
-                                compilerEtc
-                                localPackages
-                                lockUse
-                                (fromMaybe mempty mbInstalledPackages)
-                        ( elaboratedPlan
-                            , elaboratedShared
-                            ) <-
-                            phaseElaboratePlan
-                                projectConfig
-                                compilerEtc
-                                progdb
-                                pkgConfigDB
-                                solverPlan
-                                localPackages
-                                (usedLock lockUse)
-
-                        return (elaboratedPlan, namespaces, elaboratedShared, totalIndexState, activeRepos)
-
-            -- The build environment is where this plan is executed, not
-            -- part of it: it is built every run, from the compiler and
-            -- programs (cached on their own) and the layouts, and never
-            -- cached with the plan.
-            env <- phaseBuildEnvironment projectConfig elaboratedShared elaboratedPlan
-            return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
+rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -> do
+    -- The plan is computed every run: with the lock holding the solver's
+    -- output it is cheap, and nothing of it is cached (DESIGN.md §8,
+    -- 2026-10-21). The toolchain, found by running programs, is the one
+    -- thing kept between runs, under a fingerprint of the installation.
+    toolchain <- probeToolchain logger distDirLayout projectConfig
+    (solverPlan, namespaces, totalIndexState, activeRepos) <-
+        phaseRunSolver projectConfig toolchain localPackages lockUse
+    (elaboratedPlan, elaboratedShared) <-
+        phaseElaboratePlan projectConfig toolchain solverPlan localPackages (usedLock lockUse)
+    -- The build environment is where this plan is executed, not part of
+    -- it: the toolchain and the layouts.
+    env <- phaseBuildEnvironment projectConfig toolchain elaboratedShared elaboratedPlan
+    return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
       where
-        fileMonitorSolverPlan = newFileMonitorInCacheDir "solver-plan"
-        fileMonitorSourceHashes = newFileMonitorInCacheDir "source-hashes"
-        fileMonitorElaboratedPlan = newFileMonitorInCacheDir "elaborated-plan"
-        fileMonitorPrograms = newFileMonitorInCacheDir "programs"
-
-        newFileMonitorInCacheDir :: Eq a => FilePath -> FileMonitor a b
-        newFileMonitorInCacheDir = newFileMonitor . distProjectCacheFile
-
-        -- Configure the compiler we're using.
-        --
-        -- This is moderately expensive and doesn't change that often so we cache
-        -- it independently.
-        --
-        phaseConfigureCompiler ::
-            ProjectConfig ->
-            Rebuild (Compiler, Platform, ProgramDb)
-        phaseConfigureCompiler = configureCompiler logger distDirLayout
-
-        -- Configuring other programs.
-        --
-        -- Having configured the compiler, now we configure all the remaining
-        -- programs. This is to check we can find them, and to monitor them for
-        -- changes.
-        --
-        -- TODO: [required eventually] we don't actually do this yet.
-        --
-        -- We rely on the fact that the previous phase added the program config for
-        -- all local packages, but that all the programs configured so far are the
-        -- compiler program or related util programs.
-        --
-        phaseConfigurePrograms ::
-            ProjectConfig ->
-            (Compiler, Platform, ProgramDb) ->
-            Rebuild ProgramDb
-        phaseConfigurePrograms projectConfig (_, _, compilerProgDb) = do
-            -- Users are allowed to specify program locations independently for
-            -- each package (e.g. to use a particular version of a pre-processor
-            -- for some packages). However they cannot do this for the compiler
-            -- itself as that's just not going to work. So we check for this.
-            liftIO $
-                checkBadPerPackageCompilerPaths
-                    (configuredPrograms compilerProgDb)
-                    (getMapMappend (projectConfigSpecificPackage projectConfig))
-            -- Configure every known program once for the whole project,
-            -- rather than once per package. Cached on its own: the
-            -- configured programs are part of the build environment, which
-            -- is rebuilt every run, and the probes are not free.
-            rerunIfChanged
-                logger
-                fileMonitorPrograms
-                (programDbSignature compilerProgDb)
-                $ do
-                    progdb <- liftIO $ configureAllKnownPrograms logger compilerProgDb
-                    monitorFiles (programsMonitorFiles progdb)
-                    return progdb
-
         -- The build environment: the configured programs, the store, the
         -- install-dir templates, the package dbs, the scratch directory
         -- and what pkg-config says about the plan's pkgconfig-depends,
@@ -601,28 +348,25 @@ rebuildInstallPlan
         -- registration records the analysis computes.
         phaseBuildEnvironment ::
             ProjectConfig ->
+            Toolchain ->
             ElaboratedSharedConfig ->
             ElaboratedInstallPlan ->
-            Rebuild BuildEnvironment
-        phaseBuildEnvironment projectConfig@ProjectConfig{projectConfigShared} shared plan = do
-            compilerEtc <- phaseConfigureCompiler projectConfig
-            progdb <- phaseConfigurePrograms projectConfig compilerEtc
+            IO BuildEnvironment
+        phaseBuildEnvironment ProjectConfig{projectConfigShared} Toolchain{toolchainPrograms = progdb} shared plan = do
             packageDBs <-
-                liftIO $
-                    (traverse . traverse . traverse)
-                        makeAbsolute
-                        (projectConfigPackageDBs projectConfigShared)
+                (traverse . traverse . traverse)
+                    makeAbsolute
+                    (projectConfigPackageDBs projectConfigShared)
             -- Every unit the plan builds or has built: an installed
             -- unit's provider is computed from its node too.
             pkgConfigBuildInfo <-
-                liftIO $
-                    queryPkgConfig
-                        logger
-                        progdb
-                        [ elab
-                        | node <- InstallPlan.toList plan
-                        , elab <- InstallPlan.foldPlanPackage (const []) pure node
-                        ]
+                queryPkgConfig
+                    logger
+                    progdb
+                    [ elab
+                    | node <- InstallPlan.toList plan
+                    , elab <- InstallPlan.foldPlanPackage (const []) pure node
+                    ]
             return $
                 buildEnvironment
                     shared
@@ -631,15 +375,10 @@ rebuildInstallPlan
                     (distTempDirectory distDirLayout)
                     pkgConfigBuildInfo
 
-        -- TODO: [required eventually] find/configure other programs that the
-        -- user specifies.
-
-        -- TODO: [required eventually] find/configure all build-tools
-        -- but note that some of them may be built as part of the plan.
-
         -- Get the solver's install plan: from the lock when there is one,
-        -- without solving, or else by running the solver. Either is cached
-        -- independently, solving because it is expensive.
+        -- without solving, or else by running the solver. Nothing of it is
+        -- cached: with a lock there is no solving, and the lock itself is
+        -- the solver's output kept between runs.
         --
         -- With a lock, the source packages are read at the lock's index state,
         -- and the plan is built from the same source index the solver would
@@ -648,52 +387,30 @@ rebuildInstallPlan
         --
         phaseRunSolver ::
             ProjectConfig ->
-            (Compiler, Platform, ProgramDb) ->
+            Toolchain ->
             [PackageSpecifier (SourcePackage PackageLocation)] ->
             LockUse ->
-            InstalledPackageIndex ->
-            Rebuild (SolverInstallPlan, Namespaces, Maybe PkgConfigDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
+            IO (SolverInstallPlan, Namespaces, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
         phaseRunSolver
             projectConfig@ProjectConfig
                 { projectConfigShared
                 , projectConfigBuildOnly
                 }
-            (compiler, platform, progdb)
+            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB}
             localPackages
-            lockUse
-            installedPackages =
-                rerunIfChanged
-                    logger
-                    fileMonitorSolverPlan
-                    ( solverSettings
-                    , localPackages
-                    , localPackagesEnabledStanzas
-                    , lockUseKey lockUse
-                    , compiler
-                    , platform
-                    , programDbSignature progdb
-                    )
-                    $ do
-                        installedPkgIndex <-
-                            getInstalledPackages
-                                logger
-                                compiler
-                                progdb
-                                platform
-                                corePackageDbs
+            lockUse =
+                do
                         (sourcePkgDb, tis, ar) <-
                             getSourcePackages
                                 logger
                                 withRepoCtx
                                 (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
                                 (solverSettingActiveRepos solverSettings)
-                        pkgConfigDB <- getPkgConfigDb logger progdb
                         -- The derived index stores the bounds each release's
                         -- author wrote, which allow-newer and allow-older
                         -- rewrite (removeBounds); it is not consulted for a
                         -- release they may apply to.
                         stored <-
-                            liftIO $
                                 storedLookup
                                     ( \pid ->
                                         relaxesPackage (unAllowNewer (solverSettingAllowNewer solverSettings)) pid
@@ -703,7 +420,7 @@ rebuildInstallPlan
                         let params =
                                 solverParams
                                     solverSettings
-                                    (installedPackages <> installedPkgIndex)
+                                    installedPkgIndex
                                     sourcePkgDb
                                     localPackages
                                     localPackagesEnabledStanzas
@@ -765,7 +482,7 @@ rebuildInstallPlan
                             doesNotFit misfits =
                                 (lockFileName ++ " does not fit the project:") : map ("  " ++) misfits
 
-                        (plan, namespaces) <- liftIO $ case lockUse of
+                        (plan, namespaces) <- case lockUse of
                             NoLock -> do
                                 logInfo logger "Resolving dependencies..."
                                 solve
@@ -787,13 +504,9 @@ rebuildInstallPlan
                         -- what its Setup is compiled against.
                         case checkCustomSetup plan of
                             [] -> return ()
-                            problems -> liftIO . dieWithException . PhaseRunSolverErr $ unlines problems
-                        return (plan, namespaces, pkgConfigDB, tis, ar)
+                            problems -> dieWithException . PhaseRunSolverErr $ unlines problems
+                        return (plan, namespaces, tis, ar)
               where
-                corePackageDbs :: PackageDBStackCWD
-                corePackageDbs =
-                    Cabal.interpretPackageDbFlags False (projectConfigPackageDBs projectConfigShared)
-
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
@@ -840,14 +553,11 @@ rebuildInstallPlan
         --
         phaseElaboratePlan ::
             ProjectConfig ->
-            (Compiler, Platform, ProgramDb) ->
-            -- | Every known program, configured
-            ProgramDb ->
-            Maybe PkgConfigDb ->
+            Toolchain ->
             SolverInstallPlan ->
             [PackageSpecifier (SourcePackage PackageLocation)] ->
             Maybe Lock ->
-            Rebuild
+            IO
                 ( ElaboratedInstallPlan
                 , ElaboratedSharedConfig
                 )
@@ -859,13 +569,11 @@ rebuildInstallPlan
                 , projectConfigSpecificPackage
                 , projectConfigBuildOnly
                 }
-            (compiler, platform, _)
-            configuredCompilerProgDb
-            pkgConfigDB
+            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainPrograms = configuredCompilerProgDb, toolchainPkgConfig = pkgConfigDB}
             solverPlan
             localPackages
             mbLock = do
-                liftIO $ logDebug logger "Elaborating the install plan..."
+                logDebug logger "Elaborating the install plan..."
 
                 -- A lock carries the tarball hashes of the packages it pins,
                 -- read from the index once when the lock was made. Only the
@@ -880,13 +588,11 @@ rebuildInstallPlan
                 lookedUpHashes <-
                     if null unpinned
                         then return Map.empty
-                        else
-                            rerunIfChanged logger fileMonitorSourceHashes unpinned $
-                                getPackageSourceHashes logger withRepoCtx unpinned
+                        else getPackageSourceHashes logger withRepoCtx unpinned
                 let sourcePackageHashes = Map.union pinnedHashes lookedUpHashes
 
                 (elaboratedPlan, elaboratedShared) <-
-                    liftIO . runLogProgress logger $
+                    runLogProgress logger $
                         elaborateInstallPlan
                             logger
                             platform
@@ -901,7 +607,7 @@ rebuildInstallPlan
                             projectConfigLocalPackages
                             (getMapMappend projectConfigSpecificPackage)
                 let instantiatedPlan = instantiateInstallPlan elaboratedPlan
-                liftIO $ logDebug logger (showElaboratedInstallPlan instantiatedPlan)
+                logDebug logger (showElaboratedInstallPlan instantiatedPlan)
                 return (instantiatedPlan, elaboratedShared)
               where
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
@@ -911,97 +617,15 @@ rebuildInstallPlan
                         projectConfigShared
                         projectConfigBuildOnly
 
-programsMonitorFiles :: ProgramDb -> [MonitorFilePath]
-programsMonitorFiles progdb =
-    [ monitor
-    | prog <- configuredPrograms progdb
-    , monitor <-
-        monitorFileSearchPath
-            (programMonitorFiles prog)
-            (programPath prog)
-    ]
-
--- | Select the bits of a 'ProgramDb' to monitor for value changes.
--- Use 'programsMonitorFiles' for the files to monitor.
-programDbSignature :: ProgramDb -> [ConfiguredProgram]
-programDbSignature progdb =
-    [ prog
-        { programMonitorFiles = []
-        , programOverrideEnv =
-            filter
-                ((/= "PATH") . fst)
-                (programOverrideEnv prog)
-        }
-    | prog <- configuredPrograms progdb
-    ]
-
-getInstalledPackages ::
-    Logger ->
-    Compiler ->
-    ProgramDb ->
-    Platform ->
-    PackageDBStackCWD ->
-    Rebuild InstalledPackageIndex
-getInstalledPackages logger compiler progdb platform packagedbs = do
-    monitorFiles . map monitorFileOrDirectory
-        =<< liftIO
-            ( IndexUtils.getInstalledPackagesMonitorFiles
-                logger
-                compiler
-                Nothing -- use ambient working directory
-                (coercePackageDBStack packagedbs)
-                progdb
-                platform
-            )
-    liftIO $
-        IndexUtils.getInstalledPackages
-            logger
-            compiler
-            packagedbs
-            progdb
-
-{-
---TODO: [nice to have] use this but for sanity / consistency checking
-getPackageDBContents :: Logger
-                     -> Compiler -> ProgramDb -> Platform
-                     -> PackageDB
-                     -> Rebuild InstalledPackageIndex
-getPackageDBContents logger compiler progdb platform packagedb = do
-    monitorFiles . map monitorFileOrDirectory
-      =<< liftIO (IndexUtils.getInstalledPackagesMonitorFiles
-                    logger compiler
-                    [packagedb] progdb platform)
-    liftIO $ do
-      createPackageDBIfMissing logger compiler progdb packagedb
-      Cabal.getPackageDBContents logger compiler
-                                 packagedb progdb
--}
-
 getSourcePackages ::
     Logger ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
     Maybe IndexUtils.TotalIndexState ->
     Maybe IndexUtils.ActiveRepos ->
-    Rebuild (SourcePackageDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
-getSourcePackages logger withRepoCtx idxState activeRepos = do
-    (sourcePkgDbWithTIS, repos) <-
-        liftIO $
-            withRepoCtx $ \repoctx -> do
-                sourcePkgDbWithTIS <- IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState activeRepos
-                return (sourcePkgDbWithTIS, repoContextRepos repoctx)
-
-    traverse_ needIfExists
-        . IndexUtils.getSourcePackagesMonitorFiles
-        $ repos
-    return sourcePkgDbWithTIS
-
-getPkgConfigDb :: Logger -> ProgramDb -> Rebuild (Maybe PkgConfigDb)
-getPkgConfigDb logger progdb = do
-    dirs <- liftIO $ getPkgConfigDbDirs logger progdb
-    -- Just monitor the dirs so we'll notice new .pc files.
-    -- Alternatively we could monitor all the .pc files too.
-    traverse_ monitorDirectoryStatus dirs
-    liftIO $ readPkgConfigDb logger progdb
+    IO (SourcePackageDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
+getSourcePackages logger withRepoCtx idxState activeRepos =
+    withRepoCtx $ \repoctx ->
+        IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState activeRepos
 
 -- | Select the config values to monitor for changes package source hashes.
 packageLocationsSignature ::
@@ -1021,7 +645,7 @@ getPackageSourceHashes ::
     Logger ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
     [(PackageId, PackageLocation)] ->
-    Rebuild (Map PackageId PackageSourceHash)
+    IO (Map PackageId PackageSourceHash)
 getPackageSourceHashes logger withRepoCtx allPkgLocations = do
     -- Determine if and where to get the package's source hash from.
     --
@@ -1047,7 +671,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
         repoTarballPkgsWithMetadataUnvalidatedMap = Map.fromListWith (++) repoTarballPkgsWithMetadataUnvalidated
 
     (repoTarballPkgsWithMetadata, repoTarballPkgsToDownloadWithMeta) <- fmap partitionEithers $
-        liftIO $
             withRepoCtx $ \repoctx ->
                 flip concatMapM (Map.toList repoTarballPkgsWithMetadataUnvalidatedMap) $
                     uncurry (verifyFetchedTarballs logger repoctx)
@@ -1059,7 +682,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
         , repoTarballPkgsDownloaded
         ) <-
         fmap partitionEithers
-            $ liftIO
             $ sequence
                 [ do
                     mtarball <- checkRepoTarballFetched repo pkgid
@@ -1077,7 +699,7 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
         -- don't have to. (The main cost is configuring the http client.)
         if null repoTarballPkgsToDownload && null repoTarballPkgsWithMetadata
             then return (Map.empty, [])
-            else liftIO $ withRepoCtx $ \repoctx -> do
+            else withRepoCtx $ \repoctx -> do
                 -- For tarballs from repos that do have hashes available as part of the
                 -- repo metadata we now load up the index for each repo and retrieve
                 -- the hashes for the packages
@@ -1132,18 +754,13 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
             repoTarballPkgsDownloaded
                 ++ repoTarballPkgsNewlyDownloaded
     hashesFromTarballFiles <-
-        liftIO
-            $ fmap Map.fromList
+        fmap Map.fromList
             $ sequence
                 [ do
                     srchash <- readFileHashValue tarball
                     return (pkgid, srchash)
                 | (pkgid, tarball) <- allTarballFilePkgs
                 ]
-    monitorFiles
-        [ monitorFile tarball
-        | (_pkgid, tarball) <- allTarballFilePkgs
-        ]
 
     -- Return the combination
     return $!

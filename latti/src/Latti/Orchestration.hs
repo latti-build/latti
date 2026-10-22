@@ -261,7 +261,6 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             ctxProjectConfig
             ctxLocalPackages
             lockUse
-            Nothing
     planned <-
         either die' pure $
             lockFromPlan root elaboratedPlan namespaces elaboratedShared totalIndexState
