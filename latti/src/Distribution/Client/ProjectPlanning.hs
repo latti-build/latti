@@ -324,19 +324,19 @@ rebuildInstallPlan ::
         , IndexUtils.TotalIndexState
         , IndexUtils.ActiveRepos
         )
-rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -> do
+rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
     -- The plan is computed every run: with the lock holding the solver's
     -- output it is cheap, and nothing of it is cached (DESIGN.md §8,
     -- 2026-10-21). The toolchain, found by running programs, is the one
     -- thing kept between runs, under a fingerprint of the installation.
     toolchain <- probeToolchain logger distDirLayout projectConfig
     (solverPlan, namespaces, totalIndexState, activeRepos) <-
-        phaseRunSolver projectConfig toolchain localPackages lockUse
+        phaseRunSolver toolchain
     (elaboratedPlan, elaboratedShared) <-
-        phaseElaboratePlan projectConfig toolchain solverPlan localPackages (usedLock lockUse)
+        phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
     -- The build environment is where this plan is executed, not part of
     -- it: the toolchain and the layouts.
-    env <- phaseBuildEnvironment projectConfig toolchain elaboratedShared elaboratedPlan
+    env <- phaseBuildEnvironment toolchain elaboratedShared elaboratedPlan
     return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
       where
         -- The build environment: the configured programs, the store, the
@@ -347,22 +347,21 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
         -- The package dbs are made absolute here: they end up in the
         -- registration records the analysis computes.
         phaseBuildEnvironment ::
-            ProjectConfig ->
             Toolchain ->
             ElaboratedSharedConfig ->
             ElaboratedInstallPlan ->
             IO BuildEnvironment
-        phaseBuildEnvironment ProjectConfig{projectConfigShared} Toolchain{toolchainPrograms = progdb} shared plan = do
+        phaseBuildEnvironment toolchain shared plan = do
             packageDBs <-
                 (traverse . traverse . traverse)
                     makeAbsolute
-                    (projectConfigPackageDBs projectConfigShared)
+                    (projectConfigPackageDBs (projectConfigShared projectConfig))
             -- Every unit the plan builds or has built: an installed
             -- unit's provider is computed from its node too.
             pkgConfigBuildInfo <-
                 queryPkgConfig
                     logger
-                    progdb
+                    (toolchainPrograms toolchain)
                     [ elab
                     | node <- InstallPlan.toList plan
                     , elab <- InstallPlan.foldPlanPackage (const []) pure node
@@ -370,7 +369,7 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
             return $
                 buildEnvironment
                     shared
-                    progdb
+                    (toolchainPrograms toolchain)
                     packageDBs
                     (distTempDirectory distDirLayout)
                     pkgConfigBuildInfo
@@ -386,19 +385,10 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
         -- descriptions (relaxed bounds).
         --
         phaseRunSolver ::
-            ProjectConfig ->
             Toolchain ->
-            [PackageSpecifier (SourcePackage PackageLocation)] ->
-            LockUse ->
             IO (SolverInstallPlan, Namespaces, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
         phaseRunSolver
-            projectConfig@ProjectConfig
-                { projectConfigShared
-                , projectConfigBuildOnly
-                }
-            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB}
-            localPackages
-            lockUse =
+            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
                 do
                         (sourcePkgDb, tis, ar) <-
                             getSourcePackages
@@ -511,8 +501,8 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
                         logger
-                        projectConfigShared
-                        projectConfigBuildOnly
+                        (projectConfigShared projectConfig)
+                        (projectConfigBuildOnly projectConfig)
 
                 solverSettings = resolveSolverSettings projectConfig
 
@@ -552,26 +542,16 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
         -- version of the plan has the final nix-style hashed ids.
         --
         phaseElaboratePlan ::
-            ProjectConfig ->
             Toolchain ->
             SolverInstallPlan ->
-            [PackageSpecifier (SourcePackage PackageLocation)] ->
             Maybe Lock ->
             IO
                 ( ElaboratedInstallPlan
                 , ElaboratedSharedConfig
                 )
         phaseElaboratePlan
-            ProjectConfig
-                { projectConfigShared
-                , projectConfigAllPackages
-                , projectConfigLocalPackages
-                , projectConfigSpecificPackage
-                , projectConfigBuildOnly
-                }
             Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainPrograms = configuredCompilerProgDb, toolchainPkgConfig = pkgConfigDB}
             solverPlan
-            localPackages
             mbLock = do
                 logDebug logger "Elaborating the install plan..."
 
@@ -602,10 +582,10 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
                             solverPlan
                             localPackages
                             sourcePackageHashes
-                            projectConfigShared
-                            projectConfigAllPackages
-                            projectConfigLocalPackages
-                            (getMapMappend projectConfigSpecificPackage)
+                            (projectConfigShared projectConfig)
+                            (projectConfigAllPackages projectConfig)
+                            (projectConfigLocalPackages projectConfig)
+                            (getMapMappend (projectConfigSpecificPackage projectConfig))
                 let instantiatedPlan = instantiateInstallPlan elaboratedPlan
                 logDebug logger (showElaboratedInstallPlan instantiatedPlan)
                 return (instantiatedPlan, elaboratedShared)
@@ -614,8 +594,8 @@ rebuildInstallPlan logger distDirLayout = \projectConfig localPackages lockUse -
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
                         logger
-                        projectConfigShared
-                        projectConfigBuildOnly
+                        (projectConfigShared projectConfig)
+                        (projectConfigBuildOnly projectConfig)
 
 getSourcePackages ::
     Logger ->
@@ -681,8 +661,8 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
     ( repoTarballPkgsToDownloadWithNoMeta
         , repoTarballPkgsDownloaded
         ) <-
-        fmap partitionEithers
-            $ sequence
+        partitionEithers
+            <$> sequence
                 [ do
                     mtarball <- checkRepoTarballFetched repo pkgid
                     case mtarball of
@@ -754,8 +734,8 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
             repoTarballPkgsDownloaded
                 ++ repoTarballPkgsNewlyDownloaded
     hashesFromTarballFiles <-
-        fmap Map.fromList
-            $ sequence
+        Map.fromList
+            <$> sequence
                 [ do
                     srchash <- readFileHashValue tarball
                     return (pkgid, srchash)
