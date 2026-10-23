@@ -118,10 +118,10 @@ module.
   the importers run.
 - What multi-output looks like when GHC writes `.hi` and `.o` together, and
   whether "one module in all ways" is one action or several (`DESIGN.md`
-  §16, item 4).
+  §16, item 12).
 - What the trace database must store and how fast it must be, before
   choosing WiredTiger, SQLite or a plain log. Start with an in-memory map
-  serialised on exit; decide after measuring (`DESIGN.md` §16, item 5).
+  serialised on exit; decide after measuring (`DESIGN.md` §16, item 13).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
@@ -798,7 +798,7 @@ proof, and a locked project builds identically on a second machine.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
 heavy package; per-component Setup mode on a `cabal-doctest` package
-(Custom, `DESIGN.md` §16 item 9); the configure action (piece 8) on
+(Custom, `DESIGN.md` §16 item 11); the configure action (piece 8) on
 `network` moved to the self-hosting work before M0 (2026-10-14), since the
 bootstrap closure contains it;
 Hooks-via-Setup was checked in the prototype on 2026-10-08;
@@ -817,7 +817,7 @@ on the chosen package, and the index updates through TUF.
 
 ## 4. Decisions the plan forces
 
-- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 8). Pieces
+- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 2). Pieces
   6 and 7 need names, versions, ranges, dependencies and conditional trees.
   `pubgrub-hs` already uses `Cabal-syntax`'s types for all of these. Either
   those types become Lattice's model, or `cabal-parsing-description`

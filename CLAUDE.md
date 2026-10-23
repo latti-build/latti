@@ -72,6 +72,37 @@ this repository:
   directory.** These are decided; designs that assume a `dist-newstyle`
   equivalent are wrong.
 
+Rules for keeping `DESIGN.md` coherent:
+
+- One place per decision. When a decision changes, rewrite the sentence
+  where it lives, with the new date. Never append a dated paragraph that
+  leaves an older contradicting sentence standing. Before writing, grep
+  `DESIGN.md` for the phrase you are changing and every section the
+  change touches; the slogans ("exactly one dynamic step", "never calls
+  `ghc --make`") are the ones that go stale.
+- The superseded version moves to the section's *Rejected* list with its
+  reason. Same-day reversals keep only the final decision; the history
+  is in jj.
+- Use the terms in the Vocabulary section. Do not introduce synonyms
+  (local package, project package) for a defined term (workspace
+  package).
+- A decided item that depends on an open one says so, with a pointer to
+  its §16 item. Every §16 entry has: the sections it touches, the
+  options, one-way or two-way with the reason, what settles it, when.
+- Closing an open question: move the answer into its section with the
+  date, delete it from §16, renumber, and fix every reference
+  (`rg '§16' --glob '!DESIGN.md'`).
+- Section numbers §1 to §17 never change; add `###` subsections instead.
+- The design sections (§1 to §15) state the design. What the `latti`
+  package does differently goes in §17 only, with a one-line pointer
+  from the section it departs from.
+- Evidence tables keep the index date they were measured on.
+- Before ending a design session: re-read every section the session's
+  decisions touch, not only the paragraph written, and check the preamble
+  lists no clarification that the session has since decided.
+- Every milestone in `PLAN.md` that lands triggers a consistency review
+  of `DESIGN.md` of the kind done on 2026-10-23.
+
 ## Repository layout
 
 Six Haskell packages. Five form one cabal project (`cabal.project` at the
