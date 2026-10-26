@@ -556,14 +556,19 @@ generated module of its component) is reproduced exactly, and tightened
 only by the split. A difference in the export is a finding to explain,
 not to accept.
 
-1. **The constructor.** A module of `latti/` (`Latti.Analysis.Graph`):
-   the monad, `Artifact` with its constructor not exported, declared
-   outputs relative to an owner (unit, component), `source`, the action
-   that binds its outputs, and the one function that resolves declared
-   outputs to paths under the project's build directory. Its checks: an
-   output declared and not bound, or bound twice; a source under an
-   output directory; a GHC action whose options name an input file that
-   is not among its artifacts. A test suite with one case per check.
+1. **The constructor** (done 2026-10-26). `Latti.Analysis.Graph`: the
+   monad, generic in the owner and in what a node runs; `Artifact` with
+   its constructor not exported; outputs declared relative to an owner,
+   resolved through the `Layout` the analysis is run with when they are
+   declared, and readable as artifacts before they are bound; `source`;
+   `action`, which binds its outputs, and `ghcAction`, which also checks
+   the options' input files. Its checks, collected and reported
+   together: an output declared and not bound, or bound twice; an output
+   absolute or climbing out of its owner; a source under a directory
+   that holds outputs; a GHC action whose options name an input file
+   that is not among its explicit or implicit inputs. Nothing uses it
+   yet. Its suite is `graph`, a case per check, the paths built per
+   platform. The `Layout` of the project's build directory is step 2's.
 2. **The components through it.** `Latti.Analysis.Component` makes its
    nodes in the monad and `Latti.Export.componentEdges` goes away: the
    steps keep their payload (`GhcOptions`, `Invocation`), and the

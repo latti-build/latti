@@ -1003,15 +1003,18 @@ shape, below, and no query engine.
   output some action of the analysis binds, a source file, or a field of
   a dependency's provider, whose files are artifacts. A declared output
   is relative to its owner (the unit, or the component) and is resolved
-  to a path in one place, after the analysis, so the analysis does not
-  know the layout: the project's build directory today (§17), the store
-  (§9) at M0. Running the monad yields the first-order IR of this section
-  unchanged; the executor and the export see nothing of the eDSL. What it
-  adds is checks. An output declared and not bound, or bound twice, is an
-  analysis error; a source may not lie under an output directory; and a
-  discovery edge's file may name only declared artifacts and sources, so
-  that a dynamic output adding edges and never nodes is checked when the
-  file is read rather than assumed. The wiring is still paths: an
+  to a path in one place, the layout the analysis is run with, so no
+  analysis works out a directory: the project's build directory today
+  (§17), the store (§9) at M0. It is resolved when it is declared, not
+  after the analysis, since the commands hold paths rather than
+  artifacts (below). Running the monad yields the first-order IR of
+  this section unchanged; the executor and the export see nothing of the
+  eDSL. What it adds is checks. An output declared and not bound, bound
+  twice, or outside its owner's directory is an analysis error; a
+  source may not lie under an output directory; and a discovery edge's
+  file may name only declared artifacts and sources, so that a dynamic
+  output adding edges and never nodes is checked when the file is read
+  rather than assumed. The wiring is still paths: an
   artifact *is* the path, minted by its producer instead of recomputed by
   its consumer.
 

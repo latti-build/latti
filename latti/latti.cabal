@@ -35,6 +35,7 @@ library
         Latti.Action
         Latti.Analysis
         Latti.Analysis.Component
+        Latti.Analysis.Graph
         Latti.Analysis.Sources
         Latti.Build
         Latti.BuildTools
@@ -342,6 +343,19 @@ test-suite depfile
     default-language: GHC2021
     build-depends:
       , base
+      , latti
+
+-- The graph constructor of the analysis: one case per check it makes.
+test-suite graph
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Graph.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , Cabal-syntax
+      , filepath
       , latti
 
 -- latti.lock: rendering, reading, and every error the reader reports.
