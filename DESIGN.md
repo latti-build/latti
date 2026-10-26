@@ -1370,6 +1370,29 @@ project's build directory, which is the interim and not the design (§17).
   locating an interface file, so a unit's module graph is extracted after
   its dependencies are built. See §8 "Later" for how to lift this.
 
+**Later (2026-10-26): pipelining across units by compiling dependencies
+per module.** Once the worker (M4) has removed the per-module process cost,
+a dependency could compile per module too, with the machinery workspace
+packages already have; the gain is the cold build's critical path, not
+early cutoff. A dependent module's compile then depends on the edges
+that write the upstream interfaces it imports. That is enough, because
+when an interface exists so do those of its own imports, the orphan
+modules it lists among them. The upstream package db can be written
+before the library is compiled, since its record comes from the provider
+(§8); only the `abi` field cannot, and nothing reads it (§8, *abi hash*).
+A module that uses Template Haskell still waits for the whole upstream
+library, which its splices load. **Two-way**: only the granularity of a
+dependency's store entries changes, not the lock, the project file or
+the CLI. *Settle after M4* by measuring the cold-build critical path of a
+deep chain (`text`, `parsec`, `Cabal-syntax`, `Cabal`) with `--make` per
+dependency against per module. *Rejected for it:* one `--make` over
+several units with GHC's multiple home units (one action producing many
+units, so a change to one reruns the group and the store cannot share a
+unit between groupings, against §9); interfaces first from a type-check
+pass, as cargo writes `.rmeta` before code (an `-fno-code` interface
+lacks the unfoldings of the `-O` one, so its ABI hash differs from the
+final interface's; sound only at `-O0`).
+
 **Toolchain abstraction (decided in direction, GHC-only in
 implementation).** Multiple compilers are wanted, and Cabal's approach is
 rejected: one large hard-coded module per compiler flavour; compiler
