@@ -1,0 +1,83 @@
+-- | Paths that remember where they are rooted (CLAUDE.md, "Conventions";
+-- DESIGN.md §8). A 'Rooted' path is a root, a value naming a directory
+-- whose place on disk is decided elsewhere (the project, a unit's
+-- directory, the compiler's installation), and a 'RelPath' below it.
+-- A 'RelPath' is never absolute and never climbs, so a rooted path stays
+-- under its root by construction. A path becomes a 'FilePath' only when
+-- it is resolved against a layout, which says where each root is: at
+-- the boundary with the file system, a process, or a renderer.
+--
+-- A 'RelPath' is a list of segments, so it carries no separator: it is
+-- rendered with the platform's (DESIGN.md §14).
+module Latti.Path (
+    -- * Relative paths
+    RelPath,
+    PathError (..),
+    relPath,
+    segments,
+    renderRelPath,
+
+    -- * Rooted paths
+    Rooted (..),
+    (/>),
+    resolve,
+) where
+
+import System.FilePath (hasDrive, isAbsolute, isPathSeparator, joinPath, normalise, splitDirectories, (</>))
+
+-- | A path below some directory: no segment is empty, @.@ or @..@.
+newtype RelPath = RelPath [String]
+    deriving (Eq, Ord, Show)
+
+-- | Paths join: the second below the first.
+instance Semigroup RelPath where
+    RelPath a <> RelPath b = RelPath (a ++ b)
+
+-- | The directory itself.
+instance Monoid RelPath where
+    mempty = RelPath []
+
+data PathError
+    = -- | The path is absolute, so it is rooted somewhere else.
+      Absolute FilePath
+    | -- | The path climbs out of its directory with @..@.
+      Climbs FilePath
+    deriving (Eq, Show)
+
+-- | A relative path from its spelling, in either separator on Windows.
+-- @.@ segments and trailing separators are dropped.
+relPath :: FilePath -> Either PathError RelPath
+relPath path
+    -- On Windows a drive (@C:foo@) or a leading separator (@\\foo@) is
+    -- rooted elsewhere too, though neither is absolute.
+    | isAbsolute path || hasDrive path || any isPathSeparator (take 1 path) = Left (Absolute path)
+    | ".." `elem` parts = Left (Climbs path)
+    | otherwise = Right (RelPath parts)
+  where
+    parts = filter (`notElem` ["", "."]) (splitDirectories path)
+
+segments :: RelPath -> [String]
+segments (RelPath parts) = parts
+
+-- | The relative path with the platform's separator; @.@ for the
+-- directory itself.
+renderRelPath :: RelPath -> FilePath
+renderRelPath (RelPath []) = "."
+renderRelPath (RelPath parts) = joinPath parts
+
+-- | A path below a root.
+data Rooted root = Rooted
+    { rootedRoot :: root
+    , rootedPath :: RelPath
+    }
+    deriving (Eq, Ord, Show)
+
+-- | A path further below.
+(/>) :: Rooted root -> RelPath -> Rooted root
+Rooted root p /> q = Rooted root (p <> q)
+
+infixl 5 />
+
+-- | Where the path is, given where each root is.
+resolve :: (root -> FilePath) -> Rooted root -> FilePath
+resolve layout (Rooted root (RelPath parts)) = normalise (foldl (</>) (layout root) parts)

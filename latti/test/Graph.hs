@@ -1,7 +1,7 @@
 -- | Tests for "Latti.Analysis.Graph": the nodes an analysis makes, with
--- their paths resolved under the layout, and one case per check the
--- constructor makes. The paths are built per platform, as the
--- constructor normalises them.
+-- their paths rooted, and one case per check the constructor makes. The
+-- layout is absolute on either platform; a node's paths are rooted, so
+-- they compare the same on both.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -9,8 +9,9 @@ import Distribution.Simple.Program.GHC (GhcOptions (..))
 import Distribution.Utils.NubList (toNubListR)
 import Distribution.Utils.Path (makeSymbolicPath)
 import Latti.Analysis.Graph
+import Latti.Path
 import System.Exit (exitFailure)
-import System.FilePath (normalise, (</>))
+import System.FilePath ((</>))
 import System.Info (os)
 
 main :: IO ()
@@ -33,29 +34,28 @@ runCase (Case name actual expected)
         putStrLn ("  actual:   " ++ show actual)
         return False
 
--- | Two owners: a unit and its library.
-data Owner = Unit | Library
+-- | The project (the package's sources), a unit, its library, below the
+-- unit's directory, and the compiler's installation.
+data Root = Project | Unit | Library | Installation
+    deriving (Eq, Ord, Show)
 
--- | The project, and the compiler's installation: absolute on either
--- platform.
-root, installation :: FilePath
-root = if os == "mingw32" then "C:\\p" else "/p"
-installation = if os == "mingw32" then "C:\\ghc" else "/ghc"
+layout :: Layout Root
+layout root = case root of
+    Project -> top </> "p"
+    Unit -> top </> "p" </> "build" </> "u"
+    Library -> top </> "p" </> "build" </> "u" </> "build" </> "lib"
+    Installation -> top </> "ghc"
+  where
+    top = if os == "mingw32" then "C:\\" else "/"
 
--- | A path under the project, or under the installation, as the
--- constructor normalises it.
-p, ghc :: FilePath -> FilePath
-p rel = normalise (root </> rel)
-ghc rel = normalise (installation </> rel)
+-- | A path below a root, spelled with @/@.
+at :: Root -> FilePath -> Rooted Root
+at root path = either (error . show) (Rooted root) (relPath path)
 
-layout :: Layout Owner
-layout Unit = root </> "build/u"
-layout Library = root </> "build/u/build/lib"
-
-run :: Analysis Owner String a -> Either [AnalysisError] [Node String]
+run :: Analysis Root String a -> Either [AnalysisError Root] [Node Root String]
 run = fmap snd . runAnalysis layout
 
-node :: String -> [FilePath] -> [FilePath] -> Node String
+node :: String -> [Rooted Root] -> [Rooted Root] -> Node Root String
 node payload outputs inputs =
     Node
         { nodeOutputs = outputs
@@ -76,25 +76,25 @@ cases =
     [ Case
         "an output read before the action that binds it is made"
         ( run $ do
-            obj <- declare Library "A.o"
-            lib <- declare Unit "libHSu.a"
+            obj <- declare (at Library "A.o")
+            lib <- declare (at Unit "libHSu.a")
             action noInputs{explicitInputs = [output obj]} (Outputs [lib] []) "ar"
-            src <- source (p "src/A.hs")
+            src <- source (at Project "src/A.hs")
             action noInputs{explicitInputs = [src]} (Outputs [obj] []) "ghc"
         )
         ( Right
-            [ node "ar" [(p "build/u/libHSu.a")] [(p "build/u/build/lib/A.o")]
-            , node "ghc" [(p "build/u/build/lib/A.o")] [(p "src/A.hs")]
+            [ node "ar" [at Unit "libHSu.a"] [at Library "A.o"]
+            , node "ghc" [at Library "A.o"] [at Project "src/A.hs"]
             ]
         )
     , Case
         "every kind of input and output, in its place"
         ( run $ do
-            hi <- declare Library "A.hi"
-            obj <- declare Library "A.o"
-            dyndep <- declare Library "modules.dyndep"
-            src <- source (p "src/A.hs")
-            db <- source (ghc "lib/package.conf.d/package.cache")
+            hi <- declare (at Library "A.hi")
+            obj <- declare (at Library "A.o")
+            dyndep <- declare (at Library "modules.dyndep")
+            src <- source (at Project "src/A.hs")
+            db <- source (at Installation "lib/package.conf.d/package.cache")
             action noInputs (Outputs [dyndep] []) "depend"
             action
                 Inputs{explicitInputs = [src], implicitInputs = [db], orderOnlyInputs = [output dyndep], dyndepInput = Just (output dyndep)}
@@ -102,103 +102,102 @@ cases =
                 "ghc"
         )
         ( Right
-            [ node "depend" [(p "build/u/build/lib/modules.dyndep")] []
+            [ node "depend" [at Library "modules.dyndep"] []
             , Node
-                { nodeOutputs = [(p "build/u/build/lib/A.o")]
-                , nodeImplicitOutputs = [(p "build/u/build/lib/A.hi")]
-                , nodeInputs = [(p "src/A.hs")]
-                , nodeImplicitInputs = [(ghc "lib/package.conf.d/package.cache")]
-                , nodeOrderOnly = [(p "build/u/build/lib/modules.dyndep")]
-                , nodeDyndep = Just (p "build/u/build/lib/modules.dyndep")
+                { nodeOutputs = [at Library "A.o"]
+                , nodeImplicitOutputs = [at Library "A.hi"]
+                , nodeInputs = [at Project "src/A.hs"]
+                , nodeImplicitInputs = [at Installation "lib/package.conf.d/package.cache"]
+                , nodeOrderOnly = [at Library "modules.dyndep"]
+                , nodeDyndep = Just (at Library "modules.dyndep")
                 , nodePayload = "ghc"
                 }
             ]
         )
     , Case
         "a declared output no action binds"
-        (run (declare Library "A.o"))
-        (Left [NotBound (p "build/u/build/lib/A.o")])
+        (run (declare (at Library "A.o")))
+        (Left [NotBound (at Library "A.o")])
     , Case
         "an output two actions bind"
         ( run $ do
-            obj <- declare Library "A.o"
+            obj <- declare (at Library "A.o")
             action noInputs (Outputs [obj] []) "one"
             action noInputs (Outputs [] [obj]) "two"
         )
-        (Left [BoundTwice (p "build/u/build/lib/A.o")])
+        (Left [BoundTwice (at Library "A.o")])
     , Case
         "an output one action binds twice"
         ( run $ do
-            obj <- declare Library "A.o"
+            obj <- declare (at Library "A.o")
             action noInputs (Outputs [obj] [obj]) "one"
         )
-        (Left [BoundTwice (p "build/u/build/lib/A.o")])
+        (Left [BoundTwice (at Library "A.o")])
     , Case
-        "an output that climbs out of its owner"
+        "a source rooted elsewhere that names a place under an owner"
         ( run $ do
-            obj <- declare Library "../A.o"
-            action noInputs (Outputs [obj] []) "ghc"
-        )
-        (Left [OutsideOwner "../A.o" (p "build/u/build/lib")])
-    , Case
-        "an output declared absolute"
-        ( run $ do
-            obj <- declare Library (ghc "A.o")
-            action noInputs (Outputs [obj] []) "ghc"
-        )
-        (Left [OutsideOwner (ghc "A.o") (p "build/u/build/lib")])
-    , Case
-        "a source under a directory that holds outputs, declared after it"
-        ( run $ do
-            stale <- source (p "build/u/build/lib/B.o")
-            lib <- declare Unit "libHSu.a"
+            stale <- source (at Project "build/u/build/lib/B.o")
+            lib <- declare (at Unit "libHSu.a")
             action noInputs{explicitInputs = [stale]} (Outputs [lib] []) "ar"
         )
-        (Left [SourceUnderOutputs (p "build/u/build/lib/B.o") (p "build/u")])
+        (Left [SourceUnderOutputs (at Project "build/u/build/lib/B.o") Unit])
+    , Case
+        "a source rooted at an owner"
+        ( run $ do
+            stale <- source (at Unit "B.o")
+            lib <- declare (at Unit "libHSu.a")
+            action noInputs{explicitInputs = [stale]} (Outputs [lib] []) "ar"
+        )
+        (Left [SourceUnderOutputs (at Unit "B.o") Unit])
     , Case
         "a source beside the outputs, not under them"
         ( run $ do
-            src <- source (p "build/v/A.hs")
-            lib <- declare Unit "libHSu.a"
+            src <- source (at Project "build/v/A.hs")
+            lib <- declare (at Unit "libHSu.a")
             action noInputs{explicitInputs = [src]} (Outputs [lib] []) "ar"
         )
-        (Right [node "ar" [(p "build/u/libHSu.a")] [(p "build/v/A.hs")]])
+        (Right [node "ar" [at Unit "libHSu.a"] [at Project "build/v/A.hs"]])
     , Case
         "GHC options naming its inputs, explicit and implicit, relative to the package"
         ( run $ do
-            main' <- source (p "src/Main.hs")
-            obj <- source (p "cbits/x.o")
-            exe <- declare Unit "bin/u"
-            ghcAction root (ghcNaming ["src/Main.hs", "./cbits/x.o"]) noInputs{explicitInputs = [main'], implicitInputs = [obj]} (Outputs [exe] []) "link"
+            main' <- source (at Project "src/Main.hs")
+            obj <- declare (at Library "x.o")
+            exe <- declare (at Unit "bin/u")
+            action noInputs (Outputs [obj] []) "cc"
+            ghcAction (at Project "") (ghcNaming ["src/Main.hs", "./build/u/build/lib/x.o"]) noInputs{explicitInputs = [main'], implicitInputs = [output obj]} (Outputs [exe] []) "link"
         )
-        (Right [(node "link" [(p "build/u/bin/u")] [(p "src/Main.hs")]){nodeImplicitInputs = [(p "cbits/x.o")]}])
+        ( Right
+            [ node "cc" [at Library "x.o"] []
+            , (node "link" [at Unit "bin/u"] [at Project "src/Main.hs"]){nodeImplicitInputs = [at Library "x.o"]}
+            ]
+        )
     , Case
         "GHC options naming a file that is not an input"
         ( run $ do
-            main' <- source (p "src/Main.hs")
-            dyndep <- declare Unit "x.dyndep"
-            exe <- declare Unit "bin/u"
+            main' <- source (at Project "src/Main.hs")
+            dyndep <- declare (at Unit "x.dyndep")
+            exe <- declare (at Unit "bin/u")
             action noInputs (Outputs [dyndep] []) "depend"
-            ghcAction root (ghcNaming ["src/Main.hs", "src/Other.hs", "build/u/x.dyndep"]) noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
+            ghcAction (at Project "") (ghcNaming ["src/Main.hs", "src/Other.hs", "build/u/x.dyndep"]) noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
         )
         ( Left
-            [ NotAnInput (p "src/Other.hs") [(p "build/u/bin/u")]
-            , NotAnInput (p "build/u/x.dyndep") [(p "build/u/bin/u")]
+            [ NotAnInput (resolve layout (at Project "src/Other.hs")) [at Unit "bin/u"]
+            , NotAnInput (resolve layout (at Unit "x.dyndep")) [at Unit "bin/u"]
             ]
         )
     , Case
         "every error, in the order met, the end-of-run checks last"
         ( run $ do
-            _ <- declare Library "A.o"
-            stale <- source (p "build/u/B.o")
-            exe <- declare Unit "bin/u"
-            ghcAction root (ghcNaming ["src/Main.hs"]) noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
+            _ <- declare (at Library "A.o")
+            stale <- source (at Unit "B.o")
+            exe <- declare (at Unit "bin/u")
+            ghcAction (at Project "") (ghcNaming ["src/Main.hs"]) noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
         )
         ( Left
-            [ BoundTwice (p "build/u/bin/u")
-            , NotAnInput (p "src/Main.hs") [(p "build/u/bin/u"), (p "build/u/bin/u")]
-            , NotBound (p "build/u/build/lib/A.o")
-            , SourceUnderOutputs (p "build/u/B.o") (p "build/u")
+            [ BoundTwice (at Unit "bin/u")
+            , NotAnInput (resolve layout (at Project "src/Main.hs")) [at Unit "bin/u", at Unit "bin/u"]
+            , NotBound (at Library "A.o")
+            , SourceUnderOutputs (at Unit "B.o") Unit
             ]
         )
     ]

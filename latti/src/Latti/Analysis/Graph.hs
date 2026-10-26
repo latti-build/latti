@@ -3,26 +3,29 @@
 
 -- | The graph constructor of the analysis (DESIGN.md §8, 2026-10-26;
 -- PLAN.md, "Before M0: the graph constructor", step 1). An analysis
--- makes its nodes in the 'Analysis' monad: it declares each output under
--- an owner, binds it by making the action that writes it, and names
--- what an action reads by 'Artifact's, which only a declared output or a
--- source yields. Running the monad gives the nodes with their inputs and
--- outputs as paths, the first-order IR of §8: edges are still paths, and
--- an artifact is the path, made by its producer instead of worked out
--- again by its consumer.
+-- makes its nodes in the 'Analysis' monad: it declares each output below
+-- the root that owns it, binds it by making the action that writes it,
+-- and names what an action reads by 'Artifact's, which only a declared
+-- output or a source yields. Running the monad gives the nodes with
+-- their inputs and outputs as rooted paths ("Latti.Path"), the
+-- first-order IR of §8: edges are still paths, and an artifact is the
+-- path, made by its producer instead of worked out again by its
+-- consumer. The consumer resolves the paths: the build against the
+-- layout, the export into the variable of each root.
 --
 -- What this adds over building the nodes by hand is the checks, all
 -- collected and reported together when the analysis is run: an output
--- declared and never bound, or bound twice; an output that is not under
--- its owner's directory; a source under a directory that holds outputs,
--- which is a path worked out wrongly, since it would otherwise be taken
--- for a file nobody writes and build stale; and a GHC action whose
--- options name an input file that is not one of its artifacts.
+-- declared and never bound, or bound twice; a source under a directory
+-- that holds outputs, which is a path worked out wrongly, since it
+-- would otherwise be taken for a file nobody writes and build stale;
+-- and a GHC action whose options name an input file that is not one of
+-- its artifacts. An output cannot climb out of its owner: a 'RelPath'
+-- does not climb.
 --
--- An owner's directory comes from the 'Layout' the analysis is run
--- with, the one place that decides where outputs go. An artifact's path
--- is resolved when it is made, since the commands still hold paths (a
--- GHC action keeps its options record) rather than artifacts.
+-- The 'Layout' the analysis is run with says where each root is. The
+-- checks compare paths through it, since the commands still hold paths
+-- rather than artifacts (a GHC action keeps its options record, whose
+-- paths are relative to the package).
 module Latti.Analysis.Graph (
     -- * Artifacts
     Artifact,
@@ -47,17 +50,18 @@ module Latti.Analysis.Graph (
     AnalysisError (..),
 ) where
 
+import Latti.Path
+
 import Distribution.Simple.Program.GHC (GhcOptions (..))
 import Distribution.Utils.NubList (fromNubListR)
 import Distribution.Utils.Path (getSymbolicPath)
 
-import Control.Monad (when)
 import Control.Monad.State.Strict (State, gets, modify', runState)
 import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import System.FilePath (isAbsolute, normalise, splitDirectories, (</>))
+import System.FilePath (normalise, splitDirectories, (</>))
 
 --------------------------------------------------------------------------------
 -- Artifacts
@@ -65,9 +69,8 @@ import System.FilePath (isAbsolute, normalise, splitDirectories, (</>))
 -- | A path as the analysis holds it, with where it comes from: a source
 -- file, or an output some action binds. Made only by 'source' and
 -- 'output'.
-data Artifact = Artifact
-    { artifactPath :: FilePath
-    -- ^ Normalised.
+data Artifact root = Artifact
+    { artifactPath :: Rooted root
     , _artifactOrigin :: Origin
     }
     deriving (Eq, Ord, Show)
@@ -77,74 +80,72 @@ data Origin
     | Produced Int
     deriving (Eq, Ord, Show)
 
--- | An output declared under an owner, which one action must bind.
-data Output = Output
+-- | An output declared below a root, which one action must bind.
+data Output root = Output
     { outputId :: Int
-    , outputPath :: FilePath
+    , outputPath :: Rooted root
     }
     deriving (Eq, Ord, Show)
 
 -- | The artifact of a declared output, for the actions that read it.
 -- It may be named before the action that binds it is made.
-output :: Output -> Artifact
+output :: Output root -> Artifact root
 output Output{outputId, outputPath} = Artifact outputPath (Produced outputId)
 
 --------------------------------------------------------------------------------
 -- The analysis
 
--- | The directory of each owner's outputs: a unit's, or a component's.
-type Layout owner = owner -> FilePath
+-- | Where each root is: the project, a unit's directory, a component's,
+-- the compiler's installation.
+type Layout root = root -> FilePath
 
--- | An analysis over owners @owner@, making nodes that carry an @n@: what
+-- | An analysis over roots @root@, making nodes that carry an @n@: what
 -- the action runs, which the constructor never looks inside.
-newtype Analysis owner n a = Analysis (State (St owner n) a)
+newtype Analysis root n a = Analysis (State (St root n) a)
     deriving (Functor, Applicative, Monad)
 
-data St owner n = St
-    { stLayout :: Layout owner
+data St root n = St
+    { stLayout :: Layout root
     , stNext :: !Int
-    , stDeclared :: [(Output, FilePath)]
-    -- ^ Each output with its owner's directory, the latest first.
+    , stDeclared :: [Output root]
+    -- ^ The latest first.
     , stBound :: Map Int Int
     -- ^ How many actions bind each output.
-    , stSources :: [FilePath]
-    , stNodes :: [Node n]
+    , stSources :: [Rooted root]
+    , stNodes :: [Node root n]
     -- ^ The latest first.
-    , stErrors :: [AnalysisError]
+    , stErrors :: [AnalysisError root]
     -- ^ The latest first.
     }
 
--- | One action, with its inputs and outputs as paths.
-data Node n = Node
-    { nodeOutputs :: [FilePath]
-    , nodeImplicitOutputs :: [FilePath]
-    , nodeInputs :: [FilePath]
-    , nodeImplicitInputs :: [FilePath]
-    , nodeOrderOnly :: [FilePath]
-    , nodeDyndep :: Maybe FilePath
+-- | One action, with its inputs and outputs as rooted paths.
+data Node root n = Node
+    { nodeOutputs :: [Rooted root]
+    , nodeImplicitOutputs :: [Rooted root]
+    , nodeInputs :: [Rooted root]
+    , nodeImplicitInputs :: [Rooted root]
+    , nodeOrderOnly :: [Rooted root]
+    , nodeDyndep :: Maybe (Rooted root)
     , nodePayload :: n
     }
     deriving (Eq, Show)
 
-data AnalysisError
+data AnalysisError root
     = -- | A declared output that no action binds.
-      NotBound FilePath
+      NotBound (Rooted root)
     | -- | An output that more than one action binds, or one action twice.
-      BoundTwice FilePath
-    | -- | An output declared as a path that is absolute or climbs out of
-      -- its owner's directory: the path as given, and the directory.
-      OutsideOwner FilePath FilePath
-    | -- | A source under a directory that holds outputs: the source, and
-      -- the directory.
-      SourceUnderOutputs FilePath FilePath
+      BoundTwice (Rooted root)
+    | -- | A source under a root that owns outputs: the source, and the
+      -- root.
+      SourceUnderOutputs (Rooted root) root
     | -- | A file an action's command names that is not one of its
-      -- inputs: the file, and the action's outputs.
-      NotAnInput FilePath [FilePath]
+      -- inputs: the file, resolved, and the action's outputs.
+      NotAnInput FilePath [Rooted root]
     deriving (Eq, Show)
 
 -- | Run an analysis: its result and its nodes, in the order they were
 -- made, or every error it met.
-runAnalysis :: Layout owner -> Analysis owner n a -> Either [AnalysisError] (a, [Node n])
+runAnalysis :: Ord root => Layout root -> Analysis root n a -> Either [AnalysisError root] (a, [Node root n])
 runAnalysis layout (Analysis m) =
     case reverse (stErrors st) ++ unbound ++ misplaced of
         [] -> Right (a, reverse (stNodes st))
@@ -152,68 +153,69 @@ runAnalysis layout (Analysis m) =
   where
     (a, st) = runState m St{stLayout = layout, stNext = 0, stDeclared = [], stBound = Map.empty, stSources = [], stNodes = [], stErrors = []}
     declared = reverse (stDeclared st)
-    unbound = [NotBound outputPath | (Output{outputId, outputPath}, _) <- declared, not (Map.member outputId (stBound st))]
-    -- Every directory that holds an output, against every source.
-    directories = Set.toList (Set.fromList (map snd declared))
+    unbound = [NotBound outputPath | Output{outputId, outputPath} <- declared, not (Map.member outputId (stBound st))]
+    -- Every root that owns an output, against every source, on disk: a
+    -- source rooted elsewhere may still name a place under an owner.
+    owners = Set.toList (Set.fromList (map (rootedRoot . outputPath) declared))
     misplaced =
-        [ SourceUnderOutputs path dir
+        [ SourceUnderOutputs path owner
         | path <- ordNub (reverse (stSources st))
-        , dir : _ <- [filter (`isUnder` path) directories]
+        , owner : _ <- [filter (\o -> normalise (layout o) `isUnder` resolve layout path) owners]
         ]
 
--- | Declare an output, as a path relative to its owner's directory.
-declare :: owner -> FilePath -> Analysis owner n Output
-declare owner path = Analysis $ do
-    dir <- gets (normalise . ($ owner) . stLayout)
+-- | Declare an output below the root that owns it.
+declare :: Rooted root -> Analysis root n (Output root)
+declare path = Analysis $ do
     n <- gets stNext
-    let o = Output{outputId = n, outputPath = normalise (dir </> path)}
-    when (isAbsolute path || ".." `elem` splitDirectories path) $ failWith (OutsideOwner path dir)
-    modify' $ \st -> st{stNext = n + 1, stDeclared = (o, dir) : stDeclared st}
+    let o = Output{outputId = n, outputPath = path}
+    modify' $ \st -> st{stNext = n + 1, stDeclared = o : stDeclared st}
     return o
 
 -- | A file no action writes: a source of the package, or a file of the
 -- installation.
-source :: FilePath -> Analysis owner n Artifact
+source :: Rooted root -> Analysis root n (Artifact root)
 source path = Analysis $ do
-    let p = normalise path
-    modify' $ \st -> st{stSources = p : stSources st}
-    return (Artifact p Source)
+    modify' $ \st -> st{stSources = path : stSources st}
+    return (Artifact path Source)
 
 -- | What an action reads. The explicit inputs are the files its command
 -- names; the implicit ones it reads without naming; the order-only ones
 -- must exist first and are not read. The dyndep input is the file of a
 -- discovery edge that adds to its inputs (§8).
-data Inputs = Inputs
-    { explicitInputs :: [Artifact]
-    , implicitInputs :: [Artifact]
-    , orderOnlyInputs :: [Artifact]
-    , dyndepInput :: Maybe Artifact
+data Inputs root = Inputs
+    { explicitInputs :: [Artifact root]
+    , implicitInputs :: [Artifact root]
+    , orderOnlyInputs :: [Artifact root]
+    , dyndepInput :: Maybe (Artifact root)
     }
 
-noInputs :: Inputs
+noInputs :: Inputs root
 noInputs = Inputs{explicitInputs = [], implicitInputs = [], orderOnlyInputs = [], dyndepInput = Nothing}
 
 -- | What an action writes, which it binds: the explicit outputs its
 -- command names, and the implicit ones it writes without naming.
-data Outputs = Outputs
-    { explicitOutputs :: [Output]
-    , implicitOutputs :: [Output]
+data Outputs root = Outputs
+    { explicitOutputs :: [Output root]
+    , implicitOutputs :: [Output root]
     }
 
 -- | Make an action, binding its outputs.
-action :: Inputs -> Outputs -> n -> Analysis owner n ()
-action = actionNaming []
+action :: Inputs root -> Outputs root -> n -> Analysis root n ()
+action = actionNaming (const [])
 
 -- | Make an action that runs GHC with these options in this directory:
 -- every input file the options name must be one of its explicit or
 -- implicit inputs.
-ghcAction :: FilePath -> GhcOptions -> Inputs -> Outputs -> n -> Analysis owner n ()
+ghcAction :: Rooted root -> GhcOptions -> Inputs root -> Outputs root -> n -> Analysis root n ()
 ghcAction dir opts = actionNaming named
   where
-    named = [normalise (dir </> getSymbolicPath f) | f <- fromNubListR (ghcOptInputFiles opts)]
+    named layout = [normalise (resolve layout dir </> getSymbolicPath f) | f <- fromNubListR (ghcOptInputFiles opts)]
 
-actionNaming :: [FilePath] -> Inputs -> Outputs -> n -> Analysis owner n ()
+-- | Make an action whose command names these files, resolved.
+actionNaming :: (Layout root -> [FilePath]) -> Inputs root -> Outputs root -> n -> Analysis root n ()
 actionNaming named Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dyndepInput} Outputs{explicitOutputs, implicitOutputs} payload = Analysis $ do
+    layout <- gets stLayout
+    bound <- gets stBound
     let outputs = explicitOutputs ++ implicitOutputs
         node =
             Node
@@ -225,18 +227,17 @@ actionNaming named Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dynde
                 , nodeDyndep = artifactPath <$> dyndepInput
                 , nodePayload = payload
                 }
-        inputsRead = Set.fromList (map artifactPath (explicitInputs ++ implicitInputs))
-    bound <- gets stBound
-    let twice = [o | (i, o) <- zip [0 :: Int ..] outputs, Map.member (outputId o) bound || o `elem` take i outputs]
+        inputsRead = Set.fromList [resolve layout (artifactPath i) | i <- explicitInputs ++ implicitInputs]
+        twice = [o | (i, o) <- zip [0 :: Int ..] outputs, Map.member (outputId o) bound || outputId o `elem` map outputId (take i outputs)]
     mapM_ (failWith . BoundTwice . outputPath) twice
-    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub named, not (Set.member f inputsRead)]
+    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub (named layout), not (Set.member f inputsRead)]
     modify' $ \st ->
         st
             { stBound = foldr (\o -> Map.insertWith (+) (outputId o) 1) (stBound st) outputs
             , stNodes = node : stNodes st
             }
 
-failWith :: AnalysisError -> State (St owner n) ()
+failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}
 
 -- | Whether the path is the directory or under it.

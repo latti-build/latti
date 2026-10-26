@@ -212,6 +212,16 @@ Observed in the existing code; follow them in new code.
 - **Names say what they mean.** Rename inherited identifiers when the original
   name obscures the rule (`sectionizeFields` became `desugar`). When a rule is
   strange, a comment says what it is and why it exists.
+- **Paths carry their root** (`DESIGN.md` §8, 2026-10-26). In `Latti.*`
+  code a path is a `Latti.Path.Rooted`: a root, a value naming a
+  directory whose place the layout decides, and a `RelPath` below it,
+  which is never absolute and never climbs. It is the one path type of
+  `Latti.*`. A `FilePath` appears only where a path meets the file
+  system, a process or a renderer. Cabal's `SymbolicPath` appears only
+  where it enters, from `Cabal-syntax`'s package description and from
+  inherited `Distribution.*` code until that is replaced; convert it to a
+  rooted path there, with the root of the package it is relative to,
+  rather than passing it on. Moving to `OsPath` is later work.
 - **Vendor rather than depend** when a dependency would disqualify the package
   from being a GHC boot package. Keep the vendored slice minimal, internal,
   and licensed correctly.

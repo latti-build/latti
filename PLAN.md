@@ -556,20 +556,35 @@ generated module of its component) is reproduced exactly, and tightened
 only by the split. A difference in the export is a finding to explain,
 not to accept.
 
-1. **The constructor** (done 2026-10-26). `Latti.Analysis.Graph`: the
-   monad, generic in the owner and in what a node runs; `Artifact` with
-   its constructor not exported; outputs declared relative to an owner,
-   resolved through the `Layout` the analysis is run with when they are
-   declared, and readable as artifacts before they are bound; `source`;
-   `action`, which binds its outputs, and `ghcAction`, which also checks
-   the options' input files. Its checks, collected and reported
-   together: an output declared and not bound, or bound twice; an output
-   absolute or climbing out of its owner; a source under a directory
-   that holds outputs; a GHC action whose options name an input file
-   that is not among its explicit or implicit inputs. Nothing uses it
-   yet. Its suite is `graph`, a case per check, the paths built per
-   platform. The `Layout` of the project's build directory is step 2's.
-2. **The components through it.** `Latti.Analysis.Component` makes its
+1. **The constructor** (done 2026-10-26). `Latti.Path`: a `RelPath`,
+   segments that are never absolute and never climb, and a `Rooted`
+   path, a root value and a `RelPath`, resolved against a layout only
+   at the boundary (`DESIGN.md` §8, rooted paths, the same day).
+   `Latti.Analysis.Graph`: the monad, generic in the root type and in
+   what a node runs; `Artifact` with its constructor not exported;
+   outputs declared as rooted paths, the root their owner, and readable
+   as artifacts before they are bound; `source`; `action`, which binds
+   its outputs, and `ghcAction`, which also checks the options' input
+   files. The nodes keep their paths rooted; the analysis is run with
+   the `Layout`, through which the checks compare. Its checks, collected
+   and reported together: an output declared and not bound, or bound
+   twice; a source under a directory that holds outputs, whatever root
+   names it; a GHC action whose options name an input file that is not
+   among its explicit or implicit inputs. An output outside its owner
+   cannot be written. Nothing uses either yet. Their suites are `path`
+   (what a relative path accepts, per platform) and `graph` (a case per
+   check). The root type and the layout of the project's build
+   directory are step 2's.
+2. **The components through it.** latti's root type (the project, the
+   build directory, a unit's directory, a package's unpacked sources,
+   the compiler's installation, a tool's directory) and its layout, and
+   the export's edges with rooted paths: the build resolves them, and the
+   Ninja renderer writes each root once instead of recovering it with
+   `isUnder` (`Latti.Export.Ninja`), so `relativePath` and
+   `relativeToRoot` go. The steps (`Latti.Action`), the inventory
+   (`Latti.Analysis.Sources`) and the providers hold rooted paths in
+   place of `SymbolicPath`, converted where the package description and
+   the inherited path functions hand one over. `Latti.Analysis.Component` makes its
    nodes in the monad and `Latti.Export.componentEdges` goes away: the
    steps keep their payload (`GhcOptions`, `Invocation`), and the
    wiring `outputsOf` and `compileInputs` did by kind is the artifacts
@@ -589,9 +604,21 @@ not to accept.
    output directory that no node writes. The export is unaffected. A case
    in the engine's suite over a toy graph shows the error.
 
+5. **Rooted paths in the rest of `Latti.*`** (CLAUDE.md, "Paths carry
+   their root"). What steps 2 to 4 leave holding a `FilePath` past the
+   boundary: `Latti.Build`'s interpreter, `Latti.ConcretePlan`,
+   `Latti.Toolchain`, `Latti.Locking`, `Latti.Depfile`,
+   `Latti.Analysis.Sources`. And `latti-engine`, whose rules and traces
+   key paths as absolute `FilePath`s: rooted keys would make a trace
+   independent of where the project and the build directory are, which
+   the store's relocatability (`DESIGN.md` §16, item 7) wants; whether
+   the engine takes the root type as a parameter is decided there.
+
 Left: a command value whose inputs are collected from its arguments
 (Buck2's `cmd_args`, `DESIGN.md` §8, *Later*); typed artifacts
-(interface, object, db) if the untyped ones let a wrong kind through.
+(interface, object, db) if the untyped ones let a wrong kind through;
+`OsPath` in place of `FilePath` under `Latti.Path` and at the
+boundaries.
 
 ### Before M0: the solver in `latti/` (2026-10-19)
 

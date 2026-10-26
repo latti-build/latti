@@ -995,6 +995,23 @@ shape, below, and no query engine.
   is the producer-of-path relation over them, which is Ninja's and Buck2's
   shape and what the export (§13) proved complete. A symbolic `Value`
   applicative would be a second edge language saying the same thing.
+  *Paths are rooted (2026-10-26):* a path is a root and a relative path
+  below it that neither is absolute nor climbs. A root is a value naming
+  a directory whose place is decided in one place, the layout: the
+  project, the build directory, a unit's directory, a package's
+  unpacked sources, the compiler's installation. A path is resolved to a
+  location on disk only where it meets the file system, a process or a
+  renderer: the build resolves it against the layout, and the export
+  renders each root once, instead of recovering a path's root after the
+  fact by testing which directory it lies under.
+  The layout of the store (§9) at M0 is then a change to the layout and
+  to nothing that holds a path. Buck2's artifacts (a path in a
+  configured target's output directory or in the source tree) and
+  Cabal's `SymbolicPath` (a path tagged with the directory it is
+  relative to, as a type) are the precedents. Lattice has one path type
+  of its own, whose roots are values, since its roots are per unit and
+  per package: a `SymbolicPath` from the package description is
+  converted where it enters, with its package's root.
 - *The analysis declares artifacts (2026-10-26).* A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
@@ -1002,16 +1019,16 @@ shape, below, and no query engine.
   are artifacts, and an artifact comes from one of three places: an
   output some action of the analysis binds, a source file, or a field of
   a dependency's provider, whose files are artifacts. A declared output
-  is relative to its owner (the unit, or the component) and is resolved
-  to a path in one place, the layout the analysis is run with, so no
-  analysis works out a directory: the project's build directory today
-  (§17), the store (§9) at M0. It is resolved when it is declared, not
-  after the analysis, since the commands hold paths rather than
-  artifacts (below). Running the monad yields the first-order IR of
-  this section unchanged; the executor and the export see nothing of the
-  eDSL. What it adds is checks. An output declared and not bound, bound
-  twice, or outside its owner's directory is an analysis error; a
-  source may not lie under an output directory; and a discovery edge's
+  is rooted at its owner (the unit, or the component), so it cannot lie
+  outside the owner's directory, and no analysis works out a directory.
+  The nodes keep their paths rooted and the consumer resolves them. The
+  analysis is run with the layout all the same, since the commands still
+  hold paths rather than artifacts (below), and its checks compare
+  through it. Running the monad yields the first-order IR of this
+  section unchanged; the executor and the export see nothing of the
+  eDSL. What it adds is checks. An output declared and not bound, or
+  bound twice, is an analysis error; a source may not lie under a
+  directory that holds outputs, whatever root it was named under; and a discovery edge's
   file may name only declared artifacts and sources, so that a dynamic
   output adding edges and never nodes is checked when the file is read
   rather than assumed. The wiring is still paths: an

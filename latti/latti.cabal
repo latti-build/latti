@@ -54,6 +54,7 @@ library
         Latti.Logger
         Latti.Namespace
         Latti.Orchestration
+        Latti.Path
         Latti.Plan
         Latti.Plugin
         Latti.Process
@@ -343,6 +344,18 @@ test-suite depfile
     default-language: GHC2021
     build-depends:
       , base
+      , latti
+
+-- Rooted paths: what a relative path accepts and refuses, per platform.
+test-suite path
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Path.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , filepath
       , latti
 
 -- The graph constructor of the analysis: one case per check it makes.
