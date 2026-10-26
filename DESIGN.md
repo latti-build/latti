@@ -145,8 +145,9 @@ and cabal-install too always compiles a Setup for it.
 
 ### Simple
 
-Lattice drives the compiler itself: per module, with a static target graph
-and no configure step (§8, §10). Many Simple-equivalent packages ship a
+Lattice drives the compiler itself, with a static target graph and no
+configure step: per module for a workspace package, per component for a
+dependency (§8, §10). Many Simple-equivalent packages ship a
 `Setup.hs`; Lattice ignores it, as cabal-install's in-library path does.
 
 ### Configure: a Simple package plus one action
@@ -1003,8 +1004,8 @@ runs the export with latti absent, then every action is a command, every
 dependency is a file edge, and nothing is read from ambient state. Ninja's
 `dyndep` is this section's discipline: a file produced by a dependency may
 add implicit inputs and outputs to build statements that already exist,
-one per explicit output, and may not add a statement. So the per-module
-plan exports as one compile edge per module from the static module list,
+one per explicit output, and may not add a statement. So a workspace
+package exports one compile edge per module from the static module list,
 with the object file explicit and the interface and dynamic twins
 implicit, and one module-graph edge per unit whose output is the dyndep
 file every compile edge names. Header dependencies of C sources use
@@ -1093,8 +1094,9 @@ Per component, in the package's component order:
   and the HPC `.mix` files. The compiler's own way goes first when
   Template Haskell is used. After a dynamic-too pair with coverage on, the
   `.mix` directory is copied from the dynamic way to the vanilla one: a
-  *copy* node. M0 replaces this node by one module-graph node and one
-  compile node per module and way (§10); nothing above it changes.
+  *copy* node. For a workspace package M0 replaces this node by one
+  module-graph node and one compile node per module and way; a
+  dependency keeps it (§10). Nothing above it changes.
 - *compile extra source*: per C, C++, assembler, C-- or JavaScript source
   (JavaScript only for that backend), plus a non-Haskell main file; per
   needed way for a library, with the way's object suffix, and for the one
@@ -1177,8 +1179,9 @@ workspace plans in one pass before anything compiles.
 
 **Decided (2026-09-18).** Lattice does not copy cabal's store.
 
-- **Cache key is the action**, not the unit: compile this module with
-  these interfaces, these options and this toolchain fingerprint. The
+- **Cache key is the action**, not the unit: compile this module (this
+  component, for a dependency, §10) with these interfaces, these options
+  and this toolchain fingerprint. The
   digest of the action names the output. A "built package" is a view
   assembled from cached actions, never a stored thing (Go and Bazel/Buck2,
   not cabal or uv). A Setup-mode unit is one coarse action per phase
@@ -1257,15 +1260,40 @@ project's build directory, which is the interim and not the design (§17).
 
 **Decided (2026-09-18).**
 
-- **Per-module compilation.** The build node is a module, hashed on its
-  source, the interfaces of its imports and its options. Early cutoff
-  works at module granularity. The `latti` package compiles per component
-  with `ghc --make` until M0 (§17); that is the plank to replace, not the
-  design.
-- **Lattice never calls `ghc --make`.** `--make` hides the dependency
-  graph inside GHC, so the build system cannot see, cache or schedule it,
-  and cannot say in advance which files it will read (§11). Every compile
-  is a single-module request, to the worker or to one-shot `ghc -c`.
+- **Per-module compilation of workspace packages** (2026-09-18; limited
+  to workspace packages 2026-10-26). The build node of a workspace
+  package's component is a module, hashed on its source, the interfaces
+  of its imports and its options. Early cutoff works at module
+  granularity. A dependency's component is one compile node per way:
+  `ghc --make` over its modules, with GHC's own `-j`. Incremental
+  rebuilding pays only where sources are edited. A dependency's sources
+  are fixed by the hash in the lock and change only with it, which
+  changes every module's action at once, so per-module traces would
+  never cut anything off; and its read set, the unpacked source tree, is
+  known before it runs. A dependency needs none of the per-module
+  machinery either: no module graph, no boot nodes, no Template Haskell
+  objects, no worker. The cost is pipelining across units on a cold
+  build: a dependent's modules wait for the whole dependency to be
+  compiled and registered, where GHC's multiple home units start a
+  module as soon as its imports are compiled, and cargo starts a
+  dependent crate once the dependency's metadata (`.rmeta`) is written.
+  Buck2's Haskell rules do not pipeline either: a library is one compile
+  action, and a dependent reads its whole package db (checked
+  2026-10-26). GHC's `-j` recovers the parallelism inside a package. *Proposed:* the `--make`
+  node takes its share of the engine's job semaphore (§11) through GHC's
+  `-jsem`, as cabal-install does. Whether a by-name or repository entry
+  in `packages:` compiles per module follows from whether it is a
+  workspace package (§16, item 8). The `latti` package compiles every
+  component with `ghc --make` until M0 (§17). *Rejected: per-module
+  compilation of every unit* (in force 2026-09-18 to 2026-10-26). It buys
+  early cutoff where no source changes, at the price of a module graph,
+  boot nodes and a process or worker request per module for every
+  package of the closure.
+- **Lattice calls `ghc --make` for dependencies only.** For a workspace
+  package, `--make` hides the dependency graph inside GHC, so the build
+  system cannot see, cache or schedule it, and cannot say in advance
+  which files it will read (§11). Every compile of a workspace module is
+  a single-module request, to the worker or to one-shot `ghc -c`.
   Consequences: interface directories of dependencies are passed
   explicitly; `.hs-boot` files are compiled as their own nodes (the
   module graph reports boot dependencies); Template Haskell in one-shot
@@ -1403,8 +1431,9 @@ In the paper's table Lattice is **cloud Shake**:
 
 ### What a compile reads, and when Lattice learns it
 
-**Decided (2026-10-21).** With one compile per module, a module's inputs
-fall into three classes, each known at a different time:
+**Decided (2026-10-21).** With one compile per module (a workspace
+package's, §10), a module's inputs fall into three classes, each known
+at a different time:
 
 - *Before the build:* the module's source, from the static module list
   (`exposed-modules`, `other-modules`, `hs-source-dirs`, or the
@@ -1490,7 +1519,8 @@ its dry run and its two-level job control. It is M0's engine, built in the
   reads it with the cache. It is coarser than an interface's ABI hash: a
   dependent's `--make` runs again when only the library's objects changed,
   and GHC's own check then compiles nothing. M0's per-module traces make
-  it exact.
+  it exact between workspace packages; a dependency's library changes
+  only when its action does.
 
 **Decided (2026-10-22; the plugin 2026-10-26). Until per-module
 compilation, the `--make` node is made exact by the component's module
@@ -2088,12 +2118,12 @@ the date, and delete it here.
    only supported shapes; or no remote cache for dynamic ways. **One-way**:
    store layout and the remote-cache design depend on it. *Settle with the
    store (§9), before a remote cache; the cost is zero until then.*
-8. **What a workspace package is** (Vocabulary, §4, §6, §13). Whether a
-   `hackage:NAME`, git or tarball entry in `packages:` is a workspace
-   package in every respect: its test suites built by `latti build` and
-   their dependencies locked (§6), a home unit in a session (§13), `-O0`
-   in the dev profile (§12). **One-way**: the semantics of a committed
-   project file. *Settle with the project-file field set (§4).*
+8. **What a workspace package is** (Vocabulary, §4, §6, §10, §13).
+   Whether a `hackage:NAME`, git or tarball entry in `packages:` is a
+   workspace package in every respect: its test suites built by `latti
+   build` and their dependencies locked (§6), a home unit in a session
+   (§13), `-O0` in the dev profile (§12), compiled per module (§10).
+   **One-way**: the semantics of a committed project file. *Settle with the project-file field set (§4).*
 9. **Per-project files and `latti clean`** (§9, §13). There is no
    per-project build directory, and environments are store outputs
    collected by age, yet session unit files and the Ninja export's
@@ -2243,8 +2273,9 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   per-module build (M0).
 - **`ghc --make` per component** (§10): the compile node is one `--make`
   per component and way, made exact by the module graph's makefile
-  (§11). Replaced at M0 by one module-graph node and one compile node per
-  module, which reads the plugin's JSON.
+  (§11). For a workspace package, replaced at M0 by one module-graph node
+  and one compile node per module, which reads the plugin's JSON; a
+  dependency's `--make` node is the design (2026-10-26).
 - **The dependency plugin is built per project, for one GHC** (§10). Its
   edges build it under the project's build directory
   (`dist-latti/helpers/latti-make-deps/`), not into the store (§9), and

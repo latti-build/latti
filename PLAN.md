@@ -496,8 +496,9 @@ reasons change), and the export is unchanged.
    date), its export (the two headers tracked, the splice's file not,
    as decided), and the `depfile` suite.
 
-M0 then splits the compile node per module and puts the
-content-addressed store behind the `Store` interface.
+M0 then splits a workspace component's compile node per module (a
+dependency keeps its `--make` node, `DESIGN.md` §10, 2026-10-26) and puts
+the content-addressed store behind the `Store` interface.
 
 ### Before M0: the dependency plugin in `latti/` (2026-10-26)
 

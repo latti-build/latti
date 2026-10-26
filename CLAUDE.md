@@ -68,9 +68,10 @@ this repository:
   (`DESIGN.md` §3).
 - **Windows is tier 1 from day one.** Lattice's own code never relies on
   Unix-only features or semantics. `DESIGN.md` §14 lists the concrete rules.
-- **Per-module compilation, a global action-keyed store, no per-project build
-  directory.** These are decided; designs that assume a `dist-newstyle`
-  equivalent are wrong.
+- **Per-module compilation of workspace packages (dependencies compile per
+  component with `ghc --make`), a global action-keyed store, no per-project
+  build directory.** These are decided; designs that assume a
+  `dist-newstyle` equivalent are wrong.
 
 Rules for keeping `DESIGN.md` coherent:
 
