@@ -48,6 +48,7 @@ module Latti.Export (
     -- * Paths
     relativePath,
     isUnder,
+    spellPath,
 ) where
 
 import Distribution.Client.HashValue (hashValue, showHashValue)
@@ -66,6 +67,7 @@ import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
 import Latti.Analysis.Component (componentActions)
 import Latti.Analysis.Sources (ComponentSources (..), buildTargetDirOf, inventory)
+import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, textArg)
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
@@ -91,7 +93,7 @@ import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), renderGhcOptions, splitRTSArgs)
+import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs, splitRTSArgsBy)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -306,8 +308,12 @@ data Command p
 data Run p = Run
     { runDirectory :: p
     , runProgram :: Program p
-    , runArguments :: [String]
-    , runResponseFile :: Maybe [String]
+    , runArguments :: [Arg p]
+    -- ^ Its paths are pieces (DESIGN.md §8, commands are values), each
+    -- spelled by the renderer; some still hold paths as text: a
+    -- preprocessor's, as Cabal's code builds them, and a Setup's or a
+    -- configure script's, absolute by contract.
+    , runResponseFile :: Maybe [Arg p]
     -- ^ Arguments the program reads from a response file, given after
     -- the others.
     , runEnvironment :: [(String, EnvValue)]
@@ -618,11 +624,11 @@ dependencyPlugin dist BuildEnvironment{envShared, envPrograms, envInstalled} = d
         -- for, against the boot packages by id and nothing else.
         compile =
             run ghc [] . Just $
-                ["--make", "-shared", "-dynamic", "-fPIC", "-dynload", "deploy", "-hisuf", "dyn_hi", "-osuf", "dyn_o"]
-                    ++ ["-hide-all-packages", "-no-user-package-db", "-package-env", "-"]
-                    ++ concat [["-package-id", prettyShow uid] | uid <- deps]
-                    ++ ["-this-unit-id", pluginPackage, "-outputdir", objectDir, "-o", library, source]
-        recache = run ghcPkg ["recache", "--package-db=" ++ db] Nothing
+                map textArg ["--make", "-shared", "-dynamic", "-fPIC", "-dynload", "deploy", "-hisuf", "dyn_hi", "-osuf", "dyn_o"]
+                    ++ map textArg ["-hide-all-packages", "-no-user-package-db", "-package-env", "-"]
+                    ++ concat [[textArg "-package-id", textArg (prettyShow uid)] | uid <- deps]
+                    ++ [textArg "-this-unit-id", textArg pluginPackage, textArg "-outputdir", pathArg objectDir, textArg "-o", outputArg library, inputArg source]
+        recache = run ghcPkg [textArg "recache", textArg "--package-db=" <> pathArg db] Nothing
         record =
             unlines
                 [ "name: " ++ pluginPackage
@@ -706,7 +712,7 @@ inLibraryGraph
                                     Run
                                         { runDirectory = configureDirectory
                                         , runProgram = Tool "sh" (programPath configureShell)
-                                        , runArguments = configureScript : configureArguments
+                                        , runArguments = map textArg (configureScript : configureArguments)
                                         , runResponseFile = Nothing
                                         , runEnvironment = configureEnvironment
                                         , runAbsolute = True
@@ -929,9 +935,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                         , dyndepTo = dyndepFile
                         , dyndepDepfile = dyndepFile <.> "d"
                         }
-            ghcNode
-                (dependOptions opts)
-                (edge "depend" (maybe "ghc -M: " (const "module graph: ") ctxPlugin ++ what) [] [] ([RemoveFile makefile] ++ [RemoveFile moduleJson | Just _ <- [ctxPlugin]] ++ [Exec (ghcRun ctx progdb (dependOptions opts)), dyndep]))
+            node
+                (edge "depend" (maybe "ghc -M: " (const "module graph: ") ctxPlugin ++ what) [] [] ([RemoveFile makefile] ++ [RemoveFile moduleJson | Just _ <- [ctxPlugin]] ++ [Exec (ghcRun ctx progdb (dependOptions opts) dependArgs), dyndep]))
                     { edgeDiscovered = [Depfile (dyndepFile <.> "d") ctxRoot]
                     }
                 ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ plugin, G.orderOnlyInputs = orderOnly}
@@ -968,9 +973,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 ins{G.orderOnlyInputs = preprocessOutputs}
                 (G.Outputs os [])
         Compile{compileWays, compileOptions} ->
-            ghcNode
-                (dumping compileOptions)
-                ( edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb (dumping compileOptions))]
+            node
+                ( edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb compileOptions dumpArgs)]
                 )
                     { edgeDiscovered = [InterfaceDumps{dumpsMakefile = makefile, dumpsDirectory = dumpDir, dumpsRunDirectory = ctxSourceDir} | Just _ <- [discovery]]
                     }
@@ -986,9 +990,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
             let (options, discovered) = case map af (actionOutputs step) of
                     obj : _ -> extraDepfile obj extraSource extraOptions
                     [] -> (extraOptions, id)
-            ghcNode
-                options
-                (discovered (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb options)]))
+            node
+                (discovered (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb options [])]))
                 ins
                     { G.explicitInputs = [source]
                     , G.implicitInputs = autogenOutputs ++ compileOutputs ++ implicit
@@ -1012,10 +1015,9 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         Link{linkWay, linkOptions, linkCandidates, linkStrip} -> do
             inputs <- mapM (art . a) (fromNubListR (ghcOptInputFiles linkOptions))
             discovered <- candidatesArtifact linkCandidates
-            ghcNode
-                linkOptions
+            node
                 ( stripped linkStrip False (take 1 (map af (actionOutputs step))) $
-                    (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ concatMap (takeFileName . getSymbolicPath) (flagToList (ghcOptOutputFile linkOptions)) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb linkOptions)])
+                    (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ concatMap (takeFileName . getSymbolicPath) (flagToList (ghcOptOutputFile linkOptions)) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb linkOptions [])])
                         { edgeReadsSourceTree = linkReadsTree linkOptions
                         }
                 )
@@ -1044,9 +1046,11 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     isBootCopy p = ".hs-boot" `isSuffixOfPath` getSymbolicPath p
     isSuffixOfPath suffix p = reverse suffix `isPrefixOf` reverse p
 
-    node e i o = lift (G.action i o e)
-    -- A GHC action, whose options' input files must be among its inputs.
-    ghcNode opts e i o = lift (G.ghcAction (Rooted (Sources (packageId ctxUnit)) mempty) opts i o e)
+    -- An action, whose commands' input and output files must be among
+    -- its inputs and outputs.
+    node e i o = lift (G.checkedAction (argInputs args) (argOutputs args) i o e)
+      where
+        args = concat [runArguments ++ fromMaybe [] runResponseFile | Exec Run{runArguments, runResponseFile} <- edgeCommands e]
 
     art = artifactAt ctx candidateSources
 
@@ -1082,20 +1086,14 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- looks for the plugin's static interface. The plugin's own session
     -- has no way, as @ghc -M@'s has none.
     dependOptions opts = case ctxPlugin of
-        Nothing ->
-            opts
-                { ghcOptMode = Flag GhcModeDepAnalysis
-                , ghcOptExtra = ghcOptExtra opts ++ ["-include-cpp-deps", "-dep-makefile", makefile]
-                }
-        Just Plugin{pluginDB} ->
-            opts
-                { ghcOptMode = NoFlag
-                , ghcOptDynLinkMode = Flag GhcDynamicOnly
-                , ghcOptExtra =
-                    ghcOptExtra opts
-                        ++ ["-package-db", pluginDB, "-plugin-package", pluginPackage, "--frontend", pluginModule, "-ffrontend-opt", moduleJson]
-                        ++ ["-include-cpp-deps", "-dep-makefile", makefile]
-                }
+        Nothing -> opts{ghcOptMode = Flag GhcModeDepAnalysis}
+        Just _ -> opts{ghcOptMode = NoFlag, ghcOptDynLinkMode = Flag GhcDynamicOnly}
+    dependArgs =
+        concat
+            [ [textArg "-package-db", pathArg pluginDB, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
+            | Just Plugin{pluginDB} <- [ctxPlugin]
+            ]
+            ++ [textArg "-include-cpp-deps", textArg "-dep-makefile", outputArg makefile]
 
     -- The interface dumps, under the component's build directory. GHC
     -- names a dump after the module's source path, so a source path that
@@ -1109,9 +1107,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
             leadingUps (relativePath ctxSourceDir ctxRoot)
                 : [leadingUps (getSymbolicPath dir) | (_, opts) <- take 1 compiles, dir <- fromNubListR (ghcOptSourcePath opts), not (isAbsolute (getSymbolicPath dir))]
     leadingUps = length . takeWhile (== "..") . splitDirectories . normalise
-    dumping opts
-        | Just _ <- discovery = opts{ghcOptExtra = ghcOptExtra opts ++ ["-ddump-hi", "-ddump-to-file", "-dumpdir", dumpDir]}
-        | otherwise = opts
+    dumpArgs = [arg | Just _ <- [discovery], arg <- [textArg "-ddump-hi", textArg "-ddump-to-file", textArg "-dumpdir", pathArg dumpDir]]
     -- A workspace unit's C or C++ source writes the C compiler's
     -- dependency file beside its object; any other extra source reads
     -- what it reads.
@@ -1173,9 +1169,12 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         Cpphs -> "cpp"
 
 -- | A GHC invocation, through a response file when the compiler reads
--- one, with the RTS options outside it as Cabal passes them.
-ghcRun :: Context -> ProgramDb -> GhcOptions -> Run FilePath
-ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts =
+-- one, with the RTS options outside it as Cabal passes them. The options
+-- record's paths are relative to the package directory, where GHC runs;
+-- the arguments' are absolute, as every path of the graph is here. The
+-- extra arguments go last, where the options record's own extras go.
+ghcRun :: Context -> ProgramDb -> GhcOptions -> [Arg FilePath] -> Run FilePath
+ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts extra =
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx (programOf ghcProgram progdb)
@@ -1185,8 +1184,8 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts =
         , runAbsolute = False
         }
   where
-    args = renderGhcOptions ctxCompiler ctxPlatform opts
-    (rtsArgs, otherArgs) = splitRTSArgs args
+    args = map (fmap (normalise . (ctxSourceDir </>))) (ghcArgs ctxCompiler ctxPlatform opts) ++ extra
+    (rtsArgs, otherArgs) = splitRTSArgsBy argText args
     responseFiles = case compilerCompatVersion GHC ctxCompiler of
         Just version -> version >= mkVersion [9, 4]
         Nothing -> False
@@ -1201,8 +1200,8 @@ invocationRun ctx@Context{ctxSourceDir, ctxDataDirs} Invocation{invocationProgra
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx invocationProgram
-        , runArguments = invocationArgs
-        , runResponseFile = fmap snd invocationResponseFile
+        , runArguments = map textArg invocationArgs
+        , runResponseFile = fmap (map textArg . snd) invocationResponseFile
         , runEnvironment = ctxDataDirs
         , runAbsolute = False
         }
@@ -1216,8 +1215,8 @@ arCommands ctx@Context{ctxSourceDir, ctxPlatform = Platform _ os, ctxCompiler} p
         Run
             { runDirectory = ctxSourceDir
             , runProgram = tool ctx (programOf arProgram progdb)
-            , runArguments = simpleArgs ++ ["-c", relativePath ctxSourceDir target] ++ (if responseFiles then [] else map (relativePath ctxSourceDir) objects)
-            , runResponseFile = if responseFiles then Just (map (relativePath ctxSourceDir) objects) else Nothing
+            , runArguments = map textArg simpleArgs ++ [textArg "-c", outputArg target] ++ (if responseFiles then [] else map inputArg objects)
+            , runResponseFile = if responseFiles then Just (map inputArg objects) else Nothing
             , runEnvironment = []
             , runAbsolute = False
             }
@@ -1236,8 +1235,8 @@ ldRun ctx@Context{ctxSourceDir, ctxCompiler} progdb target objects =
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx (programOf ldProgram progdb)
-        , runArguments = ["-r", "-o", relativePath ctxSourceDir target] ++ (if responseFiles then [] else map (relativePath ctxSourceDir) objects)
-        , runResponseFile = if responseFiles then Just (map (relativePath ctxSourceDir) objects) else Nothing
+        , runArguments = [textArg "-r", textArg "-o", outputArg target] ++ (if responseFiles then [] else map inputArg objects)
+        , runResponseFile = if responseFiles then Just (map inputArg objects) else Nothing
         , runEnvironment = []
         , runAbsolute = False
         }
@@ -1250,7 +1249,7 @@ stripRun ctx@Context{ctxSourceDir} progdb args target =
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx (programOf stripProgram progdb)
-        , runArguments = args ++ [relativePath ctxSourceDir target]
+        , runArguments = map textArg args ++ [pathArg target]
         , runResponseFile = Nothing
         , runEnvironment = []
         , runAbsolute = False
@@ -1299,7 +1298,7 @@ registrationEdges ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db buildOutputs reco
         Run
             { runDirectory = ctxRoot
             , runProgram = Tool "ghc-pkg" (programPath (ghcPkgOf ctx))
-            , runArguments = ["recache", "--package-db=" ++ db]
+            , runArguments = [textArg "recache", textArg "--package-db=" <> pathArg db]
             , runResponseFile = Nothing
             , runEnvironment = []
             , runAbsolute = False
@@ -1346,7 +1345,7 @@ testRunEdge Context{ctxUnit, ctxSourceDir} TestRun{..} =
         Run
             { runDirectory = ctxSourceDir
             , runProgram = program
-            , runArguments = arguments
+            , runArguments = map textArg arguments
             , runResponseFile = Nothing
             , runEnvironment =
                 [("PATH", EnvPrependPath testRunPath) | not (null testRunPath)]
@@ -1401,7 +1400,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
         setupDbCaches = concat [[db </> "package.cache", dbStamp db] | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot]
         compileEdge =
-            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (setupCompileOptions options buildType deps))])
+            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (setupCompileOptions options buildType deps) [])])
                 { edgeImplicitInputs = macros : setupDbCaches ++ [setupHooksFile | buildType == Hooks]
                 , edgeOrderOnly = ctxOrderOnly
                 }
@@ -1410,7 +1409,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
             Run
                 { runDirectory = ctxSourceDir
                 , runProgram = Path setupExe
-                , runArguments = setupCommandArgs cmd getCommon flags args
+                , runArguments = map textArg (setupCommandArgs cmd getCommon flags args)
                 , runResponseFile = Nothing
                 , runEnvironment = setupEnvironment options
                 , runAbsolute = True
@@ -1466,7 +1465,7 @@ recacheRun ctx@Context{ctxRoot} db =
     Run
         { runDirectory = ctxRoot
         , runProgram = Tool "ghc-pkg" (programPath (ghcPkgOf ctx))
-        , runArguments = ["recache", "--package-db=" ++ db]
+        , runArguments = [textArg "recache", textArg "--package-db=" <> pathArg db]
         , runResponseFile = Nothing
         , runEnvironment = []
         , runAbsolute = False
@@ -1593,6 +1592,14 @@ pathComponents = reverse . foldl step [] . splitDirectories . normalise
     step (prev : rest) ".."
         | prev /= "..", not (isAbsolute prev) = rest
     step acc part = part : acc
+
+-- | A path in a command run in a directory, as both the build and the
+-- export spell it: from the directory when it is under the project root,
+-- which then moves with the checkout; as it is, absolute, otherwise.
+spellPath :: FilePath -> FilePath -> FilePath -> String
+spellPath root dir path
+    | path `isUnder` root = relativePath dir path
+    | otherwise = path
 
 -- | A path under the root, relative to it; others as they are.
 relativeToRoot :: FilePath -> FilePath -> FilePath

@@ -39,6 +39,7 @@ library
         Latti.Analysis.Sources
         Latti.Build
         Latti.BuildTools
+        Latti.Cmd
         Latti.Component
         Latti.ConcretePlan
         Latti.Depfile
@@ -346,6 +347,17 @@ test-suite depfile
       , base
       , latti
 
+-- Commands as values: how an argument's pieces render, and its tags.
+test-suite cmd
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Cmd.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , latti
+
 -- Rooted paths: what a relative path accepts and refuses, per platform.
 test-suite path
     import:           warnings
@@ -367,7 +379,6 @@ test-suite graph
     default-language: GHC2021
     build-depends:
       , base
-      , Cabal-syntax
       , filepath
       , latti
 

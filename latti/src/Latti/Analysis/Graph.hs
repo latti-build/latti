@@ -18,14 +18,14 @@
 -- declared and never bound, or bound twice; a source under a directory
 -- that holds outputs, which is a path worked out wrongly, since it
 -- would otherwise be taken for a file nobody writes and build stale;
--- and a GHC action whose options name an input file that is not one of
--- its artifacts. An output cannot climb out of its owner: a 'RelPath'
--- does not climb.
+-- and a command that names, as a file it reads or writes, one that is not
+-- among its action's inputs or outputs (DESIGN.md §8, commands are
+-- values). An output cannot climb out of its owner: a 'RelPath' does not
+-- climb.
 --
 -- The 'Layout' the analysis is run with says where each root is. The
--- checks compare paths through it, since the commands still hold paths
--- rather than artifacts (a GHC action keeps its options record, whose
--- paths are relative to the package).
+-- checks compare paths through it, since a command's paths are not
+-- artifacts.
 module Latti.Analysis.Graph (
     -- * Artifacts
     Artifact,
@@ -44,7 +44,7 @@ module Latti.Analysis.Graph (
     noInputs,
     Outputs (..),
     action,
-    ghcAction,
+    checkedAction,
 
     -- * What it yields
     Node (..),
@@ -54,16 +54,12 @@ module Latti.Analysis.Graph (
 
 import Latti.Path
 
-import Distribution.Simple.Program.GHC (GhcOptions (..))
-import Distribution.Utils.NubList (fromNubListR)
-import Distribution.Utils.Path (getSymbolicPath)
-
 import Control.Monad.State.Strict (State, gets, modify', runState)
 import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import System.FilePath (normalise, splitDirectories, (</>))
+import System.FilePath (normalise, splitDirectories)
 
 --------------------------------------------------------------------------------
 -- Artifacts
@@ -141,9 +137,12 @@ data AnalysisError root
     | -- | A source under a root that owns outputs: the source, and the
       -- root.
       SourceUnderOutputs (Rooted root) root
-    | -- | A file an action's command names that is not one of its
-      -- inputs: the file, resolved, and the action's outputs.
+    | -- | A file an action's command says it reads that is not one of
+      -- its inputs: the file, resolved, and the action's outputs.
       NotAnInput FilePath [Rooted root]
+    | -- | A file an action's command says it writes that is not one of
+      -- its outputs: the file, resolved, and the action's outputs.
+      NotAnOutput FilePath [Rooted root]
     deriving (Eq, Show)
 
 -- | Run an analysis: its result and its nodes, in the order they were
@@ -213,19 +212,13 @@ data Outputs root = Outputs
 
 -- | Make an action, binding its outputs.
 action :: Inputs root -> Outputs root -> n -> Analysis root n ()
-action = actionNaming (const [])
+action = checkedAction [] []
 
--- | Make an action that runs GHC with these options in this directory:
--- every input file the options name must be one of its explicit or
--- implicit inputs.
-ghcAction :: Rooted root -> GhcOptions -> Inputs root -> Outputs root -> n -> Analysis root n ()
-ghcAction dir opts = actionNaming named
-  where
-    named layout = [normalise (resolve layout dir </> getSymbolicPath f) | f <- fromNubListR (ghcOptInputFiles opts)]
-
--- | Make an action whose command names these files, resolved.
-actionNaming :: (Layout root -> [FilePath]) -> Inputs root -> Outputs root -> n -> Analysis root n ()
-actionNaming named Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dyndepInput} Outputs{explicitOutputs, implicitOutputs} payload = Analysis $ do
+-- | Make an action whose command says it reads these files and writes
+-- these, absolute: each must be one of its explicit or implicit inputs,
+-- or outputs.
+checkedAction :: [FilePath] -> [FilePath] -> Inputs root -> Outputs root -> n -> Analysis root n ()
+checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dyndepInput} Outputs{explicitOutputs, implicitOutputs} payload = Analysis $ do
     layout <- gets stLayout
     bound <- gets stBound
     let outputs = explicitOutputs ++ implicitOutputs
@@ -240,9 +233,11 @@ actionNaming named Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dynde
                 , nodePayload = payload
                 }
         inputsRead = Set.fromList [resolve layout (artifactPath i) | i <- explicitInputs ++ implicitInputs]
+        outputsWritten = Set.fromList [resolve layout (outputPath o) | o <- outputs]
         twice = [o | (i, o) <- zip [0 :: Int ..] outputs, Map.member (outputId o) bound || outputId o `elem` map outputId (take i outputs)]
     mapM_ (failWith . BoundTwice . outputPath) twice
-    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub (named layout), not (Set.member f inputsRead)]
+    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub (map normalise reading), not (Set.member f inputsRead)]
+    mapM_ (\f -> failWith (NotAnOutput f (map outputPath outputs))) [f | f <- ordNub (map normalise writing), not (Set.member f outputsWritten)]
     modify' $ \st ->
         st
             { stBound = foldr (\o -> Map.insertWith (+) (outputId o) 1) (stBound st) outputs
@@ -256,7 +251,8 @@ renderAnalysisError layout e = case e of
     NotBound p -> "no action writes the declared output " ++ resolve layout p
     BoundTwice p -> "more than one action writes " ++ resolve layout p
     SourceUnderOutputs p owner -> "the source " ++ resolve layout p ++ " is under " ++ layout owner ++ ", which holds outputs: no action declares it"
-    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " names " ++ f ++ ", which is not one of its inputs"
+    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " reads " ++ f ++ ", which is not one of its inputs"
+    NotAnOutput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " writes " ++ f ++ ", which is not one of its outputs"
 
 failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}

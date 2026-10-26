@@ -5,9 +5,6 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Distribution.Simple.Program.GHC (GhcOptions (..))
-import Distribution.Utils.NubList (toNubListR)
-import Distribution.Utils.Path (makeSymbolicPath)
 import Latti.Analysis.Graph
 import Latti.Path
 import System.Exit (exitFailure)
@@ -67,9 +64,9 @@ node payload outputs inputs =
         , nodePayload = payload
         }
 
--- | GHC options naming these input files, relative to the package.
-ghcNaming :: [FilePath] -> GhcOptions
-ghcNaming files = mempty{ghcOptInputFiles = toNubListR (map makeSymbolicPath files)}
+-- | Where a path is, as a command names it.
+file :: Root -> FilePath -> FilePath
+file root = resolve layout . at root
 
 cases :: [Case]
 cases =
@@ -166,13 +163,13 @@ cases =
         )
         (Right [node "ar" [at Unit "libHSu.a"] [at Project "build/v/A.hs"]])
     , Case
-        "GHC options naming its inputs, explicit and implicit, relative to the package"
+        "a command naming its inputs, explicit and implicit, and its output"
         ( run $ do
             main' <- source (at Project "src/Main.hs")
             obj <- declare (at Library "x.o")
             exe <- declare (at Unit "bin/u")
             action noInputs (Outputs [obj] []) "cc"
-            ghcAction (at Project "") (ghcNaming ["src/Main.hs", "./build/u/build/lib/x.o"]) noInputs{explicitInputs = [main'], implicitInputs = [output obj]} (Outputs [exe] []) "link"
+            checkedAction [file Project "src/Main.hs", file Library "x.o"] [file Unit "bin/u"] noInputs{explicitInputs = [main'], implicitInputs = [output obj]} (Outputs [exe] []) "link"
         )
         ( Right
             [ node "cc" [at Library "x.o"] []
@@ -180,30 +177,37 @@ cases =
             ]
         )
     , Case
-        "GHC options naming a file that is not an input"
+        "a command reading a file that is not an input, or only order-only"
         ( run $ do
             main' <- source (at Project "src/Main.hs")
             dyndep <- declare (at Unit "x.dyndep")
             exe <- declare (at Unit "bin/u")
             action noInputs (Outputs [dyndep] []) "depend"
-            ghcAction (at Project "") (ghcNaming ["src/Main.hs", "src/Other.hs", "build/u/x.dyndep"]) noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
+            checkedAction [file Project "src/Main.hs", file Project "src/Other.hs", file Unit "x.dyndep"] [] noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
         )
         ( Left
-            [ NotAnInput (resolve layout (at Project "src/Other.hs")) [at Unit "bin/u"]
-            , NotAnInput (resolve layout (at Unit "x.dyndep")) [at Unit "bin/u"]
+            [ NotAnInput (file Project "src/Other.hs") [at Unit "bin/u"]
+            , NotAnInput (file Unit "x.dyndep") [at Unit "bin/u"]
             ]
         )
+    , Case
+        "a command writing a file that is not an output"
+        ( run $ do
+            exe <- declare (at Unit "bin/u")
+            checkedAction [] [file Unit "bin/u", file Unit "bin/u.map"] noInputs (Outputs [exe] []) "link"
+        )
+        (Left [NotAnOutput (file Unit "bin/u.map") [at Unit "bin/u"]])
     , Case
         "every error, in the order met, the end-of-run checks last"
         ( run $ do
             _ <- declare (at Library "A.o")
             stale <- source (at Unit "B.o")
             exe <- declare (at Unit "bin/u")
-            ghcAction (at Project "") (ghcNaming ["src/Main.hs"]) noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
+            checkedAction [file Project "src/Main.hs"] [] noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
         )
         ( Left
             [ BoundTwice (at Unit "bin/u")
-            , NotAnInput (resolve layout (at Project "src/Main.hs")) [at Unit "bin/u", at Unit "bin/u"]
+            , NotAnInput (file Project "src/Main.hs") [at Unit "bin/u", at Unit "bin/u"]
             , NotBound (at Library "A.o")
             , SourceUnderOutputs (at Unit "B.o") Unit
             ]

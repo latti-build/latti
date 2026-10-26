@@ -13,6 +13,7 @@ module Latti.Export.Json (
 
 import Latti.Analysis (unitSteps)
 import Latti.ConcretePlan
+import Latti.Cmd (renderArg)
 import Latti.Export
 import Latti.Invocation (EnvValue (..))
 
@@ -87,8 +88,8 @@ commandToJ c = case c of
                     , "program" J..= case runProgram of
                         Tool name path -> J.object ["tool" J..= J.String name, "path" J..= J.String path]
                         Path path -> J.object ["path" J..= J.String path]
-                    , "arguments" J..= map J.String runArguments
-                    , "response-file" J..= fmap (map J.String) runResponseFile
+                    , "arguments" J..= map (J.String . renderArg id) runArguments
+                    , "response-file" J..= fmap (map (J.String . renderArg id)) runResponseFile
                     , "environment" J..= J.object [name J..= envToJ value | (name, value) <- runEnvironment]
                     ]
             ]

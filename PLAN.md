@@ -612,7 +612,15 @@ not to accept.
 
    Commands as values (decided 2026-10-26, `DESIGN.md` §8, brought
    forward from *Later*), before the steps are rooted, since a step then
-   holds its command rather than its `GhcOptions`:
+   holds its command rather than its `GhcOptions`. Done 2026-10-26 but
+   for the steps, which still hold their `GhcOptions` until they are
+   rooted; the extra C options of a workspace C source's depfile (`-MD
+   -MF`) are still text in its `GhcOptions`, so that the export's
+   argument order stays as it was. Checked: the fixtures' Ninja exports
+   are byte-identical; latti's own differs by the new module and by
+   `-isrc/` spelled `-isrc` for hsc2hs, whose `hs-source-dirs` has a
+   trailing separator; the JSON ones write an argument's paths absolute.
+   The `cmd` suite covers `Latti.Cmd`:
 
    - `Latti.Cmd`: an argument as text and tagged paths (input, output,
      path), polymorphic in the path type like the graph; rendering a path

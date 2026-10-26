@@ -40,6 +40,7 @@ module Latti.Build (
 ) where
 
 import Latti.Analysis (Source (..), UnitBuild (..))
+import Latti.Cmd (renderArg)
 import Latti.ConcretePlan
 import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, moduleSources, parseMakefile, renderDepfile, resolvePath)
 import Latti.Engine hiding (Graph, graph)
@@ -175,6 +176,9 @@ data Runtime = Runtime
     -- ^ The units an edge has run for: the first starts the unit's log.
     , rtConsole :: MVar ()
     -- ^ The terminal, held by one test run at a time.
+    , rtRoot :: FilePath
+    -- ^ The project root: a command's paths under it are spelled from
+    -- the directory the command runs in, as the export spells them.
     }
 
 -- | The engine's rules for an edge.
@@ -288,22 +292,23 @@ unitLogFile BuildTimeSettings{buildSettingLogFile} ElaboratedSharedConfig{pkgCon
 -- | One command. A program that exits with a failure throws its exit
 -- code, which the failure report renders when it adds anything.
 runCommand :: Logger -> Stdio -> Runtime -> Edge FilePath -> Command FilePath -> IO ()
-runCommand logger stdio _ e cmd = case cmd of
-    Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment} -> do
+runCommand logger stdio Runtime{rtRoot} e cmd = case cmd of
+    Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment, runAbsolute} -> do
         env <- getEnvironment
         let program = case runProgram of
                 Tool _ path -> path
                 Path path -> path
             env' = overrideEnvironment env runEnvironment
+            spell = map (renderArg (if runAbsolute then id else spellPath rtRoot runDirectory))
             exec extra = do
-                code <- runProcess logger stdio (proc program (runArguments ++ extra)){cwd = Just runDirectory, env = Just env'}
+                code <- runProcess logger stdio (proc program (spell runArguments ++ extra)){cwd = Just runDirectory, env = Just env'}
                 case code of
                     ExitSuccess -> return ()
                     ExitFailure _ -> throwIO code
         case runResponseFile of
             Nothing -> exec []
             Just responseArgs ->
-                withResponseFile logger defaultTempFileOptions (takeFileName program ++ ".rsp") Nothing responseArgs $ \path ->
+                withResponseFile logger defaultTempFileOptions (takeFileName program ++ ".rsp") Nothing (spell responseArgs) $ \path ->
                     exec ['@' : path]
     Write path bytes -> do
         createDirectoryIfMissing True (takeDirectory path)
@@ -475,7 +480,7 @@ saveTraces layout db = do
 newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
 newRuntime logger settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
-    Runtime logger settings envShared (unitsByEdge g) extra <$> newIORef Set.empty <*> newMVar ()
+    Runtime logger settings envShared (unitsByEdge g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g)
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [EdgeKey]

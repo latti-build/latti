@@ -23,6 +23,8 @@ module Latti.Export.Ninja (
     writeNinjaExport,
 ) where
 
+import Latti.Cmd (Arg, renderArg, textArg)
+import qualified Latti.Cmd as Cmd
 import Latti.Export
 import Latti.Invocation (EnvValue (..))
 import Latti.Path (Rooted (..), renderRelPath, resolve, segments)
@@ -236,7 +238,7 @@ statement r Edge{..} =
         out : _ -> absolute r out <.> "rsp"
         [] -> error "statement: an edge without outputs"
     responseFile = case [(runDirectory, args) | Exec Run{runDirectory, runResponseFile = Just args} <- edgeCommands] of
-        (dir, args) : _ -> Just (unwords (map (responseArg r (absolute r dir)) args))
+        (dir, args) : _ -> Just (unwords (map (responseArg r (absolute r dir) . fmap (absolute r)) args))
         [] -> Nothing
     extraInputs = concat [generatedInputs r c | c <- edgeCommands]
     implicit [] = ""
@@ -491,21 +493,35 @@ makefileDyndepScript r makefile dir targets to depfile =
     list = q (to <.> "list")
     escapeDepfile = concatMap (\c -> case c of ' ' -> "\\ "; '$' -> "$$"; _ -> [c])
 
--- | An argument of a program run in a directory: the paths under the
--- root in it made relative to that directory, then quoted for the
--- shell, escaped for Ninja, and the tools' paths replaced by their
--- variables.
-arg :: Renderer -> FilePath -> String -> String
-arg r dir = substituteTools r . escapeDollar . shellQuote (rOS r) . rewriteRoot r dir
+-- | An argument of a program run in a directory, spelled: its paths as
+-- the build spells them ('spellPath'), the paths under the root in its
+-- text made relative to that directory too, then quoted for the shell,
+-- escaped for Ninja, and the tools' paths replaced by their variables.
+arg :: Renderer -> FilePath -> Arg FilePath -> String
+arg r dir = substituteTools r . escapeDollar . shellQuote (rOS r) . spellArg r dir
+
+-- | The argument's text, its paths spelled from the directory, and the
+-- paths a piece of text still holds found by the root and made relative
+-- (a preprocessor's arguments, as Cabal's code builds them).
+spellArg :: Renderer -> FilePath -> Arg FilePath -> String
+spellArg r dir = concatMap piece . Cmd.pieces
+  where
+    piece (Cmd.Text s) = rewriteRoot r dir s
+    piece (Cmd.Input p) = spellPath (rRoot r) dir p
+    piece (Cmd.Output p) = spellPath (rRoot r) dir p
+    piece (Cmd.Path p) = spellPath (rRoot r) dir p
 
 -- | An argument whose paths under the root the program wants absolute:
 -- the root becomes the shell's variable, set by the command.
-absoluteArg :: Renderer -> String -> String
-absoluteArg r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
+absoluteArg :: Renderer -> Arg FilePath -> String
+absoluteArg r = absoluteText r . renderArg id
+
+absoluteText :: Renderer -> String -> String
+absoluteText r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
     Just (before, path) ->
         let rest = drop (length rRoot) path
          in substituteTools r (escapeDollar (shellQuote rOS before)) ++ rootVar ++ substituteTools r (escapeDollar (shellQuote rOS rest))
-    Nothing -> arg r rRoot s
+    Nothing -> arg r rRoot (textArg s)
   where
     rootVar
         | rOS == Windows = "%root%"
@@ -513,8 +529,8 @@ absoluteArg r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
 
 -- | An argument in a response file: the same, escaped for the response
 -- file instead of the shell.
-responseArg :: Renderer -> FilePath -> String -> String
-responseArg r dir = substituteTools r . escapeDollar . escapeResponseFileArg . rewriteRoot r dir
+responseArg :: Renderer -> FilePath -> Arg FilePath -> String
+responseArg r dir = substituteTools r . escapeDollar . escapeResponseFileArg . spellArg r dir
 
 -- | A tool's path in an argument becomes its variable, and the
 -- compiler's library directory @${ghc_libdir}@.
