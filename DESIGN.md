@@ -939,9 +939,9 @@ anything that is not in the provider.
 **Decided (2026-10-14).** The analysis of a configured unit yields its
 actions as a value: a closed sum type with a stable key per node (unit,
 component, kind, way, and the source file for the per-file kinds); the
-invocation as data rather than as argv (a GHC action keeps its options
-record, from which its inputs and outputs are derived); inputs and outputs
-as paths; and no closures anywhere, so that a plan can be printed,
+invocation as data rather than as argv, a command whose paths are
+pieces of their own (*commands are values*, below, 2026-10-26); inputs
+and outputs as paths; and no closures anywhere, so that a plan can be printed,
 compared, hashed and exported without being run. A dynamic output adds
 edges, never nodes. The C source `hsc2hs` may write for a module is a
 declared output of its preprocess node, since `hsc2hs` writes it exactly
@@ -1051,11 +1051,32 @@ shape, below, and no query engine.
   identity at the price of edges that are not paths; cabal and stack have
   no graph to construct.
 
-  Commands stay as they are (above): a GHC action keeps its options
-  record, and declaring the action checks that every input file the
-  record names is among its artifacts. *Later:* a command value whose
-  inputs are collected from its arguments, Buck2's `cmd_args`, would make
-  that check a construction; it is not proposed yet.
+- *Commands are values (2026-10-26).* An action's command is a program
+  and a list of arguments, and an argument is a list of pieces: text, or
+  a rooted path tagged as an *input* the program reads, an *output* it
+  writes, or a *path* it is only told (a search directory, an output
+  directory, a package db). A renderer turns a path into text relative to
+  the directory the program runs in, or absolute where the program wants
+  its paths so (a configure script, a Setup), so that `latti build` and
+  the export run the same command line, and the export never searches
+  an argument's text for the project root to find a path in it. A GHC
+  action's arguments come from the options record the inherited code
+  builds, rendered into pieces where it enters; a step holds the
+  command, not the record. Declaring an action checks that every input
+  piece is among its inputs and every output piece among its outputs.
+  Buck2's `cmd_args` is the precedent: a path in a command line is an
+  artifact, and an action's inputs are what its command names (plus
+  hidden ones); cabal, cargo and Go spell their command lines as
+  strings. *Later:* collecting an action's inputs from its command
+  instead of checking them, as Buck2 does, once no command holds a path
+  as text.
+
+*Rejected: a GHC action keeps its options record* (2026-10-14 to
+2026-10-26). The record's paths became text when it was rendered, so
+the export found them again by searching each argument for the project
+root, a preprocessor's and a Setup's arguments were text from the start,
+and only the input files of a GHC action could be checked against its
+inputs.
 
 *Rejected: the applicative-wired constructor* (proposed for later,
 2026-10-21 to 2026-10-26). A monad that registers nodes and an

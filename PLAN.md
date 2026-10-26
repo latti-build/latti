@@ -608,12 +608,44 @@ not to accept.
    roots through the same roots. Checked: the Ninja exports of latti
    and of every fixture are byte-identical to the previous step's, and
    the JSON ones differ only where a path lost a `/.` or a trailing
-   separator. Left of step 2: the steps (`Latti.Action`), the inventory
-   (`Latti.Analysis.Sources`) and the providers hold rooted paths in
-   place of `SymbolicPath`, converted where the package description and
-   the inherited path functions hand one over, so that the analysis makes
-   rooted paths rather than having them found; `rootIn` then serves only
-   what step 3 has not reached.
+   separator.
+
+   Commands as values (decided 2026-10-26, `DESIGN.md` §8, brought
+   forward from *Later*), before the steps are rooted, since a step then
+   holds its command rather than its `GhcOptions`:
+
+   - `Latti.Cmd`: an argument as text and tagged paths (input, output,
+     path), polymorphic in the path type like the graph; rendering a path
+     relative to a directory or absolute.
+   - `Run`'s arguments and response-file arguments are `Cmd`s. The
+     vendored `renderGhcOptions` becomes `ghcArgs`, emitting a path
+     piece wherever it interpreted a path: the input files tagged as
+     inputs, `-o` as an output, the directories and dbs as paths;
+     `renderGhcOptions` is `ghcArgs` rendered, for its other caller. The
+     extra flags the export adds (the plugin's db, the makefile, the dump
+     directory) are pieces too, and so are the paths of `ar`, `ld -r`,
+     `strip`, `ghc-pkg recache` and the plugin's compile.
+   - `latti build` renders a path relative to the directory the program
+     runs in, as the export does; the JSON export writes it absolute.
+     The Ninja renderer keeps its search for the root only for text that
+     still holds paths: a preprocessor's invocation, which Cabal's code
+     builds as strings, and the Setup and configure arguments, which are
+     absolute by contract.
+   - The constructor's check: every input piece among the action's
+     inputs, every output piece among its outputs, for any command, in
+     place of `ghcAction`'s over the options record.
+
+   Checked as before: the Ninja exports byte-identical; the JSON ones
+   differ where an argument's path is now written absolute.
+
+   Left of step 2 after that: the steps (`Latti.Action`), holding their
+   commands, the inventory (`Latti.Analysis.Sources`) and the providers
+   hold rooted paths in place of `SymbolicPath`, converted where the
+   package description and the inherited path functions hand one over, so
+   that the analysis makes rooted paths rather than having them found;
+   `rootIn` then serves only what step 3 has not reached. The
+   preprocessors' invocations are built as commands in the vendored
+   `PreProcess`.
 3. **The units through it.** Providers carry artifacts (the db stamp,
    the interface and library directories, a Configure unit's
    `.buildinfo`), and `ctxImplicit` and `ctxOrderOnly` go. The unit
@@ -638,8 +670,8 @@ not to accept.
    the store's relocatability (`DESIGN.md` §16, item 7) wants; whether
    the engine takes the root type as a parameter is decided there.
 
-Left: a command value whose inputs are collected from its arguments
-(Buck2's `cmd_args`, `DESIGN.md` §8, *Later*); typed artifacts
+Left: collecting an action's inputs from its command rather than
+checking them (`DESIGN.md` §8, *commands are values*, *Later*); typed artifacts
 (interface, object, db) if the untyped ones let a wrong kind through;
 `OsPath` in place of `FilePath` under `Latti.Path` and at the
 boundaries.
