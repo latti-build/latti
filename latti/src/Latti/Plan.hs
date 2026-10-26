@@ -19,7 +19,7 @@ module Latti.Plan (
 import Latti.Analysis (analysePlan)
 import Latti.Build (ensureSources)
 import Latti.ConcretePlan
-import Latti.Export (planGraph)
+import Latti.Export (planGraph, resolveGraph)
 import Latti.Export.Json (encodeGraph)
 import Latti.Export.Ninja (writeNinjaExport)
 import Latti.Logger (Logger, logInfo)
@@ -75,7 +75,7 @@ runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
     graph <- planGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings plan builds
     case format of
         PlanJson -> do
-            let bytes = BB.toLazyByteString (J.encodeToBuilder (encodeGraph (envShared env) plan graph))
+            let bytes = BB.toLazyByteString (J.encodeToBuilder (encodeGraph (envShared env) plan (resolveGraph graph)))
             case output of
                 Nothing -> BB.hPutBuilder IO.stdout (BB.lazyByteString bytes <> BB.char7 '\n')
                 Just file -> writeFileAtomic file bytes

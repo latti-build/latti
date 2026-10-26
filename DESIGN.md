@@ -2372,6 +2372,9 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   output declared at that path, or a source); the unit edges (fetch,
   unpack, Setup phases, registration, test runs) are built by hand, and
   the edges between units are lists of paths in the export's context.
+  The edges are made from absolute paths and given their roots in one
+  place, by the deepest root each lies under, rather than by the code
+  that makes them.
   Replaced before M0's per-module split (`PLAN.md`, "Before M0: the
   graph constructor").
 - **`ghc --make` per component** (§10): the compile node is one `--make`

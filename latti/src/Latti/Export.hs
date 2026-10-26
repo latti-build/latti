@@ -1,5 +1,6 @@
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveFunctor #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -34,6 +35,13 @@ module Latti.Export (
     Run (..),
     Program (..),
 
+    -- * Roots
+    Root (..),
+    Roots,
+    rootDirectories,
+    graphLayout,
+    resolveGraph,
+
     -- * Computing it
     planGraph,
 
@@ -61,7 +69,7 @@ import Latti.Analysis.Sources (ComponentSources (..), buildTargetDirOf, inventor
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
-import Latti.Path (Rooted (..), relPathUnder, resolve)
+import Latti.Path (Rooted (..), relPath, resolve)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
@@ -112,19 +120,23 @@ import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (<.>), (</>))
+import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
 --------------------------------------------------------------------------------
 -- The graph
 
--- | The action graph of a plan.
-data Graph = Graph
+-- | The action graph of a plan, its paths of type @p@: rooted
+-- ('Rooted' 'Root') as 'planGraph' makes it and the Ninja export renders
+-- it, absolute ('FilePath') as 'resolveGraph' gives it to the build and
+-- the JSON export.
+data Graph p = Graph
     { graphRoot :: FilePath
-    -- ^ The project root, absolute. Every path in the graph is absolute;
-    -- those under the root are the project's and are rendered relative
-    -- to it.
+    -- ^ The project root, absolute. A path under it is the project's and
+    -- is rendered relative to it.
+    , graphRoots :: Roots
+    -- ^ Where each root of the graph's paths is.
     , graphDistDirectory :: FilePath
     -- ^ The project's build directory, under the root.
     , graphPlatform :: Platform
@@ -136,48 +148,50 @@ data Graph = Graph
     , graphPrograms :: [(String, FilePath)]
     -- ^ The programs of the machine the build was configured with, by
     -- name: what the commands name a tool by its path may refer to.
-    , graphSources :: [Edge]
+    , graphSources :: [Edge p]
     -- ^ The fetch and unpack edges, one set per package from a repository.
-    , graphHelpers :: [Edge]
+    , graphHelpers :: [Edge p]
     -- ^ The edges of what the units' edges run that no unit builds: the
     -- dependency plugin, when a discovery edge runs it (DESIGN.md §10).
-    , graphUnits :: [UnitGraph]
+    , graphUnits :: [UnitGraph p]
     -- ^ The units, in the plan's order.
     }
+    deriving (Functor)
 
 -- | One unit's edges.
-data UnitGraph = UnitGraph
+data UnitGraph p = UnitGraph
     { unitGraphUnit :: ConcreteUnit
     , unitGraphBuild :: UnitBuild
-    , unitGraphEdges :: [Edge]
-    , unitGraphOutputs :: [FilePath]
+    , unitGraphEdges :: [Edge p]
+    , unitGraphOutputs :: [p]
     -- ^ What building the unit means: the files its phony target names.
-    , unitGraphTests :: [FilePath]
+    , unitGraphTests :: [p]
     -- ^ The stamps of its test runs.
     }
+    deriving (Functor)
 
 -- | One build statement: what it writes, what it reads, and the commands
 -- that do it, in Ninja's vocabulary. The explicit inputs are the files
 -- the command names; the implicit ones are read but not named; the
 -- order-only ones must exist first and do not make the edge stale.
-data Edge = Edge
+data Edge p = Edge
     { edgeRule :: String
     -- ^ The kind of edge, for a reader: @ghc@, @preprocess@, @copy@, ...
     , edgeDescription :: String
-    , edgeOutputs :: [FilePath]
-    , edgeImplicitOutputs :: [FilePath]
-    , edgeInputs :: [FilePath]
-    , edgeImplicitInputs :: [FilePath]
-    , edgeOrderOnly :: [FilePath]
-    , edgeCommands :: [Command]
+    , edgeOutputs :: [p]
+    , edgeImplicitOutputs :: [p]
+    , edgeInputs :: [p]
+    , edgeImplicitInputs :: [p]
+    , edgeOrderOnly :: [p]
+    , edgeCommands :: [Command p]
     -- ^ Run in order; the first that fails fails the edge.
     , edgePool :: Maybe Pool
-    , edgeDyndep :: Maybe FilePath
+    , edgeDyndep :: Maybe p
     -- ^ A file, written by a discovery edge this one depends on, that
     -- adds to this edge's inputs: the objects of the candidate sources
     -- that were written ('Dyndep'), or the sources and CPP includes of a
     -- component's modules ('MakefileDyndep').
-    , edgeDiscovered :: [Discovered]
+    , edgeDiscovered :: [Discovered p]
     -- ^ Where the edge says, once it ran, what it read that it could
     -- not name before (DESIGN.md §11, 2026-10-22).
     , edgeReadsSourceTree :: Bool
@@ -187,27 +201,29 @@ data Edge = Edge
     -- Setup phases, an extra source that is neither C nor C++, a link
     -- with a library directory inside the package.
     }
+    deriving (Functor)
 
 -- | A file an edge writes about what it read.
-data Discovered
+data Discovered p
     = -- | A dependency file in Make's syntax, its relative paths relative
       -- to the directory: the C compiler's @-MD@, or a discovery edge's
       -- own. Ninja's @depfile@, when the directory is the root.
-      Depfile FilePath FilePath
+      Depfile p p
     | -- | GHC's interface dumps (@-ddump-hi@), whose @addDependentFile@
       -- usages are the files Template Haskell read: in the dump
       -- directory, as GHC names them from each module's source, which
       -- the makefile of the component's discovery edge names. GHC runs
       -- in the last directory.
       InterfaceDumps
-        { dumpsMakefile :: FilePath
-        , dumpsDirectory :: FilePath
-        , dumpsRunDirectory :: FilePath
+        { dumpsMakefile :: p
+        , dumpsDirectory :: p
+        , dumpsRunDirectory :: p
         }
+    deriving (Functor)
 
 -- | An edge with nothing but its rule, description, outputs, inputs and
 -- commands; the rest is empty.
-edge :: String -> String -> [FilePath] -> [FilePath] -> [Command] -> Edge
+edge :: String -> String -> [p] -> [p] -> [Command p] -> Edge p
 edge rule description outputs inputs commands =
     Edge
         { edgeRule = rule
@@ -233,36 +249,36 @@ data Pool
 
 -- | What an edge runs. A program with its arguments, or one of the few
 -- things the build does itself, which the renderer spells per platform.
-data Command
-    = Exec Run
+data Command p
+    = Exec (Run p)
     | -- | Write these bytes to this file: a generated input (an
       -- autogenerated module, a package db entry), written at export
       -- time and copied into place by the edge.
-      Write FilePath LBS.ByteString
-    | Copy FilePath FilePath
-    | CopyTree FilePath FilePath
-    | Move FilePath FilePath
-    | RemoveFile FilePath
-    | RemoveTree FilePath
+      Write p LBS.ByteString
+    | Copy p p
+    | CopyTree p p
+    | Move p p
+    | RemoveFile p
+    | RemoveTree p
     | -- | Create the file, empty, or update its time: the output of an
       -- edge whose program writes nothing the graph can name.
-      Touch FilePath
+      Touch p
     | -- | A file that changes whenever the edge's inputs do: @latti
       -- build@ writes their digests into it, since the engine compares
       -- contents; the export touches it, since Ninja compares times.
-      Stamp FilePath
+      Stamp p
     | -- | Download the URL to the file, which exists afterwards only if
       -- its SHA-256 is the one given.
       Fetch
         { fetchUrl :: String
         , fetchSha256 :: Maybe String
-        , fetchTo :: FilePath
+        , fetchTo :: p
         }
     | -- | Extract a tarball under a directory, leaving out one member.
       Unpack
-        { unpackTarball :: FilePath
-        , unpackInto :: FilePath
-        , unpackExclude :: Maybe FilePath
+        { unpackTarball :: p
+        , unpackInto :: p
+        , unpackExclude :: Maybe String
         -- ^ A member, as named in the archive.
         }
     | -- | Which of the candidate sources were written, as the dyndep
@@ -270,25 +286,26 @@ data Command
       -- for each edge's output, the candidate sources and the objects
       -- to add for them.
       Dyndep
-        { discoverEdges :: [(FilePath, [(FilePath, FilePath)])]
-        , discoverTo :: FilePath
+        { discoverEdges :: [(p, [(p, p)])]
+        , discoverTo :: p
         }
     | -- | The dyndep file of a component's compile edges, from the
       -- makefile @ghc -M@ wrote in the directory: each edge's output
       -- gains the modules' sources and CPP includes. Also writes a
       -- dependency file of the same files, the discovery edge's own.
       MakefileDyndep
-        { dyndepMakefile :: FilePath
-        , dyndepDirectory :: FilePath
-        , dyndepTargets :: [FilePath]
-        , dyndepTo :: FilePath
-        , dyndepDepfile :: FilePath
+        { dyndepMakefile :: p
+        , dyndepDirectory :: p
+        , dyndepTargets :: [p]
+        , dyndepTo :: p
+        , dyndepDepfile :: p
         }
+    deriving (Functor)
 
 -- | A program run in a directory.
-data Run = Run
-    { runDirectory :: FilePath
-    , runProgram :: Program
+data Run p = Run
+    { runDirectory :: p
+    , runProgram :: Program p
     , runArguments :: [String]
     , runResponseFile :: Maybe [String]
     -- ^ Arguments the program reads from a response file, given after
@@ -299,13 +316,81 @@ data Run = Run
     -- configure script and a Setup want their install directories: the
     -- shell supplies the root when the command runs.
     }
+    deriving (Functor)
 
 -- | What runs: a tool of the machine, named for the variable that stands
 -- for it in the export, with the path latti found it at; or a file the
 -- graph builds, or the user names, by its path.
-data Program
+data Program p
     = Tool String FilePath
-    | Path FilePath
+    | Path p
+    deriving (Functor)
+
+--------------------------------------------------------------------------------
+-- Roots
+
+-- | Where a path of the graph is rooted (DESIGN.md §8, rooted paths): the
+-- project, its build directory, a unit's directory below that, a
+-- package's sources, or, for a file of the machine (a tool, the
+-- compiler's installation), the whole path. The edges are still made
+-- from absolute paths, and 'planGraph' roots each by the deepest root it
+-- lies under, at that one place, until the analysis makes them rooted
+-- (PLAN.md, "Before M0: the graph constructor", step 3).
+data Root
+    = Project
+    | BuildDir
+    | UnitDir UnitId
+    | Sources PackageId
+    | Unrooted FilePath
+    deriving (Eq, Ord, Show)
+
+-- | Where each root is, absolute, and the root of each such directory.
+data Roots = Roots
+    { rootsLayout :: Map Root FilePath
+    , rootsByDirectory :: Map [FilePath] Root
+    -- ^ By the directory's segments.
+    }
+
+-- | The roots at these directories. Where two share a directory (a
+-- package at the project root), the earlier is the directory's root. A
+-- directory is kept normalised and without a trailing separator, which
+-- 'normalise' leaves on @dir/.@.
+rootsFrom :: [(Root, FilePath)] -> Roots
+rootsFrom dirs =
+    Roots
+        { rootsLayout = Map.fromList [(root, directory dir) | (root, dir) <- dirs]
+        , rootsByDirectory = Map.fromListWith (\_ earlier -> earlier) [(splitDirectories (directory dir), root) | (root, dir) <- dirs]
+        }
+  where
+    directory = dropTrailingPathSeparator . normalise
+
+-- | Each root and its directory.
+rootDirectories :: Roots -> [(Root, FilePath)]
+rootDirectories = Map.toList . rootsLayout
+
+-- | Where a root is.
+rootLayout :: Roots -> Root -> FilePath
+rootLayout Roots{rootsLayout} root = case root of
+    Unrooted path -> path
+    _ -> fromMaybe (error ("rootLayout: no directory for " ++ show root)) (Map.lookup root rootsLayout)
+
+-- | Where the graph's roots are.
+graphLayout :: Graph p -> Root -> FilePath
+graphLayout = rootLayout . graphRoots
+
+-- | An absolute path under the deepest root it lies under, without
+-- climbing; the whole path, 'Unrooted', under none.
+rootIn :: Roots -> FilePath -> Rooted Root
+rootIn Roots{rootsByDirectory} path =
+    case [Rooted root rel | n <- [length parts, length parts - 1 .. 1], Just root <- [Map.lookup (take n parts) rootsByDirectory], Right rel <- [relPath (joinPath (drop n parts))]] of
+        rooted : _ -> rooted
+        [] -> Rooted (Unrooted path) mempty
+  where
+    parts = splitDirectories (normalise path)
+
+-- | The graph with its paths absolute: for the build and the JSON export.
+resolveGraph :: Graph (Rooted Root) -> Graph FilePath
+resolveGraph g = fmap (resolve (graphLayout g)) g
 
 --------------------------------------------------------------------------------
 -- Computing it
@@ -323,7 +408,7 @@ planGraph ::
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Map UnitId UnitBuild ->
-    IO Graph
+    IO (Graph (Rooted Root))
 planGraph logger root dist env settings plan builds = do
     let provs = providers env plan
         units =
@@ -332,12 +417,19 @@ planGraph logger root dist env settings plan builds = do
             , Just build <- [Map.lookup (installedUnitId unit) builds]
             ]
         plugin = dependencyPlugin dist env
+        -- A unit's directory is below the build directory, and a
+        -- package's sources may be the project root, or below it.
+        roots =
+            rootsFrom $
+                [(UnitDir (installedUnitId unit), unitBuildDirectory unit) | (unit, _) <- units]
+                    ++ [(Sources (packageId unit), getSymbolicPath (unitWorkDir build)) | (unit, build) <- units]
+                    ++ [(BuildDir, dist), (Project, root)]
     -- Dependencies first: a unit's edges wait for what its dependencies'
     -- edges write.
     unitGraphs <-
         foldM
             ( \done (unit, build) -> do
-                g <- unitGraph logger root env settings plan provs plugin (Map.fromList [(installedUnitId (unitGraphUnit d), d) | d <- done]) unit build
+                g <- unitGraph logger root roots env settings plan provs plugin (Map.fromList [(installedUnitId (unitGraphUnit d), d) | d <- done]) unit build
                 return (done ++ [g])
             )
             []
@@ -348,9 +440,10 @@ planGraph logger root dist env settings plan builds = do
             Just Plugin{pluginReads, pluginEdges}
                 | or [any (`elem` pluginReads) (edgeImplicitInputs e) | g <- unitGraphs, e <- unitGraphEdges g] -> pluginEdges
             _ -> []
-    return
+    return . fmap (rootIn roots) $
         Graph
             { graphRoot = root
+            , graphRoots = roots
             , graphDistDirectory = dist
             , graphPlatform = pkgConfigPlatform (envShared env)
             , graphCompilerId = compilerId (pkgConfigCompiler (envShared env))
@@ -388,23 +481,25 @@ data Context = Context
     , ctxPlugin :: Maybe Plugin
     -- ^ The dependency plugin, when the compiler can run it: what a
     -- workspace component's discovery edge runs in place of @ghc -M@.
+    , ctxRoots :: Roots
     }
 
 -- | A unit's edges.
 unitGraph ::
     Logger ->
     FilePath ->
+    Roots ->
     BuildEnvironment ->
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Providers ->
     Maybe Plugin ->
     -- | The graphs of the units before this one, by unit id.
-    Map UnitId UnitGraph ->
+    Map UnitId (UnitGraph FilePath) ->
     ConcreteUnit ->
     UnitBuild ->
-    IO UnitGraph
-unitGraph logger root env settings plan provs plugin done unit build@UnitBuild{..} = do
+    IO (UnitGraph FilePath)
+unitGraph logger root roots env settings plan provs plugin done unit build@UnitBuild{..} = do
     let -- A build tool the plan builds: its executable, and the data
         -- files its unit copies, which the tool reads through its
         -- @<pkg>_datadir@ variable.
@@ -443,6 +538,7 @@ unitGraph logger root env settings plan provs plugin done unit build@UnitBuild{.
                 , ctxOrderOnly = maybeToList (unpackedStamp unit build)
                 , ctxDataDirs = [(var, EnvSet dir) | (var, Just dir) <- dataDirsEnvironment plan]
                 , ctxPlugin = plugin
+                , ctxRoots = roots
                 }
     (edges, outputs, tests) <- case unitSetup of
         InLibrary -> inLibraryGraph logger env settings plan provs ctx build
@@ -475,7 +571,7 @@ data Plugin = Plugin
     , pluginReads :: [FilePath]
     -- ^ What a discovery edge reads of it: the db's cache, and the
     -- library, which may change when the record does not.
-    , pluginEdges :: [Edge]
+    , pluginEdges :: [Edge FilePath]
     }
 
 -- | The plugin, under the project's build directory, when the compiler
@@ -571,7 +667,7 @@ inLibraryGraph ::
     Providers ->
     Context ->
     UnitBuild ->
-    IO ([Edge], [FilePath], [FilePath])
+    IO ([Edge FilePath], [FilePath], [FilePath])
 inLibraryGraph
     logger
     env
@@ -688,7 +784,7 @@ inLibraryGraph
 
 -- | What building a unit means: its registration, when it registers,
 -- else what its components produced.
-unitOutputs :: [Edge] -> [FilePath] -> [FilePath]
+unitOutputs :: [Edge FilePath] -> [FilePath] -> [FilePath]
 unitOutputs registerEdges buildOutputs
     | null registerEdges = buildOutputs
     | otherwise = concatMap edgeOutputs registerEdges
@@ -706,38 +802,17 @@ withInstallDirTemplates f lbi =
                 }
         }
 
--- | Where a path of a unit's analysis is rooted (DESIGN.md §8, rooted
--- paths): the unit's directory, which holds its outputs, or its
--- package's sources. A path from code that does not root its paths yet
--- (a dependency's db, the plugin, a file of the machine) is 'Unrooted',
--- whole, until the units are analysed together (PLAN.md, "Before M0:
--- the graph constructor", step 3).
-data Root
-    = UnitDir UnitId
-    | Sources PackageId
-    | Unrooted FilePath
-    deriving (Eq, Ord, Show)
-
--- | Where the roots of a unit's analysis are.
+-- | Where a path of a unit's analysis is.
 unitLayout :: Context -> G.Layout Root
-unitLayout Context{ctxUnitDir, ctxSourceDir} root = case root of
-    UnitDir _ -> normalise ctxUnitDir
-    Sources _ -> normalise ctxSourceDir
-    Unrooted path -> path
+unitLayout = rootLayout . ctxRoots
 
--- | A path the inherited code names, rooted where it enters: under the
--- unit's directory, under its sources, or whole. The unit's directory
--- comes first, since a workspace package at the project root holds the
--- build directory.
+-- | A path the inherited code names, rooted where it enters.
 rootAt :: Context -> FilePath -> Rooted Root
-rootAt Context{ctxUnit, ctxUnitDir, ctxSourceDir} path
-    | Just rel <- relPathUnder ctxUnitDir path = Rooted (UnitDir (installedUnitId ctxUnit)) rel
-    | Just rel <- relPathUnder ctxSourceDir path = Rooted (Sources (packageId ctxUnit)) rel
-    | otherwise = Rooted (Unrooted path) mempty
+rootAt = rootIn . ctxRoots
 
 -- | A unit's analysis: the constructor, with what the unit declared so
 -- far by path, since the inherited steps name what they read by path.
-type UnitAnalysis = StateT Declared (G.Analysis Root Edge)
+type UnitAnalysis = StateT Declared (G.Analysis Root (Edge FilePath))
 
 data Declared = Declared
     { declaredOutputs :: Map FilePath (G.Output Root)
@@ -751,7 +826,7 @@ data Declared = Declared
 
 -- | Run a unit's analysis: its edges, in the order its actions were
 -- made, or every error the constructor found, which is latti's bug.
-runUnitAnalysis :: Context -> Bool -> UnitAnalysis () -> IO [Edge]
+runUnitAnalysis :: Context -> Bool -> UnitAnalysis () -> IO [Edge FilePath]
 runUnitAnalysis ctx configure analysis =
     case G.runAnalysis layout (evalStateT analysis Declared{declaredOutputs = Map.empty, declaredConfigure = if configure then Just [] else Nothing}) of
         Left errors -> die' (unlines (("the action graph of " ++ prettyShow (packageId (ctxUnit ctx)) ++ " is wrong:") : map (("  " ++) . G.renderAnalysisError layout) errors))
@@ -1040,7 +1115,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- A workspace unit's C or C++ source writes the C compiler's
     -- dependency file beside its object; any other extra source reads
     -- what it reads.
-    extraDepfile :: FilePath -> SymbolicPath Pkg File -> GhcOptions -> (GhcOptions, Edge -> Edge)
+    extraDepfile :: FilePath -> SymbolicPath Pkg File -> GhcOptions -> (GhcOptions, Edge FilePath -> Edge FilePath)
     extraDepfile obj src opts
         | not ctxLocal = (opts, id)
         | ext `elem` [".c"] = (opts{ghcOptCcOptions = ghcOptCcOptions opts ++ depFlags}, discovered)
@@ -1099,7 +1174,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
 
 -- | A GHC invocation, through a response file when the compiler reads
 -- one, with the RTS options outside it as Cabal passes them.
-ghcRun :: Context -> ProgramDb -> GhcOptions -> Run
+ghcRun :: Context -> ProgramDb -> GhcOptions -> Run FilePath
 ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts =
     Run
         { runDirectory = ctxSourceDir
@@ -1121,7 +1196,7 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts =
 -- preprocessor the plan builds finds its data files through them,
 -- since the export's @Paths_<pkg>@ names directories relative to the
 -- root (DESIGN.md §13).
-invocationRun :: Context -> Invocation -> Run
+invocationRun :: Context -> Invocation -> Run FilePath
 invocationRun ctx@Context{ctxSourceDir, ctxDataDirs} Invocation{invocationProgram, invocationArgs, invocationResponseFile} =
     Run
         { runDirectory = ctxSourceDir
@@ -1135,7 +1210,7 @@ invocationRun ctx@Context{ctxSourceDir, ctxDataDirs} Invocation{invocationProgra
 -- | The archive of a library's objects, as 'Distribution.Simple.Program.Ar'
 -- spells it in one call: through a response file when @ar@ reads one.
 -- The archive is written afresh: the edge removes the old one first.
-arCommands :: Context -> ProgramDb -> FilePath -> [FilePath] -> [Command]
+arCommands :: Context -> ProgramDb -> FilePath -> [FilePath] -> [Command FilePath]
 arCommands ctx@Context{ctxSourceDir, ctxPlatform = Platform _ os, ctxCompiler} progdb target objects =
     [ Exec
         Run
@@ -1156,7 +1231,7 @@ arCommands ctx@Context{ctxSourceDir, ctxPlatform = Platform _ os, ctxCompiler} p
     responseFiles = arResponseFilesSupported ctxCompiler
 
 -- | @ld -r@ over the objects, as 'Distribution.Simple.Program.Ld'.
-ldRun :: Context -> ProgramDb -> FilePath -> [FilePath] -> Run
+ldRun :: Context -> ProgramDb -> FilePath -> [FilePath] -> Run FilePath
 ldRun ctx@Context{ctxSourceDir, ctxCompiler} progdb target objects =
     Run
         { runDirectory = ctxSourceDir
@@ -1170,7 +1245,7 @@ ldRun ctx@Context{ctxSourceDir, ctxCompiler} progdb target objects =
     responseFiles = arResponseFilesSupported ctxCompiler
 
 -- | @strip@ over a file, in place.
-stripRun :: Context -> ProgramDb -> [String] -> FilePath -> Run
+stripRun :: Context -> ProgramDb -> [String] -> FilePath -> Run FilePath
 stripRun ctx@Context{ctxSourceDir} progdb args target =
     Run
         { runDirectory = ctxSourceDir
@@ -1198,7 +1273,7 @@ programOf prog progdb =
 
 -- | A configured program as the graph names it: by its path when the
 -- plan builds it, as a tool of the machine otherwise.
-tool :: Context -> ConfiguredProgram -> Program
+tool :: Context -> ConfiguredProgram -> Program FilePath
 tool Context{ctxRoot} prog
     | path `isUnder` ctxRoot = Path path
     | otherwise = Tool (programId prog) path
@@ -1208,7 +1283,7 @@ tool Context{ctxRoot} prog
 -- | The registration of a unit's records into its db: each record
 -- written @${pkgroot}@-relative, then the cache, which is what a
 -- dependent's compile reads. The cache waits for the unit's build.
-registrationEdges :: Context -> FilePath -> [FilePath] -> [InstalledPackageInfo] -> [Edge]
+registrationEdges :: Context -> FilePath -> [FilePath] -> [InstalledPackageInfo] -> [Edge FilePath]
 registrationEdges ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db buildOutputs records =
     [ edge "write" ("write " ++ takeFileName conf ++ ": " ++ what) [conf] [] [Write conf (toUTF8LBS (showInstalledPackageInfo (relocatableRecord ctxUnitDir ipi)))]
     | (conf, ipi) <- confs
@@ -1256,7 +1331,7 @@ ghcPkgOf Context{ctxUnit} =
 -- | A test suite's run, in the console: the executable with its
 -- arguments and environment, then a stamp. Its output goes to the
 -- terminal; the log the build writes is not kept.
-testRunEdge :: Context -> TestRun -> Edge
+testRunEdge :: Context -> TestRun -> Edge FilePath
 testRunEdge Context{ctxUnit, ctxSourceDir} TestRun{..} =
     (edge "test" ("test " ++ name ++ ": " ++ prettyShow (packageId ctxUnit)) [stamp] [testRunExecutable] [Exec run, Touch stamp])
         { edgePool = Just ConsolePool
@@ -1293,7 +1368,7 @@ setupGraph ::
     ConcreteInstallPlan ->
     Context ->
     UnitBuild ->
-    IO ([Edge], [FilePath], [FilePath])
+    IO ([Edge FilePath], [FilePath], [FilePath])
 setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxImplicit, ctxOrderOnly} build@UnitBuild{..} = do
     let options = setupScriptOptions env plan unit build
         (buildType, cabalVersion, deps) = case unitSetup of
@@ -1386,7 +1461,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
         )
 
 -- | @ghc-pkg recache@ over a db.
-recacheRun :: Context -> FilePath -> Run
+recacheRun :: Context -> FilePath -> Run FilePath
 recacheRun ctx@Context{ctxRoot} db =
     Run
         { runDirectory = ctxRoot
@@ -1408,7 +1483,7 @@ recacheRun ctx@Context{ctxRoot} db =
 -- The unpack edge declares as its outputs every file under the source
 -- directory that the package's units read, so that their edges may name
 -- them; the @.cabal@ file is the stamp the units wait for.
-sourceEdges :: FilePath -> [UnitGraph] -> [Edge]
+sourceEdges :: FilePath -> [UnitGraph FilePath] -> [Edge FilePath]
 sourceEdges dist unitGraphs =
     concat
         [ packageEdges pkgid g (concatMap unitGraphEdges graphs)

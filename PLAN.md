@@ -594,21 +594,26 @@ not to accept.
    are byte-identical but for the configure fixture's JSON, whose
    `.buildinfo` path lost a `/./` (it came unnormalised from
    `findHookedPackageDesc`; a rooted path is normalised, and Ninja
-   rendered it relative already). Left of step 2: latti's root type (the project, the
-   build directory, a unit's directory, a package's unpacked sources,
-   the compiler's installation, a tool's directory) and its layout, and
-   the export's edges with rooted paths: the build resolves them, and the
-   Ninja renderer writes each root once instead of recovering it with
-   `isUnder` (`Latti.Export.Ninja`), so `relativePath` and
-   `relativeToRoot` go. The steps (`Latti.Action`), the inventory
+   rendered it relative already). Done for the edges (2026-10-26): the
+   graph's types (`Graph`, `UnitGraph`, `Edge`, `Command`, `Run`,
+   `Program`, `Discovered`) take their path type as a parameter.
+   `planGraph` gives `Rooted Root`, the roots being the project, the
+   build directory, each unit's directory, each package's sources, and a
+   file of the machine whole (`Unrooted`); `resolveGraph` gives the build
+   and the JSON export absolute paths, and the Ninja renderer writes a
+   statement's paths from their root's directory, worked out once per
+   root, and stores a generated input by its root. The edges are still
+   made from absolute paths and rooted in `planGraph` by the deepest root
+   each lies under (`rootIn`), in that one place; a unit's analysis
+   roots through the same roots. Checked: the Ninja exports of latti
+   and of every fixture are byte-identical to the previous step's, and
+   the JSON ones differ only where a path lost a `/.` or a trailing
+   separator. Left of step 2: the steps (`Latti.Action`), the inventory
    (`Latti.Analysis.Sources`) and the providers hold rooted paths in
    place of `SymbolicPath`, converted where the package description and
-   the inherited path functions hand one over. `Latti.Analysis.Component` makes its
-   nodes in the monad and `Latti.Export.componentEdges` goes away: the
-   steps keep their payload (`GhcOptions`, `Invocation`), and the
-   wiring `outputsOf` and `compileInputs` did by kind is the artifacts
-   passed along. The strips are commands of the edges whose output they
-   strip, chosen at the point the output is made, not found afterwards.
+   the inherited path functions hand one over, so that the analysis makes
+   rooted paths rather than having them found; `rootIn` then serves only
+   what step 3 has not reached.
 3. **The units through it.** Providers carry artifacts (the db stamp,
    the interface and library directories, a Configure unit's
    `.buildinfo`), and `ctxImplicit` and `ctxOrderOnly` go. The unit

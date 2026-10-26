@@ -26,7 +26,7 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 
 -- | The plan, each unit with its record's steps and its edges.
-encodeGraph :: ElaboratedSharedConfig -> ConcreteInstallPlan -> Graph -> J.Value
+encodeGraph :: ElaboratedSharedConfig -> ConcreteInstallPlan -> Graph FilePath -> J.Value
 encodeGraph shared plan Graph{graphRoot, graphSources, graphHelpers, graphUnits} =
     case encodePlanAsJson shared plan unitFields of
         J.Object fields ->
@@ -38,7 +38,7 @@ encodeGraph shared plan Graph{graphRoot, graphSources, graphHelpers, graphUnits}
                        ]
         other -> other
   where
-    byUnit :: Map UnitId UnitGraph
+    byUnit :: Map UnitId (UnitGraph FilePath)
     byUnit = Map.fromList [(installedUnitId (unitGraphUnit g), g) | g <- graphUnits]
 
     unitFields :: ConcreteUnit -> [J.Pair]
@@ -51,7 +51,7 @@ encodeGraph shared plan Graph{graphRoot, graphSources, graphHelpers, graphUnits}
             , "tests" J..= map J.String unitGraphTests
             ]
 
-edgeToJ :: Edge -> J.Value
+edgeToJ :: Edge FilePath -> J.Value
 edgeToJ Edge{..} =
     J.object $
         [ "rule" J..= J.String edgeRule
@@ -77,7 +77,7 @@ edgeToJ Edge{..} =
                 , "directory" J..= J.String dumpsRunDirectory
                 ]
 
-commandToJ :: Command -> J.Value
+commandToJ :: Command FilePath -> J.Value
 commandToJ c = case c of
     Exec Run{..} ->
         J.object

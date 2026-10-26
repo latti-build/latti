@@ -25,18 +25,18 @@ module Latti.Export.Ninja (
 
 import Latti.Export
 import Latti.Invocation (EnvValue (..))
+import Latti.Path (Rooted (..), renderRelPath, resolve, segments)
 
-import Distribution.Package (installedUnitId)
+import Distribution.Package (UnitId, installedUnitId)
 import Distribution.Simple.Compiler (CompilerId (..))
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Program.ResponseFile (escapeResponseFileArg)
 import Distribution.Simple.Utils (toUTF8LBS, writeFileAtomic)
 import Distribution.System (OS (..), Platform (..))
-import Latti.ConcretePlan (ConcreteUnit (..))
 
 import qualified Data.ByteString.Lazy as LBS
 import Data.Char (isAlphaNum)
-import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sortOn)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import System.Directory (createDirectoryIfMissing, doesFileExist)
@@ -45,28 +45,31 @@ import qualified System.FilePath as FilePath
 
 -- | Write the export into the directory: @build.ninja@, @vars.ninja@ and
 -- the generated inputs.
-writeNinjaExport :: FilePath -> Graph -> IO ()
+writeNinjaExport :: FilePath -> Graph (Rooted Root) -> IO ()
 writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform = Platform _ os, graphCompilerId, graphCompilerLibDir} = do
-    let r =
+    let r0 =
             Renderer
                 { rRoot = graphRoot
                 , rOS = os
                 , rExport = export
-                , rUnitDirs = [(unitBuildDirectory (unitGraphUnit g), prettyShow (installedUnitId (unitGraphUnit g))) | g <- graphUnits graph]
+                , rLayout = graphLayout graph
+                , rPrefixes = Map.empty
                 , rTools = tools graph
                 , rLibDir = graphCompilerLibDir
                 , rDist = graphDistDirectory
                 }
+        -- Each root once: its directory from the project root.
+        r = r0{rPrefixes = Map.fromList [(root, relativeToRoot r0 dir) | (root, dir) <- rootDirectories (graphRoots graph)]}
         (statements, generated) = unzip (map (statement r) (graphSources graph ++ graphHelpers graph ++ concatMap unitGraphEdges (graphUnits graph)))
         body = unlines (concat statements ++ [""] ++ phonies)
         header =
             [ "# The build of the project as latti plans it, for " ++ prettyShow (graphPlatform graph) ++ " and " ++ prettyShow graphCompilerId ++ "."
             , "# Written by `latti plan --format ninja`. Run it from the project root:"
-            , "#     ninja -f " ++ npath r (export </> "build.ninja")
+            , "#     ninja -f " ++ npathFile r (export </> "build.ninja")
             , "ninja_required_version = 1.10"
-            , "builddir = " ++ npath r graphDistDirectory
-            , "include " ++ npath r (export </> "vars.ninja")
-            , "include " ++ npath r (export </> "ghc.ninja")
+            , "builddir = " ++ npathFile r graphDistDirectory
+            , "include " ++ npathFile r (export </> "vars.ninja")
+            , "include " ++ npathFile r (export </> "ghc.ninja")
             , ""
             , "pool fetch"
             , "  depth = 4"
@@ -133,9 +136,12 @@ data Renderer = Renderer
     { rRoot :: FilePath
     , rOS :: OS
     , rExport :: FilePath
-    , rUnitDirs :: [(FilePath, String)]
-    -- ^ Each unit's directory and its id, for where generated inputs
-    -- are stored.
+    , rLayout :: Root -> FilePath
+    -- ^ Where each root is, for a command's paths, which are relative to
+    -- the directory it runs in.
+    , rPrefixes :: Map Root FilePath
+    -- ^ Each root's directory from the project root, for a build
+    -- statement's paths.
     , rTools :: Map String (String, FilePath)
     -- ^ The variable of each tool, its default and its path here.
     , rLibDir :: FilePath
@@ -151,7 +157,7 @@ data Renderer = Renderer
 -- PATH has: latti may have found @ghc-pkg@ as @ghc-pkg-9.12.2@ beside
 -- its @ghc@, or @haddock@ inside the compiler's own directory. The
 -- path, where a command's argument names it, becomes the variable.
-tools :: Graph -> Map String (String, FilePath)
+tools :: Graph (Rooted Root) -> Map String (String, FilePath)
 tools graph =
     Map.fromList $
         [(variable name, (defaultName path, path)) | (name, path) <- graphPrograms graph]
@@ -188,20 +194,20 @@ variable name = case name of
     _ -> map (\c -> if isAlphaNum c then c else '_') name
 
 -- | One build statement, and the generated files its commands need.
-statement :: Renderer -> Edge -> ([String], [(FilePath, LBS.ByteString)])
+statement :: Renderer -> Edge (Rooted Root) -> ([String], [(FilePath, LBS.ByteString)])
 statement r Edge{..} =
     ( [ "build "
             ++ unwords (map (npath r) edgeOutputs)
             ++ implicit (map (npath r) edgeImplicitOutputs)
             ++ ": "
             ++ rule
-            ++ concatMap (' ' :) (map (npath r) edgeInputs ++ map (npath r) extraInputs)
+            ++ concatMap (' ' :) (map (npath r) edgeInputs ++ map (npathFile r) extraInputs)
             ++ implicit (map (npath r) edgeImplicitInputs)
             ++ orderOnly (map (npath r) edgeOrderOnly)
       , "  desc = " ++ escapeValue edgeDescription
       , "  cmd = " ++ intercalate " && " (map fst rendered)
       ]
-        ++ [ "  rsp = " ++ npath r rspFile
+        ++ [ "  rsp = " ++ npathFile r rspFile
            | Just _ <- [responseFile]
            ]
         ++ [ "  rspc = " ++ content
@@ -214,7 +220,7 @@ statement r Edge{..} =
         -- relative to the package, cannot be named (DESIGN.md §11,
         -- 2026-10-22). It is kept on disk, without @deps = gcc@, for
         -- latti build to read too.
-        ++ ["  depfile = " ++ npath r file | Depfile file dir <- take 1 edgeDiscovered, dir `sameDirectory` rRoot r]
+        ++ ["  depfile = " ++ npath r file | Depfile file dir <- take 1 edgeDiscovered, absolute r dir `sameDirectory` rRoot r]
         ++ [""]
     , concatMap snd rendered
     )
@@ -227,10 +233,10 @@ statement r Edge{..} =
         go cwd (c : cs) = let (text, files, cwd') = command r cwd rspFile c in (text, files) : go cwd' cs
     rule = if responseFile == Nothing then "run" else "run_rsp"
     rspFile = case edgeOutputs of
-        out : _ -> out <.> "rsp"
+        out : _ -> absolute r out <.> "rsp"
         [] -> error "statement: an edge without outputs"
     responseFile = case [(runDirectory, args) | Exec Run{runDirectory, runResponseFile = Just args} <- edgeCommands] of
-        (dir, args) : _ -> Just (unwords (map (responseArg r dir) args))
+        (dir, args) : _ -> Just (unwords (map (responseArg r (absolute r dir)) args))
         [] -> Nothing
     extraInputs = concat [generatedInputs r c | c <- edgeCommands]
     implicit [] = ""
@@ -242,33 +248,68 @@ statement r Edge{..} =
 
 -- | The files a command reads that the renderer writes: a generated
 -- input, a discovery script.
-generatedInputs :: Renderer -> Command -> [FilePath]
+generatedInputs :: Renderer -> Command (Rooted Root) -> [FilePath]
 generatedInputs r c = case c of
     Write path _ -> [stored r path]
     Dyndep{discoverTo} -> [stored r discoverTo <.> "sh"]
     MakefileDyndep{dyndepTo} -> [stored r dyndepTo <.> "sh"]
     _ -> []
 
--- | Where a generated input is kept in the export: under the directory
--- named after its unit, at its path under the unit's directory; at its
--- path under the build directory, for a helper's (the dependency
--- plugin's); or under @gen/@ at its path under the root. A sublibrary's
--- or an executable's directory is inside its package's main library's,
--- so the deepest unit directory the path is under is the unit's. No
--- path in the export names the build directory, which projects keep out
--- of version control by its name (@dist-latti/@), at any depth.
-stored :: Renderer -> FilePath -> FilePath
-stored Renderer{rRoot, rExport, rUnitDirs, rDist} path =
-    case sortOn (negate . length . fst) [(dir, unit) | (dir, unit) <- rUnitDirs, path `isUnder` dir] of
-        (dir, unit) : _ -> rExport </> unit </> relativePath dir path
-        []
-            | path `isUnder` rDist -> rExport </> relativePath rDist path
-            | otherwise -> rExport </> "gen" </> relativePath rRoot path
+-- | Where a generated input is kept in the export, by its root: under
+-- the directory named after its unit, at its path under the unit's
+-- directory; at its path under the build directory, for a helper's
+-- (the dependency plugin's) or another root below it (a package's
+-- unpacked sources); or under @gen/@ at its path under the root. No path
+-- in the export names the build directory, which projects keep out of
+-- version control by its name (@dist-latti/@), at any depth.
+stored :: Renderer -> Rooted Root -> FilePath
+stored r@Renderer{rRoot, rExport, rDist} rooted@(Rooted root rel) = case root of
+    UnitDir unit -> rExport </> unitName unit </> renderRelPath rel
+    BuildDir -> rExport </> renderRelPath rel
+    _
+        | path `isUnder` rDist -> rExport </> relativePath rDist path
+        | otherwise -> rExport </> "gen" </> relativePath rRoot path
+  where
+    path = absolute r rooted
+    unitName :: UnitId -> FilePath
+    unitName = prettyShow
 
 -- | One command as the shell runs it, given the shell's directory: the
 -- text, the files written for it, and the shell's directory after it.
-command :: Renderer -> FilePath -> FilePath -> Command -> (String, [(FilePath, LBS.ByteString)], FilePath)
+command :: Renderer -> FilePath -> FilePath -> Command (Rooted Root) -> (String, [(FilePath, LBS.ByteString)], FilePath)
 command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
+    -- The file is stored in the export, and copied into place.
+    Write path contents ->
+        let (text, _, cwd') = commandAt r cwd rspFile (Copy (stored r path) (absolute r path))
+         in (text, [(stored r path, contents)], cwd')
+    Dyndep{..} ->
+        ( tool "sh" ++ " " ++ p script
+        , [(script, toUTF8LBS (discoverScript r [(absolute r t, [(absolute r src, absolute r obj) | (src, obj) <- cands]) | (t, cands) <- discoverEdges] (absolute r discoverTo)))]
+        , cwd
+        )
+      where
+        script = stored r discoverTo <.> "sh"
+    MakefileDyndep{..} ->
+        ( (if cwd `sameDirectory` rRoot then "" else cd (spath r cwd rRoot) ++ " && ")
+            ++ tool "sh"
+            ++ " "
+            ++ spath r rRoot script
+        , [(script, toUTF8LBS (makefileDyndepScript r (absolute r dyndepMakefile) (absolute r dyndepDirectory) (map (absolute r) dyndepTargets) (absolute r dyndepTo) (absolute r dyndepDepfile)))]
+        , rRoot
+        )
+      where
+        script = stored r dyndepTo <.> "sh"
+    _ -> commandAt r cwd rspFile (fmap (absolute r) c)
+  where
+    p = spath r cwd
+    tool name = "${" ++ name ++ "}"
+    cd dir
+        | rOS == Windows = "cd /d " ++ dir
+        | otherwise = "cd " ++ dir
+
+-- | A command whose paths are absolute, as the shell runs it.
+commandAt :: Renderer -> FilePath -> FilePath -> Command FilePath -> (String, [(FilePath, LBS.ByteString)], FilePath)
+commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     Exec Run{..} ->
         ( concat
             [ if runAbsolute || any (needsRoot . snd) runEnvironment then captureRoot cwd ++ " && " else ""
@@ -281,7 +322,6 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         , []
         , runDirectory
         )
-    Write path contents -> (copy (stored r path) path, [(stored r path, contents)], cwd)
     Copy from to -> (copy from to, [], cwd)
     CopyTree from to -> (copyTree from to, [], cwd)
     Move from to -> (move from to, [], cwd)
@@ -298,23 +338,9 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         , []
         , cwd
         )
-    Dyndep{..} ->
-        ( tool "sh" ++ " " ++ p script
-        , [(script, toUTF8LBS (discoverScript r discoverEdges discoverTo))]
-        , cwd
-        )
-      where
-        script = stored r discoverTo <.> "sh"
-    MakefileDyndep{..} ->
-        ( (if cwd `sameDirectory` rRoot then "" else cd (spath r cwd rRoot) ++ " && ")
-            ++ tool "sh"
-            ++ " "
-            ++ spath r rRoot script
-        , [(script, toUTF8LBS (makefileDyndepScript r dyndepMakefile dyndepDirectory dyndepTargets dyndepTo dyndepDepfile))]
-        , rRoot
-        )
-      where
-        script = stored r dyndepTo <.> "sh"
+    Write{} -> error "commandAt: a write is rendered from its root"
+    Dyndep{} -> error "commandAt: a dyndep script is rendered from its root"
+    MakefileDyndep{} -> error "commandAt: a dyndep script is rendered from its root"
   where
     windows = rOS == Windows
     -- A path in a command, from the shell's directory.
@@ -537,9 +563,24 @@ breakOnRoot root s = case breakOn root s of
                 c : cs -> go (c : acc) cs
                 [] -> Nothing
 
--- | A path in a build statement: relative to the root, escaped.
-npath :: Renderer -> FilePath -> String
-npath r = escapePath . relativeToRoot r
+-- | A path in a build statement, from its root's directory, escaped.
+npath :: Renderer -> Rooted Root -> String
+npath r@Renderer{rPrefixes} (Rooted root rel) = escapePath $ case root of
+    Unrooted path -> relativeToRoot r path
+    _ -> case (Map.lookup root rPrefixes, segments rel) of
+        (Just prefix, []) -> prefix
+        (Just ".", _) -> renderRelPath rel
+        (Just prefix, _) -> prefix </> renderRelPath rel
+        (Nothing, _) -> error ("npath: no directory for " ++ show root)
+
+-- | A file of the export in a build statement: relative to the root,
+-- escaped.
+npathFile :: Renderer -> FilePath -> String
+npathFile r = escapePath . relativeToRoot r
+
+-- | Where a path is.
+absolute :: Renderer -> Rooted Root -> FilePath
+absolute Renderer{rLayout} = resolve rLayout
 
 -- | A path in a command run in a directory, relative to it and quoted.
 spath :: Renderer -> FilePath -> FilePath -> String

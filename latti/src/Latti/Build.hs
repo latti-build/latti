@@ -157,7 +157,7 @@ unpackSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} ta
 -- plan; and what Ninja keys an edge by.
 type EdgeKey = FilePath
 
-edgeKey :: Edge -> EdgeKey
+edgeKey :: Edge FilePath -> EdgeKey
 edgeKey Edge{edgeOutputs} = case edgeOutputs of
     out : _ -> out
     [] -> error "edgeKey: an edge without an output"
@@ -178,7 +178,7 @@ data Runtime = Runtime
     }
 
 -- | The engine's rules for an edge.
-edgeRules :: Runtime -> Rules EdgeKey Edge
+edgeRules :: Runtime -> Rules EdgeKey (Edge FilePath)
 edgeRules rt =
     Rules
         { ruleKey = edgeKey
@@ -193,11 +193,11 @@ edgeRules rt =
 
 -- | The engine's graph: every unit's edges and the helpers' (the
 -- dependency plugin's). The fetch and unpack edges are left out (above).
-engineGraph :: Runtime -> Graph -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey Edge)
+engineGraph :: Runtime -> Graph FilePath -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey (Edge FilePath))
 engineGraph rt g = Engine.graph (edgeRules rt) (graphHelpers g ++ concatMap unitGraphEdges (graphUnits g))
 
 -- | The edges by their unit.
-unitsByEdge :: Graph -> Map EdgeKey (ConcreteUnit, UnitBuild)
+unitsByEdge :: Graph FilePath -> Map EdgeKey (ConcreteUnit, UnitBuild)
 unitsByEdge g =
     Map.fromList
         [ (edgeKey e, (unitGraphUnit u, unitGraphBuild u))
@@ -213,7 +213,7 @@ unitsByEdge g =
 -- preprocessor, a configure script or a Setup does not say what it
 -- read. A tarball's sources do not change under the build: its hash is
 -- in the lock.
-localSourceInputs :: Graph -> IO (Map EdgeKey [FilePath])
+localSourceInputs :: Graph FilePath -> IO (Map EdgeKey [FilePath])
 localSourceInputs g = do
     -- The graph's paths are absolute; the walk's must be too, or a
     -- package at the project root would find the build directory's
@@ -256,7 +256,7 @@ sourceTree dist = go
 -- goes: a workspace unit's to the terminal, a dependency's to its log
 -- file, and a test run's to the terminal, one at a time. A helper's
 -- edge, which is no unit's, goes to the terminal.
-runEdge :: Runtime -> Edge -> IO ()
+runEdge :: Runtime -> Edge FilePath -> IO ()
 runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole, rtUnitOf} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
     let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
@@ -287,7 +287,7 @@ unitLogFile BuildTimeSettings{buildSettingLogFile} ElaboratedSharedConfig{pkgCon
 
 -- | One command. A program that exits with a failure throws its exit
 -- code, which the failure report renders when it adds anything.
-runCommand :: Logger -> Stdio -> Runtime -> Edge -> Command -> IO ()
+runCommand :: Logger -> Stdio -> Runtime -> Edge FilePath -> Command FilePath -> IO ()
 runCommand logger stdio _ e cmd = case cmd of
     Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment} -> do
         env <- getEnvironment
@@ -415,7 +415,7 @@ readDyndep target file = do
 -- of a home module a splice loaded). A file that is not there is left
 -- out, as is a dependency file that is not, since the edge read nothing
 -- from either.
-discoveredInputs :: Edge -> IO [FilePath]
+discoveredInputs :: Edge FilePath -> IO [FilePath]
 discoveredInputs e@Edge{edgeDiscovered, edgeOutputs, edgeImplicitOutputs} = do
     found <- concat <$> mapM discovered edgeDiscovered
     let own = Set.fromList (map normalise (edgeOutputs ++ edgeImplicitOutputs))
@@ -472,24 +472,24 @@ saveTraces layout db = do
     saveDatabase (tracesFile layout) db
 
 -- | What the engine needs to run a graph.
-newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph -> IO Runtime
+newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
 newRuntime logger settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
     Runtime logger settings envShared (unitsByEdge g) extra <$> newIORef Set.empty <*> newMVar ()
 
 -- | The targets: what building each unit means, and its test runs.
-targetsOf :: Graph -> [EdgeKey]
+targetsOf :: Graph FilePath -> [EdgeKey]
 targetsOf g = concat [unitGraphOutputs u ++ unitGraphTests u | u <- graphUnits g]
 
 -- | A test run is demanded every time it is asked for, as cabal runs tests
 -- every time: its stamp goes before the dry run and the build, so that
 -- the engine finds its output missing.
-demandTests :: Graph -> IO ()
+demandTests :: Graph FilePath -> IO ()
 demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibly
 
 -- | Build the graph: every unit's outputs and test runs. Returns what
 -- happened to each unit, for the failure report, and the traces to keep.
-buildGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph -> IO (BuildOutcomes, Database EdgeKey)
+buildGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
 buildGraph logger settings env db g = do
     rt <- newRuntime logger settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
@@ -513,7 +513,7 @@ buildGraph logger settings env db g = do
 -- helper edges they waited on, which no other unit's report would name;
 -- one whose edges only waited on another unit's failure did not build
 -- because of that dependency.
-unitOutcomes :: Runtime -> Graph -> Result EdgeKey -> BuildOutcomes
+unitOutcomes :: Runtime -> Graph FilePath -> Result EdgeKey -> BuildOutcomes
 unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
     Map.fromList
         [ (installedUnitId unit, outcome unit unitGraphEdges)
@@ -571,7 +571,7 @@ data UnitStatus
 
 -- | What a build would do to each unit: the first of its edges that
 -- would run, and why, or that a dependency would.
-checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph -> IO (Map UnitId UnitStatus)
+checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (Map UnitId UnitStatus)
 checkGraph logger settings env db g = do
     rt <- newRuntime logger settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)

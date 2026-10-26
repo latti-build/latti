@@ -57,7 +57,7 @@ import qualified Data.Map as Map
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
 import Latti.Build (UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
-import Latti.Export (planGraph)
+import Latti.Export (planGraph, resolveGraph)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import System.Exit (ExitCode (..))
@@ -312,7 +312,8 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
     builds <- either die' return (analysePlan env ctxBuildSettings prunedPlan)
     ensureSources logger ctxProjectConfig ctxBuildSettings prunedPlan builds
     root <- makeAbsolute (distProjectRootDirectory ctxDistDirLayout)
-    graph <- planGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings prunedPlan builds
+    -- The build reads and writes files: its paths are absolute.
+    graph <- resolveGraph <$> planGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings prunedPlan builds
 
     -- Phase 4: what the engine would build, from its traces, and say so.
     -- The test runs asked for run every time.
