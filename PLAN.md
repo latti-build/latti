@@ -16,7 +16,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | PubGrub solver | `../pubgrub-hs` | split into `pubgrub` (the solver over any domain) and `pubgrub-cabal` (the cabal domain); solves real Hackage packages; automatic flags searched on request; constraint seeds and the conflict set of a failure; `build-tool-depends` and `setup-depends` carried for a namespace solve of their own with a preference (all as of 2026-10-19); less memory than cabal on every measured problem | no public sublibraries; one source, not an ordered list; host platform only; being integrated into `latti/` (§3, "the solver in `latti/`") |
 | Hackage index reader | inside `pubgrub-hs`; its derived index copied into `latti-hackage` (2026-10-21) | reads the cached `01-index.tar`; every release parsed once into a CBOR derived index. In latti, `latti update` extends the store with every revision and the solver reads releases from it; `pubgrub-hs` keeps its own copy until latti is published | latti's other index access is still the inherited `IndexUtils`, which reads through `hackage-security`; should become its own package over `haskell-tuf` |
 | TUF client | `../haskell-tuf` | four packages (`tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`), 251 tests, one scenario per attack in the specification | never run against real Hackage; interoperability with python-tuf metadata untested |
-| module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12` | a driver that builds it against the project GHC and invokes it |
+| module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12`; as a frontend it finds no home module by name until it sets `ghcMode = MkDepend` itself (found and checked 2026-10-26, `DESIGN.md` §10) | bundled in `latti` as one module (`DESIGN.md` §10, 2026-10-26): its three live modules merged (`MakeDeps.Graph` is dead), the mode fix, `MIN_VERSION_ghc` for the supported range, the embedding splice, and the actions that build it against the project GHC and load it |
 | build-system primitives | `../build-systems-a-la-carte` | the `build` reference library; an experimental framework with Shake-like and Buck2-like systems and a cross-process orchestrator | nothing production-shaped |
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
@@ -39,8 +39,10 @@ Numbered for reference; the order here is not the build order (see §3).
    the project GHC into the store (the plugin and the worker are the first
    two). Designed for more than one compiler, implemented for GHC
    (`DESIGN.md` §10).
-3. **Module graph driver.** Invoke the plugin for one unit, parse its JSON,
-   emit compile actions. This is the one dynamic output (`DESIGN.md` §8).
+3. **Module graph driver.** Build the bundled dependency plugin against
+   the project GHC (`DESIGN.md` §10), invoke it for one unit, parse its
+   JSON, emit compile actions; `ghc -M` for a GHC outside its range. This
+   is the one dynamic output (`DESIGN.md` §8).
 4. **Worker pool.** Client for the worker plugin's stdin/stdout protocol,
    pool sizing, one worker pool per toolchain, one-shot fallback.
 5. **Package sources.** Local paths; git; tarball URLs; the Hackage index
@@ -118,10 +120,10 @@ module.
   the importers run.
 - What multi-output looks like when GHC writes `.hi` and `.o` together, and
   whether "one module in all ways" is one action or several (`DESIGN.md`
-  §16, item 12).
+  §16, item 11).
 - What the trace database must store and how fast it must be, before
   choosing WiredTiger, SQLite or a plain log. Start with an in-memory map
-  serialised on exit; decide after measuring (`DESIGN.md` §16, item 13).
+  serialised on exit; decide after measuring (`DESIGN.md` §16, item 12).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
@@ -469,7 +471,8 @@ reasons change), and the export is unchanged.
    may be deleted.
 5. **The module graph as discovery node** (done 2026-10-22; revised the
    same day from "the plugin as discovery node", `DESIGN.md` §11). The
-   plugin, run as a frontend under GHC 9.12.2, finds no home module, and
+   plugin, run as a frontend under GHC 9.12.2, finds no home module (the
+   cause, found 2026-10-26, is in `DESIGN.md` §10), and
    GHC's own `ghc -M -include-cpp-deps -dep-makefile` does what this
    step needs, so a workspace unit's component has one discovery edge
    running it with the first compile's flags. Its makefile becomes the
@@ -798,7 +801,7 @@ proof, and a locked project builds identically on a second machine.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
 heavy package; per-component Setup mode on a `cabal-doctest` package
-(Custom, `DESIGN.md` §16 item 11); the configure action (piece 8) on
+(Custom, `DESIGN.md` §16 item 10); the configure action (piece 8) on
 `network` moved to the self-hosting work before M0 (2026-10-14), since the
 bootstrap closure contains it;
 Hooks-via-Setup was checked in the prototype on 2026-10-08;

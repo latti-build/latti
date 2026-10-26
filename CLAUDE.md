@@ -128,7 +128,7 @@ inputs. Paths are relative to the parent of this repository.
 | directory | what it is |
 |---|---|
 | `cabal/` | A checkout of `haskell/cabal`. Its `.cabal` and `.project` files are the corpus the differential tests take as an argument. Not needed to build anything. |
-| `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. This is how Lattice will obtain module graphs. |
+| `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
 

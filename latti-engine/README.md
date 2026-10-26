@@ -56,7 +56,7 @@ and comes with per-module compilation.
   modification times and Shake's `ChangeModtimeAndDigest`. An action's own
   outputs are always hashed afresh.
 - The database is one file, loaded whole and written whole. `DESIGN.md` §16
-  item 13, the trace format, is open until measured.
+  item 12, the trace format, is open until measured.
 
 ## Tests
 
