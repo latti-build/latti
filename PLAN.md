@@ -399,7 +399,8 @@ Decided in `DESIGN.md` §8 and §11 (2026-10-21): the executor of §11 is
 built now, over the action graph, and replaces cabal-install's `Rebuild`
 monad, `FileMonitor`, `PackageFileMonitor`, `rebuildTargetsDryRun` with
 its `BuildStatusMap`, and `JobControl`; no incremental query layer is
-built, and the symbolic-wiring eDSL is kept for later. Each step is one
+built, and the graph constructor was left for later (taken up
+2026-10-26, "Before M0: the graph constructor" below). Each step is one
 or more commits that build and pass `cabal test all` and
 `latti-projects`. The oracles: `latti-projects` still finds a second
 build up to date, `latti build --dry-run` lists the same units (its
@@ -497,7 +498,8 @@ reasons change), and the export is unchanged.
    as decided), and the `depfile` suite.
 
 M0 then splits a workspace component's compile node per module (a
-dependency keeps its `--make` node, `DESIGN.md` §10, 2026-10-26) and puts
+dependency keeps its `--make` node, `DESIGN.md` §10, 2026-10-26), on the
+graph constructor ("Before M0: the graph constructor" below), and puts
 the content-addressed store behind the `Store` interface.
 
 ### Before M0: the dependency plugin in `latti/` (2026-10-26)
@@ -537,6 +539,54 @@ plugin in place of `ghc -M` where the compiler can run it.
 Left: the `MIN_VERSION_ghc` range and the CI that compiles it per GHC;
 the static build, for Windows; reading the JSON, which M0 does; the plugin
 in the store.
+
+### Before M0: the graph constructor in `latti/` (2026-10-26)
+
+Decided in `DESIGN.md` §8 the same day: a unit's analysis makes its nodes
+through an eDSL that declares outputs, binds them and hands back
+artifacts, instead of building the IR by hand; the departure is in §17.
+It comes before the per-module split because the split multiplies the
+places where a consumer recomputes a producer's path. Each step is one
+or more commits that build and pass `cabal test all` and
+`latti-projects`. The oracle for steps 2 and 3 is that nothing moves:
+`latti plan --format json` and the Ninja export are byte-identical on the
+`latti-projects` fixtures, and `mise run bootstrap-check` passes; the
+coarse wiring of today (every compile reads every preprocessed and
+generated module of its component) is reproduced exactly, and tightened
+only by the split. A difference in the export is a finding to explain,
+not to accept.
+
+1. **The constructor.** A module of `latti/` (`Latti.Analysis.Graph`):
+   the monad, `Artifact` with its constructor not exported, declared
+   outputs relative to an owner (unit, component), `source`, the action
+   that binds its outputs, and the one function that resolves declared
+   outputs to paths under the project's build directory. Its checks: an
+   output declared and not bound, or bound twice; a source under an
+   output directory; a GHC action whose options name an input file that
+   is not among its artifacts. A test suite with one case per check.
+2. **The components through it.** `Latti.Analysis.Component` makes its
+   nodes in the monad and `Latti.Export.componentEdges` goes away: the
+   steps keep their payload (`GhcOptions`, `Invocation`), and the
+   wiring `outputsOf` and `compileInputs` did by kind is the artifacts
+   passed along. The strips are commands of the edges whose output they
+   strip, chosen at the point the output is made, not found afterwards.
+3. **The units through it.** Providers carry artifacts (the db stamp,
+   the interface and library directories, a Configure unit's
+   `.buildinfo`), and `ctxImplicit` and `ctxOrderOnly` go. The unit
+   edges (fetch, unpack, configure, the Setup phases, registration, the
+   test runs) and the helpers' edges are made in the monad. The
+   configure edge's extra outputs are declared: the files under the
+   unit's directory that the analysis-time run of the script wrote, in
+   place of what the components read there that no edge wrote.
+4. **Discovery files checked.** The executor refuses a path in a
+   discovery edge's file that is neither a declared artifact nor a
+   source, where today it would be taken for a source: a path under an
+   output directory that no node writes. The export is unaffected. A case
+   in the engine's suite over a toy graph shows the error.
+
+Left: a command value whose inputs are collected from its arguments
+(Buck2's `cmd_args`, `DESIGN.md` §8, *Later*); typed artifacts
+(interface, object, db) if the untyped ones let a wrong kind through.
 
 ### Before M0: the solver in `latti/` (2026-10-19)
 

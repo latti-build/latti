@@ -55,7 +55,9 @@ ambiguous *input* is an error.
   any action runs (§8).
 - **Action** or **node**: one command with declared inputs and outputs (§8).
   **Edge**: an input produced by another node. **Discovery edge**: a node
-  whose output file adds edges to nodes that already exist.
+  whose output file adds edges to nodes that already exist. **Artifact**:
+  a path as the analysis holds it, with its producer known: a node's
+  output, a source file, or a file of a provider (§8).
 - **Store**: the global, action-keyed cache of outputs (§9).
   **Environment**: a view over the store that a command runs against (§9).
 - **In-library build**: Lattice drives the compiler itself (§10). **Setup
@@ -894,7 +896,10 @@ shape for a configured unit.
   directories, `extra-libraries`, linker and C options, frameworks, the
   data directory, and its dependencies' providers. It is the content of a
   ghc-pkg registration record minus the ABI hash, which no dependent reads
-  (GHC takes ABI hashes from interface files).
+  (GHC takes ABI hashes from interface files). Its files and directories
+  are artifacts (below, 2026-10-26): outputs of the unit's own nodes, or
+  for a pre-installed unit files of the installation, never paths a
+  dependent works out.
 - A provider is computed before any action runs. For a unit Lattice
   builds, every field is a function of the target graph and the store
   layout: the directories come from the unit's store key (§9), the modules
@@ -968,13 +973,14 @@ plain function of the plan that happened to be written as IO (filtering
 `extra-lib-dirs` by existence). The rebuilder is the executor's, wrapped
 around the actions, never inside them.
 
-**Decided (2026-10-21). No incremental query layer; edges are paths.** The
-write-up *Incremental computation, build systems, and inspectable graphs*
+**Decided (2026-10-21; the constructor 2026-10-26). No incremental query
+layer; edges are paths; the analysis declares artifacts.** The write-up
+*Incremental computation, build systems, and inspectable graphs*
 (2026-10-14) separates three responsibilities: an incremental query engine
-for planning (Acar, Adapton, DICE), a symbolic graph constructor (Chris
-Done's applicative-wired monad), and an executor (*Build Systems à la
-Carte*). Lattice builds the executor (§11) and neither of the other two
-now.
+for planning (Acar, Adapton, DICE), a graph constructor (Chris Done's is
+an applicative-wired monad), and an executor (*Build Systems à la Carte*).
+Lattice builds the executor (§11) and a graph constructor of its own
+shape, below, and no query engine.
 
 - *No query engine.* What cabal-install's `Rebuild` monad caches between
   runs is obsolete (the solver plan and the source hashes: the lock is the
@@ -989,12 +995,56 @@ now.
   is the producer-of-path relation over them, which is Ninja's and Buck2's
   shape and what the export (§13) proved complete. A symbolic `Value`
   applicative would be a second edge language saying the same thing.
+- *The analysis declares artifacts (2026-10-26).* A unit's analysis makes
+  its nodes through an internal eDSL in Buck2's shape: a monad in which an
+  action declares its outputs and binds them, and gets back an
+  *artifact* for each, a path whose producer is known. An action's inputs
+  are artifacts, and an artifact comes from one of three places: an
+  output some action of the analysis binds, a source file, or a field of
+  a dependency's provider, whose files are artifacts. A declared output
+  is relative to its owner (the unit, or the component) and is resolved
+  to a path in one place, after the analysis, so the analysis does not
+  know the layout: the project's build directory today (§17), the store
+  (§9) at M0. Running the monad yields the first-order IR of this section
+  unchanged; the executor and the export see nothing of the eDSL. What it
+  adds is checks. An output declared and not bound, or bound twice, is an
+  analysis error; a source may not lie under an output directory; and a
+  discovery edge's file may name only declared artifacts and sources, so
+  that a dynamic output adding edges and never nodes is checked when the
+  file is read rather than assumed. The wiring is still paths: an
+  artifact *is* the path, minted by its producer instead of recomputed by
+  its consumer.
 
-*Proposed, later.* An internal eDSL in the applicative-wired shape, a
-monad that registers nodes and an applicative that wires their outputs
-into inputs, for the analysis to construct the graph with, if it reads
-better than building the IR by hand. It would produce the same first-order
-IR and change nothing in the executor.
+  Why: building the IR by hand meant every consumer recomputed its
+  producers' paths, by kind (every compile read every preprocessed and
+  generated module of its component) or after the fact (a configure
+  edge's outputs were what the components read under the unit's
+  directory that no other edge wrote), and a path recomputed wrongly was
+  silently a source, which builds stale instead of failing. The
+  per-module split (§10) multiplies those places: a node per module and
+  way, home interfaces through the discovery edge, `.hs-boot` files, stub
+  headers. So the constructor comes before the split (`PLAN.md`).
+  Buck2's `ctx.actions.declare_output` and Bazel's `declare_file` are the
+  precedent, with their error for an output declared and never written;
+  Shake's `need` over paths, which is how the hand-built IR wired its
+  edges too, makes a mistyped path a source; Go's `*Action` nodes with pointers between them give nodes an
+  identity at the price of edges that are not paths; cabal and stack have
+  no graph to construct.
+
+  Commands stay as they are (above): a GHC action keeps its options
+  record, and declaring the action checks that every input file the
+  record names is among its artifacts. *Later:* a command value whose
+  inputs are collected from its arguments, Buck2's `cmd_args`, would make
+  that check a construction; it is not proposed yet.
+
+*Rejected: the applicative-wired constructor* (proposed for later,
+2026-10-21 to 2026-10-26). A monad that registers nodes and an
+applicative that wires their outputs into inputs. The applicative half
+exists so that analysis can compute with what an action outputs, which
+this section rules out (analysis is a pure function of the plan and the
+providers); without it, wiring is passing a value already in hand, and a
+symbolic layer would be the second edge language the bullet above
+rejects.
 
 **The proof that the graph is complete is that Ninja can run it (§13).** A
 Ninja file is a first-order action graph and nothing else: rules with a
@@ -2294,6 +2344,13 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   that it links the package: the whole build path is in one place and is
   replaced function by function as the milestones land. Replaced by the
   per-module build (M0).
+- **The graph is built by hand** (§8, 2026-10-26).
+  `Latti.Analysis.Component` yields a component's steps, and
+  `Latti.Export.componentEdges` turns them into edges by recomputing the
+  paths between them, by kind; the edges between units are lists of paths
+  in the export's context. Replaced before M0's per-module split by the
+  artifact-declaring constructor, with the export unchanged
+  (`PLAN.md`, "Before M0: the graph constructor").
 - **`ghc --make` per component** (§10): the compile node is one `--make`
   per component and way, made exact by the module graph's makefile
   (§11). For a workspace package, replaced at M0 by one module-graph node
