@@ -35,8 +35,13 @@ Rules for this phase:
 - When proposing a feature, say what cabal and stack do today, what Buck2,
   `cargo` or `uv` do, and what Lattice should do and why. Prefer one
   recommendation to a survey of options.
-- Do not relitigate items marked decided in `DESIGN.md`. If new evidence
-  contradicts one, say so once, with the evidence, and let the user decide.
+- Items marked decided in `DESIGN.md` are the current answer, not a fixed
+  constraint. Do not reopen one by accident or without a reason. When
+  there is a reason (new evidence, a better design, a cost the decision
+  did not foresee), say plainly that it would change the decision,
+  recommend the change, and let the user decide. Do not design around a
+  decision the reason undermines, or argue that a proposal leaves it
+  intact when it does not.
 - Feature cuts are decisions too. When something is deliberately left out,
   record it in `DESIGN.md` with the reason, so the question is not reopened
   by accident.
