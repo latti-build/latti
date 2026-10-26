@@ -310,6 +310,16 @@
   (major1) == 0 && (major2) <  7 || \
   (major1) == 0 && (major2) == 7 && (minor) <= 2)
 #endif /* MIN_VERSION_tar */
+/* package template-haskell-2.23.0.0 */
+#ifndef VERSION_template_haskell
+#define VERSION_template_haskell "2.23.0.0"
+#endif /* VERSION_template_haskell */
+#ifndef MIN_VERSION_template_haskell
+#define MIN_VERSION_template_haskell(major1,major2,minor) (\
+  (major1) <  2 || \
+  (major1) == 2 && (major2) <  23 || \
+  (major1) == 2 && (major2) == 23 && (minor) <= 0)
+#endif /* MIN_VERSION_template_haskell */
 /* package text-2.1.2 */
 #ifndef VERSION_text
 #define VERSION_text "2.1.2"
@@ -463,10 +473,10 @@
 #endif /* MIN_TOOL_VERSION_strip */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-5eb7a28a758c61fb99859153df7d364169f08f164eb40e64bd12b1c03ba4814b"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-e5ab870ef5007643f1c2ad18f46ff94612b574b8f68254bb57b85bee406b43eb"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-5eb7a28a758c61fb99859153df7d364169f08f164eb40e64bd12b1c03ba4814b"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-e5ab870ef5007643f1c2ad18f46ff94612b574b8f68254bb57b85bee406b43eb"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

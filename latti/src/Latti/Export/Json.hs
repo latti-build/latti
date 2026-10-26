@@ -27,13 +27,14 @@ import qualified Data.Map as Map
 
 -- | The plan, each unit with its record's steps and its edges.
 encodeGraph :: ElaboratedSharedConfig -> ConcreteInstallPlan -> Graph -> J.Value
-encodeGraph shared plan Graph{graphRoot, graphSources, graphUnits} =
+encodeGraph shared plan Graph{graphRoot, graphSources, graphHelpers, graphUnits} =
     case encodePlanAsJson shared plan unitFields of
         J.Object fields ->
             J.object $
                 fields
                     ++ [ "root" J..= J.String graphRoot
                        , "sources" J..= map edgeToJ graphSources
+                       , "helpers" J..= map edgeToJ graphHelpers
                        ]
         other -> other
   where

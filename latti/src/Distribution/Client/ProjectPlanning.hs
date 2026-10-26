@@ -373,6 +373,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                     packageDBs
                     (distTempDirectory distDirLayout)
                     pkgConfigBuildInfo
+                    (toolchainInstalled toolchain)
 
         -- Get the solver's install plan: from the lock when there is one,
         -- without solving, or else by running the solver. Nothing of it is

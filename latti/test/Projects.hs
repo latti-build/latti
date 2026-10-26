@@ -149,7 +149,7 @@ projects =
         , -- A file of the package that nothing reads is no input.
           Edit "NOTES.txt" "read by nothing" "still read by nothing"
         , UpToDate ["build", "--locked"]
-        , -- A header CPP includes, which ghc -M reports.
+        , -- A header CPP includes, which the module graph reports.
           Edit "include/greeting.h" "\"hello\"" "\"hello again\""
         , Latti ["build", "--locked"]
         , RunsAndPrints "discovered" "hello again\nmessage\n42\n"

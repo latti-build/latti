@@ -78,7 +78,7 @@ import Data.IORef
 import Data.List (isPrefixOf, stripPrefix)
 import Data.Map (Map)
 import qualified Data.Map as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
@@ -191,10 +191,10 @@ edgeRules rt =
         , ruleDiscovered = discoveredInputs
         }
 
--- | The engine's graph: every unit's edges. The fetch and unpack edges
--- are left out (above).
+-- | The engine's graph: every unit's edges and the helpers' (the
+-- dependency plugin's). The fetch and unpack edges are left out (above).
 engineGraph :: Runtime -> Graph -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey Edge)
-engineGraph rt g = Engine.graph (edgeRules rt) (concatMap unitGraphEdges (graphUnits g))
+engineGraph rt g = Engine.graph (edgeRules rt) (graphHelpers g ++ concatMap unitGraphEdges (graphUnits g))
 
 -- | The edges by their unit.
 unitsByEdge :: Graph -> Map EdgeKey (ConcreteUnit, UnitBuild)
@@ -254,30 +254,30 @@ sourceTree dist = go
 -- | Run an edge's commands in order, with the directories of its outputs
 -- in place first, as Ninja makes them, and its output where the unit's
 -- goes: a workspace unit's to the terminal, a dependency's to its log
--- file, and a test run's to the terminal, one at a time.
+-- file, and a test run's to the terminal, one at a time. A helper's
+-- edge, which is no unit's, goes to the terminal.
 runEdge :: Runtime -> Edge -> IO ()
-runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
-    let (unit, _) = unitOf rt e
-        uid = installedUnitId unit
-        logFile = unitLogFile rtSettings rtShared unit
+runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole, rtUnitOf} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
-    -- The first edge of a unit starts its log, and says so in a parallel
-    -- build, as cabal-install's store builds did.
-    first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
-    when first $ do
-        for_ logFile $ \f -> do
-            createDirectoryIfMissing True (takeDirectory f)
-            removeFileForcibly f
-        when (buildSettingNumJobs rtSettings > 1 && not (elabLocalToProject (unitPlan unit))) $
-            progressMessage rtLogger ProgressBuilding (prettyShow (packageId unit))
     let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
-    case (edgePool, logFile) of
-        (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
-        (_, Just f) -> withBuildLog rtLogger f run
-        (_, Nothing) -> run rtLogger (detached stderr)
-
-unitOf :: Runtime -> Edge -> (ConcreteUnit, UnitBuild)
-unitOf Runtime{rtUnitOf} e = fromMaybe (error ("runEdge: no unit for " ++ edgeKey e)) (Map.lookup (edgeKey e) rtUnitOf)
+    case Map.lookup (edgeKey e) rtUnitOf of
+        Nothing -> run rtLogger (detached stderr)
+        Just (unit, _) -> do
+            let uid = installedUnitId unit
+                logFile = unitLogFile rtSettings rtShared unit
+            -- The first edge of a unit starts its log, and says so in a
+            -- parallel build, as cabal-install's store builds did.
+            first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
+            when first $ do
+                for_ logFile $ \f -> do
+                    createDirectoryIfMissing True (takeDirectory f)
+                    removeFileForcibly f
+                when (buildSettingNumJobs rtSettings > 1 && not (elabLocalToProject (unitPlan unit))) $
+                    progressMessage rtLogger ProgressBuilding (prettyShow (packageId unit))
+            case (edgePool, logFile) of
+                (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
+                (_, Just f) -> withBuildLog rtLogger f run
+                (_, Nothing) -> run rtLogger (detached stderr)
 
 -- | A unit that is not the project's own builds to a log file.
 unitLogFile :: BuildTimeSettings -> ElaboratedSharedConfig -> ConcreteUnit -> Maybe FilePath
@@ -509,9 +509,10 @@ buildGraph logger settings env db g = do
     return (unitOutcomes rt g result, db')
 
 -- | What happened to each unit, from what happened to its edges. A unit
--- fails with the first of its edges that failed on its own; one whose
--- edges only waited on another unit's failure did not build because of
--- that dependency.
+-- fails with the first of its edges that failed on its own, or of the
+-- helper edges they waited on, which no other unit's report would name;
+-- one whose edges only waited on another unit's failure did not build
+-- because of that dependency.
 unitOutcomes :: Runtime -> Graph -> Result EdgeKey -> BuildOutcomes
 unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
     Map.fromList
@@ -523,15 +524,26 @@ unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
         let logFile = unitLogFile rtSettings rtShared unit
             failures = [(e, f) | e <- edges, Just (Failed f) <- [Map.lookup (edgeKey e) result]]
             own = [r | (e, f) <- failures, Just r <- [direct e f]]
+            helpers = [r | (_, Upstream k) <- failures, Just r <- [helperFailure k]]
             dependents =
                 [ DependentFailed (packageId dep)
                 | (_, Upstream k) <- failures
                 , Just (dep, _) <- [Map.lookup k (rtUnitOf rt)]
                 , installedUnitId dep /= installedUnitId unit
                 ]
-         in case own ++ dependents of
+         in case own ++ helpers ++ dependents of
                 reason : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
                 [] -> Right BuildResult{buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = logFile}
+
+    -- The failure of a helper edge, followed from the producer an edge
+    -- waited on to the one that failed on its own.
+    helperEdges = Map.fromList [(edgeKey e, e) | e <- graphHelpers g]
+    helperFailure k = do
+        e <- Map.lookup k helperEdges
+        Failed f <- Map.lookup k result
+        case f of
+            Upstream k' -> helperFailure k'
+            _ -> direct e f
 
     direct e f = case f of
         ActionFailed ex -> Just (phase e ex)
@@ -574,10 +586,13 @@ checkGraph logger settings env db g = do
                   -- not the reason worth printing.
                   stale = [if edgePool e == Just ConsolePool then "test run" else showReason (graphRoot g) r | (e, Stale r) <- ofEdges]
                   downstream = [k | (_, Downstream k) <- ofEdges, maybe True ((/= installedUnitId unit) . installedUnitId . fst) (Map.lookup k (rtUnitOf rt))]
-                  status = case (stale, downstream) of
-                    (r : _, _) -> UnitStale r
-                    ([], _ : _) -> UnitStale "dependency rebuilt"
-                    ([], []) -> UnitUpToDate
+                  -- A helper's edge is no unit's (the dependency plugin).
+                  helper = [k | k <- downstream, Map.notMember k (rtUnitOf rt)]
+                  status = case (stale, helper, downstream) of
+                    (r : _, _, _) -> UnitStale r
+                    ([], _ : _, _) -> UnitStale "dependency plugin rebuilt"
+                    ([], [], _ : _) -> UnitStale "dependency rebuilt"
+                    ([], [], []) -> UnitUpToDate
             ]
 
 -- | Why an edge runs, with paths relative to the root.

@@ -55,8 +55,9 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
                 , rUnitDirs = [(unitBuildDirectory (unitGraphUnit g), prettyShow (installedUnitId (unitGraphUnit g))) | g <- graphUnits graph]
                 , rTools = tools graph
                 , rLibDir = graphCompilerLibDir
+                , rDist = graphDistDirectory
                 }
-        (statements, generated) = unzip (map (statement r) (graphSources graph ++ concatMap unitGraphEdges (graphUnits graph)))
+        (statements, generated) = unzip (map (statement r) (graphSources graph ++ graphHelpers graph ++ concatMap unitGraphEdges (graphUnits graph)))
         body = unlines (concat statements ++ [""] ++ phonies)
         header =
             [ "# The build of the project as latti plans it, for " ++ prettyShow (graphPlatform graph) ++ " and " ++ prettyShow graphCompilerId ++ "."
@@ -139,6 +140,8 @@ data Renderer = Renderer
     -- ^ The variable of each tool, its default and its path here.
     , rLibDir :: FilePath
     -- ^ The compiler's library directory, @${ghc_libdir}@ in a command.
+    , rDist :: FilePath
+    -- ^ The project's build directory.
     }
 
 -- | The tools the graph may run, by variable, each with its default and
@@ -154,7 +157,7 @@ tools graph =
         [(variable name, (defaultName path, path)) | (name, path) <- graphPrograms graph]
             ++ concat
                 [ toolOf c
-                | e <- graphSources graph ++ concatMap unitGraphEdges (graphUnits graph)
+                | e <- graphSources graph ++ graphHelpers graph ++ concatMap unitGraphEdges (graphUnits graph)
                 , c <- edgeCommands e
                 ]
   where
@@ -247,15 +250,20 @@ generatedInputs r c = case c of
     _ -> []
 
 -- | Where a generated input is kept in the export: under the directory
--- named after its unit, at its path under the unit's directory; or
--- under @gen/@ at its path under the root. A sublibrary's or an
--- executable's directory is inside its package's main library's, so the
--- deepest unit directory the path is under is the unit's.
+-- named after its unit, at its path under the unit's directory; at its
+-- path under the build directory, for a helper's (the dependency
+-- plugin's); or under @gen/@ at its path under the root. A sublibrary's
+-- or an executable's directory is inside its package's main library's,
+-- so the deepest unit directory the path is under is the unit's. No
+-- path in the export names the build directory, which projects keep out
+-- of version control by its name (@dist-latti/@), at any depth.
 stored :: Renderer -> FilePath -> FilePath
-stored Renderer{rRoot, rExport, rUnitDirs} path =
+stored Renderer{rRoot, rExport, rUnitDirs, rDist} path =
     case sortOn (negate . length . fst) [(dir, unit) | (dir, unit) <- rUnitDirs, path `isUnder` dir] of
         (dir, unit) : _ -> rExport </> unit </> relativePath dir path
-        [] -> rExport </> "gen" </> relativePath rRoot path
+        []
+            | path `isUnder` rDist -> rExport </> relativePath rDist path
+            | otherwise -> rExport </> "gen" </> relativePath rRoot path
 
 -- | One command as the shell runs it, given the shell's directory: the
 -- text, the files written for it, and the shell's directory after it.

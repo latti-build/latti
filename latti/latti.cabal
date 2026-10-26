@@ -19,6 +19,7 @@ author:        Cabal Development Team, Andrea Bedini
 maintainer:    andrea@bedini.au
 build-type:    Simple
 extra-doc-files: README.md
+extra-source-files: helpers/Latti/Plugin/MakeDeps.hs
 
 common warnings
     ghc-options: -Wall -Widentities -Wcompat -Wincomplete-uni-patterns
@@ -53,6 +54,7 @@ library
         Latti.Namespace
         Latti.Orchestration
         Latti.Plan
+        Latti.Plugin
         Latti.Process
         Latti.ProjectFile
         Latti.Provider
@@ -264,6 +266,7 @@ library
       , process    >= 1.6.15.0 && < 1.7
       , random     >= 1.2      && < 1.4
       , stm        >= 2.0      && < 2.6
+      , template-haskell >= 2.19 && < 2.24
       , text       >= 1.2.3.0  && < 2.2
       , transformers >= 0.5.6  && < 0.7
       , tar        >= 0.7      && < 0.8

@@ -60,6 +60,7 @@ import Latti.Analysis.Sources (ComponentSources (..), buildTargetDirOf, inventor
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
+import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
 
@@ -68,17 +69,19 @@ import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
+import Distribution.Simple.BuildPaths (mkSharedLibName)
 import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.Compiler
 import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureScriptInvocation)
 import Distribution.Simple.Flag (flagToList, fromFlag, pattern Flag, pattern NoFlag)
 import Distribution.Simple.LocalBuildInfo
+import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess (Preprocessor (..))
 import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (GhcMode (..), GhcOptions (..), renderGhcOptions, splitRTSArgs)
+import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), renderGhcOptions, splitRTSArgs)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -95,7 +98,7 @@ import qualified Distribution.Utils.Path as Path
 import Distribution.Version (mkVersion)
 import Network.URI (uriToString)
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, guard)
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (dropWhileEnd, isPrefixOf)
 import Data.Map (Map)
@@ -130,6 +133,9 @@ data Graph = Graph
     -- name: what the commands name a tool by its path may refer to.
     , graphSources :: [Edge]
     -- ^ The fetch and unpack edges, one set per package from a repository.
+    , graphHelpers :: [Edge]
+    -- ^ The edges of what the units' edges run that no unit builds: the
+    -- dependency plugin, when a discovery edge runs it (DESIGN.md §10).
     , graphUnits :: [UnitGraph]
     -- ^ The units, in the plan's order.
     }
@@ -320,16 +326,23 @@ planGraph logger root dist env settings plan builds = do
             | InstallPlan.Configured unit <- InstallPlan.reverseTopologicalOrder plan
             , Just build <- [Map.lookup (installedUnitId unit) builds]
             ]
+        plugin = dependencyPlugin dist env
     -- Dependencies first: a unit's edges wait for what its dependencies'
     -- edges write.
     unitGraphs <-
         foldM
             ( \done (unit, build) -> do
-                g <- unitGraph logger root env settings plan provs (Map.fromList [(installedUnitId (unitGraphUnit d), d) | d <- done]) unit build
+                g <- unitGraph logger root env settings plan provs plugin (Map.fromList [(installedUnitId (unitGraphUnit d), d) | d <- done]) unit build
                 return (done ++ [g])
             )
             []
             units
+    -- The plugin's edges, when an edge runs it: a plan of dependencies
+    -- alone has no discovery edge.
+    let helpers = case plugin of
+            Just Plugin{pluginReads, pluginEdges}
+                | or [any (`elem` pluginReads) (edgeImplicitInputs e) | g <- unitGraphs, e <- unitGraphEdges g] -> pluginEdges
+            _ -> []
     return
         Graph
             { graphRoot = root
@@ -339,6 +352,7 @@ planGraph logger root dist env settings plan builds = do
             , graphCompilerLibDir = fromMaybe "" (Map.lookup "LibDir" (compilerProperties (pkgConfigCompiler (envShared env))))
             , graphPrograms = [(programId prog, programPath prog) | prog <- configuredPrograms (envPrograms env)]
             , graphSources = sourceEdges dist unitGraphs
+            , graphHelpers = helpers
             , graphUnits = unitGraphs
             }
 
@@ -366,6 +380,9 @@ data Context = Context
     , ctxDataDirs :: [(String, EnvValue)]
     -- ^ The @<pkg>_datadir@ variables of the plan's units with data
     -- files, for the programs the plan builds.
+    , ctxPlugin :: Maybe Plugin
+    -- ^ The dependency plugin, when the compiler can run it: what a
+    -- workspace component's discovery edge runs in place of @ghc -M@.
     }
 
 -- | A unit's edges.
@@ -376,12 +393,13 @@ unitGraph ::
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Providers ->
+    Maybe Plugin ->
     -- | The graphs of the units before this one, by unit id.
     Map UnitId UnitGraph ->
     ConcreteUnit ->
     UnitBuild ->
     IO UnitGraph
-unitGraph logger root env settings plan provs done unit build@UnitBuild{..} = do
+unitGraph logger root env settings plan provs plugin done unit build@UnitBuild{..} = do
     let -- A build tool the plan builds: its executable, and the data
         -- files its unit copies, which the tool reads through its
         -- @<pkg>_datadir@ variable.
@@ -419,6 +437,7 @@ unitGraph logger root env settings plan provs done unit build@UnitBuild{..} = do
                         ++ exeDependencyFiles
                 , ctxOrderOnly = maybeToList (unpackedStamp unit build)
                 , ctxDataDirs = [(var, EnvSet dir) | (var, Just dir) <- dataDirsEnvironment plan]
+                , ctxPlugin = plugin
                 }
     (edges, outputs, tests) <- case unitSetup of
         InLibrary -> inLibraryGraph logger env settings plan provs ctx build
@@ -438,6 +457,100 @@ unpackedStamp :: ConcreteUnit -> UnitBuild -> Maybe FilePath
 unpackedStamp unit UnitBuild{unitSource, unitWorkDir} = case unitSource of
     LocalSource -> Nothing
     TarballSource{} -> Just (getSymbolicPath unitWorkDir </> prettyShow (packageName unit) <.> "cabal")
+
+--------------------------------------------------------------------------------
+-- The dependency plugin
+
+-- | The dependency plugin as a build makes it (DESIGN.md §10,
+-- 2026-10-26): from the source latti carries ("Latti.Plugin"), compiled
+-- against the compiler's boot packages into a shared library, and
+-- registered in a package db of its own, which a discovery edge names.
+data Plugin = Plugin
+    { pluginDB :: FilePath
+    , pluginReads :: [FilePath]
+    -- ^ What a discovery edge reads of it: the db's cache, and the
+    -- library, which may change when the record does not.
+    , pluginEdges :: [Edge]
+    }
+
+-- | The plugin, under the project's build directory, when the compiler
+-- can run it ('pluginSupported') and the boot packages it imports are
+-- installed, the dependencies of the compiler's own @ghc@ package.
+-- Otherwise a discovery edge runs @ghc -M@.
+dependencyPlugin :: FilePath -> BuildEnvironment -> Maybe Plugin
+dependencyPlugin dist BuildEnvironment{envShared, envPrograms, envInstalled} = do
+    let comp = pkgConfigCompiler envShared
+        platform = pkgConfigPlatform envShared
+    guard (pluginSupported comp)
+    ghc <- lookupProgram ghcProgram envPrograms
+    ghcPkg <- lookupProgram ghcPkgProgram envPrograms
+    ghcInfo <-
+        case [ipi | (version, ipis) <- PackageIndex.lookupPackageName envInstalled (mkPackageName "ghc"), version == compilerVersion comp, ipi <- ipis] of
+            ipi : _ -> Just ipi
+            [] -> Nothing
+    let ghcDeps = ghcInfo : mapMaybe (PackageIndex.lookupUnitId envInstalled) (IPI.depends ghcInfo)
+    deps <- for pluginDependencies $ \name ->
+        case [IPI.installedUnitId ipi | ipi <- ghcDeps, packageName ipi == name] of
+            uid : _ -> Just uid
+            [] -> Nothing
+    let dir = dist </> "helpers" </> pluginPackage
+        source = dir </> "Latti" </> "Plugin" </> "MakeDeps.hs"
+        objectDir = dir </> "build"
+        library = objectDir </> mkSharedLibName platform (compilerId comp) (mkUnitId pluginPackage)
+        interface = objectDir </> "Latti" </> "Plugin" </> "MakeDeps.dyn_hi"
+        object = objectDir </> "Latti" </> "Plugin" </> "MakeDeps.dyn_o"
+        db = dir </> "package.db"
+        conf = db </> pluginPackage <.> "conf"
+        cache = db </> "package.cache"
+        what = "the dependency plugin"
+        run program args responseArgs =
+            Run
+                { runDirectory = dir
+                , runProgram = Tool (programId program) (programPath program)
+                , runArguments = args
+                , runResponseFile = responseArgs
+                , runEnvironment = []
+                , runAbsolute = False
+                }
+        -- Built as the Makefile of ghc-make-deps builds it: in the way
+        -- the compiler loads plugins, with the dynamic suffixes it looks
+        -- for, against the boot packages by id and nothing else.
+        compile =
+            run ghc [] . Just $
+                ["--make", "-shared", "-dynamic", "-fPIC", "-dynload", "deploy", "-hisuf", "dyn_hi", "-osuf", "dyn_o"]
+                    ++ ["-hide-all-packages", "-no-user-package-db", "-package-env", "-"]
+                    ++ concat [["-package-id", prettyShow uid] | uid <- deps]
+                    ++ ["-this-unit-id", pluginPackage, "-outputdir", objectDir, "-o", library, source]
+        recache = run ghcPkg ["recache", "--package-db=" ++ db] Nothing
+        record =
+            unlines
+                [ "name: " ++ pluginPackage
+                , "version: 0"
+                , "id: " ++ pluginPackage
+                , "key: " ++ pluginPackage
+                , "exposed: True"
+                , "exposed-modules: " ++ pluginModule
+                , "import-dirs: ${pkgroot}/build"
+                , "library-dirs: ${pkgroot}/build"
+                , "dynamic-library-dirs: ${pkgroot}/build"
+                , "hs-libraries: HS" ++ pluginPackage
+                , "depends: " ++ unwords (map prettyShow deps)
+                ]
+    return
+        Plugin
+            { pluginDB = db
+            , pluginReads = [cache, library]
+            , pluginEdges =
+                [ edge "write" ("write " ++ what) [source] [] [Write source pluginSource]
+                , (edge "ghc" ("ghc dyn: " ++ what) [library, interface] [source] [Exec compile])
+                    { edgeImplicitOutputs = [object]
+                    }
+                , edge "write" ("write " ++ takeFileName conf ++ ": " ++ what) [conf] [] [Write conf (toUTF8LBS record)]
+                , (edge "ghc-pkg" ("register " ++ what) [cache] [conf] [Exec recache])
+                    { edgeImplicitInputs = [library, interface]
+                    }
+                ]
+            }
 
 --------------------------------------------------------------------------------
 -- In-library units
@@ -593,13 +706,14 @@ withInstallDirTemplates f lbi =
 -- the 'Discover' edge writes.
 --
 -- A workspace unit's compiles also say what they read (DESIGN.md §11,
--- 2026-10-22): a discovery edge runs @ghc -M@ before them and gives them
--- the modules' sources and CPP includes through a dyndep file; each
+-- 2026-10-22): a discovery edge runs the dependency plugin, or @ghc -M@
+-- with a compiler the plugin is not for, before them and gives them the
+-- modules' sources and CPP includes through a dyndep file; each
 -- compile dumps its interfaces, whose usages name what Template Haskell
 -- read; a C or C++ source's compile writes the C compiler's dependency
 -- file.
 componentEdges :: Context -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action] -> [Edge]
-componentEdges ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxLocal, ctxSourceDir} lbi target ComponentSources{sourcesFound} actions =
+componentEdges ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxLocal, ctxSourceDir, ctxPlugin} lbi target ComponentSources{sourcesFound} actions =
     discoveryEdges ++ foldStrips (mapMaybe actionEdge actions)
   where
     progdb = withPrograms lbi
@@ -620,21 +734,29 @@ componentEdges ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     found = map a sourcesFound
     compileInputs = ordNub (found ++ preprocessOutputs ++ autogenOutputs)
 
-    -- The module graph, from @ghc -M@ with the flags of the first
-    -- compile, for a workspace unit: the makefile, and the dyndep file
-    -- that gives every compile edge of the component its modules'
-    -- sources and CPP includes.
+    -- The module graph, from the dependency plugin, or @ghc -M@, with the
+    -- flags of the first compile, for a workspace unit: the makefile (and
+    -- the plugin's JSON), and the dyndep file that gives every compile
+    -- edge of the component its modules' sources and CPP includes. The
+    -- two write the same makefile.
     componentDir = a (buildTargetDirOf lbi (targetCLBI target))
     makefile = componentDir </> "modules.make"
+    moduleJson = componentDir </> "modules.json"
     dyndepFile = componentDir </> "modules.dyndep"
     compiles = [(af out, opts) | step@Compile{compileOptions = opts} <- steps, out : _ <- [actionOutputs step]]
     discovery = case compiles of
         (_, opts) : _ | ctxLocal -> Just opts
         _ -> Nothing
     discoveryEdges =
-        [ (edge "depend" ("ghc -M: " ++ what) [dyndepFile] compileInputs [RemoveFile makefile, Exec (ghcRun ctx progdb (dependOptions opts)), dyndep])
-            { edgeImplicitOutputs = [makefile]
-            , edgeImplicitInputs = ctxImplicit
+        [ ( edge
+                "depend"
+                (maybe "ghc -M: " (const "module graph: ") ctxPlugin ++ what)
+                [dyndepFile]
+                compileInputs
+                ([RemoveFile makefile] ++ [RemoveFile moduleJson | Just _ <- [ctxPlugin]] ++ [Exec (ghcRun ctx progdb (dependOptions opts)), dyndep])
+          )
+            { edgeImplicitOutputs = makefile : [moduleJson | Just _ <- [ctxPlugin]]
+            , edgeImplicitInputs = ctxImplicit ++ maybe [] pluginReads ctxPlugin
             , edgeOrderOnly = ctxOrderOnly
             , edgeDiscovered = [Depfile (dyndepFile <.> "d") ctxRoot]
             }
@@ -648,11 +770,26 @@ componentEdges ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                     , dyndepDepfile = dyndepFile <.> "d"
                     }
         ]
-    dependOptions opts =
-        opts
-            { ghcOptMode = Flag GhcModeDepAnalysis
-            , ghcOptExtra = ghcOptExtra opts ++ ["-include-cpp-deps", "-dep-makefile", makefile]
-            }
+    -- The plugin is loaded in the compiler's way, which it is built in:
+    -- dynamic, in place of the compile's way, since @-dynamic@ after
+    -- @-static -dynamic-too@ only gets a warning, and before them GHC
+    -- looks for the plugin's static interface. The plugin's own session
+    -- has no way, as @ghc -M@'s has none.
+    dependOptions opts = case ctxPlugin of
+        Nothing ->
+            opts
+                { ghcOptMode = Flag GhcModeDepAnalysis
+                , ghcOptExtra = ghcOptExtra opts ++ ["-include-cpp-deps", "-dep-makefile", makefile]
+                }
+        Just Plugin{pluginDB} ->
+            opts
+                { ghcOptMode = NoFlag
+                , ghcOptDynLinkMode = Flag GhcDynamicOnly
+                , ghcOptExtra =
+                    ghcOptExtra opts
+                        ++ ["-package-db", pluginDB, "-plugin-package", pluginPackage, "--frontend", pluginModule, "-ffrontend-opt", moduleJson]
+                        ++ ["-include-cpp-deps", "-dep-makefile", makefile]
+                }
 
     -- The interface dumps, under the component's build directory. GHC
     -- names a dump after the module's source path, so a source path that

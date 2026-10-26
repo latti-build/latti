@@ -16,7 +16,7 @@ Existing pieces, all sibling checkouts of this repository unless noted.
 | PubGrub solver | `../pubgrub-hs` | split into `pubgrub` (the solver over any domain) and `pubgrub-cabal` (the cabal domain); solves real Hackage packages; automatic flags searched on request; constraint seeds and the conflict set of a failure; `build-tool-depends` and `setup-depends` carried for a namespace solve of their own with a preference (all as of 2026-10-19); less memory than cabal on every measured problem | no public sublibraries; one source, not an ordered list; host platform only; being integrated into `latti/` (§3, "the solver in `latti/`") |
 | Hackage index reader | inside `pubgrub-hs`; its derived index copied into `latti-hackage` (2026-10-21) | reads the cached `01-index.tar`; every release parsed once into a CBOR derived index. In latti, `latti update` extends the store with every revision and the solver reads releases from it; `pubgrub-hs` keeps its own copy until latti is published | latti's other index access is still the inherited `IndexUtils`, which reads through `hackage-security`; should become its own package over `haskell-tuf` |
 | TUF client | `../haskell-tuf` | four packages (`tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`), 251 tests, one scenario per attack in the specification | never run against real Hackage; interoperability with python-tuf metadata untested |
-| module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12`; as a frontend it finds no home module by name until it sets `ghcMode = MkDepend` itself (found and checked 2026-10-26, `DESIGN.md` §10) | bundled in `latti` as one module (`DESIGN.md` §10, 2026-10-26): its three live modules merged (`MakeDeps.Graph` is dead), the mode fix, `MIN_VERSION_ghc` for the supported range, the embedding splice, and the actions that build it against the project GHC and load it |
+| module graph | `../ghc-make-deps` | GHC frontend plugin emitting the graph as Makefile and JSON (out-of-tree GHC MR !11994); pinned to `ghc ^>= 9.12`; as a frontend it finds no home module by name until it sets `ghcMode = MkDepend` itself (found and checked 2026-10-26, `DESIGN.md` §10) | bundled in `latti` and the discovery edge on a dynamic GHC 9.12 (2026-10-26, "Before M0: the dependency plugin" below); left: `MIN_VERSION_ghc` for more versions, a static build, the JSON read at M0 |
 | build-system primitives | `../build-systems-a-la-carte` | the `build` reference library; an experimental framework with Shake-like and Buck2-like systems and a cross-process orchestrator | nothing production-shaped |
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker | frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env` | reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
@@ -498,6 +498,44 @@ reasons change), and the export is unchanged.
 
 M0 then splits the compile node per module and puts the
 content-addressed store behind the `Store` interface.
+
+### Before M0: the dependency plugin in `latti/` (2026-10-26)
+
+Done 2026-10-26, as decided in `DESIGN.md` §10 the same day; the
+departures are in §17. The discovery edge of executor step 5 runs the
+plugin in place of `ghc -M` where the compiler can run it.
+
+- **The source.** `latti/helpers/Latti/Plugin/MakeDeps.hs`: the three
+  live modules of `ghc-make-deps` in one, GHC's licence in its header,
+  with three changes: the session's mode is `MkDepend`, the makefile is
+  the one `-dep-makefile` names, and the JSON goes to the file the
+  frontend option names. ASCII, so that its bytes are its characters.
+- **`Latti.Plugin`.** The source, embedded by a Template Haskell splice
+  with `addDependentFile` (`template-haskell` joins the library's
+  dependencies), and the names a build uses: module, package and unit id
+  `latti-make-deps`, its boot packages, and `pluginSupported` (GHC 9.12,
+  `GHC Dynamic`).
+- **The edges.** `Latti.Export.dependencyPlugin`, the graph's
+  `graphHelpers`, under `dist-latti/helpers/latti-make-deps/`: write the
+  source, compile it with `-shared -dynamic -hisuf dyn_hi -osuf dyn_o`
+  against the boot packages by id (taken from the installed `ghc`'s
+  record, through the new `envInstalled`), write its record, recache its
+  db. They are in the graph only when a discovery edge reads them. The
+  discovery edge loads it with `-package-db`, `-plugin-package` and
+  `--frontend`, in the dynamic way in place of the compile's (`-dynamic`
+  after `-static -dynamic-too` only warns), and reads the db's cache and
+  the library.
+- **The build and the export.** `Latti.Build` runs the helper edges with
+  the units', a helper's output on the terminal, and a helper's failure
+  reported by each unit that waited on it; the dry run says "dependency
+  plugin rebuilt". The Ninja export stores a generated input under the
+  build directory at its path below it, so that no path of the export
+  names `dist-latti`, which projects ignore at any depth: the plugin's
+  source would otherwise never have been committed.
+
+Left: the `MIN_VERSION_ghc` range and the CI that compiles it per GHC;
+the static build, for Windows; reading the JSON, which M0 does; the plugin
+in the store.
 
 ### Before M0: the solver in `latti/` (2026-10-19)
 

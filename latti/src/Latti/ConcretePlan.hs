@@ -68,6 +68,7 @@ import Distribution.Simple.Compiler
 import Distribution.Simple.Configure (ccLdOptionsBuildInfo, interpretPackageDbFlags)
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.Program (ProgramDb, getDbProgramOutput, pkgConfigProgram, programId, programPath, requireProgramVersion)
+import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import Distribution.Simple.Program.Db (configuredPrograms)
 import Distribution.Simple.Utils (ordNub)
 import Distribution.Types.ComponentName (ComponentName (..), componentNameString)
@@ -119,6 +120,10 @@ data BuildEnvironment = BuildEnvironment
     -- this machine, asked once per set ('queryPkgConfig'), keyed by
     -- 'pkgConfigKey'. Cabal's configure asked per package, at configure
     -- time; the unit's analysis reads the answer from here instead.
+    , envInstalled :: InstalledPackageIndex
+    -- ^ The packages of the compiler's global db and the project's extra
+    -- dbs, as the toolchain probe found them: where the build finds the
+    -- boot packages the dependency plugin is built against (DESIGN.md §10).
     }
 
 buildEnvironment ::
@@ -130,14 +135,17 @@ buildEnvironment ::
     FilePath ->
     -- | What pkg-config says, 'queryPkgConfig'.
     Map [PkgconfigName] PD.BuildInfo ->
+    -- | The installed packages of the package dbs.
+    InstalledPackageIndex ->
     BuildEnvironment
-buildEnvironment shared progdb projectPackageDBs tmpdir pkgConfigBuildInfo =
+buildEnvironment shared progdb projectPackageDBs tmpdir pkgConfigBuildInfo installed =
     BuildEnvironment
         { envShared = shared
         , envPrograms = progdb
         , envPackageDBs = interpretPackageDbFlags False projectPackageDBs
         , envTempDirectory = tmpdir
         , envPkgConfigBuildInfo = pkgConfigBuildInfo
+        , envInstalled = installed
         }
 
 -- | The pkg-config packages a component depends on, as the key of

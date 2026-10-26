@@ -1293,7 +1293,8 @@ project's build directory, which is the interim and not the design (§17).
   discovery edge is `ghc -M`, which gives the import and CPP edges
   without per-module options, package dependencies or preprocessor. If
   MR !11994 lands, the GHC versions that have it use GHC's own flag. The
-  `latti` package uses `ghc -M` on every GHC until M0 (§17).
+  `latti` package runs the plugin on a dynamic GHC 9.12 and `ghc -M` on
+  any other (§17).
 - **A persistent GHC worker** avoids per-module startup cost. Reference:
   MercuryTechnologies/ghc-persistent-worker, whose frontend plugin turns
   GHC into a server reading requests on stdin and answering on stdout,
@@ -1491,18 +1492,22 @@ its dry run and its two-level job control. It is M0's engine, built in the
   and GHC's own check then compiles nothing. M0's per-module traces make
   it exact.
 
-**Decided (2026-10-22). Until per-module compilation, the `--make` node
-is made exact by `ghc -M`** (the `latti` package today, §17). It applies
-to workspace units only; a tarball unit's sources do not change under the
-build, since the lock pins its hash.
+**Decided (2026-10-22; the plugin 2026-10-26). Until per-module
+compilation, the `--make` node is made exact by the component's module
+graph** (the `latti` package today, §17). It applies to workspace units
+only; a tarball unit's sources do not change under the build, since the
+lock pins its hash.
 
-- The discovery edge runs GHC's own `-M` with `-include-cpp-deps` and
-  `-dep-makefile FILE`, with the compile's own flags and module names,
-  which writes, per module, its source, its CPP includes (the
-  force-included macros header, the package's headers, `ghcversion.h`,
-  system headers) and the interfaces of the home modules it imports. That
-  is everything the `--make` node needs, and since it is a plain GHC
-  command, no helper is built and the export needs none.
+- The discovery edge runs the dependency plugin (§10), or GHC's own `-M`
+  with a compiler the plugin does not run on, with `-include-cpp-deps`
+  and `-dep-makefile FILE` and the compile's own flags and module names.
+  Both write the same makefile: per module, its source, its CPP includes
+  (the force-included macros header, the package's headers,
+  `ghcversion.h`, system headers) and the interfaces of the home modules
+  it imports. That is everything the `--make` node needs. The plugin also
+  writes its JSON beside the makefile, which nothing reads until M0. It is
+  built by edges of its own, from its bundled source, which the export
+  carries and compiles with `ghc`; `ghc -M` needs no helper.
 - One discovery edge per component, before its compile edges. The
   makefile becomes two files: the dyndep file every compile edge of the
   component names, adding the sources and CPP includes (the interfaces
@@ -1648,7 +1653,10 @@ largest departure from cabal's default. Leaning yes.
     rules, with and without a response file, both `restat`, so a `ghc
     --make` that rewrote nothing does not cascade. Generated inputs
     (autogen modules, the macros header, each unit's `${pkgroot}` record)
-    are stored under the export, one directory per unit id, and copied
+    are stored under the export, one directory per unit id, and a
+    helper's (the dependency plugin's source and record, §10) at its path
+    under the build directory, so that no path of the export names
+    `dist-latti`, which projects ignore at any depth; all are copied
     into place by their edges; the registration is the copy of the record
     into the unit's db and a `ghc-pkg recache`, and a dependent's compile
     reads the dependency's `package.cache` and stamp. No latti helper
@@ -1684,7 +1692,7 @@ largest departure from cabal's default. Leaning yes.
     absolute path), so the `<pkg>_datadir` variables are in the
     environment of every preprocessor run and test run, absolute through
     `root`. A strip is a command of the edge that wrote its target, since
-    Ninja has no in-place edit. The `ghc -M` conversion (§11) and the
+    Ninja has no in-place edit. The module graph's conversion (§11) and the
     discovery of the C sources c2hs wrote are generated `sh` scripts on
     every platform. The rpaths of a dynamic way under the root become
     relative, which is wrong at run time (§9, known limit). Test suites
@@ -2205,9 +2213,10 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   per-unit program lookup stays in the interpreter.
 - The executor (§11, 2026-10-21): `latti-engine` replaced the `Rebuild`
   monad, the package file monitors, the dry run and the two-level job
-  control; `ghc -M` is the discovery edge of each workspace component
-  (2026-10-22), interface dumps carry Template Haskell's inputs, and the
-  C compiler's dependency files carry headers.
+  control; the module graph is the discovery edge of each workspace
+  component (2026-10-22), from the bundled dependency plugin (§10,
+  2026-10-26) or `ghc -M`, interface dumps carry Template Haskell's
+  inputs, and the C compiler's dependency files carry headers.
 - Scripts (§15) and `repl` (2026-10-08) are removed: the repl targets, the
   in-memory build style, the multi-repl pruning and the
   promised-dependency flags that existed only for it. `repl` is rebuilt
@@ -2233,10 +2242,17 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   replaced function by function as the milestones land. Replaced by the
   per-module build (M0).
 - **`ghc --make` per component** (§10): the compile node is one `--make`
-  per component and way, made exact by `ghc -M` (§11), on every GHC: the
-  dependency plugin is not bundled yet (§10). Replaced at M0 by one
-  module-graph node, the plugin's where the GHC is in its range, and one
-  compile node per module.
+  per component and way, made exact by the module graph's makefile
+  (§11). Replaced at M0 by one module-graph node and one compile node per
+  module, which reads the plugin's JSON.
+- **The dependency plugin is built per project, for one GHC** (§10). Its
+  edges build it under the project's build directory
+  (`dist-latti/helpers/latti-make-deps/`), not into the store (§9), and
+  only for a dynamic GHC 9.12: a static GHC, the usual one on Windows,
+  gets `ghc -M`, since the plugin's static build is untested, and so does
+  any other version, since its source covers GHC 9.12 alone. The
+  `MIN_VERSION_ghc` range and the CI that compiles it per version are to
+  come.
 - **No store; one build style under the project's build directory** (§9;
   decided 2026-10-15). Every unit, workspace package or dependency, has a
   directory `dist-latti/build/<unit>/`, where `<unit>` is the unit id with
