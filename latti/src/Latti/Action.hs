@@ -132,6 +132,9 @@ data Step
         { archiveTarget :: SymbolicPath Pkg File
         , archiveObjects :: [SymbolicPath Pkg File]
         , archiveCandidates :: Maybe Candidates
+        , archiveStrip :: Bool
+        -- ^ Strip the archive once it is written: stripping libraries is
+        -- on.
         }
     | -- | A library's objects combined into one for GHCi, through
       -- @ld -r@.
@@ -148,20 +151,15 @@ data Step
         { linkWay :: BuildWay
         , linkOptions :: GhcOptions
         , linkCandidates :: Maybe Candidates
+        , linkStrip :: Bool
+        -- ^ Strip the output once it is linked: an executable, with
+        -- stripping executables on.
         }
     | -- | A foreign library is linked under the name that gives it its
       -- soname and renamed to its target name.
       Rename
         { renameFrom :: SymbolicPath Pkg File
         , renameTo :: SymbolicPath Pkg File
-        }
-    | -- | @strip@ over a linked binary, or a static library, when
-      -- stripping is on; the file is stripped in place.
-      Strip
-        { stripTarget :: SymbolicPath Pkg File
-        , stripLibrary :: Bool
-        -- ^ A static library rather than an executable: @strip@ takes
-        -- different options, and some platforms strip no libraries.
         }
 
 -- | One line naming the action, for the debug log.
@@ -181,7 +179,6 @@ actionName Action{actionComponent, actionStep} =
         Link{linkWay, linkOptions} ->
             "link " ++ way linkWay ++ " " ++ concatMap getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
         Rename{renameFrom, renameTo} -> "rename " ++ getSymbolicPath renameFrom ++ " to " ++ getSymbolicPath renameTo
-        Strip{stripTarget} -> "strip " ++ getSymbolicPath stripTarget
   where
     way StaticWay = "static"
     way DynWay = "dynamic"
@@ -209,7 +206,6 @@ actionInputs step = case step of
     CombineObjects{combineObjects, combineCandidates} -> map getSymbolicPath combineObjects ++ candidates combineCandidates
     Link{linkOptions, linkCandidates} -> ghcInputs linkOptions ++ candidates linkCandidates
     Rename{renameFrom} -> [getSymbolicPath renameFrom]
-    Strip{stripTarget} -> [getSymbolicPath stripTarget]
   where
     ghcInputs opts = map getSymbolicPath (fromNubListR (ghcOptInputFiles opts))
     candidates Nothing = []
@@ -245,7 +241,6 @@ actionOutputs step = case step of
     CombineObjects{combineTarget} -> [getSymbolicPath combineTarget]
     Link{linkOptions} -> map getSymbolicPath (flagToList (ghcOptOutputFile linkOptions))
     Rename{renameTo} -> [getSymbolicPath renameTo]
-    Strip{stripTarget} -> [getSymbolicPath stripTarget]
 
 autogenFileName :: AutogenFile -> FilePath
 autogenFileName (AutogenModule modName (Suffix ext)) = ModuleName.toFilePath modName <.> ext

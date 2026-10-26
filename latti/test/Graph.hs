@@ -150,6 +150,14 @@ cases =
         )
         (Left [SourceUnderOutputs (at Unit "B.o") Unit])
     , Case
+        "a candidate under an owner, which may be written or not"
+        ( run $ do
+            c <- candidate (at Unit "build/A.chs.c")
+            obj <- declare (at Unit "build/A.chs.o")
+            action noInputs{explicitInputs = [c]} (Outputs [obj] []) "cc"
+        )
+        (Right [node "cc" [at Unit "build/A.chs.o"] [at Unit "build/A.chs.c"]])
+    , Case
         "a source beside the outputs, not under them"
         ( run $ do
             src <- source (at Project "build/v/A.hs")

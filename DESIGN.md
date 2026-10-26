@@ -1201,8 +1201,10 @@ Per unit, after its components:
 - *install includes* and *install data files*: one copy node per file
   into the unit's `include/` and `data/`, from planning queries (the
   header lookup, the glob), so that a dependent sees exactly what an
-  installed package would (§9). *strip*: a node of its own over a binary
-  or a static library when stripping is on. There is no copy phase and no
+  installed package would (§9). *strip*: the last command of the link
+  or archive node over a binary or a static library when stripping is
+  on, never a node of its own, since it writes the file in place and a
+  file has one writer. There is no copy phase and no
   image: one build style, every unit's outputs land in its own directory
   (§9, §17).
 - *abi hash*: `ghc --abi-hash` over the library's modules, reading its
@@ -2364,13 +2366,14 @@ exceptions, not changes to it; `PLAN.md` orders their removal, and
   that it links the package: the whole build path is in one place and is
   replaced function by function as the milestones land. Replaced by the
   per-module build (M0).
-- **The graph is built by hand** (§8, 2026-10-26).
-  `Latti.Analysis.Component` yields a component's steps, and
-  `Latti.Export.componentEdges` turns them into edges by recomputing the
-  paths between them, by kind; the edges between units are lists of paths
-  in the export's context. Replaced before M0's per-module split by the
-  artifact-declaring constructor, with the export unchanged
-  (`PLAN.md`, "Before M0: the graph constructor").
+- **Part of the graph is built by hand** (§8, 2026-10-26). A
+  component's nodes are made by the constructor, but from steps that
+  name their paths, which become artifacts where they enter (the
+  output declared at that path, or a source); the unit edges (fetch,
+  unpack, Setup phases, registration, test runs) are built by hand, and
+  the edges between units are lists of paths in the export's context.
+  Replaced before M0's per-module split (`PLAN.md`, "Before M0: the
+  graph constructor").
 - **`ghc --make` per component** (§10): the compile node is one `--make`
   per component and way, made exact by the module graph's makefile
   (§11). For a workspace package, replaced at M0 by one module-graph node

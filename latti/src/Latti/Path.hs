@@ -14,6 +14,7 @@ module Latti.Path (
     RelPath,
     PathError (..),
     relPath,
+    relPathUnder,
     segments,
     renderRelPath,
 
@@ -23,6 +24,7 @@ module Latti.Path (
     resolve,
 ) where
 
+import Data.List (isPrefixOf)
 import System.FilePath (hasDrive, isAbsolute, isPathSeparator, joinPath, normalise, splitDirectories, (</>))
 
 -- | A path below some directory: no segment is empty, @.@ or @..@.
@@ -55,6 +57,17 @@ relPath path
     | otherwise = Right (RelPath parts)
   where
     parts = filter (`notElem` ["", "."]) (splitDirectories path)
+
+-- | The path below the directory, when it is the directory or under it,
+-- segment by segment as both are spelled: for a path that comes from
+-- code that does not root its paths, at the boundary.
+relPathUnder :: FilePath -> FilePath -> Maybe RelPath
+relPathUnder dir path
+    | dirParts `isPrefixOf` pathParts = either (const Nothing) Just (relPath (joinPath (drop (length dirParts) pathParts)))
+    | otherwise = Nothing
+  where
+    dirParts = splitDirectories (normalise dir)
+    pathParts = splitDirectories (normalise path)
 
 segments :: RelPath -> [String]
 segments (RelPath parts) = parts

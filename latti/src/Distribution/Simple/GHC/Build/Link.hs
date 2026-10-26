@@ -299,32 +299,32 @@ linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candida
     linkWay :: BuildWay -> [Step]
     linkWay = \case
       ProfWay ->
-        Archive{archiveTarget = profileLibFilePath, archiveObjects = objectsOf ProfWay, archiveCandidates = candidatesOf ProfWay}
+        Archive{archiveTarget = profileLibFilePath, archiveObjects = objectsOf ProfWay, archiveCandidates = candidatesOf ProfWay, archiveStrip = False}
           : [ CombineObjects{combineTarget = ghciProfLibFilePath, combineObjects = objectsOf ProfWay, combineCandidates = candidatesOf ProfWay}
             | withGHCiLib lbi
             ]
       ProfDynWay ->
-        [Link{linkWay = ProfDynWay, linkOptions = ghcProfSharedLinkArgs (objectsOf ProfDynWay), linkCandidates = candidatesOf ProfDynWay}]
+        [Link{linkWay = ProfDynWay, linkOptions = ghcProfSharedLinkArgs (objectsOf ProfDynWay), linkCandidates = candidatesOf ProfDynWay, linkStrip = False}]
       DynWay ->
-        Link{linkWay = DynWay, linkOptions = ghcSharedLinkArgs (objectsOf DynWay), linkCandidates = candidatesOf DynWay}
+        Link{linkWay = DynWay, linkOptions = ghcSharedLinkArgs (objectsOf DynWay), linkCandidates = candidatesOf DynWay, linkStrip = False}
           -- The .gbc files were built with DynWay if both are enabled.
-          : [ Link{linkWay = DynWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf DynWay), linkCandidates = bytecodeCandidatesOf DynWay}
+          : [ Link{linkWay = DynWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf DynWay), linkCandidates = bytecodeCandidatesOf DynWay, linkStrip = False}
             | withBytecodeLib lbi
             ]
       StaticWay ->
         concat
-          [ [ Archive{archiveTarget = vanillaLibFilePath, archiveObjects = objectsOf StaticWay, archiveCandidates = candidatesOf StaticWay}
+          [ [ Archive{archiveTarget = vanillaLibFilePath, archiveObjects = objectsOf StaticWay, archiveCandidates = candidatesOf StaticWay, archiveStrip = False}
             | withVanillaLib lbi
             ]
           , [ CombineObjects{combineTarget = ghciLibFilePath, combineObjects = objectsOf StaticWay, combineCandidates = candidatesOf StaticWay}
             | withVanillaLib lbi && withGHCiLib lbi
             ]
-          , [ Link{linkWay = StaticWay, linkOptions = ghcStaticLinkArgs (objectsOf StaticWay), linkCandidates = candidatesOf StaticWay}
+          , [ Link{linkWay = StaticWay, linkOptions = ghcStaticLinkArgs (objectsOf StaticWay), linkCandidates = candidatesOf StaticWay, linkStrip = False}
             | withStaticLib lbi
             ]
           , -- The .gbc files were built with `DynWay` if `DynWay` is enabled. Otherwise (this case),
             -- the files are produced alongside `StaticWay`.
-            [ Link{linkWay = StaticWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf StaticWay), linkCandidates = bytecodeCandidatesOf StaticWay}
+            [ Link{linkWay = StaticWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf StaticWay), linkCandidates = bytecodeCandidatesOf StaticWay, linkStrip = False}
             | withBytecodeLib lbi && (DynWay `notElem` wantedWays)
             ]
           ]
@@ -347,7 +347,7 @@ linkExecutable
   -- ^ Candidate objects
   -> Step
 linkExecutable linkerOpts (way, buildOpts) targetDir targetName lbi candidateObjs =
-  Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag target}, linkCandidates = candidateObjs}
+  Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag target}, linkCandidates = candidateObjs, linkStrip = False}
   where
     baseOpts = buildOpts way
     linkOpts =
@@ -380,7 +380,7 @@ linkFLib
   -- ^ Candidate objects
   -> [Step]
 linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir candidateObjs =
-  [ Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag outFile}, linkCandidates = candidateObjs}
+  [ Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag outFile}, linkCandidates = candidateObjs, linkStrip = False}
   , Rename{renameFrom = outFile, renameTo = targetDir </> makeRelativePathEx (flibTargetName lbi flib)}
   ]
   where

@@ -51,6 +51,10 @@ cases =
     , Case "joined" (fmap segments ((<>) <$> relPath "a/b" <*> relPath "c")) (Right ["a", "b", "c"])
     , Case "resolved" (resolve (const top) (Rooted () (either (error . show) id (relPath "src/A.hs")))) (top </> "src" </> "A.hs")
     , Case "the root resolved" (resolve (const top) (Rooted () mempty)) top
+    , Case "below a directory" (segments <$> relPathUnder top (top </> "src" </> "A.hs")) (Just ["src", "A.hs"])
+    , Case "the directory itself, below it" (segments <$> relPathUnder top top) (Just [])
+    , Case "not below a directory" (segments <$> relPathUnder (top </> "src") (top </> "test" </> "A.hs")) Nothing
+    , Case "a sibling with the directory's name as a prefix" (segments <$> relPathUnder (top </> "src") (top </> "src2" </> "A.hs")) Nothing
     , Case "rendered" (renderRelPath (either (error . show) id (relPath "src/A.hs"))) ("src" </> "A.hs")
     ]
         ++ if windows

@@ -113,18 +113,12 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
             , (source, name) <- sourcesDataFiles
             ]
 
-    -- Stripping, when asked for: a node over the linked binary or the
-    -- static library (DESIGN.md §8).
-    let strip =
-            concat
-                [ case step of
-                    Link{linkOptions}
-                        | not isLib, stripExes lbi -> [Strip{stripTarget = out, stripLibrary = False} | Flag out <- [ghcOptOutputFile linkOptions]]
-                    Archive{archiveTarget}
-                        | stripLibs lbi -> [Strip{stripTarget = archiveTarget, stripLibrary = True}]
-                    _ -> []
-                | step <- link
-                ]
+    -- Stripping, when asked for: of the linked binary or the static
+    -- library, by the action that writes it (DESIGN.md §8).
+    let strip step = case step of
+            Link{} | not isLib, stripExes lbi -> step{linkStrip = True}
+            Archive{} | stripLibs lbi -> step{archiveStrip = True}
+            _ -> step
 
     let steps =
             concat
@@ -133,8 +127,7 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
                 , [Discover{discoverCandidates = sources, discoverOutput = discovered} | Just (discovered, sources) <- [candidates]]
                 , compile
                 , extras
-                , link
-                , strip
+                , map strip link
                 , installIncludes
                 , dataFiles
                 ]

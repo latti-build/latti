@@ -39,6 +39,7 @@ module Latti.Analysis.Graph (
     runAnalysis,
     declare,
     source,
+    candidate,
     Inputs (..),
     noInputs,
     Outputs (..),
@@ -48,6 +49,7 @@ module Latti.Analysis.Graph (
     -- * What it yields
     Node (..),
     AnalysisError (..),
+    renderAnalysisError,
 ) where
 
 import Latti.Path
@@ -67,8 +69,8 @@ import System.FilePath (normalise, splitDirectories, (</>))
 -- Artifacts
 
 -- | A path as the analysis holds it, with where it comes from: a source
--- file, or an output some action binds. Made only by 'source' and
--- 'output'.
+-- file, an output some action binds, or a candidate. Made only by
+-- 'source', 'output' and 'candidate'.
 data Artifact root = Artifact
     { artifactPath :: Rooted root
     , _artifactOrigin :: Origin
@@ -78,6 +80,7 @@ data Artifact root = Artifact
 data Origin
     = Source
     | Produced Int
+    | Candidate
     deriving (Eq, Ord, Show)
 
 -- | An output declared below a root, which one action must bind.
@@ -178,6 +181,15 @@ source path = Analysis $ do
     modify' $ \st -> st{stSources = path : stSources st}
     return (Artifact path Source)
 
+-- | A file an action may write and may not, which no action can declare,
+-- since an output must exist after its action ran: the C source @c2hs@
+-- writes beside a module only when the module needs one (DESIGN.md §8).
+-- The actions that read it wait for the one that may write it, and a
+-- discovery edge says whether it did. Under an output directory, and no
+-- source.
+candidate :: Rooted root -> Analysis root n (Artifact root)
+candidate path = return (Artifact path Candidate)
+
 -- | What an action reads. The explicit inputs are the files its command
 -- names; the implicit ones it reads without naming; the order-only ones
 -- must exist first and are not read. The dyndep input is the file of a
@@ -236,6 +248,15 @@ actionNaming named Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dynde
             { stBound = foldr (\o -> Map.insertWith (+) (outputId o) 1) (stBound st) outputs
             , stNodes = node : stNodes st
             }
+
+-- | One line saying what is wrong, with the paths resolved: an error is a
+-- bug in the analysis, and its reader wants the files.
+renderAnalysisError :: Layout root -> AnalysisError root -> String
+renderAnalysisError layout e = case e of
+    NotBound p -> "no action writes the declared output " ++ resolve layout p
+    BoundTwice p -> "more than one action writes " ++ resolve layout p
+    SourceUnderOutputs p owner -> "the source " ++ resolve layout p ++ " is under " ++ layout owner ++ ", which holds outputs: no action declares it"
+    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " names " ++ f ++ ", which is not one of its inputs"
 
 failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}

@@ -575,7 +575,26 @@ not to accept.
    (what a relative path accepts, per platform) and `graph` (a case per
    check). The root type and the layout of the project's build
    directory are step 2's.
-2. **The components through it.** latti's root type (the project, the
+2. **The components through it.** Done for the nodes (2026-10-26):
+   `Latti.Export.componentNodes` makes a component's nodes in the
+   monad in place of `componentEdges`. Every step's outputs are declared
+   first, the by-kind groups (generated, preprocessed, compiled, extra)
+   are those outputs' artifacts, and a path a step names becomes an
+   artifact where it enters (`artifactAt`): the output declared there,
+   one of `c2hs`'s candidates (`Latti.Analysis.Graph.candidate`), for a
+   Configure unit a file its script wrote, or a source, which the check
+   refuses under the unit's directory. The configure action is made in
+   the unit's analysis after the components, binding what they read
+   under the unit's directory that nothing declares, the old rule; its
+   edge still goes first. Stripping is a field of the link and archive
+   steps (`Strip` is gone). The roots are the unit's directory, its
+   sources, and a whole path from code that does not root yet
+   (`Unrooted`); the nodes' paths are resolved back into the edges.
+   Checked: the JSON and Ninja exports of latti and of every fixture
+   are byte-identical but for the configure fixture's JSON, whose
+   `.buildinfo` path lost a `/./` (it came unnormalised from
+   `findHookedPackageDesc`; a rooted path is normalised, and Ninja
+   rendered it relative already). Left of step 2: latti's root type (the project, the
    build directory, a unit's directory, a package's unpacked sources,
    the compiler's installation, a tool's directory) and its layout, and
    the export's edges with rooted paths: the build resolves them, and the
