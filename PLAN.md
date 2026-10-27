@@ -646,14 +646,39 @@ not to accept.
    Checked as before: the Ninja exports byte-identical; the JSON ones
    differ where an argument's path is now written absolute.
 
-   Left of step 2 after that: the steps (`Latti.Action`), holding their
-   commands, the inventory (`Latti.Analysis.Sources`) and the providers
-   hold rooted paths in place of `SymbolicPath`, converted where the
-   package description and the inherited path functions hand one over, so
-   that the analysis makes rooted paths rather than having them found;
-   `rootIn` then serves only what step 3 has not reached. The
-   preprocessors' invocations are built as commands in the vendored
-   `PreProcess`.
+   The steps (done 2026-10-27). The vendored GHC build modules yield
+   `Distribution.Simple.GHC.Build.Steps.GhcStep`, the options record and
+   Cabal's paths; `Latti.Analysis.Component` turns each into a
+   `Latti.Action.Step`, which holds its command and, as fields, what the
+   command line does not say (its outputs, its interface dumps, a C
+   source's dependency file, whether it reads the source tree). What
+   `Latti.Export` added to a workspace unit's options moved there with
+   it, told by `Discovery` which plugin the unit may load: the module
+   graph is a step, `Depend`; the depfile flags are path pieces, in two
+   new `GhcOptions` fields rendered where the text options were.
+   `Latti.Export` reads nothing of `GhcOptions`. `Step` takes its path
+   type as a parameter, and `componentNodes` roots a component's steps
+   with one `fmap` where they enter, Cabal naming a path relative to the
+   package directory or absolute; the unit's analysis keys its outputs
+   and artifacts by rooted path, and resolves them only for the
+   commands. Checked: with the steps holding commands, the previous
+   latti and this one write byte-identical exports of the same tree;
+   rooted, twenty descriptions of latti's export and the hooks fixture's
+   lose a leading `./` (`hsc2hs ./Network/Socket/Types.hsc`, a source
+   under `hs-source-dirs: .`), a description naming a source by its
+   rooted path, which is normalised.
+
+   Left of step 2: the paths are rooted by the deepest root they lie
+   under (`rootIn`), at that boundary, since Cabal's code names the unit's
+   build directory relative to the package, like its sources; the
+   analysis makes rooted paths itself once latti's code names the build
+   directory (step 5). The inventory (`Latti.Analysis.Sources`) keeps its
+   `SymbolicPath`s, since its reader is the vendored code, which would
+   only turn rooted paths back; it moves with step 5. The providers' paths
+   are step 3's. The preprocessors' invocations are still text, built in
+   the vendored `PreProcess`; building them as commands is what lets the
+   Ninja renderer stop searching a preprocessor's arguments for the
+   root.
 3. **The units through it.** Providers carry artifacts (the db stamp,
    the interface and library directories, a Configure unit's
    `.buildinfo`), and `ctxImplicit` and `ctxOrderOnly` go. The unit
@@ -760,7 +785,9 @@ plan. Nothing changes what `latti build` produces, except step 1, which
 makes it wait for another latti on the same project.
 
 **What exists.** The compile of a component is data: the `Compile`
-action of `Latti.Action` holds its `GhcOptions`, made by
+action of `Latti.Action` holds its command (since 2026-10-27; the
+`GhcOptions` it is rendered from is the vendored
+`Distribution.Simple.GHC.Build.Steps.GhcStep`'s), made by
 `Latti.Analysis.Component.componentActions` from the unit's projected
 `LocalBuildInfo` (`Latti.Provider.localBuildInfo`) and the inventory of
 its sources (`Latti.Analysis.Sources.inventory`). Two callers make that
@@ -867,7 +894,8 @@ are not serialised: nothing locks `dist-latti/`.
       and the extra sources as step 0 found they must be. Nothing is
       compiled. Every step is the build's own action, so the rebuilder
       that skips a preprocessed module that is up to date applies.
-   3. *The unit file.* The `Compile` action's `GhcOptions` with the mode,
+   3. *The unit file.* The `Compile` step's `GhcOptions` (the vendored
+      `GhcStep`'s, before it is rendered) with the mode,
       the output directories, the way and its suffixes, the optimisation
       level, the job count and the verbosity removed; `-working-dir` the
       unit's package directory; `-this-package-name` the package name

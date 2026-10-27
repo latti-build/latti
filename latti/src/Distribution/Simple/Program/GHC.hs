@@ -68,9 +68,9 @@ import qualified Data.Set as Set
 import qualified System.Process as Process
 
 normaliseGhcArgs :: Maybe Version -> PackageDescription -> [String] -> [String]
-normaliseGhcArgs (Just ghcVersion) PackageDescription{..} ghcArgs
+normaliseGhcArgs (Just ghcVersion) PackageDescription{..} givenArgs
   | ghcVersion `withinRange` supportedGHCVersions =
-      argumentFilters . filter simpleFilters . filterRtsArgs $ ghcArgs
+      argumentFilters . filter simpleFilters . filterRtsArgs $ givenArgs
   where
     supportedGHCVersions :: VersionRange
     supportedGHCVersions = orLaterVersion (mkVersion [8, 0])
@@ -90,7 +90,7 @@ normaliseGhcArgs (Just ghcVersion) PackageDescription{..} ghcArgs
     checkGhcFlags :: forall m. Monoid m => ([String] -> m) -> m
     checkGhcFlags fun =
       mconcat
-        [ fun ghcArgs
+        [ fun givenArgs
         , checkComponentFlags libBuildInfo pkgLibs
         , checkComponentFlags buildInfo executables
         , checkComponentFlags testBuildInfo testSuites
