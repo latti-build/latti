@@ -18,7 +18,9 @@ copyright:     2003-2025, Cabal Development Team (Cabal, cabal-install-solver, c
 author:        Cabal Development Team, Andrea Bedini
 maintainer:    andrea@bedini.au
 build-type:    Simple
-extra-doc-files: README.md
+extra-doc-files:
+    CHANGELOG.md
+    README.md
 extra-source-files: helpers/Latti/Plugin/MakeDeps.hs
 
 common warnings
