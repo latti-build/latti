@@ -5,7 +5,7 @@
 -- plan; "Latti.LockedPlan" builds the plan from it, as it does from a
 -- lock, so solving and reading a lock end in the same place.
 --
--- One solve per namespace (@DESIGN.md@ §5, 2026-10-14):
+-- One solve per namespace (@DESIGN.md@ §5):
 --
 -- * __The main plan__ is one solve, with the project's packages as its
 --   roots (their test suites and benchmarks included, §6) and the
@@ -140,7 +140,7 @@ solve logger world = do
         Right chosen -> solveNamespaces logger env (\_ _ -> Nothing) chosen
 
 -- | Resolve a project the lock does not fit, moving as little of the lock
--- as the solver allows (@DESIGN.md@ §5, 2026-10-10).
+-- as the solver allows (@DESIGN.md@ §5).
 --
 -- Every package the lock has in the main plan is held: the solver may only
 -- take it at its locked version, from source, with its locked automatic

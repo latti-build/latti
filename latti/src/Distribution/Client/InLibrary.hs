@@ -1,17 +1,15 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PatternSynonyms #-}
 
--- | What of Cabal's in-library build the export still asks for, on the
+-- | What of Cabal's in-library build the export asks for, on the
 -- 'LocalBuildInfo' that "Latti.Provider" projects from the plan node:
 -- a Configure unit's configure action, which runs the package's
 -- @configure@ script and merges the @.buildinfo@ it writes (DESIGN.md
 -- §3), and the unit's targets in build order. There is no configure
 -- phase: what Cabal's configure computed is a function of the plan and
--- the build environment (DESIGN.md §8).
---
--- The build phase that was here, latti's own driver over
--- "Latti.Analysis.Component"'s actions, went on 2026-10-21: the engine
--- runs the export's edges of those actions ("Latti.Build").
+-- the build environment (DESIGN.md §8). There is no build phase either:
+-- the engine runs the export's edges of "Latti.Analysis.Component"'s
+-- actions ("Latti.Build").
 module Distribution.Client.InLibrary (
     configureAction,
     componentTargets,
@@ -91,12 +89,13 @@ sanityCheckHookedBuildInfo _ _ = return ()
 
 -- | The unit's targets, in build order: what the build flags name, or
 -- every component of the unit. Nothing is carried from one component to
--- the next: Cabal's driver registered each library of a per-package build
--- into an internal package db for the components after it, and put the
--- package's own build tools on their path, but an in-library unit is one
--- component, or a package too old (@cabal-version@ before 1.8) for its
--- executables to depend on its library or on its build tools; with
--- per-unit package dbs (PLAN.md, action graph step 5) both went.
+-- the next. Cabal's driver registers each library of a per-package build
+-- into an internal package db for the components after it, and puts the
+-- package's own build tools on their path; latti needs neither, because
+-- an in-library unit is one component, or a package too old
+-- (@cabal-version@ before 1.8) for its executables to depend on its
+-- library or on its build tools, and every unit has a package db of its
+-- own.
 componentTargets :: Logger -> Cabal.BuildFlags -> LocalBuildInfo -> IO [TargetInfo]
 componentTargets logger flags lbi = do
     let pkg = localPkgDescr lbi

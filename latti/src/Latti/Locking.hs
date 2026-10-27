@@ -18,11 +18,10 @@
 --   path to report. With a lock, the only change planning can make is to
 --   drop entries the project no longer reaches.
 --
--- The solver inherited from cabal-install resolves for one platform, the one
--- latti runs on, so a lock it writes declares that platform only, and a lock
--- that does not cover the platform latti runs on does not fit the project.
--- Universal resolution across the declared platforms comes with the new
--- solver (@PLAN.md@ M3).
+-- The solver ("Latti.Solve") resolves for one platform, the one latti runs
+-- on, so a lock it writes declares that platform only, and a lock that
+-- does not cover the platform latti runs on does not fit the project.
+-- Universal resolution across the declared platforms is M3's (@PLAN.md@).
 module Latti.Locking (
     LockUse (..),
     usedLock,

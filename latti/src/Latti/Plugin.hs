@@ -1,6 +1,6 @@
 {-# LANGUAGE TemplateHaskell #-}
 
--- | The dependency plugin (DESIGN.md §10, 2026-10-26): its source, which
+-- | The dependency plugin (DESIGN.md §10): its source, which
 -- the @latti@ executable carries, and what a build calls it by. The
 -- plugin is not a module of latti: a build compiles it against the
 -- project's GHC, as a package of its own, and runs it as the frontend of

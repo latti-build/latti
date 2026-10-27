@@ -139,7 +139,7 @@ data LockedPackage = LockedPackage
     -- ^ the automatic flags, as the resolution assigned them
     , lpFor :: Set Namespace
     -- ^ the namespaces the package is in; never empty, and written only
-    -- when it is not the main plan alone (@DESIGN.md@ §5, 2026-10-19)
+    -- when it is not the main plan alone (@DESIGN.md@ §5)
     }
     deriving (Eq, Show)
 

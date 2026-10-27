@@ -18,9 +18,9 @@
 -- directory the answer came from (the programs found, the directories
 -- searched, the package dbs, the @pkg-config@ directories). A run whose
 -- fingerprint matches reads the record; any other probes again. This is
--- the one planning cache left after cabal-install's @Rebuild@ monad went
--- (PLAN.md, "Before M0: the executor", step 4): the plan itself is cheap
--- to recompute, and the lock holds the solver's output.
+-- latti's one planning cache, where cabal-install has its @Rebuild@
+-- monad: the plan itself is cheap to recompute, and the lock holds the
+-- solver's output.
 module Latti.Toolchain (
     Toolchain (..),
     probeToolchain,

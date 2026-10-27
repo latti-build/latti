@@ -1,7 +1,7 @@
 {-# LANGUAGE DeriveFunctor #-}
 
--- | A command's arguments as values (DESIGN.md §8, commands are values,
--- 2026-10-26; Buck2's @cmd_args@). An argument is a list of pieces: text,
+-- | A command's arguments as values (DESIGN.md §8, commands are values;
+-- Buck2's @cmd_args@). An argument is a list of pieces: text,
 -- or a path tagged as an input the program reads, an output it writes, or
 -- a path it is only told (a search directory, an output directory, a
 -- package db). A renderer decides how a path is spelled, relative to the

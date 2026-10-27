@@ -12,8 +12,8 @@
 -- digests of what it wrote. A later run with the same inputs, whose
 -- discovered files still have the same digests, and whose outputs are
 -- still on disk with the same digests, need not run again: that is the
--- two-step lookup of §11 (2026-10-21), as Buck2's dep files and ccache's
--- direct mode do it.
+-- two-step lookup of §11, as Buck2's dep files and ccache's direct mode
+-- do it.
 --
 -- Several traces are kept per key, so that a key whose inputs go back to
 -- an earlier combination is still up to date; the content-addressed store

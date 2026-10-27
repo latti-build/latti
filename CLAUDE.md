@@ -24,9 +24,8 @@ several decided items (`DESIGN.md` §17).
 any design discussion. It marks each item as decided, proposed or open, and
 lists the non-goals with their reasons. Keep this file for how to work in the
 repository; keep `DESIGN.md` for what Lattice is. **`PLAN.md`** is the
-implementation plan: the inventory of existing pieces, what has to be built,
-and the milestones in order. Update it when a milestone lands or the order
-changes.
+implementation plan: the work that remains, in order. Delete an item when it
+lands, and update the order when it changes.
 
 Rules for this phase:
 
@@ -46,8 +45,15 @@ Rules for this phase:
   record it in `DESIGN.md` with the reason, so the question is not reopened
   by accident.
 - When a decision is made in conversation, update `DESIGN.md` in the same
-  session, with the date. Move items between decided, proposed and open
-  rather than duplicating them.
+  session. Move items between decided, proposed and open rather than
+  duplicating them.
+- **No file carries its own history.** Every file states its current
+  content only: no dates of decisions or changes, no "rewritten",
+  "clarified", "was X, now Y", "until DATE", no changelog sections, no
+  done items in `PLAN.md`. The history is in jj. Dates that are data stay:
+  index states, the dataset a measurement used, fixtures and examples.
+  `latti-parsing/CHANGELOG.md` is a release changelog, which is its job;
+  its entries describe the net change of a release, not how it was made.
 - Avoid inheriting cabal's implementation choices by reflex. When a design
   question comes up (store layout, project file, optional stanzas, …), ask
   what Buck2, `uv`, `cargo` and Go do before assuming cabal's answer.
@@ -61,11 +67,10 @@ this repository:
   meaning the `Cabal` build library and `Setup.hs`. The parsers here exist for
   that reason.
 - **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
-  for the field grammars and the `GenericPackageDescription` type (decided
-  2026-09-18). Do not spread that dependency, and do not reimplement the value
+  for the field grammars and the `GenericPackageDescription` type. Do not spread that dependency, and do not reimplement the value
   layer unless the decision is revisited. The `latti/` prototype
-  (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7,
-  2026-10-21), are the documented exceptions; they do not license others.
+  (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7),
+  are the documented exceptions; they do not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
   of Setup executables for Custom packages (and Hooks packages until
   `latti-hooks` exists) and of `latti-hooks` itself. Lattice never links it.
@@ -81,22 +86,23 @@ this repository:
 Rules for keeping `DESIGN.md` coherent:
 
 - One place per decision. When a decision changes, rewrite the sentence
-  where it lives, with the new date. Never append a dated paragraph that
-  leaves an older contradicting sentence standing. Before writing, grep
+  where it lives. Never append a paragraph that leaves an older
+  contradicting sentence standing. Before writing, grep
   `DESIGN.md` for the phrase you are changing and every section the
   change touches; the slogans ("exactly one dynamic step", "never calls
   `ghc --make`") are the ones that go stale.
-- The superseded version moves to the section's *Rejected* list with its
-  reason. Same-day reversals keep only the final decision; the history
-  is in jj.
+- An alternative the design does not take goes in the section's
+  *Rejected* list with its reason, so it is not proposed again by
+  accident. Write it as an alternative and why not, never as the story of
+  when it was in force or replaced.
 - Use the terms in the Vocabulary section. Do not introduce synonyms
   (local package, project package) for a defined term (workspace
   package).
 - A decided item that depends on an open one says so, with a pointer to
   its §16 item. Every §16 entry has: the sections it touches, the
   options, one-way or two-way with the reason, what settles it, when.
-- Closing an open question: move the answer into its section with the
-  date, delete it from §16, renumber, and fix every reference
+- Closing an open question: move the answer into its section, delete it
+  from §16, renumber, and fix every reference
   (`rg '§16' --glob '!DESIGN.md'`).
 - Section numbers §1 to §17 never change; add `###` subsections instead.
 - The design sections (§1 to §15) state the design. What the `latti`
@@ -104,10 +110,10 @@ Rules for keeping `DESIGN.md` coherent:
   from the section it departs from.
 - Evidence tables keep the index date they were measured on.
 - Before ending a design session: re-read every section the session's
-  decisions touch, not only the paragraph written, and check the preamble
-  lists no clarification that the session has since decided.
+  decisions touch, not only the paragraph written.
 - Every milestone in `PLAN.md` that lands triggers a consistency review
-  of `DESIGN.md` of the kind done on 2026-10-23.
+  of `DESIGN.md`: re-read it whole for sentences that later decisions
+  contradict, and rewrite them.
 
 ## Repository layout
 
@@ -119,9 +125,9 @@ root). `differential/` has its own `cabal.project`.
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
-| `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti` will run its actions through it (`PLAN.md`, "Before M0: the executor"). |
+| `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`../pubgrub-hs`); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17, 2026-10-08). |
+| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`../pubgrub-hs`); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
 
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
@@ -210,9 +216,9 @@ Observed in the existing code; follow them in new code.
   them out and give each a module and a total function. Prefer plain data
   (`[Stanza]`) flowing between steps over threaded state.
 - **Names say what they mean.** Rename inherited identifiers when the original
-  name obscures the rule (`sectionizeFields` became `desugar`). When a rule is
+  name obscures the rule (`desugar`, not cabal's `sectionizeFields`). When a rule is
   strange, a comment says what it is and why it exists.
-- **Paths carry their root** (`DESIGN.md` §8, 2026-10-26). In `Latti.*`
+- **Paths carry their root** (`DESIGN.md` §8). In `Latti.*`
   code a path is a `Latti.Path.Rooted`: a root, a value naming a
   directory whose place the layout decides, and a `RelPath` below it,
   which is never absolute and never climbs. It is the one path type of

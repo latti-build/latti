@@ -1,22 +1,6 @@
 # Exact printing and editing
 
-Status: **implemented** (2026-10-09), **rebuilt** (2026-10-12). Proposed and
-implemented the same day. Decided the same day: the default indentation step
-is four spaces (§9), names carry no meaning at this layer (below), and lexer
-warnings play no part in this API. Editing the entries of a list value was
-first placed in this package and moved out the same day, because it needs
-value syntax that the fields format does not define (see Non-goals).
-A cursor (zipper) API with XPath-style paths was proposed and implemented
-the same day (2026-10-12, §15).
-
-**Rebuilt 2026-10-12.** The first implementation attached trivia to tokens
-(each token carried its leading and trailing whitespace as bytes, the model
-of SwiftSyntax and Roslyn) and built the lossless tree after the parse, from
-positions. It was decided that the grammar should build the lossless tree
-directly and that trivia should be tokens in the tree, as in rowan. This
-document now describes that model; [Changes made while
-implementing](#changes-made-while-implementing) lists what each round of
-implementation settled differently from its draft, and why.
+Status: **implemented**, including the cursors and paths of §15.
 
 This document designs an API for editing `.cabal` and `cabal.project` files
 without changing any byte the edit did not ask to change. It sits on the
@@ -49,7 +33,6 @@ belong to that step, not to this document.
 13. [Implementation in the parser](#implementation-in-the-parser)
 14. [Modules](#modules)
 15. [Cursors and paths](#cursors-and-paths)
-16. [Changes made while implementing](#changes-made-while-implementing)
 
 ---
 
@@ -109,7 +92,7 @@ belong to that step, not to this document.
 | `toml_edit` (`cargo add`, `uv add`) | lossless tree; every item carries raw prefix/suffix trivia and its original spelling; new items copy style from their neighbours | the editing model followed here |
 | Go `modfile`, `buildozer` | comments attached to a syntax tree; reprinted in the one canonical style | relies on a canonical format, which `.cabal` does not have |
 | rowan (rust-analyzer) | lossless concrete syntax tree built by the parser; whitespace and comments are tokens in the tree, children of the node that spans them | **the tree model followed here** |
-| SwiftSyntax, Roslyn | lossless tree built by the parser; trivia attached to tokens, split into leading and trailing at the end of the line | the model of the first implementation (2026-10-09) |
+| SwiftSyntax, Roslyn | lossless tree built by the parser; trivia attached to tokens, split into leading and trailing at the end of the line | built by the parser, as here, but trivia are not tokens of their own; not the model followed |
 
 rowan and SwiftSyntax both put a homogeneous, kind-tagged tree underneath
 typed accessors. That layer serves incremental reparse, error-tolerant
@@ -144,6 +127,9 @@ in source order, so:
 ```haskell
 render = B.concat . map tokenText . toList
 ```
+
+`render` concatenates rather than going through a `Builder`: most tokens
+are a few bytes, and a builder's per-chunk cost would dominate.
 
 Every token's text is a slice of the input, so parsing copies nothing.
 Indentation and end-of-file are tokens to the parser, but they consume no
@@ -293,9 +279,8 @@ and `FieldLine`, so both modules can be imported together.
 Why each shape:
 
 - **Colon, braces and quotes are tokens.** Deleting or replacing a neighbour
-  can therefore never take them along. An earlier experiment showed that it
-  does otherwise: deleting a field with an empty value moved its colon onto
-  the previous field's value.
+  can therefore never take them along. Otherwise deleting a field with an
+  empty value moves its colon onto the previous field's value.
 - **Sequences are lists of children.** A block, a value and a header are
   each one list, trivia and syntax in source order. Where only tokens occur
   the list is `[tok]` and the kind tells them apart; where nodes occur it is
@@ -421,7 +406,9 @@ Notes:
   read-only walks instead.
 - **Filtering traversals are lawful only if the update keeps the match.**
   As with `filtered`, an update must not change a matched item's name or
-  arguments. Renaming goes through `itemNameToken` on the item itself.
+  arguments. Renaming goes through the name-token lens at the item's own
+  type: `itemNameToken`, or `fieldNameToken` on the `FieldItem` that
+  `fieldsNamed` focuses, or `sectionNameToken`.
 - **A traversal that matches nothing does nothing.** Callers that require a
   match check `toListOf` first. The examples in §11 do.
 - **`valueLines` and `valueLineAt` rewrite lines in place.** `valueLineAt i`
@@ -431,6 +418,9 @@ Notes:
   through §8.
 - **`block` exposes the raw children.** Editing that list directly bypasses
   all trivia handling. It is there for the cases §8 does not cover.
+- **`Container` has `Traversable` as a superclass.** Edits walk the
+  container's own tokens to decide whether the insertion point starts a
+  line.
 
 ## Editing
 
@@ -489,12 +479,16 @@ matches is a decision for the layer that knows what the fields mean.
   separate it from what precedes the block, not from a sibling. With nothing
   to copy, a section that is not first gets one blank line and anything else
   none. The new item never gets more blank lines than the item it goes in
-  front of has, so a tight group stays tight.
+  front of has, so a tight group stays tight. Law 5 (§12) needs that cap:
+  deleting the new item collapses its blank lines into the following
+  item's, which gives back the original only if they are no more.
 - **Where the new item goes among the trivia.** In front of an item, it goes
   after the lines that are not that item's (everything up to its last blank
   line: a file header, a comment about a group) and before the comment lines
   that are. At the end of a block, it goes in front of the lines that end
   the block, so comments that Rule 2 gave to the block stay with the block.
+  Law 5 forces both: anywhere else, a later deletion of the new item would
+  take comments that are not its own.
 - **Newline before.** Every line of the tree begins with its newline, so a
   new item at the end of a file without a final newline gets one in front
   of it and none after, and the file still ends without one. In front of
@@ -895,12 +889,8 @@ in `test/ExactSpec.hs`.
    file, because it only ever lexes that in a lookahead it then discards, so
    neither does the projection.
 
-**Measured** (2026-10-12): see the README's "Is it faster?". On the
-benchmark corpus `parseDocument` costs about 1.3 times the first
-implementation's `readFields`, and `readFields`, now a projection of it,
-about 1.6 times; `parseDocument` itself is 1.7 times faster than the first
-implementation's, which reconstructed the trivia from positions in three
-passes.
+**Measured** in the README's "Is it faster?": on the benchmark corpus the
+parse is most of the cost of `readFields`, and the projection the rest.
 
 ## Modules
 
@@ -923,19 +913,17 @@ row for the additions.
 
 ## Cursors and paths
 
-Status: **implemented** (2026-10-12). Proposed and implemented the same
-day. Decided the same day: cursors focus items only, positions are
+Status: **implemented**. Cursors focus items only, positions are
 zero-based and in document order, the predicate set is closed, and cursor
-edits delegate to the container edits of §8 (below). What implementation
-settled differently from the draft is in §16.
+edits delegate to the container edits of §8 (below).
 
 The traversals of §7 edit every match at once, which is what a traversal
 means, and the edits of §8 take a container and place a new item by a
 predicate. Four things fall between them:
 
 - **One of several matches.** Names repeat, so "the second `build-depends`
-  in `library`" is a legitimate target. The only way to reach it today is
-  the raw `block` list.
+  in `library`" is a legitimate target. Without a cursor, the only way to
+  reach it is the raw `block` list.
 - **Edits relative to a position.** Insert after this item, delete this
   item, without re-finding it by a predicate that might match another.
 - **Keeping hold of what an edit produced.** `insertItem` returns the
@@ -1024,7 +1012,7 @@ data Pred
 select     :: Path -> Document Token -> [Cursor]
 selectFrom :: Path -> Cursor -> [Cursor]
 showPath   :: Path -> String                     -- /library/build-depends[1]
-traversal  :: Path -> Maybe (forall f. Applicative f => (Item Token -> f (Item Token)) -> Document Token -> f (Document Token))
+traversal  :: Applicative f => Path -> Maybe ((Item Token -> f (Item Token)) -> Document Token -> f (Document Token))
 ```
 
 Internally the cursor is the focus, its left siblings reversed, its right
@@ -1053,6 +1041,12 @@ Why these shapes:
 - **Zero-based, document-order positions.** Consistent with `valueLineAt`,
   and one rule instead of XPath's two. On a backward axis `At 0` is
   therefore the first in the file and `AtLast` the nearest to the focus.
+- **`AtLast`, not `Last`.** `Last` is a `Placement` in `Edit`, and the two
+  modules are meant to be imported together.
+- **The moves and `indexPath` are exported.** The axes are defined by the
+  moves, and callers want `right` more often than `followingSibling`.
+  `indexPath` is how `select` sorts and deduplicates, what a batch of edits
+  would key on, and how the tests say where a focus is.
 - **`cursorAt` finds the innermost item.** An item's extent is its own
   lines (Rule 1), so a blank line between two fields of a section is in
   neither field; `cursorAt` then yields the section, or `Nothing` at the
@@ -1072,9 +1066,16 @@ semantics drop it.
 applied to every match in one pass. It is defined only for paths whose
 axes, in `Has` predicates too, are all `Child`: any other axis can reach
 one item from two contexts, and a traversal that visits a focus twice is
-not lawful. For such paths it returns `Nothing`. As with `fieldsNamed`, a
-traversal with predicates is lawful only if the update keeps the match
-(§7).
+not lawful. For such paths it returns `Nothing`. `Self` is excluded too: at
+the start of a path it would select the document, which is not an item,
+and anywhere else it says nothing a predicate cannot. `Has` predicates are
+held to the same rule because the traversal evaluates them without the
+item's surroundings. As with `fieldsNamed`, a traversal with predicates is
+lawful only if the update keeps the match (§7).
+
+The applicative is a type variable of `traversal`, fixed at the call,
+rather than a rank-2 type inside the `Maybe`, which would need a wrapper
+type to unwrap at every use.
 
 The two agree where both exist:
 
@@ -1098,8 +1099,8 @@ modifySection :: Applicative f => (SectionItem Token -> f (SectionItem Token)) -
 about an edit is in §8 and §9, and it is implemented once, in `insertItem`
 and `deleteItems`, which take a container. A cursor edit rebuilds the
 focused item's container from its frame and siblings, applies the
-container edit, and focuses the result by index. Two additions to §8 make
-that possible, both small:
+container edit, and focuses the result by index. Two small parts of §8
+exist for that:
 
 ```haskell
 data Placement = … | AtIndex Int                       -- among the container's items; clamped
@@ -1211,126 +1212,4 @@ the focus lands.
 | `Latti.Fields.Cursor` | yes | `Cursor`, the axes, `offset`, `extent`, `cursorAt`, `Path` and its evaluators, the cursor edits |
 
 It depends on `Syntax`, `Optics` (for `Container`), `Edit` and `Style`, and
-on nothing new. `Edit` gained `AtIndex` and `deleteItemAt` for it.
-
-## Changes made while implementing
-
-### 2026-10-12: cursors and paths
-
-Settled while implementing §15, the same day it was drafted:
-
-- **`AtLast`, not `Last` (§15).** `Last` is a `Placement` in `Edit`, and the
-  two modules are meant to be imported together.
-- **`traversal` is for `Child` alone (§15).** The draft allowed `Self` too.
-  A `Self` step at the start of a path would select the document, which is
-  not an item, and anywhere else it says nothing a predicate cannot; it was
-  not worth a special case in the traversal. `Has` predicates are held to
-  the same rule, since the traversal evaluates them without the item's
-  surroundings.
-- **`traversal` chooses its applicative at the call (§15).** A rank-2 type
-  inside `Maybe` would need a wrapper type to unwrap at every use; the
-  applicative is a type variable of `traversal` instead, which fixes it for
-  the one use the result typically has.
-- **The moves and `indexPath` are exported (§15).** The axes are defined by
-  the moves, and callers want `right` more often than `followingSibling`.
-  `indexPath` is how `select` sorts and deduplicates, and what a batch of
-  edits would key on; it is also how the tests say where a focus is.
-- **`modifyField` and `modifySection` (§15).** The line edits take a
-  `FieldItem`, not an `Item`; the draft's example did not type-check.
-- **Siblings are raw children, not gaps (§15).** The gap form needs the
-  whole container to know whether a gap starts a line, and `insertItem`
-  decomposes the container again anyway. Raw children keep the cursor
-  simple; a move costs the trivia it skips.
-- **`delete` on an item a cursor cannot reach again.** When the deleted
-  item was the last in the document, no item is left to focus; the document
-  comes back as the `Left`, rather than a `Maybe` that loses it.
-
-### 2026-10-12: the parser builds the tree, and trivia are tokens
-
-Decided before implementing: the grammar builds the lossless tree directly,
-rather than reconstructing it from positions after the parse, and trivia are
-tokens in the tree rather than bytes attached to tokens. The tree stays
-typed. Settled while implementing:
-
-- **Items hold their indentation (§4, §5).** The draft made nodes tight,
-  with the indentation among the siblings. An edit on a section or a field
-  reached through a traversal then could not know its own indentation,
-  which `inferLocal` needs for an empty body and `insertValueLine` for a
-  continuation line. The whitespace directly in front of the name is now the
-  item's, mid-line too.
-- **An item runs to the end of its last line (§4).** With tight nodes, the
-  whitespace after `Extensions:     ` and the comment after `library --
-  main` with nothing under it sat in the parent, after the item, and filling
-  the value or the body put them after the new text. The same held for the
-  spaces after a closing brace (`}   `): inserting an item after the braced
-  one put them after the new item. Found by `differential --edits` on
-  Hackage (happstack-data 6.0.0), hence `bracedAfter`.
-- **Trailing trivia is absorbed, not consumed (§13).** The draft had the
-  grammar claim Rule 2's comment lines and the rest of a header line as it
-  went. The line fuzzer found that this moves error positions: a parse that
-  fails after the claim reports the failure past what the original never
-  consumed. `absorbAll` places the trivia after the enclosing block has
-  lexed it. Found by `differential --fuzz-lines`.
-- **Absorbing in two steps is not absorbing once (§13).** A first version
-  absorbed the last item of a nested block inside the block and again from
-  outside, and a blank line left behind by the first step cut a comment
-  line from the second step's claim. The line fuzzer found it as a failure
-  of law 4.
-- **Nothing after the last syntax token is warned about (§6).** The
-  original lexes the trivia at the end of a file only in lookaheads it
-  discards, so a blank line with a non-breaking space there is not warned
-  about. Found by `differential --fuzz-lines`.
-- **A final comment line is claimed without a newline after it (§4).** The
-  first implementation only claimed whole lines, so a commented-out last
-  line of a file went to the end-of-file token. There is no such token any
-  more, and the comment belongs with the block.
-- **Deleting a mid-line item takes the space before its name (§8).** With
-  the item's indentation its own, `} else {` loses the space with `else`,
-  where the first implementation left it on the brace's line.
-- **The projection is one walk (§6, §13).** A first version annotated the
-  tree with offsets, rendered it to build a line map, and flattened it to
-  scan the trivia: four passes, and six times the cost of the parse. One walk
-  that counts bytes and lines and replays the start-of-line rules costs
-  about a fifth of the parse.
-- **`render` concatenates** rather than going through a `Builder`; most
-  tokens are a few bytes, and the builder's per-chunk cost dominated.
-
-### 2026-10-09: the first implementation
-
-Each settled on 2026-10-09, while implementing the attached-trivia model.
-Those that concern layout still hold.
-
-- **Blank lines before a new item (§8).** The draft said they copy the item
-  that will follow the new one. §11's first example contradicts that: the
-  `if` that follows has a blank line above it, and the new field gets none.
-  They now copy the nearest item of the same kind, starting with the one that
-  follows, and never exceed the following item's count. The cap is also what
-  makes law 5 hold: deleting the new item collapses its blank lines into the
-  following item's, which only gives back the original if they were no more.
-- **Where an inserted item goes among the trivia (§8),** which the draft left
-  open: after what is not the following item's, before what is, and in front
-  of a block's end comments. Law 5 forces both: anything else would make a
-  later deletion take comments that were not the new item's.
-- **Deletion drops blank lines in front of a block end, and mirrors the
-  final-newline rule of insertion (§8).** Without either, deleting what was
-  just inserted last would leave blank lines, or a final newline, behind.
-- **`Container` has `Traversable` as a superclass (§7).** Edits walk the
-  container's own tokens to decide whether the insertion point starts a line.
-- **`fieldNameToken` and `sectionNameToken` (§7).** `fieldsNamed` focuses a
-  `FieldItem`, not an `Item`, so renaming one needs a lens at that type.
-- **`Local` and `inferLocal` are exported (§9).** They are the per-container
-  half of style inference, and the tests check new items against them.
-- **Non-breaking-space indentation of comments (§4).** The lexer never
-  treats such a line as a comment, so Rule 2 never meets one; the golden test
-  for indentation width uses tabs instead.
-- **Deletion hands a shared line on (§8).** Found by `differential --edits`
-  on Hackage: deleting `if … { … }` left the `else { … }` that followed it on
-  the same line at column 0, outside its section.
-- **Deletion narrows a deeper next item (§8).** Found by `differential
-  --edits` on Hackage (lvish 1.1.1.1): deleting an `if` let the `else` after
-  it, indented one space more, become part of the field before.
-- **Law 5 has one exception (§12).** Found by `differential --edits` on
-  Hackage: dozens of old files leave whitespace after the colon of an empty
-  field (`Extensions: `). Inserting a value line there cannot be undone
-  exactly; see law 5. The whitespace is kept as the new line's padding,
-  which is often alignment.
+on nothing new. `Edit` provides `AtIndex` and `deleteItemAt` for it.

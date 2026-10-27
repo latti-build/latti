@@ -9,7 +9,7 @@
 -- it and the description the solver would otherwise read is the index's own.
 --
 -- The store is a cache: an update that cannot extend it warns and goes on, and
--- a solve that finds nothing parses, as it did before the store existed.
+-- a solve that finds nothing there parses the @.cabal@ file.
 module Latti.DerivedIndex (
     extendDerivedIndex,
     StoredLookup (..),

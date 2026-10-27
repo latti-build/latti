@@ -11,7 +11,7 @@ GHC, `curl`, `tar` and network access.
 harness/run hls                   # build haskell-language-server
 harness/run hls -- -j             # arguments after -- go to latti build
 harness/run hls -- --dry-run      # plan only
-harness/run --fresh hls           # fresh source tree, empty store
+harness/run --fresh hls           # fresh source tree, every unit built again
 harness/run --update hls          # latti update first
 LATTI=/path/to/latti harness/run hls
 GHC=ghc-9.12.4 harness/run hls    # passed to latti as -w
@@ -29,15 +29,15 @@ Everything goes under `$LATTI_HARNESS_DIR`, by default
 | path | what |
 |---|---|
 | `downloads/` | release tarballs, checked against the pinned hash |
-| `cache/` | `LATTI_CACHE_DIR` for every harness: the index, tarballs and the store |
-| `PROJECT/NAME-VERSION/` | the unpacked source, built in place |
+| `cache/` | `LATTI_CACHE_DIR` for every harness: the Hackage index, its derived index and the package tarballs in `packages/`, the dependencies' build logs in `logs/` |
+| `PROJECT/NAME-VERSION/` | the unpacked source, built in place: every unit builds under its `dist-latti/` |
 | `PROJECT/build.log` | the output of the last build |
 
-The source tree, its `latti.lock` and `dist-latti/`, and the store are
-kept between runs, so a second run is incremental. `--fresh` removes the
-source tree and empties the store; the index and downloaded package
-tarballs stay. The index is downloaded on the first run only; `--update`
-refreshes it.
+The source tree, with its `latti.lock` and `dist-latti/`, is kept between
+runs, so a second run is incremental. `--fresh` removes the source tree,
+and with it every unit's build, and everything in `cache/` but
+`packages/`; the index and the downloaded package tarballs stay. The
+index is downloaded on the first run only; `--update` refreshes it.
 
 ## A project
 

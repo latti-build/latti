@@ -298,7 +298,7 @@ data PackageConfiguration = PackageConfiguration
     -- ^ The program arguments the package is configured with: the
     -- compiler's configured arguments plus the project configuration's.
     , cfgProgramArgsNormalised :: Map String [String]
-    -- ^ 'cfgProgramArgs' as the unit hash and the file monitors see them:
+    -- ^ 'cfgProgramArgs' as the unit hash sees them:
     -- normalised with 'programNormaliseArgs' for the version of each
     -- program, so that two argument lists that mean the same thing
     -- compare equal. Computed once, when the package is configured, so the
@@ -543,8 +543,8 @@ elabRequiresRegistration elab =
             -- over if you try to do that, ESPECIALLY if there actually is
             -- a library but they hadn't built it.
             --
-            -- cabal-install also registered a store unit's public
-            -- library whenever it had one (#5379, a package installed
+            -- cabal-install also registers a store unit's public
+            -- library whenever it has one (#5379, a package installed
             -- for its executable). There is no store here: a library a
             -- target depends on is a build target by pruning.
             build_target
@@ -826,7 +826,7 @@ type ElaboratedReadyPackage = GenericReadyPackage ElaboratedConfiguredPackage
 --
 
 -- | Either the component as a whole or detail about a file or module target
--- within a component. (Moved here from cabal-install's
+-- within a component. (cabal-install defines it in
 -- "Distribution.Client.TargetSelector", which latti does not carry; latti's
 -- own target syntax only ever produces 'WholeComponent'.)
 data SubComponentTarget

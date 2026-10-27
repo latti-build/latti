@@ -12,12 +12,11 @@
 -- Portability :  portable
 --
 -- The registration record of a unit's library, and writing it into a
--- package db. What is left of Cabal's register once the Setup command,
--- the registration scripts and the three record shapes (inplace,
--- absolute, relocatable) are gone: latti has one shape
--- ('unitInstalledPackageInfo'), written @${pkgroot}@-relative
--- ('relocatableRecord') into the unit's own db by the register phase
--- (DESIGN.md §9, §17, 2026-10-15).
+-- package db. Cabal's register also has a Setup command, registration
+-- scripts and three record shapes (inplace, absolute, relocatable); latti
+-- has none of those and one shape ('unitInstalledPackageInfo'), written
+-- @${pkgroot}@-relative ('relocatableRecord') into the unit's own db by
+-- the register phase (DESIGN.md §9, §17).
 module Distribution.Simple.Register
   ( registerPackage
   , HcPkg.RegisterOptions (..)
@@ -202,8 +201,8 @@ generalInstalledPackageInfo adjustRelIncDirs pkg abi_hash lib lbi clbi installDi
     expectLibraryComponent Nothing = error "generalInstalledPackageInfo: Expected a library component, got something else."
 
 
--- | The registration record of a unit's library (DESIGN.md §17,
--- 2026-10-15): what a dependent sees, the same whether the unit came from
+-- | The registration record of a unit's library (DESIGN.md §17): what a
+-- dependent sees, the same whether the unit came from
 -- a source distribution or from a checkout. The interfaces and libraries
 -- are in the component's build directory; the @install-includes@ headers
 -- are the copies in the unit's @include/@, and only when there are any;

@@ -15,10 +15,10 @@
 -- invocation that turns one source into a Haskell module
 -- ('preprocessorInvocation'), a pure function of the configuration.
 -- Cabal's driver over a component's sources (@preprocessComponent@,
--- @preprocessFile@) and its 'PreProcessor' closures are gone: the
+-- @preprocessFile@) and its 'PreProcessor' closures are not here: the
 -- inventory ("Latti.Analysis.Sources") finds the sources, the analysis
 -- ("Latti.Analysis.Component") makes one action per source, and the
--- executor runs it (PLAN.md, action graph step 4).
+-- engine runs it ("Latti.Build").
 module Distribution.Simple.PreProcess
   ( Preprocessor (..)
   , PPSuffixHandler

@@ -2,9 +2,9 @@
 
 -- | Tests for the engine, over a toy graph of actions on text files.
 --
--- The properties PLAN.md asks of step 1: a first build runs everything and a
--- second runs nothing, with the database saved and reloaded in between; an
--- edit reruns exactly the dependents; early cutoff stops at an action whose
+-- The properties: a first build runs everything and a second runs
+-- nothing, with the database saved and reloaded in between; an edit
+-- reruns exactly the dependents; early cutoff stops at an action whose
 -- output did not change; an edge file adds inputs; two demands of one key
 -- share one run; a failure skips its dependents and nothing else, and is
 -- not recorded; a discovered input reruns its action; a deleted output is

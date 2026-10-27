@@ -152,8 +152,8 @@ tokIndent = do
 tokColon :: Parser s ([Token], Token)
 tokColon = tokKind Colon
 
--- | An open brace also records that brace syntax was used; that is derived
--- from the tree now, so this is just the token.
+-- | An open brace. Whether brace syntax was used is derived from the tree,
+-- not recorded here, so this is just the token.
 openBrace :: Parser s ([Token], Token)
 openBrace = tokKind OpenBrace
 

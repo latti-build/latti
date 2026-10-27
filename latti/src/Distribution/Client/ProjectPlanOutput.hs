@@ -3,10 +3,10 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | @plan.json@: the plan as cabal-install writes it. The project status
--- that followed it here (the up-to-date cache, the @.ghc.environment@
--- file) went with cabal-install's builder (2026-10-21): the engine's
--- traces say what is up to date ("Latti.Build"), and the environment is
--- @latti run@'s ("Latti.Run").
+-- cabal-install writes beside it (the up-to-date cache, the
+-- @.ghc.environment@ file) is not here: the engine's traces say what is
+-- up to date ("Latti.Build"), and the environment is @latti run@'s
+-- ("Latti.Run").
 module Distribution.Client.ProjectPlanOutput (
     -- * Plan output
     writePlanExternalRepresentation,

@@ -54,7 +54,7 @@ data DistDirLayout = DistDirLayout
     -- ^ A unit's directory: its build, its package db, its executables
     -- and its file monitors' state. One per unit, named by the unit id
     -- ('unitDirectoryName'), every one a sibling of the others under
-    -- 'distBuildRootDirectory' (DESIGN.md §17, 2026-10-15).
+    -- 'distBuildRootDirectory' (DESIGN.md §17).
     , distBuildRootDirectory :: FilePath
     , distDownloadSrcDirectory :: FilePath
     -- ^ The directory under dist where we download tarballs and source
@@ -84,7 +84,7 @@ data DistDirLayout = DistDirLayout
 -- | What latti keeps under its cache root for a project's builds: the
 -- build logs of the units that are not the project's own. There is no
 -- store: every unit builds under the project's build directory
--- (DESIGN.md §17, 2026-10-15).
+-- (DESIGN.md §17).
 newtype CabalDirLayout = CabalDirLayout
     { cabalLogsDirectory :: FilePath
     }

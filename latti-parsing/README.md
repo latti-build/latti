@@ -123,7 +123,7 @@ Two things in the original are deliberately not reproduced. There is no
 `ParserT` abstracted over the state token — only the `ST` instantiation is
 needed, so the parser is defined directly over `State#` — and nothing
 `unsafeCoerce#`s a failed result to re-tag it; the failure and error cases are
-rebuilt explicitly, which costs nothing after inlining.
+constructed explicitly, which costs nothing after inlining.
 
 It is under 500 lines including the Haddocks, and it is not exposed: the module
 is `other-modules`, so it is an implementation detail rather than a second
@@ -184,7 +184,7 @@ control byte no rule accepts — and about 80% of its inputs are rejected by bot
 implementations, so it exercises the error paths too.
 
 `test/Spec.hs` is a golden suite that runs without the reference installed; its
-expectations were generated from `Cabal-syntax` by `differential/gen/Gen.hs`.
+expectations are generated from `Cabal-syntax` by `differential/gen/Gen.hs`.
 Two thirds of it is a hand-written list of awkward inputs; the rest is one case
 per byte value, each putting that byte between two name characters at the start
 of a line in section context.
@@ -208,18 +208,18 @@ Cabal-syntax (alex + parsec)   7.8 ms
 latti-parsing (vendored fp)    7.2 ms
 ```
 
-About the same, where the first implementation of this package, which built
-only the fields, was 1.9× faster (3.9 ms). The difference is the tree:
-`readFields` now parses the whole file into the lossless tree below, about a
-hundred thousand tokens for this corpus where the fields alone were a third
-of that, and then projects the fields out of it. The parse is 5.3 ms of the
-7.2 and the projection the rest. Reproduce with
-`cd differential && cabal run bench -- ../../cabal`; the numbers above
-are one run, back to back, on a machine with a load average of 4, and the
-run-to-run noise is about 10%. Re-measured against `Cabal-syntax` 3.18.1.0 on
-2026-10-14, on the same 200 files, the two came out at 7.5 ms and 7.3 ms in
-one run; with a load average of 3, other runs that day scattered by a third,
-so the rest of the figures here were not replaced.
+About the same. Most of the time is the tree: `readFields` parses the whole
+file into the lossless tree below, about a hundred thousand tokens for this
+corpus where the fields alone are a third of that, and then projects the
+fields out of it. The parse is 5.3 ms of the 7.2 and the projection the
+rest.
+
+The numbers above are one run, back to back, on a machine with a load
+average of 4; the run-to-run noise is about 10%. Against `Cabal-syntax` 3.18.1.0 from
+Hackage, on the same 200 files with a load average of 3, one run gives
+7.5 ms for `Cabal-syntax` and 7.3 ms here, and other runs under that load
+scatter by a third. Reproduce with
+`cd differential && cabal run bench -- ../../cabal`.
 
 ## Exact printing
 
@@ -231,8 +231,7 @@ Rendering an unedited tree gives back the input, byte for byte. Edits
 value lines, change a section's arguments) touch only the lines they are
 about, and new syntax copies its indentation, alignment, spacing and line
 endings from the items around it (`Latti.Fields.Style`). Every edited file
-is parsed again and checked before it is returned. `EXACT.md` is the design,
-and says where each implementation departed from its draft.
+is parsed again and checked before it is returned. `EXACT.md` is the design.
 
 ```haskell
 editDocument
@@ -265,7 +264,7 @@ case select (Path [Step Child (Named "library") [], Step Child (Named "build-dep
 ```
 
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
-`differential/` makes. On all 201,135 `.cabal` files in today's Hackage index,
+`differential/` makes. On all 201,135 `.cabal` files in the Hackage index,
 the cabal repository's 1,363 files, and 700k fuzzed inputs, rendering the
 parsed document gives back the input exactly, the fields and warnings are
 those of `Cabal-syntax`, and the placement rules are a fixed point. The same
@@ -289,13 +288,17 @@ checked 16894013 edits on 201135 files (54997 not expressible in the layout), 0 
 
 The edits "not expressible in the layout" are the ones the API refuses
 with `NoLayout`: a second line in an inline value, an item in a braced block
-written on one line. The first implementation's run over the index found
-four real bugs and one wrong law before it came back clean, and this one's
-found one more (trailing spaces after a closing brace); `EXACT.md`'s last
-section lists them. The run over the whole index takes about an hour and
-three quarters, because every check re-renders and re-parses the whole file
-several times; the run above, with the cursor laws included, is from
-2026-10-12.
+written on one line. The run over the index is the one that finds
+bugs. Each of these came from a Hackage file: deleting `if … { … }` left a
+following `else { … }` on the same line at column 0, outside its section;
+deleting an `if` let a more deeply indented `else` join the field before it
+(lvish 1.1.1.1); spaces after a closing brace ended up after an item
+inserted behind it (happstack-data 6.0.0); and dozens of old files with
+whitespace after the colon of an empty field are why law 5 has an
+exception. `EXACT.md` §8 and §12 state the rules they led to. The run
+over the whole index takes about an hour and three quarters, because every
+check re-renders and re-parses the whole file several times. The run above,
+with the cursor laws included, is on the index of 2026-10-12.
 
 **Is it fast enough?** On the benchmark corpus above, `parseDocument` is the
 parse, `readFields` adds the projection, and rendering the tree back costs
@@ -306,10 +309,6 @@ parseDocument               5.3 ms
 readFields                  7.2 ms
 parseDocument + render      8.3 ms
 ```
-
-The first implementation reconstructed the tree from positions after the
-parse, in three passes, and cost 9.1 ms for `parseDocument`; building it in
-the parser is 1.7× faster.
 
 ## Above the field layer
 

@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- | What a program says it read, in the formats GHC and the C compiler
--- write it (DESIGN.md §11, 2026-10-22): a dependency file in Make's
+-- write it (DESIGN.md §11): a dependency file in Make's
 -- syntax, from @ghc -M@ or from the C compiler's @-MD@, and the
 -- @addDependentFile@ usages in GHC's interface dumps (@-ddump-hi@). The
 -- engine reads them for the files an edge read that it could not name

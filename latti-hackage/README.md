@@ -7,7 +7,7 @@ instead of parsing it.
 One module, `Latti.Hackage.Store`. The name is meant for more: Hackage access
 that today goes through the inherited `IndexUtils` (the incremental index
 fetch, revisions, preferred versions, index states) belongs here as it is
-replaced (`PLAN.md`, the inventory).
+replaced (`PLAN.md`, "Inventory").
 
 ## Where it comes from
 
@@ -79,6 +79,6 @@ The first `latti update` parses all 201,378 revisions in the index in 69 s
 on 16 processors, and writes 132 MB of data and a 3.2 MB index. A later one
 parses only what the index gained. When it gained nothing, `latti` knows
 without reading the index cache, from the sizes it recorded beside the store
-(`Latti.DerivedIndex`), and the update costs what it did without the store
-(~0.6 s and ~207 MB, three runs each); reading the cache to find out cost
+(`Latti.DerivedIndex`), and the update costs the same as without the store
+(~0.6 s and ~207 MB, three runs each); reading the cache to find out costs
 ~0.7 s and ~190 MB of peak memory more.

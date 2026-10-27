@@ -9,11 +9,9 @@
 -- "Latti.Export" reads both to make the unit's edges; nothing here runs
 -- anything.
 --
--- Until 2026-10-21 this module was the interpreter of a unit's record,
--- running its phases in-library or through a Setup executable with
--- cabal-install's file monitors around them. The engine runs the export's
--- edges now ("Latti.Build"; PLAN.md, "Before M0: the executor", steps 2
--- and 3), and the phases went with it.
+-- Unlike cabal-install's module of this name, this one does not build a
+-- unit: it runs no phases and keeps no file monitors. The engine runs the
+-- export's edges ("Latti.Build").
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     -- * The unit's programs
     unitProgramDb,
@@ -104,12 +102,11 @@ import Latti.Analysis
 -- must be found, or the build fails here.
 --
 -- The programs run with the environment latti has. cabal-install also
--- put the unit's path and the data directories of the plan's inplace
+-- puts the unit's path and the data directories of the plan's inplace
 -- units into every program's environment, so that a Template Haskell
--- splice could run a build tool the plan built; that went with the
--- action graph (DESIGN.md §17, 2026-10-14): no action carries an
--- environment, and a committed export can name no helper. A Setup
--- executable still gets both, 'setupEnvironment'.
+-- splice can run a build tool the plan built; latti does not (DESIGN.md
+-- §17): no action carries an environment, and a committed export can
+-- name no helper. A Setup executable gets both, 'setupEnvironment'.
 unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
 unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} promised = do
     let progdb0 =

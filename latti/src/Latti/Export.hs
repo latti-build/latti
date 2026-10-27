@@ -4,12 +4,12 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RecordWildCards #-}
 
--- | The action graph of a whole plan, as data (DESIGN.md §8, §13; PLAN.md,
--- action graph step 7): every unit's edges, from the fetch of its tarball
--- to the run of its test suites, with their inputs and outputs as files
--- and their commands as programs with arguments. "Latti.Export.Ninja"
--- renders it as a Ninja build and "Latti.Export.Json" as JSON; @latti plan@
--- ("Latti.Plan") computes it.
+-- | The action graph of a whole plan, as data (DESIGN.md §8, §13): every
+-- unit's edges, from the fetch of its tarball to the run of its test
+-- suites, with their inputs and outputs as files and their commands as
+-- programs with arguments. "Latti.Export.Ninja" renders it as a Ninja
+-- build and "Latti.Export.Json" as JSON; @latti plan@ ("Latti.Plan")
+-- computes it.
 --
 -- The graph is what @latti build@ would do, taken apart. The unit
 -- records come from "Latti.Analysis"; the component actions from
@@ -21,8 +21,10 @@
 -- its own db and a @ghc-pkg recache@ over it; the generated modules and
 -- headers are written at export time and copied into place; a
 -- dependency edge between units is the dependent's compile reading the
--- dependency's @package.cache@. Every path is absolute here; the
--- renderers make them relative to the project root.
+-- dependency's @package.cache@. The edges are made with absolute paths
+-- and 'planGraph' gives each its root ('Root'); 'resolveGraph' makes
+-- them absolute again for the build and the JSON, and the Ninja renderer
+-- makes them relative to the project root.
 module Latti.Export (
     -- * The graph
     Graph (..),
@@ -194,7 +196,7 @@ data Edge p = Edge
     -- component's modules ('MakefileDyndep').
     , edgeDiscovered :: [Discovered p]
     -- ^ Where the edge says, once it ran, what it read that it could
-    -- not name before (DESIGN.md §11, 2026-10-22).
+    -- not name before (DESIGN.md §11).
     , edgeReadsSourceTree :: Bool
     -- ^ The edge reads files of its unit's sources that it neither
     -- names nor discovers, so the build takes a workspace unit's whole
@@ -337,10 +339,14 @@ data Program p
 -- | Where a path of the graph is rooted (DESIGN.md §8, rooted paths): the
 -- project, its build directory, a unit's directory below that, a
 -- package's sources, or, for a file of the machine (a tool, the
--- compiler's installation), the whole path. The edges are still made
--- from absolute paths, and 'planGraph' roots each by the deepest root it
--- lies under, at that one place, until the analysis makes them rooted
--- (PLAN.md, "Before M0: the graph constructor", step 3).
+-- compiler's installation), the whole path. The edges are made from
+-- absolute paths, and 'planGraph' roots each by the deepest root it lies
+-- under ('rootIn'), at that one place. A component's steps are rooted by
+-- the same rule where they enter its unit's analysis ('rootAt'), for the
+-- constructor's checks, and resolved again. Making the unit edges through
+-- the constructor, and rooted paths in the analysis itself, are the items
+-- "The units through it" and "Rooted paths in the rest of @Latti.*@" of
+-- PLAN.md, "Before M0: the graph constructor".
 data Root
     = Project
     | BuildDir
@@ -470,7 +476,7 @@ data Context = Context
     , ctxWorkDir :: SymbolicPath CWD (Dir Pkg)
     , ctxLocal :: Bool
     -- ^ A workspace unit, whose sources may change under the build: its
-    -- compiles discover what they read (DESIGN.md §11, 2026-10-22). A
+    -- compiles discover what they read (DESIGN.md §11). A
     -- tarball's sources are pinned by its hash in the lock.
     , ctxPlatform :: Platform
     , ctxCompiler :: Compiler
@@ -567,8 +573,8 @@ unpackedStamp unit UnitBuild{unitSource, unitWorkDir} = case unitSource of
 --------------------------------------------------------------------------------
 -- The dependency plugin
 
--- | The dependency plugin as a build makes it (DESIGN.md §10,
--- 2026-10-26): from the source latti carries ("Latti.Plugin"), compiled
+-- | The dependency plugin as a build makes it (DESIGN.md §10): from the
+-- source latti carries ("Latti.Plugin"), compiled
 -- against the compiler's boot packages into a shared library, and
 -- registered in a package db of its own, which a discovery edge names.
 data Plugin = Plugin
@@ -891,8 +897,8 @@ artifactAt ctx candidates path = do
 -- output whose action comes later; a path a step names is an artifact
 -- by 'artifactAt'.
 --
--- A workspace unit's compiles also say what they read (DESIGN.md §11,
--- 2026-10-22), through what its steps hold ("Latti.Analysis.Component"):
+-- A workspace unit's compiles also say what they read (DESIGN.md §11),
+-- through what its steps hold ("Latti.Analysis.Component"):
 -- the discovery node gives them the modules' sources and CPP includes
 -- through a dyndep file; each compile dumps its interfaces, whose usages
 -- name what Template Haskell read; a C or C++ source's compile writes

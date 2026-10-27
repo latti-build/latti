@@ -18,7 +18,7 @@
 -- latti only renders flags with 'commandShowOptions', to build the command
 -- line for a Setup executable. It never parses a command line with these
 -- types, so upstream's parser, help printer and command dispatch (and the
--- @Distribution.GetOpt@ fork they used) are gone.
+-- @Distribution.GetOpt@ fork they use) are not here.
 module Distribution.Simple.Command
   ( -- * Command interface
     CommandUI (..)

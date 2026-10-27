@@ -19,13 +19,13 @@
 -- files.
 --
 -- A unit's 'LocalBuildInfo' is what the inherited build phases ('Build',
--- 'Register', 'Install', 'Test') consume. cabal-install obtained it by
+-- 'Register', 'Install', 'Test') consume. cabal-install obtains it by
 -- flattening the plan node into @Setup configure@ flags and having Cabal
 -- parse them back, re-deriving the dependencies, the component graph and
 -- the install directories against an index read from @ghc-pkg@. Here it
 -- is a projection, 'localBuildInfo': the plan node, the unit's place on
 -- this machine, and the providers of its dependencies, assembled into the
--- record. The component graph is still built by Cabal's Backpack
+-- record. The component graph is built by Cabal's Backpack
 -- configure ('configureComponentLocalBuildInfos'), which is the planner's
 -- own linking code applied once more; it is pure.
 --
@@ -165,8 +165,8 @@ unitRecords srcdir lbi =
 
 -- | The installed package index a unit is configured against: the records
 -- of every unit in the dependency closure of its plan node, and nothing
--- else. cabal-install read the whole package db stack from @ghc-pkg@
--- here, then let Cabal cut it down to this closure.
+-- else. cabal-install reads the whole package db stack from @ghc-pkg@
+-- here, then lets Cabal cut it down to this closure.
 dependencyIndex :: Providers -> ConcreteInstallPlan -> ConcreteUnit -> Either Doc InstalledPackageIndex
 dependencyIndex provs plan unit =
     PackageIndex.fromList . concat
@@ -337,7 +337,7 @@ localBuildInfo
                 }
       where
         -- The build phases read some of their settings from the configure
-        -- flags Cabal kept on the record, so the record carries them:
+        -- flags Cabal keeps on the record, so the record carries them:
         -- the same flags a Setup executable would be given.
         configFlags :: Cabal.ConfigFlags
         configFlags =
@@ -377,7 +377,7 @@ localBuildInfo
                 ElabComponent _ -> (mempty, toFlag (elabComponentId elab))
 
 -- | Add what pkg-config said about each component's @pkgconfig-depends@
--- to its build info, as Cabal's configure did by running pkg-config
+-- to its build info, as Cabal's configure does by running pkg-config
 -- there. Cabal does not do this for foreign libraries; neither does this.
 withPkgConfigBuildInfo :: Map [PkgconfigName] BuildInfo -> PackageDescription -> LogProgress PackageDescription
 withPkgConfigBuildInfo table pkg = do
@@ -410,7 +410,7 @@ withPkgConfigBuildInfo table pkg = do
       where
         key = pkgConfigKey bi
 
--- | What Cabal's configure checked after resolving the package, before
+-- | What Cabal's configure checks after resolving the package, before
 -- building its components: the compiler supports what the package uses.
 checkPackage ::
     Compiler ->

@@ -9,16 +9,14 @@
   projection of that tree: positions and warnings are read off it in one
   walk, and the lexer records nothing on the side, so the parser is pure.
   Their public API is unchanged.
-* Editing (`Latti.Fields.Edit`, `.Optics`, `.Style`): fields, sections,
-  value lines and section arguments are added, removed and rewritten in the
-  style of the surrounding file, and every result is checked by parsing it
-  again. First implemented on 2026-10-09 with trivia attached to tokens and
-  the tree reconstructed from positions after the parse; rebuilt on
-  2026-10-12 on the tree the parser builds, with trivia as tokens, after
-  which the `Latti.Fields.Exact.*` modules became `Latti.Fields.Syntax`,
-  `.Edit`, `.Optics` and `.Style`.
-* The grammar moved from `Latti.Fields.Parser` to the internal
-  `Latti.Fields.Grammar`.
+* New exposed modules: `Latti.Fields.Syntax` (the tree), `Latti.Fields.Edit`,
+  `Latti.Fields.Optics` and `Latti.Fields.Style` (editing), and
+  `Latti.Fields.Cursor` (a zipper over the tree, with XPath-style paths).
+  Fields, sections, value lines and section arguments are added, removed and
+  rewritten in the style of the surrounding file, and every result is checked
+  by parsing it again.
+* The grammar is in the internal module `Latti.Fields.Grammar`;
+  `Latti.Fields.Parser` keeps the entry points.
 
 ## 0.1.0.0
 

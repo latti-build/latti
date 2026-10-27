@@ -632,7 +632,7 @@ data GhcMode
   | -- | @ghc --abi-hash@
     GhcModeAbiHash
   | -- | @ghc -M@: the module graph, as a makefile (latti's discovery
-    -- node, DESIGN.md §11, 2026-10-22)
+    -- node, DESIGN.md §11)
     GhcModeDepAnalysis
   deriving (Show, Eq)
 
@@ -755,9 +755,9 @@ runReplProgram withReplProg tempFileOptions logger stdio ghcProg comp platform m
 
 -- | The invocation of GHC with these options: the configured program,
 -- the rendered options, the working directory. A pure function of the
--- options; Cabal also put the directories of the component's build-tool
+-- options; Cabal also puts the directories of the component's build-tool
 -- dependencies on GHC's @PATH@ here, for Template Haskell splices that
--- run them, which latti does not (DESIGN.md §17, 2026-10-14).
+-- run them, which latti does not (DESIGN.md §17).
 ghcInvocation
   :: ConfiguredProgram
   -> Compiler

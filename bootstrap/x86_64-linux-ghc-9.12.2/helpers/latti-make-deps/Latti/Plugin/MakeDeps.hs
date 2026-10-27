@@ -7,7 +7,7 @@
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RecordWildCards #-}
 
--- | The dependency plugin (DESIGN.md, section 10, 2026-10-26): a GHC frontend
+-- | The dependency plugin (DESIGN.md, section 10): a GHC frontend
 -- plugin that writes a component's module graph as a makefile, as
 -- @ghc -M@ writes it, and as JSON, with each module's sources, imports,
 -- package dependencies, CPP includes, options and preprocessor.
