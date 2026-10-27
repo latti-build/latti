@@ -664,8 +664,9 @@ kept but was not run.
 ## Building
 
 latti is part of the repository's root `cabal.project`. Its only dependency
-from the Cabal family is `Cabal-syntax` 3.18 from Hackage; nothing comes
-from a sibling checkout:
+from the Cabal family is `Cabal-syntax` 3.18 from Hackage. The solver,
+`pubgrub` and `pubgrub-cabal`, comes from a checkout of `pubgrub-hs` beside
+the repository:
 
 ```console
 cabal build latti

@@ -147,6 +147,7 @@ inputs. Paths are relative to the parent of this repository.
 
 | directory | what it is |
 |---|---|
+| `pubgrub-hs/` | The solver, `pubgrub` and `pubgrub-cabal`, which the root `cabal.project`, `latti.lock` and the bootstrap export take as path packages. Needed to build `latti`, until how latti depends on it is settled (`PLAN.md`, "Decisions the plan forces"). |
 | `cabal/` | A checkout of `haskell/cabal`. Its `.cabal` and `.project` files are the corpus the differential tests take as an argument. Not needed to build anything. |
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
@@ -154,13 +155,16 @@ inputs. Paths are relative to the parent of this repository.
 
 ## Building and testing
 
-`Cabal-syntax` 3.18 comes from Hackage, so both projects build on their own.
-The differential tests also take the cabal repository's own files as a
-corpus, from a sibling checkout. That layout is fixed:
+`Cabal-syntax` 3.18 comes from Hackage. The solver comes from a sibling
+checkout of `pubgrub-hs`, which the root project needs; `differential/`
+builds on its own. The differential tests also take the cabal
+repository's own files as a corpus, from another sibling checkout. That
+layout is fixed:
 
 ```
-<parent>/latti   (this repository)
-<parent>/cabal   (a checkout of haskell/cabal)
+<parent>/latti        (this repository)
+<parent>/pubgrub-hs   (a checkout of tweag/pubgrub-hs)
+<parent>/cabal        (a checkout of haskell/cabal)
 ```
 
 Toolchain: GHC 9.12.2 and cabal from ghcup, plus `ninja`. `mise.toml` is
