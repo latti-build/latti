@@ -43,7 +43,7 @@ describe **how `Cabal-syntax` implements it** (Alex + Parsec) and the design cho
 7. [Entry points](#entry-points)
 8. [Worked examples](#worked-examples)
 9. [Notes, limitations, and known quirks](#notes-limitations-and-known-quirks)
-10. [Appendix: conditional-expression grammar (Cabal-syntax layer)](#appendix-conditional-expression-grammar-cabal-syntax-layer)
+10. [Appendix: conditional-expression grammar (package-description layer)](#appendix-conditional-expression-grammar-package-description-layer)
 
 ---
 
