@@ -3,6 +3,14 @@
 # on PATH inside this checkout (DESIGN.md §17, "Self-hosting"). It needs
 # ghc, ninja, curl and tar, not cabal. Run it again to pick up changes;
 # nothing rebuilds it automatically.
+#
+# Releases: `mise run release-pr` (.mise/tasks/release-pr) opens the release
+# PR, with git-cliff and jq from [tools]. git-cliff is the version of the
+# commits job in .github/workflows/ci.yml; keep the two in step.
+
+[tools]
+git-cliff = "2.14.2"
+jq = "1.8.2"
 
 [env]
 _.path = ["{{config_root}}/.local/bin"]
