@@ -22,12 +22,15 @@ departs from several planned items (`DESIGN.md` §17).
 
 **`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
 any design discussion. It marks each item as **implemented** (built and
-working in `latti`, as the design describes), **planned** (not built, with a
-complete and coherent design) or **open** (proposed, without a complete
-design), and lists the non-goals with their reasons. Keep this file for how to work in the
-repository; keep `DESIGN.md` for what Lattice is. **`PLAN.md`** is the
-implementation plan: the work that remains, in order. Delete an item when it
-lands, and update the order when it changes.
+working in `latti`, as the design describes), **partial** (complete design,
+part of it built: the item says what works and what is missing),
+**planned** (not built, with a complete and coherent design) or **open**
+(proposed, without a complete design), and lists the non-goals with their
+reasons. Prefer splitting a feature into implemented and planned items;
+use partial only where splitting would break up one idea. Keep this file
+for how to work in the repository; keep `DESIGN.md` for what Lattice is.
+**`PLAN.md`** is the implementation plan: the work that remains, in order.
+Delete an item when it lands, and update the order when it changes.
 
 Rules for this phase:
 
@@ -36,8 +39,8 @@ Rules for this phase:
 - When proposing a feature, say what cabal and stack do today, what Buck2,
   `cargo` or `uv` do, and what Lattice should do and why. Prefer one
   recommendation to a survey of options.
-- Items marked implemented or planned in `DESIGN.md` are the current
-  answer, not a fixed constraint. Do not reopen one by accident or without a reason. When
+- Items marked implemented, partial or planned in `DESIGN.md` are the
+  current answer, not a fixed constraint. Do not reopen one by accident or without a reason. When
   there is a reason (new evidence, a better design, a cost the decision
   did not foresee), say plainly that it would change the decision,
   recommend the change, and let the user decide. Do not design around a
@@ -49,8 +52,8 @@ Rules for this phase:
 - When a decision is made in conversation, update `DESIGN.md` in the same
   session. Move items between open, planned and implemented rather than
   duplicating them: an open item becomes planned when its design is
-  complete, and planned becomes implemented when `latti` does it as
-  designed and it works. Something the prototype does differently from the
+  complete, partial when `latti` does part of it as designed, and
+  implemented when `latti` does all of it and it works. Something the prototype does differently from the
   design stays planned, and §17 says what the prototype does.
 - **No file carries its own history.** Every file states its current
   content only: no dates of decisions or changes, no "rewritten",

@@ -11,16 +11,22 @@ design: Buck2, uv, cargo. The theory follows *Build Systems à la Carte*
 (Mokhov, Mitchell, Peyton Jones; ICFP 2018 and JFP 2020).
 
 **How to read it.** Each section states the design: the model first, the
-details after. Every feature of the design carries one of three statuses.
+details after. Every feature of the design carries one of four statuses.
 **Implemented** means the `latti` package does it as this document
-describes, and it works. **Planned** means it is not built, and its design
-is complete and coherent: it can be implemented without settling another
-question first. **Open** means it is proposed and has no complete design:
-it depends on an unsettled question, has alternatives to choose between,
-or is a sketch. The open questions are collected in §16, in priority
-order, each classified as a one-way or a two-way door; an item elsewhere
-that depends on one points to it. Implemented and planned items are the
-current answer: they are not changed without a reason recorded here.
+describes, and it works. **Partial** means its design is complete and the
+`latti` package does part of it as described; the item says what is built
+and what is missing, with a pointer to `PLAN.md` or §17. It is used only
+where one feature would otherwise be split into fragments that break up a
+single idea; where the parts read naturally as separate items, they are
+separate items, implemented and planned. **Planned** means it is not
+built, and its design is complete and coherent: it can be implemented
+without settling another question first. **Open** means it is proposed
+and has no complete design: it depends on an unsettled question, has
+alternatives to choose between, or is a sketch. The open questions are
+collected in §16, in priority order, each classified as a one-way or a
+two-way door; an item elsewhere that depends on one points to it.
+Implemented, partial and planned items are the current answer: they are
+not changed without a reason recorded here.
 Alternatives considered and turned down appear as *Rejected*, with the
 reason, so that they are not proposed again by accident.
 
@@ -167,7 +173,7 @@ what the `latti` package does instead.
 
 ### Configure: a Simple package plus one action
 
-**Planned.** Lattice compiles nothing for a Configure package's build
+**Partial.** Lattice compiles nothing for a Configure package's build
 type. The configure action runs `sh configure` in the build directory with
 the toolchain's C compiler and its flags as `CC`, `CFLAGS`, `CXX` and
 `CXXFLAGS`, `--host` when cross-compiling, the flag assignment as
@@ -177,8 +183,15 @@ dependency closure taken from the providers (§8), and `extra-prog-path` on
 parser through `cabal-parsing-description` (§7) and merged into the main
 library and the executables only, as Cabal's merge does; test suites and
 benchmarks are unaffected. The action runs once per package, not once per
-component, and needs `sh` on the search path, on Windows too (§14). §17
-says what the `latti` package does instead.
+component, and needs `sh` on the search path, on Windows too (§14).
+Built: the action, through Cabal's `runConfigureScript`, with the
+`.buildinfo` read through `cabal-parsing-description` and merged into the
+main library and the executables; the `configure` fixture and `network`
+in latti's own closure build this way. Missing: the script runs once per
+unit, the main library's and each executable's, rather than once per
+package, and also while the graph is made; it is not given the closure's
+include and library directories; and the `.buildinfo` reaches dependents
+through the registered record only, not through the provider (§8; §17).
 
 The provider of a Configure unit carries the `.buildinfo` artifact (§8):
 what the script adds to `extra-libraries` and `ld-options` reaches the
@@ -555,11 +568,15 @@ with a map from variable to value that becomes lock entries;
 
 ### Universal resolution
 
-**Planned.** One resolution covers every declared platform. The design is
+**Partial.** One resolution covers every declared platform. The design is
 chosen to be cheap to revisit; what would reopen each part is in the table
 below. The solver resolves for one platform at a time; universal
-resolution passes the declared platforms to the same reduction. §17 says
-what the `latti` package does instead.
+resolution passes the declared platforms to the same reduction. Built:
+the reduction for one platform, the one latti runs on, and the lock's
+`platforms` header, which declares it and which planning from the lock
+checks. Missing: more than one declared platform, and with it the union
+over platform conditionals, buildability on each platform as a constraint
+and the error naming the conditional (§17; `PLAN.md`, M3).
 
 - **One resolution covers every declared platform:** within a namespace,
   one version per package, one assignment of automatic flags, one compiler
@@ -1051,7 +1068,7 @@ constructor of its own shape, below, and no query engine.
   Ninja's and Buck2's shape and what the export (§13) proved complete. A
   symbolic `Value` applicative would be a second edge language saying the
   same thing.
-- **Planned. Paths are rooted.** A path is a root and a relative path
+- **Partial. Paths are rooted.** A path is a root and a relative path
   below it that neither is absolute nor climbs. A root is a value naming a
   directory whose place is decided in one place, the layout: the project,
   the build directory, a unit's directory, a package's unpacked sources,
@@ -1066,9 +1083,14 @@ constructor of its own shape, below, and no query engine.
   relative to, as a type) are the precedents. Lattice has one path type of
   its own, whose roots are values, since its roots are per unit and per
   package: a `SymbolicPath` from the package description is converted
-  where it enters, with its package's root. §17 says what the `latti`
-  package does instead.
-- **Planned. The analysis declares artifacts.** A unit's analysis makes
+  where it enters, with its package's root. Built: the path type
+  (`Latti.Path`), which the graph constructor and the export hold, the
+  export rendering each root once. Missing: the analysis making rooted
+  paths itself, in place of the export rooting each absolute path by the
+  deepest root it lies under; the rest of `Latti.*` holds `FilePath`s
+  past the boundary (§17; `PLAN.md`, "Rooted paths in the rest of
+  `Latti.*`").
+- **Partial. The analysis declares artifacts.** A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
   *artifact* for each, a path whose producer is known. An action's inputs
@@ -1088,8 +1110,15 @@ constructor of its own shape, below, and no query engine.
   may name only declared artifacts and sources, so that a dynamic output
   adding edges and never nodes is checked when the file is read rather
   than assumed. The wiring remains paths: an artifact *is* the path,
-  minted by its producer instead of recomputed by its consumer. §17 says
-  what the `latti` package does instead.
+  minted by its producer instead of recomputed by its consumer. Built:
+  the eDSL (`Latti.Analysis.Graph`), with its checks for an output not
+  bound or bound twice, a source under an output directory, and a command
+  naming a file that is not among its action's inputs or outputs; a
+  component's nodes are made through it. Missing: the unit edges (fetch,
+  unpack, configure, the Setup phases, registration, the test runs) and
+  the helpers' edges, which are built by hand; providers carrying
+  artifacts; and the check of a discovery edge's file (§17; `PLAN.md`,
+  "Before M0: the graph constructor").
 
   Why: building the IR by hand means every consumer recomputes its
   producers' paths, by kind (every compile reads every preprocessed and
@@ -1107,7 +1136,7 @@ constructor of its own shape, below, and no query engine.
   pointers between them give nodes an identity at the price of edges that
   are not paths; cabal and stack have no graph to construct.
 
-- **Planned. Commands are values.** An action's command is a program and
+- **Partial. Commands are values.** An action's command is a program and
   a list of arguments, and an argument is a list of pieces: text, or a
   rooted path tagged as an *input* the program reads, an *output* it
   writes, or a *path* it is only told (a search directory, an output
@@ -1124,8 +1153,12 @@ constructor of its own shape, below, and no query engine.
   and an action's inputs are what its command names (plus hidden ones);
   cabal, cargo and Go spell their command lines as strings. *Later:*
   collecting an action's inputs from its command instead of checking
-  them, as Buck2 does, once no command holds a path as text. §17 says
-  what the `latti` package does instead.
+  them, as Buck2 does, once no command holds a path as text. Built: the
+  pieces (`Latti.Cmd`), the GHC actions' commands rendered from the
+  options record, and the check of the pieces against the inputs and
+  outputs. Missing: a preprocessor's invocation, which is text
+  (`Latti.Invocation`), so the export searches its arguments for the root
+  (§17; `PLAN.md`, "The preprocessors' invocations as commands").
 
 *Rejected: a GHC action keeps its options record*, because the record's
 paths become text when it is rendered, so the export has to find them
@@ -1519,7 +1552,7 @@ and runs on the execution platform. One implementation, one name. Where
 the worker plugin and `latti-hooks` come from, and whether they are lock
 entries, is open (§16, item 4).
 
-**Planned. The dependency plugin is bundled as source.** One module,
+**Partial. The dependency plugin is bundled as source.** One module,
 embedded in the `latti` executable by a Template Haskell splice that
 reads the file and declares it with `addDependentFile`
 (`template-haskell` is a boot package). Not a `data-files` entry:
@@ -1543,8 +1576,16 @@ compiled by a `ghc` edge, so no latti helper appears in a command. §15's
 reasons against bundled tools do not apply: nothing resolves it, its
 identity is its content, and nothing but latti runs it. Buck2's bundled
 prelude and Bazel's builtins are embedded in their binaries the same
-way; HLS, one binary per GHC version, is the cost this avoids. §17 says
-what the `latti` package does instead.
+way; HLS, one binary per GHC version, is the cost this avoids. Built: the
+embedding (`Latti.Plugin`, from `latti/helpers/`), the boot-package
+closure with no lock entry, the actions that write, compile, register and
+load it, the fallback to `ghc -M`, and the export carrying its source as
+a generated input compiled by a `ghc` edge. Missing: it is built per
+project, under the project's build directory, not into the store, so its
+digest is not the store's; its source covers GHC 9.12 alone
+(`pluginSupported`), with no `MIN_VERSION_ghc` range and no CI compiling
+it per version; and the static build, so a static GHC gets `ghc -M`
+(§17; `PLAN.md`, "Before M0: the dependency plugin").
 
 *Rejected:* a published package, which would need a version, a lock
 entry and a release per GHC API change for code only latti runs; a
@@ -1585,9 +1626,13 @@ not part of the lock, since it differs between machines sharing one lock.
 The primitives follow *Build Systems à la Carte*. In the paper's table
 Lattice is **cloud Shake**:
 
-- **Planned. Tasks are monadic, but bounded.** Applicative over units (the
+- **Partial. Tasks are monadic, but bounded.** Applicative over units (the
   target graph); monadic within a unit, where the dynamic dependencies are
-  the discovery edges and discovered inputs of §8.
+  the discovery edges and discovered inputs of §8. Built: the monadic
+  fetch of a discovery edge's file and of the discovered inputs (the
+  executor, below). Missing: the bound, that a discovery edge's file names
+  only declared artifacts and sources (§8; §17; `PLAN.md`, "Discovery
+  files checked").
 - **Implemented. Rebuilder: constructive traces.** Verifying traces give
   early cutoff (a comment change alters the source hash but not the
   interface hash); constructive traces add the content-addressed cache of
@@ -1605,9 +1650,10 @@ Lattice is **cloud Shake**:
   across runs: module interface, module object, unit library, resolved
   plan, downloaded tarball, index state, toolchain fingerprint, the
   `.cabal` file itself.
-- **Planned.** Values hash. Interfaces hash by GHC's own ABI hash stored
+- **Partial.** Values hash. Interfaces hash by GHC's own ABI hash stored
   in the `.hi` file, so early cutoff agrees with GHC's recompilation
-  logic. Objects hash by content.
+  logic. Objects hash by content. Built: every output hashes by content.
+  Missing: interfaces by their ABI hash (`PLAN.md`, piece 1).
 - **Implemented.** Multi-output tasks: one GHC invocation writes `.hi`,
   `.o` and their dynamic twins; handled with the `multi` partition
   construction.
@@ -1829,7 +1875,7 @@ wrong and what to do about it.
 - **Implemented. `latti update`** refreshes the index, **`latti lock`**
   plans and writes `latti.lock` and builds nothing, and every planning
   command takes `--offline` and `--locked` (§5).
-- **Implemented. `latti run`**, below.
+- **Partial. `latti run`**, below.
 - **Implemented. `latti plan`**, below.
 - **Open. The session, `latti repl` and the editor helper**, below.
 - **Open (not yet reviewed as a whole; §16, item 13).** `bench`, `check`
@@ -1844,12 +1890,17 @@ wrong and what to do about it.
 
 ### `latti run`
 
-**Implemented. `latti run` is modelled on `uv run`, not `cabal run`.** It
+**Partial. `latti run` is modelled on `uv run`, not `cabal run`.** It
 builds whatever the command needs, then executes an arbitrary command
 with workspace executables and build tools on the PATH and a GHC package
 environment pointing at the project's dependencies. `latti run my-exe`,
 `latti run ghci`, `latti run runghc Foo.hs` all work with no special
 cases. A workspace executable wins over a PATH command of the same name.
+Built: the command as the list below describes it (`Latti.Run`): its
+resolution, what it builds, the environment's exposure rule, the
+variables, the process and its status. Missing: the parts listed after
+it, which wait on the store (§9) and on `dependencies:` (§4); §17 says
+what the `latti` package does instead.
 
 - *It builds what the command needs, and no more.* For a workspace
   executable: that executable's closure, including its
@@ -1920,8 +1971,7 @@ cases. A workspace executable wins over a PATH command of the same name.
 - §12's open question (dev profile at `-O0`) is most visible through
   `latti run`.
 
-**Planned.** The parts of `latti run` that wait on the store (§9) and on
-`dependencies:` (§4); §17 says what the `latti` package does instead:
+Missing, until the store (§9) and `dependencies:` (§4) exist:
 
 - Each invocation's environment is its own store output (§9), and a
   running `latti run` holds a lease on it.
@@ -2047,7 +2097,7 @@ between messages and child output.
 
 ### Editing files in place
 
-**Planned. Lattice edits the files it reads in place, never reformatting
+**Partial. Lattice edits the files it reads in place, never reformatting
 them.** `.cabal` and `cabal.project` files are edited through a lossless
 syntax tree that `latti-parsing`'s own parser produces: every byte
 belongs to exactly one token, unchanged parts print byte for byte, new
@@ -2063,7 +2113,10 @@ indentation and the rest of its last line, so that it can be edited on
 its own. That layer covers the fields format only: a field is a name and
 a list of lines, names repeat freely and carry no meaning. Exact printing
 of a `GenericPackageDescription`, which `add` and `remove` need, is a
-separate step built on top of it.
+separate step built on top of it. Built: the fields-format layer, in
+`latti-parsing`: the lossless tree, exact printing, the edits with their
+checks, and cursors. Missing: the `GenericPackageDescription` step, and a
+command that edits a file (`add` and `remove` are open: §16, item 13).
 
 ### The session, `latti repl` and the editor helper
 
@@ -2519,8 +2572,10 @@ and `latti/README.md` lists every difference from cabal-install.
   `FilePath`s past the boundary. Commands are values (§8) for the GHC
   actions only: a preprocessor's invocation is text (`Latti.Invocation`),
   so the Ninja renderer searches its arguments for the project root, as
-  it does a configure script's and a Setup's. Replaced before M0's
-  per-module split (`PLAN.md`, "Before M0: the graph constructor").
+  it does a configure script's and a Setup's. A path in a discovery
+  edge's file that no node declares is taken for a source rather than
+  refused. Replaced before M0's per-module split (`PLAN.md`, "Before M0:
+  the graph constructor").
 - **`ghc --make` per component** (§3, §10): the compile node of a
   workspace component is one `--make` per component and way, made exact
   by the module graph's makefile (§11). For a workspace package, replaced
@@ -2580,7 +2635,10 @@ and `latti/README.md` lists every difference from cabal-install.
   what the `.buildinfo` adds is in the actions and in the record the
   unit registers; the unit's provider does not carry the `.buildinfo`
   (§3, §8), and its dependents see it only through that record, which is
-  what GHC links from.
+  what GHC links from. The script is given what Cabal's
+  `runConfigureScript` gives it, the C compiler and its flags, the flag
+  assignment and `extra-prog-path`, and not the closure's include and
+  library directories.
 - **Resolution is for the host platform only** (§5). The solver resolves
   for the platform latti runs on, and the lock declares that one
   platform. Universal resolution is M3 work (`PLAN.md`).
