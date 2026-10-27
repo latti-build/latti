@@ -32,7 +32,7 @@ sync` again after editing `DESIGN.md`, `PLAN.md` or a README.
   is `EXACT.md`. `SECTION_OVERRIDES` lists the few bare references that mean
   something else. Writing the file name in the source is better than adding
   to that list;
-- turns a bold `**Decided (date).**`, `**Proposed**` or `**Open**` into the
+- turns a bold `**Decided.**`, `**Proposed**` or `**Open**` into the
   design system's decision label;
 - copies `design-system/` into `static/` and generates `static/tokens.css`
   from `design-system/tokens.json`.
