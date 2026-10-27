@@ -19,7 +19,7 @@ and what each still lacks for Lattice.
 | module graph | `../ghc-make-deps`, bundled in `latti` as the discovery edge on a dynamic GHC 9.12 (`DESIGN.md` §10) | `MIN_VERSION_ghc` for more versions than `^>= 9.12`; a static build; the JSON read at M0 |
 | persistent worker | not checked out; MercuryTechnologies/ghc-persistent-worker: a frontend plugin serving compile requests over stdin/stdout, plus a Unix-socket orchestrator and client we will not use | a client for the plugin protocol and a pool |
 | `Setup` driving | `../build-env`, a reference for computing, fetching and building a plan into a package database through `Setup` | our own driver for Setup mode |
-| prototype `latti` | `latti/` in this repository | carries Cabal's build code as source (`DESIGN.md` §17); one `ghc --make` compile per workspace component, not per module; no store: every unit builds under the project's build directory, `dist-latti/build/` |
+| prototype `latti` | `latti/` in this repository | carries Cabal's build code as source (`DESIGN.md` §17); one `ghc --make` compile per workspace component, not per module; no store: every unit builds under the project's build directory, `.latti/build/` |
 
 ## 2. Pieces to build
 
@@ -59,9 +59,13 @@ Where part of a piece exists, the item says so and lists what is left.
   ordered sources, and one resolution for every declared platform with
   buildability on each as a constraint (`DESIGN.md` §5). Output is the
   resolved plan, from which piece 7 configures the target graph.
-- [ ] **7. Project and target graph.** Read `packages:` and
-  `with-compiler:`; parse entry schemes; resolve conditionals into
-  configured units; compute edges; target patterns.
+- [ ] **7. Project and target graph.** `latti/` reads `packages:` (paths
+  and `hackage:NAME[@VERSION]`), `with-compiler:`, `constraints:` and
+  `allow-newer:` (`Latti.ProjectFile`), resolves conditionals into
+  configured units, computes the edges, and resolves target patterns
+  (`Latti.Targets`). Left: the git and tarball entry schemes in
+  `packages:` (fetched by piece 5), `dependencies:`, `allow-older:`, and
+  the field narrowing the declared platforms (`DESIGN.md` §4).
 - [ ] **8. Setup mode, the configure action, `latti-hooks`.** Setup mode,
   for Custom: compile `Setup.hs` against Cabal from the store; drive
   configure, build, copy, register with our component and unit ids, one
@@ -74,7 +78,7 @@ Where part of a piece exists, the item says so and lists what is left.
   in a real plan.
 - [ ] **9. Environment and `latti run`.** `latti/` has `latti run`'s
   command resolution, PATH and variable assembly, spawn and exit status
-  (`DESIGN.md` §13), over an environment file under `dist-latti/`. Left:
+  (`DESIGN.md` §13), over an environment file under `.latti/`. Left:
   environments as store outputs named by their contents (`DESIGN.md` §9):
   a package database pointing into the store, a GHC environment file
   exposing the workspace libraries, the direct dependencies of every
@@ -120,7 +124,7 @@ monitors.
 - [ ] **Where an up-to-date build spends its time.** On the `with-split`
   fixture, up to date, `latti build` takes 2.8 s when it probes the
   toolchain and 1.5 s when it reads the probe from
-  `dist-latti/cache/toolchain`. Measure the rest: the index read, the
+  `.latti/cache/toolchain`. Measure the rest: the index read, the
   graph, the traces.
 
 ### Before M0: the dependency plugin in `latti/`
@@ -133,7 +137,7 @@ the departures are in §17). Reading the plugin's JSON is M0's.
   source, and the CI that compiles it per GHC.
 - [ ] **The static build**, for Windows.
 - [ ] **The plugin in the store**, in place of
-  `dist-latti/helpers/latti-make-deps/`.
+  `.latti/helpers/latti-make-deps/`.
 
 ### Before M0: the graph constructor in `latti/`
 
@@ -186,7 +190,7 @@ a finding to explain, not to accept.
   `Latti.Depfile`. And `latti-engine`, whose rules and traces key paths
   as absolute `FilePath`s: rooted keys would make a trace independent of
   where the project and the build directory are, which the store's
-  relocatability (`DESIGN.md` §16, item 7) wants; whether the engine
+  relocatability (`DESIGN.md` §16, item 6) wants; whether the engine
   takes the root type as a parameter is decided there.
 - [ ] **Inputs from the command.** Collect an action's inputs from its
   command rather than checking them (`DESIGN.md` §8, *commands are
@@ -221,7 +225,7 @@ runs the graph the export makes. The inherited `GhcOptions` has
 `-working-dir`, `-this-package-name`, `-hidden-module` and
 `-reexported-module`. `Latti.Run` has the spawn, the exit status and the
 environment file a fallback needs. Two latti processes on one project
-are not serialised: nothing locks `dist-latti/`.
+are not serialised: nothing locks `.latti/`.
 
 - [ ] **0. Questions left open by the experiments** (scratch, no code in
   the repository; a day). Each answer goes into `DESIGN.md` §13, and
@@ -252,7 +256,7 @@ are not serialised: nothing locks `dist-latti/`.
     them.
 
 - [ ] **1. A lock on the project's build directory.** `latti` takes an
-  exclusive lock on a file in `dist-latti/` for as long as it plans or
+  exclusive lock on a file in `.latti/` for as long as it plans or
   builds, and says so when it waits ("Waiting for another latti on this
   project"), as cargo does on its build directory. An editor runs the
   helper while the user runs `latti build`; without the lock both build
@@ -331,7 +335,7 @@ are not serialised: nothing locks `dist-latti/`.
      library does not expose, `other-modules` and autogen modules among
      them, and `-reexported-module` for each reexport; the package-db
      stack without any home unit's own db. Rendered, escaped, and written
-     to `dist-latti/cache/session/` under its digest, so an unchanged
+     to `.latti/cache/session/` under its digest, so an unchanged
      session is the same files.
   4. *The checks.* One way for the session: the interpreter's, with the
      dependencies built in it (step 0's last question).
@@ -460,11 +464,11 @@ of one plan must agree.
   the importers run.
 - What multi-output looks like when GHC writes `.hi` and `.o` together, and
   whether "one module in all ways" is one action or several (`DESIGN.md`
-  §16, item 11).
+  §16, item 10).
 - What the trace database must store and how fast it must be, before
   choosing WiredTiger, SQLite or a plain log. `latti-engine` keeps an
   in-memory map serialised on exit; decide after measuring (`DESIGN.md`
-  §16, item 12).
+  §16, item 11).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
@@ -512,8 +516,8 @@ with flag search and build-tool and setup dependencies, writes and
 honours `latti.lock`, takes `--locked`, and reports resolution errors as
 PubGrub's proofs. M3 adds universal resolution over the declared
 platforms, public sublibraries and ordered sources (piece 6), and `latti
-why`. `constraints:`, `allow-newer:`, `allow-older:` join the project
-file.
+why`. `allow-older:` and the field narrowing the declared platforms
+join the project file.
 
 - [ ] **Done when** a project with a real dependency conflict gets a
   readable proof, and a locked project builds identically on a second
@@ -525,7 +529,7 @@ file.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
 heavy package; per-component Setup mode on a `cabal-doctest` package
-(Custom, `DESIGN.md` §16 item 10); Hackage index through `haskell-tuf`
+(Custom, `DESIGN.md` §16 item 9); Hackage index through `haskell-tuf`
 against the real repository.
 
 - [ ] **Done when** a Custom package builds through per-component Setup
@@ -549,13 +553,14 @@ against the real repository.
   converts at its boundary and nothing above it sees them. Needed before
   M1 starts piece 7.
 - **Trace store backend** and **action granularity per module**
-  (`DESIGN.md` §16, items 11 and 12) are answered by M0 rather than
+  (`DESIGN.md` §16, items 10 and 11) are answered by M0 rather than
   decided up front.
 - **Repository layout.** `latti-engine` is a package of its own; where the
   toolchain layer, sources and the CLI go is fixed at the start of M0.
 - **How `latti` depends on `pubgrub` and `pubgrub-cabal`.** They are path
   packages from `../pubgrub-hs`; settle it before anything is pushed.
-- **Whether Lattice honours Hackage deprecations** (`preferred-versions`).
-  `pubgrub-cabal` does not read them; the modular solver read them as
+- **Whether Lattice honours Hackage deprecations** (`preferred-versions`,
+  `DESIGN.md` §16, item 17). The index reader parses them and
+  `pubgrub-cabal` does not consult them; the modular solver read them as
   preferences. It is the one difference between the two on the `hls`
   harness: `open-browser` 0.4.0.0 for 0.3.0.1.
