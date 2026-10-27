@@ -6,7 +6,7 @@
 -- | The compile actions of a component: Cabal's @buildHaskellModules@
 -- with its option computation kept and its spawns gone (PLAN.md, action
 -- graph step 3). 'compileSteps' is a pure function of the configuration
--- to the list of @ghc --make@ invocations, in order, as 'Step's.
+-- to the list of @ghc --make@ invocations, in order, as 'GhcStep's.
 module Distribution.Simple.GHC.Build.Modules
   ( compileSteps
   , BuildWay (..)
@@ -31,7 +31,7 @@ import Distribution.Types.ParStrat
 import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Latti.Action (Step (..))
+import Distribution.Simple.GHC.Build.Steps (GhcStep (..))
 
 {-
 Note [Building Haskell Modules accounting for TH]
@@ -103,7 +103,7 @@ compileSteps
   -- ^ The path to the build directory for this target
   -> [BuildWay]
   -- ^ The set of needed build ways according to user options
-  -> Either CabalException ([Step], BuildWay -> GhcOptions)
+  -> Either CabalException ([GhcStep], BuildWay -> GhcOptions)
 compileSteps numJobs lbi target mbMainFile inputModules buildTargetDir neededLibWays
   | withBytecode && not (hasWay StaticWay || hasWay DynWay) =
       Left StandaloneBytecodeNotSupportedYet
@@ -263,7 +263,7 @@ compileSteps numJobs lbi target mbMainFile inputModules buildTargetDir neededLib
       | otherwise = fromEnum w + 1
 
     -- The ways we'll build, in order
-    orderedBuilds :: [[Step]]
+    orderedBuilds :: [[GhcStep]]
     orderedBuilds
       -- We need to make sure that the way which is the way the compiler is built
       -- is built first so that Template Haskell works.

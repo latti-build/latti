@@ -5,7 +5,7 @@
 
 -- | The link actions of a component: Cabal's @linkOrLoadComponent@ with
 -- its option computation kept and its spawns gone (PLAN.md, action graph
--- step 3). 'linkSteps' is a pure function to the 'Step's that make a
+-- step 3). 'linkSteps' is a pure function to the 'GhcStep's that make a
 -- library's archives and shared libraries per wanted way, an executable,
 -- or a foreign library. The repl is gone with it: latti has no @repl@.
 --
@@ -48,7 +48,7 @@ import Distribution.Types.TargetInfo
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
 import Distribution.Version
-import Latti.Action (Candidates (..), Step (..))
+import Distribution.Simple.GHC.Build.Steps (Candidates (..), GhcStep (..))
 
 import System.FilePath
   ( isRelative
@@ -76,7 +76,7 @@ linkSteps
   -- ^ The @extra-lib-dirs@ and @extra-lib-dirs-static@
   -> NubListR FilePath
   -- ^ The runtime paths, empty unless linking dynamically
-  -> [Step]
+  -> [GhcStep]
 linkSteps
   lbi
   target
@@ -106,7 +106,7 @@ linkSteps
         ]
       -- The candidates' objects with this extension, and the file that
       -- says which were written.
-      candidatesIn :: String -> Maybe Candidates
+      candidatesIn :: String -> Maybe (Candidates (SymbolicPath Pkg File))
       candidatesIn ext =
         fmap
           ( \(discovered, sources) ->
@@ -167,7 +167,7 @@ linkLibrary
   -- ^ A list with the runtime-paths (rpaths), or empty if not linking dynamically
   -> [BuildWay]
   -- ^ Wanted build ways
-  -> [Step]
+  -> [GhcStep]
 linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candidates rpaths wantedWays
   -- ROMES: Why exactly branch on staticObjectFiles, rather than any other build
   -- kind that we might have wanted instead?
@@ -203,7 +203,7 @@ linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candida
     -- which GHC dropped in 9.0.
     objectsOf :: BuildWay -> [SymbolicPath Pkg File]
     objectsOf w = haskellObjects (buildWayObjectExtension objExtension w) ++ map (objectFilePath buildTargetDir (buildWayObjectExtension objExtension w)) extraSources
-    candidatesOf :: BuildWay -> Maybe Candidates
+    candidatesOf :: BuildWay -> Maybe (Candidates (SymbolicPath Pkg File))
     candidatesOf w =
       fmap
         ( \(discovered, sources) ->
@@ -296,35 +296,35 @@ linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candida
 
     -- See doc/internal/bytecode-libraries.md for how the chosen companion
     -- way determines which .gbc files get packed into the .bytecodelib.
-    linkWay :: BuildWay -> [Step]
+    linkWay :: BuildWay -> [GhcStep]
     linkWay = \case
       ProfWay ->
-        Archive{archiveTarget = profileLibFilePath, archiveObjects = objectsOf ProfWay, archiveCandidates = candidatesOf ProfWay, archiveStrip = False}
+        Archive{archiveTarget = profileLibFilePath, archiveObjects = objectsOf ProfWay, archiveCandidates = candidatesOf ProfWay}
           : [ CombineObjects{combineTarget = ghciProfLibFilePath, combineObjects = objectsOf ProfWay, combineCandidates = candidatesOf ProfWay}
             | withGHCiLib lbi
             ]
       ProfDynWay ->
-        [Link{linkWay = ProfDynWay, linkOptions = ghcProfSharedLinkArgs (objectsOf ProfDynWay), linkCandidates = candidatesOf ProfDynWay, linkStrip = False}]
+        [Link{linkWay = ProfDynWay, linkOptions = ghcProfSharedLinkArgs (objectsOf ProfDynWay), linkCandidates = candidatesOf ProfDynWay}]
       DynWay ->
-        Link{linkWay = DynWay, linkOptions = ghcSharedLinkArgs (objectsOf DynWay), linkCandidates = candidatesOf DynWay, linkStrip = False}
+        Link{linkWay = DynWay, linkOptions = ghcSharedLinkArgs (objectsOf DynWay), linkCandidates = candidatesOf DynWay}
           -- The .gbc files were built with DynWay if both are enabled.
-          : [ Link{linkWay = DynWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf DynWay), linkCandidates = bytecodeCandidatesOf DynWay, linkStrip = False}
+          : [ Link{linkWay = DynWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf DynWay), linkCandidates = bytecodeCandidatesOf DynWay}
             | withBytecodeLib lbi
             ]
       StaticWay ->
         concat
-          [ [ Archive{archiveTarget = vanillaLibFilePath, archiveObjects = objectsOf StaticWay, archiveCandidates = candidatesOf StaticWay, archiveStrip = False}
+          [ [ Archive{archiveTarget = vanillaLibFilePath, archiveObjects = objectsOf StaticWay, archiveCandidates = candidatesOf StaticWay}
             | withVanillaLib lbi
             ]
           , [ CombineObjects{combineTarget = ghciLibFilePath, combineObjects = objectsOf StaticWay, combineCandidates = candidatesOf StaticWay}
             | withVanillaLib lbi && withGHCiLib lbi
             ]
-          , [ Link{linkWay = StaticWay, linkOptions = ghcStaticLinkArgs (objectsOf StaticWay), linkCandidates = candidatesOf StaticWay, linkStrip = False}
+          , [ Link{linkWay = StaticWay, linkOptions = ghcStaticLinkArgs (objectsOf StaticWay), linkCandidates = candidatesOf StaticWay}
             | withStaticLib lbi
             ]
           , -- The .gbc files were built with `DynWay` if `DynWay` is enabled. Otherwise (this case),
             -- the files are produced alongside `StaticWay`.
-            [ Link{linkWay = StaticWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf StaticWay), linkCandidates = bytecodeCandidatesOf StaticWay, linkStrip = False}
+            [ Link{linkWay = StaticWay, linkOptions = ghcBytecodeLinkArgs (bytecodeObjectsOf StaticWay), linkCandidates = bytecodeCandidatesOf StaticWay}
             | withBytecodeLib lbi && (DynWay `notElem` wantedWays)
             ]
           ]
@@ -343,11 +343,11 @@ linkExecutable
   -> UnqualComponentName
   -- ^ Name of executable-like target
   -> LocalBuildInfo
-  -> Maybe Candidates
+  -> Maybe (Candidates (SymbolicPath Pkg File))
   -- ^ Candidate objects
-  -> Step
+  -> GhcStep
 linkExecutable linkerOpts (way, buildOpts) targetDir targetName lbi candidateObjs =
-  Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag target}, linkCandidates = candidateObjs, linkStrip = False}
+  Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag target}, linkCandidates = candidateObjs}
   where
     baseOpts = buildOpts way
     linkOpts =
@@ -376,11 +376,11 @@ linkFLib
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
   -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
-  -> Maybe Candidates
+  -> Maybe (Candidates (SymbolicPath Pkg File))
   -- ^ Candidate objects
-  -> [Step]
+  -> [GhcStep]
 linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir candidateObjs =
-  [ Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag outFile}, linkCandidates = candidateObjs, linkStrip = False}
+  [ Link{linkWay = way, linkOptions = linkOpts{ghcOptOutputFile = toFlag outFile}, linkCandidates = candidateObjs}
   , Rename{renameFrom = outFile, renameTo = targetDir </> makeRelativePathEx (flibTargetName lbi flib)}
   ]
   where

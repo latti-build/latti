@@ -526,8 +526,13 @@ data GhcOptions = GhcOptions
 
     ghcOptCcOptions :: [String]
   -- ^ Options to pass through to the C compiler; the @ghc -optc@ flag.
+  , ghcOptCcArgs :: [Arg (SymbolicPath Pkg File)]
+  -- ^ Options to the C compiler that name paths, as pieces, after
+  -- 'ghcOptCcOptions': a C source's dependency file and its target.
   , ghcOptCxxOptions :: [String]
   -- ^ Options to pass through to the C++ compiler.
+  , ghcOptCxxArgs :: [Arg (SymbolicPath Pkg File)]
+  -- ^ The same for the C++ compiler, after 'ghcOptCxxOptions'.
   , ghcOptAsmOptions :: [String]
   -- ^ Options to pass through to the Assembler.
   , ghcOptCppOptions :: [String]
@@ -889,12 +894,14 @@ ghcArgs comp _platform@(Platform _arch os) opts
             | inc <- flags ghcOptCppIncludes
             ]
         , [t ("-optc" ++ opt) | opt <- ghcOptCcOptions opts]
+        , [t "-optc" <> fmap interpretSymbolicPathCWD arg | arg <- ghcOptCcArgs opts]
         , -- C++ compiler options: GHC >= 8.10 requires -optcxx, older requires -optc
           -- https://gitlab.haskell.org/ghc/ghc/-/issues/16477
           let cxxflag = case compilerCompatVersion GHC comp of
                 Just v | v >= mkVersion [8, 10] -> "-optcxx"
                 _ -> "-optc"
            in [t (cxxflag ++ opt) | opt <- ghcOptCxxOptions opts]
+                ++ [t cxxflag <> fmap interpretSymbolicPathCWD arg | arg <- ghcOptCxxArgs opts]
         , [t ("-opta" ++ opt) | opt <- ghcOptAsmOptions opts]
         , concat [[t "-pgmc", t cc] | cc <- flag ghcOptCcProgram]
         , concat [[t "-pgmcxx", t cxx] | cxx <- flag ghcOptGppProgram]

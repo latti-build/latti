@@ -6,7 +6,7 @@
 -- | The compile actions of a component's extra sources, its C, C++,
 -- JavaScript, assembler and C-- files: Cabal's @buildAllExtraSources@
 -- with its option computation kept and its spawns gone (PLAN.md, action
--- graph step 3). 'extraSourceSteps' is a pure function to one 'Step' per
+-- graph step 3). 'extraSourceSteps' is a pure function to one 'GhcStep' per
 -- source and needed way, in the order Cabal compiled them.
 module Distribution.Simple.GHC.Build.ExtraSources
   ( extraSourceSteps
@@ -26,7 +26,7 @@ import Distribution.Simple.LocalBuildInfo
 import Distribution.System (Arch (JavaScript), Platform (..))
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Utils.Path
-import Latti.Action (Step (..))
+import Distribution.Simple.GHC.Build.Steps (GhcStep (..))
 
 -- | The compile actions of the component's extra sources, and the
 -- sources themselves, candidates apart, in the order their objects go to
@@ -48,7 +48,7 @@ extraSourceSteps
   -> LocalBuildInfo
   -> TargetInfo
   -- ^ The component as built
-  -> ([Step], [SymbolicPath Pkg File])
+  -> ([GhcStep], [SymbolicPath Pkg File])
 extraSourceSteps mbMainFile written candidates buildTargetDir (neededLibWays, neededFLibWay, neededExeWay) lbi target
   | componentIsIndefinite clbi = ([], [])
   | otherwise =

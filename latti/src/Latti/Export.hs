@@ -65,8 +65,8 @@ import Distribution.Client.Utils (readMaybe)
 import Latti.Action
 import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
-import Latti.Analysis.Component (componentActions)
-import Latti.Analysis.Sources (ComponentSources (..), buildTargetDirOf, inventory)
+import Latti.Analysis.Component (Discovery (..), componentActions)
+import Latti.Analysis.Sources (ComponentSources (..), inventory)
 import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, textArg)
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
@@ -85,7 +85,7 @@ import Distribution.Simple.BuildPaths (mkSharedLibName)
 import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.Compiler
 import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureScriptInvocation)
-import Distribution.Simple.Flag (flagToList, fromFlag, pattern Flag, pattern NoFlag)
+import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag)
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess (Preprocessor (..))
@@ -93,7 +93,7 @@ import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs, splitRTSArgsBy)
+import Distribution.Simple.Program.GHC (ghcArgs, splitRTSArgsBy)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -104,7 +104,6 @@ import Distribution.Types.ParStrat (ParStratX (..))
 import Distribution.Types.TargetInfo (TargetInfo (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.LogProgress (runLogProgress)
-import Distribution.Utils.NubList (fromNubListR)
 import Distribution.Utils.Path hiding ((<.>), (</>))
 import qualified Distribution.Utils.Path as Path
 import Distribution.Version (mkVersion)
@@ -122,7 +121,7 @@ import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (<.>), (</>))
+import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
@@ -680,7 +679,7 @@ inLibraryGraph
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
     plan
     provs
-    ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxWorkDir, ctxImplicit, ctxOrderOnly}
+    ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxWorkDir, ctxLocal, ctxImplicit, ctxOrderOnly, ctxPlugin}
     UnitBuild{unitDistDir, unitConfigure, unitBuildStep, unitRegister, unitTest} = do
         -- The programs: the build tools the plan builds are promised at
         -- their paths, built or not.
@@ -739,11 +738,19 @@ inLibraryGraph
                     numJobs = Cabal.toFlag $ case Cabal.buildNumJobs buildFlags of
                         Flag n -> NumJobs n
                         NoFlag -> Serial
+                    discovery
+                        | ctxLocal =
+                            Just
+                                Discovery
+                                    { discoveryPlugin = fmap (\Plugin{pluginDB, pluginReads} -> (pluginDB, pluginReads)) ctxPlugin
+                                    , discoveryRoot = relativePath ctxSourceDir ctxRoot
+                                    }
+                        | otherwise = Nothing
                 for (zip (True : repeat False) targets) $ \(first, target) -> do
                     sources <- inventory logger lbi target
                     actions <-
                         either dieWithException return $
-                            componentActions numJobs distPref first target lbiExport sources
+                            componentActions numJobs distPref first discovery target lbiExport sources
                     return (target, sources, actions)
 
         -- The analysis: the configure script's known outputs, the
@@ -889,70 +896,51 @@ artifactAt ctx candidates path = do
 -- by 'artifactAt'.
 --
 -- A workspace unit's compiles also say what they read (DESIGN.md §11,
--- 2026-10-22): a discovery edge runs the dependency plugin, or @ghc -M@
--- with a compiler the plugin is not for, before them and gives them the
--- modules' sources and CPP includes through a dyndep file; each
--- compile dumps its interfaces, whose usages name what Template Haskell
--- read; a C or C++ source's compile writes the C compiler's dependency
--- file.
-componentNodes :: Context -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action] -> UnitAnalysis ()
-componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxLocal, ctxSourceDir, ctxPlugin} lbi target ComponentSources{sourcesFound} actions = do
-    -- Every output, declared: the steps', then the discovery edge's.
-    declared <- for steps $ \step -> (,) step <$> declarePaths ctx (map af (actionOutputs step))
-    discoveryOutputs <- case discovery of
-        Just _ -> do
-            dyndepOutputs <- declarePaths ctx [dyndepFile]
-            implicitOutputs <- declarePaths ctx (makefile : [moduleJson | Just _ <- [ctxPlugin]])
-            return (Just (dyndepOutputs, implicitOutputs))
-        Nothing -> return Nothing
+-- 2026-10-22), through what its steps hold ("Latti.Analysis.Component"):
+-- the discovery node gives them the modules' sources and CPP includes
+-- through a dyndep file; each compile dumps its interfaces, whose usages
+-- name what Template Haskell read; a C or C++ source's compile writes
+-- the C compiler's dependency file.
+componentNodes :: Context -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
+componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxSourceDir} lbi target ComponentSources{sourcesFound} actions = do
+    -- Every output, declared.
+    declared <- for steps $ \step -> (,) step <$> declarePaths ctx (map a (actionOutputs step))
     let outputsOf p = [G.output o | (step, os) <- declared, p step, o <- os]
         autogenOutputs = outputsOf (\s -> case s of Autogen{} -> True; _ -> False)
         preprocessOutputs = outputsOf (\s -> case s of Preprocess{} -> True; CopyFile{copyFileTo} | isBootCopy copyFileTo -> True; _ -> False)
         compileOutputs = outputsOf (\s -> case s of Compile{} -> True; _ -> False)
         extraOutputs = outputsOf (\s -> case s of CompileExtra{extraCandidate = Nothing} -> True; _ -> False)
-    found <- mapM (art . a) sourcesFound
+    found <- mapM (art . a . getSymbolicPath) sourcesFound
     implicit <- mapM art ctxImplicit
     orderOnly <- mapM art ctxOrderOnly
     let compileInputs = ordNub (found ++ preprocessOutputs ++ autogenOutputs)
         ins = G.noInputs
-        dyndepOf = case discoveryOutputs of
-            Just (o : _, _) -> Just (G.output o)
-            _ -> Nothing
-
-    -- The module graph, from the dependency plugin, or @ghc -M@, with the
-    -- flags of the first compile, for a workspace unit: the makefile (and
-    -- the plugin's JSON), and the dyndep file that gives every compile
-    -- edge of the component its modules' sources and CPP includes. The
-    -- two write the same makefile.
-    case (discovery, discoveryOutputs) of
-        (Just opts, Just (dyndepOutputs, implicitOutputs)) -> do
-            plugin <- mapM art (maybe [] pluginReads ctxPlugin)
-            let dyndep =
-                    MakefileDyndep
-                        { dyndepMakefile = makefile
-                        , dyndepDirectory = ctxSourceDir
-                        , dyndepTargets = map fst compiles
-                        , dyndepTo = dyndepFile
-                        , dyndepDepfile = dyndepFile <.> "d"
-                        }
-            node
-                (edge "depend" (maybe "ghc -M: " (const "module graph: ") ctxPlugin ++ what) [] [] ([RemoveFile makefile] ++ [RemoveFile moduleJson | Just _ <- [ctxPlugin]] ++ [Exec (ghcRun ctx progdb (dependOptions opts) dependArgs), dyndep]))
-                    { edgeDiscovered = [Depfile (dyndepFile <.> "d") ctxRoot]
-                    }
-                ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ plugin, G.orderOnlyInputs = orderOnly}
-                (G.Outputs dyndepOutputs implicitOutputs)
-        _ -> return ()
-
-    -- The autogen edges, one per file.
-    sequence_
-        [ node (edge "write" ("write " ++ autogenFileName file ++ ": " ++ what) [] [] [Write path contents]) ins (G.Outputs [o] [])
-        | (Autogen{autogenDir, autogenFiles}, os) <- declared
-        , ((file, contents), o) <- zip (Map.assocs autogenFiles) os
-        , let path = a autogenDir </> autogenFileName file
-        ]
+        dyndepOf = case [o | (Depend{}, o : _) <- declared] of
+            o : _ -> Just (G.output o)
+            [] -> Nothing
 
     for_ declared $ \(step, os) -> case step of
-        Autogen{} -> return ()
+        Depend{dependCommand, dependReads, dependMakefile, dependJson, dependDyndep, dependDepfile, dependTargets} -> do
+            plugin <- mapM (art . a) dependReads
+            let dyndep =
+                    MakefileDyndep
+                        { dyndepMakefile = a dependMakefile
+                        , dyndepDirectory = ctxSourceDir
+                        , dyndepTargets = map a dependTargets
+                        , dyndepTo = a dependDyndep
+                        , dyndepDepfile = a dependDepfile
+                        }
+            node
+                (edge "depend" (maybe "ghc -M: " (const "module graph: ") dependJson ++ what) [] [] ([RemoveFile (a dependMakefile)] ++ [RemoveFile (a json) | Just json <- [dependJson]] ++ [Exec (ghcRun ctx progdb dependCommand), dyndep]))
+                    { edgeDiscovered = [Depfile (a dependDepfile) ctxRoot]
+                    }
+                ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ plugin, G.orderOnlyInputs = orderOnly}
+                (G.Outputs (take 1 os) (drop 1 os))
+        Autogen{autogenFiles} ->
+            sequence_
+                [ node (edge "write" ("write " ++ autogenFileName file ++ ": " ++ what) [] [] [Write (a path) contents]) ins (G.Outputs [o] [])
+                | ((file, path, contents), o) <- zip autogenFiles os
+                ]
         Preprocess{ppPreprocessor, ppSource, ppInvocation} -> do
             source <- art (a ppSource)
             node
@@ -972,11 +960,11 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 (edge "discover" ("discover the C sources written: " ++ what) [] [] [Dyndep candidateEdges (a discoverOutput)])
                 ins{G.orderOnlyInputs = preprocessOutputs}
                 (G.Outputs os [])
-        Compile{compileWays, compileOptions} ->
+        Compile{compileWays, compileCommand, compileDumps} ->
             node
-                ( edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb compileOptions dumpArgs)]
+                ( edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb compileCommand)]
                 )
-                    { edgeDiscovered = [InterfaceDumps{dumpsMakefile = makefile, dumpsDirectory = dumpDir, dumpsRunDirectory = ctxSourceDir} | Just _ <- [discovery]]
+                    { edgeDiscovered = [InterfaceDumps{dumpsMakefile = a dumpMakefile, dumpsDirectory = a dumpDirectory, dumpsRunDirectory = ctxSourceDir} | Just Dumps{dumpMakefile, dumpDirectory} <- [compileDumps]]
                     }
                 ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ maybeToList dyndepOf, G.orderOnlyInputs = orderOnly, G.dyndepInput = dyndepOf}
                 (G.Outputs os [])
@@ -985,13 +973,13 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 (edge "copy" ("copy " ++ shortName copyFrom ++ ": " ++ what) [] [] [CopyTree (a copyFrom) (a copyTo)])
                 ins{G.implicitInputs = compileOutputs}
                 (G.Outputs os [])
-        CompileExtra{extraSource, extraWay, extraCandidate, extraOptions} -> do
+        CompileExtra{extraSource, extraWay, extraCandidate, extraCommand, extraDepfile, extraReadsTree} -> do
             source <- art (a extraSource)
-            let (options, discovered) = case map af (actionOutputs step) of
-                    obj : _ -> extraDepfile obj extraSource extraOptions
-                    [] -> (extraOptions, id)
             node
-                (discovered (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb options [])]))
+                (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb extraCommand)])
+                    { edgeDiscovered = [Depfile (a depfile) ctxSourceDir | Just depfile <- [extraDepfile]]
+                    , edgeReadsSourceTree = extraReadsTree
+                    }
                 ins
                     { G.explicitInputs = [source]
                     , G.implicitInputs = autogenOutputs ++ compileOutputs ++ implicit
@@ -1002,23 +990,23 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
             objects <- mapM (art . a) archiveObjects
             discovered <- candidatesArtifact archiveCandidates
             node
-                (stripped archiveStrip True [a archiveTarget] (edge "ar" ("ar " ++ takeFileName (getSymbolicPath archiveTarget) ++ ": " ++ what) [] [] (RemoveFile (a archiveTarget) : arCommands ctx progdb (a archiveTarget) (map a archiveObjects))))
+                (stripped archiveStrip True (a archiveTarget) (edge "ar" ("ar " ++ takeFileName archiveTarget ++ ": " ++ what) [] [] (RemoveFile (a archiveTarget) : arCommands ctx progdb (a archiveTarget) (map a archiveObjects))))
                 ins{G.explicitInputs = objects, G.implicitInputs = maybeToList discovered, G.dyndepInput = discovered}
                 (G.Outputs os [])
         CombineObjects{combineTarget, combineObjects, combineCandidates} -> do
             objects <- mapM (art . a) combineObjects
             discovered <- candidatesArtifact combineCandidates
             node
-                (edge "ld" ("ld -r " ++ takeFileName (getSymbolicPath combineTarget) ++ ": " ++ what) [] [] [Exec (ldRun ctx progdb (a combineTarget) (map a combineObjects))])
+                (edge "ld" ("ld -r " ++ takeFileName combineTarget ++ ": " ++ what) [] [] [Exec (ldRun ctx progdb (a combineTarget) (map a combineObjects))])
                 ins{G.explicitInputs = objects, G.implicitInputs = maybeToList discovered, G.dyndepInput = discovered}
                 (G.Outputs os [])
-        Link{linkWay, linkOptions, linkCandidates, linkStrip} -> do
-            inputs <- mapM (art . a) (fromNubListR (ghcOptInputFiles linkOptions))
+        Link{linkWay, linkCommand, linkInputs, linkOutput, linkReadsTree, linkCandidates, linkStrip} -> do
+            inputs <- mapM (art . a) linkInputs
             discovered <- candidatesArtifact linkCandidates
             node
-                ( stripped linkStrip False (take 1 (map af (actionOutputs step))) $
-                    (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ concatMap (takeFileName . getSymbolicPath) (flagToList (ghcOptOutputFile linkOptions)) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb linkOptions [])])
-                        { edgeReadsSourceTree = linkReadsTree linkOptions
+                ( stripped linkStrip False (a linkOutput) $
+                    (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ takeFileName linkOutput ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb linkCommand)])
+                        { edgeReadsSourceTree = linkReadsTree
                         }
                 )
                 ins
@@ -1039,11 +1027,12 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     cname = showComponentName (componentLocalName (targetCLBI target))
     what = prettyShow (packageId ctxUnit) ++ " " ++ cname
     steps = map actionStep actions
-    a = absolutePath ctx
 
-    af :: FilePath -> FilePath
-    af f = a (makeSymbolicPath f :: SymbolicPath Pkg File)
-    isBootCopy p = ".hs-boot" `isSuffixOfPath` getSymbolicPath p
+    -- A path of a step, which names it as Cabal's code does: relative to
+    -- the package directory, or absolute.
+    a :: FilePath -> FilePath
+    a = normalise . (ctxSourceDir </>)
+    isBootCopy p = ".hs-boot" `isSuffixOfPath` p
     isSuffixOfPath suffix p = reverse suffix `isPrefixOf` reverse p
 
     -- An action, whose commands' input and output files must be among
@@ -1057,9 +1046,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- @strip@ over the step's output, in place, as the edge's last
     -- command, when the step asks for it and the platform strips such a
     -- file (a library when @lib@).
-    stripped wanted lib outs e
+    stripped wanted lib out e
         | wanted
-        , out : _ <- outs
         , Just args <- stripArguments ctxPlatform progdb lib =
             e{edgeCommands = edgeCommands e ++ [Exec (stripRun ctx progdb args out)]}
         | otherwise = e
@@ -1071,91 +1059,24 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         Nothing -> return Nothing
         Just Candidates{candidatesDiscovered} -> Just <$> art (a candidatesDiscovered)
 
-    -- The module graph's files, in the component's build directory.
-    componentDir = a (buildTargetDirOf lbi (targetCLBI target))
-    makefile = componentDir </> "modules.make"
-    moduleJson = componentDir </> "modules.json"
-    dyndepFile = componentDir </> "modules.dyndep"
-    compiles = [(af out, opts) | step@Compile{compileOptions = opts} <- steps, out : _ <- [actionOutputs step]]
-    discovery = case compiles of
-        (_, opts) : _ | ctxLocal -> Just opts
-        _ -> Nothing
-    -- The plugin is loaded in the compiler's way, which it is built in:
-    -- dynamic, in place of the compile's way, since @-dynamic@ after
-    -- @-static -dynamic-too@ only gets a warning, and before them GHC
-    -- looks for the plugin's static interface. The plugin's own session
-    -- has no way, as @ghc -M@'s has none.
-    dependOptions opts = case ctxPlugin of
-        Nothing -> opts{ghcOptMode = Flag GhcModeDepAnalysis}
-        Just _ -> opts{ghcOptMode = NoFlag, ghcOptDynLinkMode = Flag GhcDynamicOnly}
-    dependArgs =
-        concat
-            [ [textArg "-package-db", pathArg pluginDB, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
-            | Just Plugin{pluginDB} <- [ctxPlugin]
-            ]
-            ++ [textArg "-include-cpp-deps", textArg "-dep-makefile", outputArg makefile]
-
-    -- The interface dumps, under the component's build directory. GHC
-    -- names a dump after the module's source path, so a source path that
-    -- climbs out of the package (@..@) would climb out of the dump
-    -- directory: it is padded by as many components as any of them
-    -- climbs, the export's build directory, relative to the package,
-    -- among them.
-    dumpDir = componentDir </> "dump-hi" </> joinPath (replicate climb "_")
-    climb =
-        maximum . (0 :) $
-            leadingUps (relativePath ctxSourceDir ctxRoot)
-                : [leadingUps (getSymbolicPath dir) | (_, opts) <- take 1 compiles, dir <- fromNubListR (ghcOptSourcePath opts), not (isAbsolute (getSymbolicPath dir))]
-    leadingUps = length . takeWhile (== "..") . splitDirectories . normalise
-    dumpArgs = [arg | Just _ <- [discovery], arg <- [textArg "-ddump-hi", textArg "-ddump-to-file", textArg "-dumpdir", pathArg dumpDir]]
-    -- A workspace unit's C or C++ source writes the C compiler's
-    -- dependency file beside its object; any other extra source reads
-    -- what it reads.
-    extraDepfile :: FilePath -> SymbolicPath Pkg File -> GhcOptions -> (GhcOptions, Edge FilePath -> Edge FilePath)
-    extraDepfile obj src opts
-        | not ctxLocal = (opts, id)
-        | ext `elem` [".c"] = (opts{ghcOptCcOptions = ghcOptCcOptions opts ++ depFlags}, discovered)
-        | ext `elem` [".cpp", ".cc", ".cxx", ".c++", ".C"] = (opts{ghcOptCxxOptions = ghcOptCxxOptions opts ++ depFlags}, discovered)
-        | otherwise = (opts, \e -> e{edgeReadsSourceTree = True})
-      where
-        ext = takeExtension (getSymbolicPath src)
-        depfile = obj <.> "d"
-        -- The target is the object: GHC has the C compiler write to a
-        -- temporary name, and Ninja wants the depfile to name the edge's
-        -- output.
-        depFlags = ["-MD", "-MF", depfile, "-MT", obj]
-        discovered e = e{edgeDiscovered = [Depfile depfile ctxSourceDir]}
-
-    -- A link reads a library in a directory of the package that nothing
-    -- names.
-    linkReadsTree opts = any (not . isAbsolute . getSymbolicPath) (fromNubListR (ghcOptLinkLibPath opts))
-
     -- The candidate objects an archive or link may gain, by its output.
     candidateEdges =
-        [ (a (actionTarget step), [(a src, a obj) | (src, obj) <- candidateObjects cs])
+        [ (a target', [(a src, a obj) | (src, obj) <- candidateObjects cs])
         | step <- steps
-        , Just cs <- [stepCandidates step]
+        , (target', Just cs) <- case step of
+            Archive{archiveTarget, archiveCandidates} -> [(archiveTarget, archiveCandidates)]
+            CombineObjects{combineTarget, combineCandidates} -> [(combineTarget, combineCandidates)]
+            Link{linkOutput, linkCandidates} -> [(linkOutput, linkCandidates)]
+            _ -> []
         ]
-    stepCandidates s = case s of
-        Archive{archiveCandidates} -> archiveCandidates
-        CombineObjects{combineCandidates} -> combineCandidates
-        Link{linkCandidates} -> linkCandidates
-        _ -> Nothing
-    actionTarget s = case s of
-        Archive{archiveTarget} -> archiveTarget
-        CombineObjects{combineTarget} -> combineTarget
-        Link{linkOptions} -> case ghcOptOutputFile linkOptions of
-            Flag out -> out
-            NoFlag -> error "componentNodes: a link without an output"
-        _ -> error "componentNodes: not a target"
 
     -- A path in a description: as the package spells it, or its file
     -- name when it is absolute, since a description is in the export and
     -- the export holds no absolute path.
-    shortName :: SymbolicPath Pkg to -> String
+    shortName :: FilePath -> String
     shortName p
-        | isAbsolute (getSymbolicPath p) = takeFileName (getSymbolicPath p)
-        | otherwise = getSymbolicPath p
+        | isAbsolute p = takeFileName p
+        | otherwise = p
     wayName w = case w of
         StaticWay -> "static"
         DynWay -> "dynamic"
@@ -1169,12 +1090,12 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         Cpphs -> "cpp"
 
 -- | A GHC invocation, through a response file when the compiler reads
--- one, with the RTS options outside it as Cabal passes them. The options
--- record's paths are relative to the package directory, where GHC runs;
--- the arguments' are absolute, as every path of the graph is here. The
--- extra arguments go last, where the options record's own extras go.
-ghcRun :: Context -> ProgramDb -> GhcOptions -> [Arg FilePath] -> Run FilePath
-ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts extra =
+-- one, with the RTS options outside it as Cabal passes them. The
+-- command's paths are relative to the package directory, where GHC
+-- runs, or absolute; the run's are absolute, as every path of the graph
+-- is here.
+ghcRun :: Context -> ProgramDb -> [Arg FilePath] -> Run FilePath
+ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx (programOf ghcProgram progdb)
@@ -1184,7 +1105,7 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler, ctxPlatform} progdb opts extra =
         , runAbsolute = False
         }
   where
-    args = map (fmap (normalise . (ctxSourceDir </>))) (ghcArgs ctxCompiler ctxPlatform opts) ++ extra
+    args = map (fmap (normalise . (ctxSourceDir </>))) command
     (rtsArgs, otherArgs) = splitRTSArgsBy argText args
     responseFiles = case compilerCompatVersion GHC ctxCompiler of
         Just version -> version >= mkVersion [9, 4]
@@ -1368,7 +1289,7 @@ setupGraph ::
     Context ->
     UnitBuild ->
     IO ([Edge FilePath], [FilePath], [FilePath])
-setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxImplicit, ctxOrderOnly} build@UnitBuild{..} = do
+setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxCompiler, ctxPlatform, ctxImplicit, ctxOrderOnly} build@UnitBuild{..} = do
     let options = setupScriptOptions env plan unit build
         (buildType, cabalVersion, deps) = case unitSetup of
             SetupExecutable{setupBuildType, setupCabalVersion, setupPackages} -> (setupBuildType, setupCabalVersion, setupPackages)
@@ -1400,7 +1321,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
         setupDbCaches = concat [[db </> "package.cache", dbStamp db] | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot]
         compileEdge =
-            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (setupCompileOptions options buildType deps) [])])
+            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (ghcArgs ctxCompiler ctxPlatform (setupCompileOptions options buildType deps)))])
                 { edgeImplicitInputs = macros : setupDbCaches ++ [setupHooksFile | buildType == Hooks]
                 , edgeOrderOnly = ctxOrderOnly
                 }

@@ -6,10 +6,15 @@
 -- 'LocalBuildInfo', the component and the inventory of its sources
 -- (DESIGN.md §8; PLAN.md, action graph steps 3 and 4). 'componentActions'
 -- is what Cabal's @buildComponent@ and @GHC.build@ decided, as a list:
--- autogen, the preprocessing, the compiles, the extra sources, the
--- links, and the ABI hash of a store unit's library. "Latti.Execute"
--- runs them in that order. A pure function: everything read from the
--- file system is in the 'ComponentSources' ("Latti.Analysis.Sources").
+-- a workspace component's module graph, autogen, the preprocessing, the
+-- compiles, the extra sources, the links, and the copies into the unit's
+-- directory. A pure function: everything read from the file system is in
+-- the 'ComponentSources' ("Latti.Analysis.Sources").
+--
+-- Cabal's code decides each GHC invocation as an options record
+-- ("Distribution.Simple.GHC.Build.Steps"); here it becomes a command
+-- (DESIGN.md §8, commands are values, 2026-10-26), with what a workspace
+-- unit adds so that its compiles say what they read (§11, 2026-10-22).
 --
 -- Cabal's driver also registered each library of a per-package build
 -- into the package's internal db, for the components after it. No
@@ -18,33 +23,53 @@
 -- (DESIGN.md §9), so there is no register action here.
 module Latti.Analysis.Component (
     componentActions,
+    Discovery (..),
 ) where
 
 import Latti.Action
 import Latti.Analysis.Sources
+import Latti.Cmd (outputArg, pathArg, textArg)
+import Latti.Plugin (pluginModule, pluginPackage)
 
 import Distribution.PackageDescription as PD
 import Distribution.Simple.Build (builtinAutogenFiles)
 import Distribution.Simple.BuildPaths (autogenComponentModulesDir)
-import Distribution.Simple.BuildWay (BuildWay (..))
+import qualified Distribution.ModuleName as ModuleName
+import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
 import Distribution.Simple.Errors (CabalException)
-import Distribution.Simple.Flag (Flag, pattern Flag)
+import Distribution.Simple.Flag (Flag, fromFlagOrDefault, pattern Flag, pattern NoFlag)
 import Distribution.Simple.GHC.Build.ExtraSources (extraSourceSteps)
 import Distribution.Simple.GHC.Build.Link (getRPaths, linkSteps)
 import Distribution.Simple.GHC.Build.Modules (compileSteps)
-import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, withDynFLib)
+import qualified Distribution.Simple.GHC.Build.Steps as Ghc
+import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, objectFilePath, withDynFLib)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
-import Distribution.Simple.Program.GHC (GhcOptions (..))
+import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs)
 import Distribution.Types.ComponentLocalBuildInfo (componentIsIndefinite)
 import Distribution.Types.ParStrat (ParStrat)
 import Distribution.Types.TargetInfo (TargetInfo (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Path
 
+import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
-import System.FilePath (dropExtension, replaceExtension)
+import Distribution.Utils.NubList (fromNubListR)
+import System.FilePath (dropExtension, isAbsolute, joinPath, normalise, replaceExtension, splitDirectories, takeExtension)
 import qualified System.FilePath as FilePath
+
+-- | What a workspace unit's compiles are given so that they say what they
+-- read (DESIGN.md §11, 2026-10-22): a discovery action runs the
+-- dependency plugin, or @ghc -M@ with a compiler the plugin is not for,
+-- before them; each dumps its interfaces; a C or C++ source's compile
+-- writes the C compiler's dependency file.
+data Discovery = Discovery
+    { discoveryPlugin :: Maybe (FilePath, [FilePath])
+    -- ^ The plugin's package db and what loading it reads, when the
+    -- compiler runs it.
+    , discoveryRoot :: FilePath
+    -- ^ The project root, relative to the package directory.
+    }
 
 -- | The component's actions, in order.
 componentActions ::
@@ -54,12 +79,14 @@ componentActions ::
     Bool ->
     -- ^ Whether this component copies the package's data files: the first
     -- component of the unit does, so a unit copies them once
+    Maybe Discovery ->
+    -- ^ For a workspace unit, what its compiles are given
     TargetInfo ->
     -- ^ The component as the plan has it
     LocalBuildInfo ->
     ComponentSources ->
-    Either CabalException [Action]
-componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
+    Either CabalException [Action FilePath]
+componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
@@ -67,14 +94,14 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
             return $
                 Preprocess
                     { ppPreprocessor = ppsPreprocessor
-                    , ppSource = ppsSourceDir </> ppsSourceFile
-                    , ppOutput = ppOutputOf pps
-                    , ppExtraOutputs = if ppsWritesC then [under (stem ++ "_hsc.c"), under (stem ++ "_hsc.h")] else []
+                    , ppSource = path (ppsSourceDir </> ppsSourceFile)
+                    , ppOutput = path (ppOutputOf pps)
+                    , ppExtraOutputs = if ppsWritesC then map path [under (stem ++ "_hsc.c"), under (stem ++ "_hsc.h")] else []
                     , ppInvocation = invocation
                     }
                     : [ CopyFile
-                        { copyFileFrom = makeSymbolicPath (replaceExtension (getSymbolicPath (ppsSourceDir </> ppsSourceFile)) "hs-boot")
-                        , copyFileTo = under (stem <.> "hs-boot")
+                        { copyFileFrom = replaceExtension (path (ppsSourceDir </> ppsSourceFile)) "hs-boot"
+                        , copyFileTo = path (under (stem <.> "hs-boot"))
                         }
                       | ppsHsBoot
                       ]
@@ -104,11 +131,11 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
     -- (DESIGN.md §17, 2026-10-15): the install-includes into include/,
     -- the data-files into data/.
     let installIncludes =
-            [ CopyFile{copyFileFrom = found, copyFileTo = distPref </> makeRelativePathEx ("include" FilePath.</> name)}
+            [ CopyFile{copyFileFrom = path found, copyFileTo = path (distPref </> makeRelativePathEx ("include" FilePath.</> name))}
             | (name, found) <- sourcesInstallIncludes
             ]
         dataFiles =
-            [ CopyFile{copyFileFrom = source, copyFileTo = distPref </> makeRelativePathEx ("data" FilePath.</> name)}
+            [ CopyFile{copyFileFrom = path source, copyFileTo = path (distPref </> makeRelativePathEx ("data" FilePath.</> name))}
             | copyDataFiles
             , (source, name) <- sourcesDataFiles
             ]
@@ -120,19 +147,158 @@ componentActions numJobs distPref copyDataFiles target0 lbi ComponentSources{sou
             Archive{} | stripLibs lbi -> step{archiveStrip = True}
             _ -> step
 
+    -- The compiles that write something, with their options.
+    let compiles =
+            [ (outs, compileOptions)
+            | Ghc.Compile{Ghc.compileWays = ways, Ghc.compileModules = modules, Ghc.compileOptions} <- compile
+            , let outs = compileOutputsOf ways modules compileOptions
+            , not (null outs)
+            ]
+        workspace = case compiles of
+            _ : _ -> discovery
+            [] -> Nothing
+
+        -- The module graph's files, in the component's build directory.
+        componentDir = path buildTargetDir
+        makefile = componentDir FilePath.</> "modules.make"
+        moduleJson = componentDir FilePath.</> "modules.json"
+        dyndepFile = componentDir FilePath.</> "modules.dyndep"
+
+        -- The module graph, with the flags of the first compile. The
+        -- plugin is loaded in the compiler's way, which it is built in:
+        -- dynamic, in place of the compile's way, since @-dynamic@ after
+        -- @-static -dynamic-too@ only gets a warning, and before them GHC
+        -- looks for the plugin's static interface. The plugin's own
+        -- session has no way, as @ghc -M@'s has none. The two write the
+        -- same makefile.
+        depend =
+            [ Depend
+                { dependCommand =
+                    ghcArgs (compiler lbi) (hostPlatform lbi) (dependOptions opts)
+                        ++ concat
+                            [ [textArg "-package-db", pathArg db, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
+                            | Just (db, _) <- [discoveryPlugin]
+                            ]
+                        ++ [textArg "-include-cpp-deps", textArg "-dep-makefile", outputArg makefile]
+                , dependReads = maybe [] snd discoveryPlugin
+                , dependMakefile = makefile
+                , dependJson = moduleJson <$ discoveryPlugin
+                , dependDyndep = dyndepFile
+                , dependDepfile = dyndepFile FilePath.<.> "d"
+                , dependTargets = [out | (out : _, _) <- compiles]
+                }
+            | Just Discovery{discoveryPlugin} <- [workspace]
+            , (_, opts) : _ <- [compiles]
+            , let dependOptions o = case discoveryPlugin of
+                    Nothing -> o{ghcOptMode = Flag GhcModeDepAnalysis}
+                    Just _ -> o{ghcOptMode = NoFlag, ghcOptDynLinkMode = Flag GhcDynamicOnly}
+            ]
+
+        -- The interface dumps, under the component's build directory.
+        -- GHC names a dump after the module's source path, so a source
+        -- path that climbs out of the package (@..@) would climb out of
+        -- the dump directory: it is padded by as many components as any
+        -- of them climbs, the project root, relative to the package,
+        -- among them.
+        dumps =
+            [ Dumps{dumpMakefile = makefile, dumpDirectory = componentDir FilePath.</> "dump-hi" FilePath.</> joinPath (replicate climb "_")}
+            | Just Discovery{discoveryRoot} <- [workspace]
+            , let climb =
+                    maximum . (0 :) $
+                        leadingUps discoveryRoot
+                            : [leadingUps (getSymbolicPath dir) | (_, opts) <- take 1 compiles, dir <- fromNubListR (ghcOptSourcePath opts), not (isAbsolute (getSymbolicPath dir))]
+            ]
+        leadingUps = length . takeWhile (== "..") . splitDirectories . normalise
+
+        ghcStep :: Ghc.GhcStep -> Step FilePath
+        ghcStep step = case step of
+            Ghc.Compile{Ghc.compileWays = ways, Ghc.compileModules = modules, Ghc.compileOptions = opts} ->
+                Compile
+                    { compileWays = ways
+                    , compileModules = modules
+                    , compileCommand =
+                        ghcArgs (compiler lbi) (hostPlatform lbi) opts
+                            ++ concat [[textArg "-ddump-hi", textArg "-ddump-to-file", textArg "-dumpdir", pathArg dumpDirectory] | Dumps{dumpDirectory} <- dumps]
+                    , compileOutputs = compileOutputsOf ways modules opts
+                    , compileDumps = case dumps of
+                        d : _ -> Just d
+                        [] -> Nothing
+                    }
+            Ghc.CopyDirectory{Ghc.copyFrom = from, Ghc.copyTo = to} -> CopyDirectory{copyFrom = path from, copyTo = path to}
+            Ghc.CompileExtra{Ghc.extraSource = src, Ghc.extraWay = way, Ghc.extraCandidate = cand, Ghc.extraOptions = opts} ->
+                let obj = case ghcOptObjDir opts of
+                        Flag odir -> objectFilePath odir (fromFlagOrDefault "o" (ghcOptObjSuffix opts)) src
+                        NoFlag -> error "componentActions: an extra source's compile without an object directory"
+                    depfile = obj <.> "d"
+                    -- The target is the object: GHC has the C compiler
+                    -- write to a temporary name, and Ninja wants the
+                    -- depfile to name the edge's output.
+                    depArgs = [textArg "-MD", textArg "-MF", pathArg depfile, textArg "-MT", pathArg obj]
+                    ext = takeExtension (getSymbolicPath src)
+                    (opts', written, readsTree) = case workspace of
+                        Nothing -> (opts, Nothing, False)
+                        Just _
+                            | ext `elem` [".c"] -> (opts{ghcOptCcArgs = ghcOptCcArgs opts ++ depArgs}, Just depfile, False)
+                            | ext `elem` [".cpp", ".cc", ".cxx", ".c++", ".C"] -> (opts{ghcOptCxxArgs = ghcOptCxxArgs opts ++ depArgs}, Just depfile, False)
+                            | otherwise -> (opts, Nothing, True)
+                 in CompileExtra
+                        { extraSource = path src
+                        , extraWay = way
+                        , extraCandidate = fmap path cand
+                        , extraCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts'
+                        , extraObject = path obj
+                        , extraDepfile = fmap path written
+                        , extraReadsTree = readsTree
+                        }
+            Ghc.Archive{Ghc.archiveTarget = t, Ghc.archiveObjects = objs, Ghc.archiveCandidates = cands} ->
+                Archive{archiveTarget = path t, archiveObjects = map path objs, archiveCandidates = fmap (fmap path) cands, archiveStrip = False}
+            Ghc.CombineObjects{Ghc.combineTarget = t, Ghc.combineObjects = objs, Ghc.combineCandidates = cands} ->
+                CombineObjects{combineTarget = path t, combineObjects = map path objs, combineCandidates = fmap (fmap path) cands}
+            Ghc.Link{Ghc.linkWay = way, Ghc.linkOptions = opts, Ghc.linkCandidates = cands} ->
+                Link
+                    { linkWay = way
+                    , linkCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts
+                    , linkInputs = map path (fromNubListR (ghcOptInputFiles opts))
+                    , linkOutput = case ghcOptOutputFile opts of
+                        Flag out -> path out
+                        NoFlag -> error "componentActions: a link without an output"
+                    , -- A link reads a library in a directory of the
+                      -- package that nothing names.
+                      linkReadsTree = any (not . isAbsolute . getSymbolicPath) (fromNubListR (ghcOptLinkLibPath opts))
+                    , linkCandidates = fmap (fmap path) cands
+                    , linkStrip = False
+                    }
+            Ghc.Rename{Ghc.renameFrom = from, Ghc.renameTo = to} -> Rename{renameFrom = path from, renameTo = path to}
+
     let steps =
             concat
-                [ [Autogen{autogenDir = autogenComponentModulesDir lbi clbi, autogenFiles = builtinAutogenFiles pkg lbi clbi}]
+                [ depend
+                , [Autogen{autogenFiles = [(file, path autogenDir FilePath.</> autogenFileName file, contents) | (file, contents) <- Map.assocs (builtinAutogenFiles pkg lbi clbi)]}]
                 , preprocess
-                , [Discover{discoverCandidates = sources, discoverOutput = discovered} | Just (discovered, sources) <- [candidates]]
-                , compile
-                , extras
-                , map strip link
+                , [Discover{discoverCandidates = map path sources, discoverOutput = path discovered} | Just (discovered, sources) <- [candidates]]
+                , map (strip . ghcStep) (compile ++ extras ++ link)
                 , installIncludes
                 , dataFiles
                 ]
     return (map (Action (componentLocalName clbi)) steps)
   where
+    -- A path as Cabal's code names it: relative to the package
+    -- directory, or absolute.
+    path :: SymbolicPath Pkg to -> FilePath
+    path = getSymbolicPath
+    autogenDir = autogenComponentModulesDir lbi clbi
+
+    -- A compile's objects and interfaces per way, or its interfaces
+    -- alone without code.
+    compileOutputsOf :: [BuildWay] -> [ModuleName.ModuleName] -> GhcOptions -> [FilePath]
+    compileOutputsOf ways modules opts =
+        [ path (odir </> makeRelativePathEx (ModuleName.toFilePath m <.> ext))
+        | Flag odir <- [ghcOptObjDir opts]
+        , way <- ways
+        , ext <- [buildWayObjectExtension "o" way | not (fromFlagOrDefault False (ghcOptNoCode opts))] ++ [buildWayInterfaceExtension way]
+        , m <- modules
+        ]
+
     pkg = localPkgDescr lbi
     clbi = targetCLBI target0
     target = TargetInfo{targetCLBI = clbi, targetComponent = comp}
