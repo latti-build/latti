@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/bin"
-libdir     = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/build"
-dynlibdir  = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/build"
-datadir    = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/data"
-libexecdir = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/libexec"
-sysconfdir = "dist-latti/build/latti-0.1.0.0-e5ab870ef5007643/etc"
+bindir     = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/bin"
+libdir     = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/build"
+dynlibdir  = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/build"
+datadir    = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/data"
+libexecdir = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/libexec"
+sysconfdir = ".latti/build/latti-0.1.0.0-a8941a24703f58b1/etc"
 
 getBinDir     = catchIO (getEnv "latti_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "latti_libdir")     (\_ -> return libdir)

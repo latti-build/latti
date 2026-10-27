@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/bin"
-libdir     = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/build"
-dynlibdir  = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/build"
-datadir    = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/data"
-libexecdir = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/libexec"
-sysconfdir = "dist-latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/etc"
+bindir     = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/bin"
+libdir     = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/build"
+dynlibdir  = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/build"
+datadir    = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/data"
+libexecdir = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/libexec"
+sysconfdir = ".latti/build/hsc2hs-0.68.10-e-hsc2hs-5f074a9413827e37/etc"
 
 getBinDir     = catchIO (getEnv "hsc2hs_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "hsc2hs_libdir")     (\_ -> return libdir)

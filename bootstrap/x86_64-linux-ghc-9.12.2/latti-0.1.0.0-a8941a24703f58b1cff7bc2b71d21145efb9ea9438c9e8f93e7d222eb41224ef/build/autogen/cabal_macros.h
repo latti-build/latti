@@ -350,16 +350,6 @@
   (major1) == 0 && (major2) <  6 || \
   (major1) == 0 && (major2) == 6 && (minor) <= 1)
 #endif /* MIN_VERSION_transformers */
-/* package unix-2.8.6.0 */
-#ifndef VERSION_unix
-#define VERSION_unix "2.8.6.0"
-#endif /* VERSION_unix */
-#ifndef MIN_VERSION_unix
-#define MIN_VERSION_unix(major1,major2,minor) (\
-  (major1) <  2 || \
-  (major1) == 2 && (major2) <  8 || \
-  (major1) == 2 && (major2) == 8 && (minor) <= 6)
-#endif /* MIN_VERSION_unix */
 /* package zlib-0.7.1.1 */
 #ifndef VERSION_zlib
 #define VERSION_zlib "0.7.1.1"
@@ -473,10 +463,10 @@
 #endif /* MIN_TOOL_VERSION_strip */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-e5ab870ef5007643f1c2ad18f46ff94612b574b8f68254bb57b85bee406b43eb"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-a8941a24703f58b1cff7bc2b71d21145efb9ea9438c9e8f93e7d222eb41224ef"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-e5ab870ef5007643f1c2ad18f46ff94612b574b8f68254bb57b85bee406b43eb"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-a8941a24703f58b1cff7bc2b71d21145efb9ea9438c9e8f93e7d222eb41224ef"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

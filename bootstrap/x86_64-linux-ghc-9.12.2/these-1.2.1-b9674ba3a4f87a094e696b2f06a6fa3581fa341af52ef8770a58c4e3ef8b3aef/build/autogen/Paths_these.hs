@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/bin"
-libdir     = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/build"
-dynlibdir  = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/build"
-datadir    = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/data"
-libexecdir = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/libexec"
-sysconfdir = "dist-latti/build/these-1.2.1-b9674ba3a4f87a09/etc"
+bindir     = ".latti/build/these-1.2.1-b9674ba3a4f87a09/bin"
+libdir     = ".latti/build/these-1.2.1-b9674ba3a4f87a09/build"
+dynlibdir  = ".latti/build/these-1.2.1-b9674ba3a4f87a09/build"
+datadir    = ".latti/build/these-1.2.1-b9674ba3a4f87a09/data"
+libexecdir = ".latti/build/these-1.2.1-b9674ba3a4f87a09/libexec"
+sysconfdir = ".latti/build/these-1.2.1-b9674ba3a4f87a09/etc"
 
 getBinDir     = catchIO (getEnv "these_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "these_libdir")     (\_ -> return libdir)

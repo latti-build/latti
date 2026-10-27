@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/bin"
-libdir     = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/build"
-dynlibdir  = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/build"
-datadir    = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/data"
-libexecdir = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/libexec"
-sysconfdir = "dist-latti/build/random-1.3.1-ea1ce31292fe6a2d/etc"
+bindir     = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/bin"
+libdir     = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/build"
+dynlibdir  = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/build"
+datadir    = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/data"
+libexecdir = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/libexec"
+sysconfdir = ".latti/build/random-1.3.1-ea1ce31292fe6a2d/etc"
 
 getBinDir     = catchIO (getEnv "random_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "random_libdir")     (\_ -> return libdir)

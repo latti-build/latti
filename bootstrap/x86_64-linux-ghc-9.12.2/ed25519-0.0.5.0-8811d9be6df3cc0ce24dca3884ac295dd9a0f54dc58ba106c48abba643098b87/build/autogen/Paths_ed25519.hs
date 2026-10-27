@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/bin"
-libdir     = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/build"
-dynlibdir  = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/build"
-datadir    = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/data"
-libexecdir = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/libexec"
-sysconfdir = "dist-latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/etc"
+bindir     = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/bin"
+libdir     = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/build"
+dynlibdir  = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/build"
+datadir    = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/data"
+libexecdir = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/libexec"
+sysconfdir = ".latti/build/ed25519-0.0.5.0-8811d9be6df3cc0c/etc"
 
 getBinDir     = catchIO (getEnv "ed25519_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "ed25519_libdir")     (\_ -> return libdir)

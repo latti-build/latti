@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/bin"
-libdir     = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/build"
-dynlibdir  = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/build"
-datadir    = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/data"
-libexecdir = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/libexec"
-sysconfdir = "dist-latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/etc"
+bindir     = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/bin"
+libdir     = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/build"
+dynlibdir  = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/build"
+datadir    = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/data"
+libexecdir = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/libexec"
+sysconfdir = ".latti/build/alex-3.5.4.2-e-alex-71c4fd67841b8632/etc"
 
 getBinDir     = catchIO (getEnv "alex_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "alex_libdir")     (\_ -> return libdir)

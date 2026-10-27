@@ -188,7 +188,6 @@ library
         Distribution.Simple.PreProcess.Types
         Distribution.Simple.PreProcess.Unlit
         Distribution.Simple.Program
-        Distribution.Simple.Program.Ar
         Distribution.Simple.Program.Builtin
         Distribution.Simple.Program.Db
         Distribution.Simple.Program.Find
@@ -280,8 +279,6 @@ library
       , safe-exceptions >= 0.1.7.0 && < 0.2
     if os(windows)
       build-depends: Win32 >= 2.4.0.0 && < 2.15
-    else
-      build-depends: unix >= 2.8.6.0 && < 2.9
 
 executable latti
     import:           warnings

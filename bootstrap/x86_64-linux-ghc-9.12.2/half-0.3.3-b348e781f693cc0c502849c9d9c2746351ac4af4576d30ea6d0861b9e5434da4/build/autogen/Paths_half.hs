@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/half-0.3.3-b348e781f693cc0c/bin"
-libdir     = "dist-latti/build/half-0.3.3-b348e781f693cc0c/build"
-dynlibdir  = "dist-latti/build/half-0.3.3-b348e781f693cc0c/build"
-datadir    = "dist-latti/build/half-0.3.3-b348e781f693cc0c/data"
-libexecdir = "dist-latti/build/half-0.3.3-b348e781f693cc0c/libexec"
-sysconfdir = "dist-latti/build/half-0.3.3-b348e781f693cc0c/etc"
+bindir     = ".latti/build/half-0.3.3-b348e781f693cc0c/bin"
+libdir     = ".latti/build/half-0.3.3-b348e781f693cc0c/build"
+dynlibdir  = ".latti/build/half-0.3.3-b348e781f693cc0c/build"
+datadir    = ".latti/build/half-0.3.3-b348e781f693cc0c/data"
+libexecdir = ".latti/build/half-0.3.3-b348e781f693cc0c/libexec"
+sysconfdir = ".latti/build/half-0.3.3-b348e781f693cc0c/etc"
 
 getBinDir     = catchIO (getEnv "half_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "half_libdir")     (\_ -> return libdir)

@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/bin"
-libdir     = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/build"
-dynlibdir  = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/build"
-datadir    = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/data"
-libexecdir = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/libexec"
-sysconfdir = "dist-latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/etc"
+bindir     = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/bin"
+libdir     = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/build"
+dynlibdir  = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/build"
+datadir    = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/data"
+libexecdir = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/libexec"
+sysconfdir = ".latti/build/network-3.2.9.0-e7e0a5b6618e1ce3/etc"
 
 getBinDir     = catchIO (getEnv "network_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "network_libdir")     (\_ -> return libdir)

@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/bin"
-libdir     = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/build"
-dynlibdir  = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/build"
-datadir    = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/data"
-libexecdir = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/libexec"
-sysconfdir = "dist-latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/etc"
+bindir     = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/bin"
+libdir     = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/build"
+dynlibdir  = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/build"
+datadir    = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/data"
+libexecdir = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/libexec"
+sysconfdir = ".latti/build/pubgrub-0.1.0.0-858d9b6ed6c57d87/etc"
 
 getBinDir     = catchIO (getEnv "pubgrub_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "pubgrub_libdir")     (\_ -> return libdir)

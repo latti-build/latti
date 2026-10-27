@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/bin"
-libdir     = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/build"
-dynlibdir  = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/build"
-datadir    = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/data"
-libexecdir = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/libexec"
-sysconfdir = "dist-latti/build/th-compat-0.1.7-22eaee7429312ecc/etc"
+bindir     = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/bin"
+libdir     = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/build"
+dynlibdir  = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/build"
+datadir    = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/data"
+libexecdir = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/libexec"
+sysconfdir = ".latti/build/th-compat-0.1.7-22eaee7429312ecc/etc"
 
 getBinDir     = catchIO (getEnv "th_compat_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "th_compat_libdir")     (\_ -> return libdir)

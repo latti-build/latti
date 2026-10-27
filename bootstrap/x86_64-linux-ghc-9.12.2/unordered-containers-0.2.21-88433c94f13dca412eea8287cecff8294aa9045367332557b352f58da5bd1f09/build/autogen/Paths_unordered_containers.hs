@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/bin"
-libdir     = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/build"
-dynlibdir  = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/build"
-datadir    = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/data"
-libexecdir = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/libexec"
-sysconfdir = "dist-latti/build/unordered-containers-0.2.21-88433c94f13dca41/etc"
+bindir     = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/bin"
+libdir     = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/build"
+dynlibdir  = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/build"
+datadir    = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/data"
+libexecdir = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/libexec"
+sysconfdir = ".latti/build/unordered-containers-0.2.21-88433c94f13dca41/etc"
 
 getBinDir     = catchIO (getEnv "unordered_containers_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "unordered_containers_libdir")     (\_ -> return libdir)
