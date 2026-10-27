@@ -16,7 +16,7 @@
     <div class="hero-status">
       <div class="lt-admonition" data-kind="planned">
         <p class="lt-admonition-title">Where it is</p>
-        <p>Lattice is a design and a working prototype. There is no release yet. The design records every decision as <span class="lt-decision" data-status="decided">Decided</span>, <span class="lt-decision" data-status="proposed">Proposed</span> or <span class="lt-decision" data-status="open">Open</span>.</p>
+        <p>Lattice is a design and a working prototype. There is no release yet. The design marks every feature as <span class="lt-decision" data-status="implemented">Implemented</span>, <span class="lt-decision" data-status="planned">Planned</span> or <span class="lt-decision" data-status="open">Open</span>.</p>
         <p>The prototype, <code>latti</code>, builds real projects today, itself included. It still runs code inherited from cabal-install and the Cabal library, which is being replaced piece by piece.</p>
       </div>
     </div>
@@ -52,7 +52,7 @@ In order, the following will be built (use -v for more details):
  - with-split-0.1 (lib) (file src/WithSplit.hs changed)
  - with-split-0.1 (exe:with-split) (dependency rebuilt)
 <span class="lt-out-strong">A B</span></span></code></pre>
-        <p class="lt-cmd-note">The prototype on its <code>with-split</code> test project, with GHC 9.12.2 on Linux. GHC's own compile lines are left out. This output format is inherited from cabal-install; Lattice's own is <span class="lt-decision" data-status="proposed">Proposed</span>.</p>
+        <p class="lt-cmd-note">The prototype on its <code>with-split</code> test project, with GHC 9.12.2 on Linux. GHC's own compile lines are left out. This output format is inherited from cabal-install; Lattice's own is <span class="lt-decision" data-status="open">Open</span>.</p>
       </div>
     </div>
   </section>
@@ -68,17 +68,20 @@ In order, the following will be built (use -v for more details):
         <caption id="cap-s" class="lt-sr">Capabilities and their status</caption>
         <thead><tr><th scope="col">Capability</th><th scope="col">Status</th></tr></thead>
         <tbody>
-          <tr><td>Build, test and run: <code>latti build</code>, <code>latti test</code>, <code>latti run</code></td><td>Available</td></tr>
-          <tr><td>A lock file, <code>latti.lock</code>, with every tarball checked against its hash; <code>--locked</code> to refuse a change</td><td>Available</td></tr>
-          <tr><td>Dependency resolution with PubGrub, solving around the lock when the project changes</td><td>Available</td></tr>
-          <tr><td>Simple, Configure, Custom and Hooks packages, and Backpack</td><td>Available</td></tr>
-          <tr><td>The build as a Ninja file: <code>latti plan --format ninja</code>. latti bootstraps from it.</td><td>Available</td></tr>
-          <tr><td>Messages as JSON: <code>--message-format json</code></td><td>Available</td></tr>
-          <tr><td>Per-module compilation of workspace packages, with early cutoff</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/compilation.md') }}">§10</a></td></tr>
-          <tr><td>A global store keyed by action, and no per-project build directory</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/store.md') }}">§9</a></td></tr>
-          <tr><td>Windows as a tier-1 platform</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/windows-rules.md') }}">§14</a></td></tr>
-          <tr><td>Stack projects and Stackage snapshots</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/scope.md') }}">§1</a></td></tr>
-          <tr><td>Remote cache and remote execution</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/non-goals.md') }}">§15</a></td></tr>
+          <tr><td>Build, test and run: <code>latti build</code>, <code>latti test</code>, <code>latti run</code></td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>A lock file, <code>latti.lock</code>, with every tarball checked against its hash; <code>--locked</code> to refuse a change</td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>Dependency resolution with PubGrub, one solve per namespace, solving around the lock when the project changes</td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>Simple, Custom and Hooks packages</td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>The build as a Ninja file: <code>latti plan --format ninja</code>. latti bootstraps from it.</td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>Messages as JSON: <code>--message-format json</code></td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
+          <tr><td>Per-module compilation of workspace packages, with early cutoff</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/compilation.md') }}">§10</a></td></tr>
+          <tr><td>A global store keyed by action, and no per-project build directory</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/store.md') }}">§9</a></td></tr>
+          <tr><td>Configure packages built natively, with a configure action</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/build-types.md') }}">§3</a></td></tr>
+          <tr><td>Backpack</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/package-model.md') }}">§2</a></td></tr>
+          <tr><td>Windows as a tier-1 platform</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/windows-rules.md') }}">§14</a></td></tr>
+          <tr><td>Stackage snapshots as a package source</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/dependency-resolution-and-the-lock-file.md') }}">§5</a></td></tr>
+          <tr><td>Stack projects</td><td><span class="lt-decision" data-status="open">Open</span> <a href="{{ get_url(path='@/design/scope.md') }}">§1</a></td></tr>
+          <tr><td>Remote cache and remote execution</td><td><span class="lt-decision" data-status="open">Open</span> <a href="{{ get_url(path='@/design/non-goals.md') }}">§15</a></td></tr>
           <tr><td><code>latti install</code></td><td>Not planned <a href="{{ get_url(path='@/design/non-goals.md') }}">§15</a></td></tr>
         </tbody>
       </table>

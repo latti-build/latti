@@ -13,8 +13,8 @@ into www/content/, adding the TOML front matter Zola needs:
 On the way in it rewrites relative markdown links into Zola's `@/...` form,
 so that `zola build` fails loudly when a link goes stale; links to files the
 site does not carry go to GitHub.  Every `§N` outside code becomes a link to
-that section of the design, and a bold `**Decided**`, `**Proposed**` or
-`**Open**` becomes the design system's decision label.
+that section of the design, and a bold `**Implemented**`, `**Planned**` or
+`**Open**` becomes the design system's status label.
 
 It also copies the vendored design system (design-system/) into static/ and
 generates static/tokens.css from design-system/tokens.json.
@@ -392,7 +392,7 @@ TOKEN = re.compile(
     r"|(?P<link>(?P<bang>!?)\[(?P<ltext>[^\]]*)\]\((?P<ltarget>[^)\s]+)(?P<ltitle>\s+\"[^\"]*\")?\))"
     r"|(?P<refdef>^\[(?P<rlabel>[^\]]+)\]:[ \t]*(?P<rtarget>\S+))"
     r"|(?P<html><[A-Za-z/][^>\n]*>)"
-    r"|(?P<status>\*\*(?P<sword>Decided|Proposed|Open)\b(?P<srest>[^*]*?)\*\*)"
+    r"|(?P<status>\*\*(?P<sword>Implemented|Planned|Open)\b(?P<srest>[^*]*?)\*\*)"
     r"|(?P<section>§(?P<snum>\d+))",
     re.MULTILINE,
 )
