@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/bin"
-libdir     = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/build"
-dynlibdir  = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/build"
-datadir    = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/data"
-libexecdir = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/libexec"
-sysconfdir = "dist-latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/etc"
+bindir     = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/bin"
+libdir     = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/build"
+dynlibdir  = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/build"
+datadir    = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/data"
+libexecdir = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/libexec"
+sysconfdir = ".latti/build/cabal-parsing-description-0.1.0.0-9dba2c7fa89e2c48/etc"
 
 getBinDir     = catchIO (getEnv "cabal_parsing_description_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "cabal_parsing_description_libdir")     (\_ -> return libdir)

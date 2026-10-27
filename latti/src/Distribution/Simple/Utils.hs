@@ -64,26 +64,15 @@ module Distribution.Simple.Utils
 
     -- * copying files
   , copyFiles
-  , copyFileTo
-  , copyFileToCwd
 
     -- * removing files
   , removeFileForcibly
 
-    -- * installing files
-  , installOrdinaryFile
-  , installExecutableFile
-  , installMaybeExecutableFile
-  , installOrdinaryFiles
-  , installExecutableFiles
-  , installMaybeExecutableFiles
-  , installDirectoryContents
+    -- * copying directories
   , copyDirectoryRecursive
 
     -- * File permissions
   , doesExecutableExist
-  , setFileOrdinary
-  , setFileExecutable
 
     -- * file names
   , shortRelativePath
@@ -121,11 +110,6 @@ module Distribution.Simple.Utils
   , withTempFile
   , withTempFileCwd
   , withTempFileEx
-  , withTempDirectory
-  , withTempDirectoryCwd
-  , withTempDirectoryEx
-  , withTempDirectoryCwdEx
-  , createTempDirectory
 
     -- * .cabal and .buildinfo files
   , defaultPackageDescCwd
@@ -208,10 +192,8 @@ import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, waitCatch, withAsync)
 import qualified Control.DeepSeq as DeepSeq
 import qualified Control.Exception as Exception
-import Data.IORef (IORef, newIORef)
 import Foreign.C.Error (Errno (..), ePIPE)
 import qualified GHC.IO.Exception as GHC
-import GHC.IORef (atomicModifyIORef'_)
 import System.Directory
   ( Permissions (executable)
   , createDirectoryIfMissing
@@ -250,22 +232,14 @@ import System.IO
   
   )
 import System.IO.Error
-import System.IO.Unsafe
-  ( unsafeInterleaveIO
-  , unsafePerformIO
-  )
-import System.Posix.Internals (c_getpid)
+import System.IO.Unsafe (unsafeInterleaveIO)
 import qualified System.Process as Process
 import qualified Text.PrettyPrint as Disp
 
 #ifndef mingw32_HOST_OS
-import Data.Bits ((.|.))
 import Foreign (allocaBytes)
 import System.Directory (renameFile)
 import System.IO (IOMode (ReadMode), hGetBuf, hPutBuf, openBinaryTempFile, withBinaryFile)
-import qualified System.Posix
-import System.Posix.Files (fileMode, getFileStatus, setFileMode)
-import System.Posix.Types (FileMode)
 #else
 import System.Directory (copyFileWithMetadata)
 #endif
@@ -873,66 +847,7 @@ existsAndIsMoreRecentThan a b = do
 ----------------------------------------
 -- Copying and installing files and dirs
 
--- | Copies a file without copying file permissions. The target file is created
--- with default permissions. Any existing target file is replaced.
---
--- Logs what it copies at debug level.
--- | Install an ordinary file. This is like a file copy but the permissions
--- are set appropriately for an installed file. On Unix it is \"-rw-r--r--\"
--- while on Windows it uses the default permissions for the target directory.
-installOrdinaryFile :: Logger -> FilePath -> FilePath -> IO ()
-installOrdinaryFile logger src dest = do
-  logDebug logger ("Installing " ++ src ++ " to " ++ dest)
-  copyOrdinaryFile src dest
-
--- | Install an executable file. This is like a file copy but the permissions
--- are set appropriately for an installed file. On Unix it is \"-rwxr-xr-x\"
--- while on Windows it uses the default permissions for the target directory.
-installExecutableFile :: Logger -> FilePath -> FilePath -> IO ()
-installExecutableFile logger src dest = do
-  logDebug logger ("Installing executable " ++ src ++ " to " ++ dest)
-  copyExecutableFile src dest
-
--- | Install a file that may or not be executable, preserving permissions.
-installMaybeExecutableFile :: Logger -> FilePath -> FilePath -> IO ()
-installMaybeExecutableFile logger src dest = do
-  perms <- getPermissions src
-  if executable perms -- only checks user x bit
-    then installExecutableFile logger src dest
-    else installOrdinaryFile logger src dest
-
--- | Given a relative path to a file, copy it to the given directory, preserving
--- the relative path and creating the parent directories if needed.
-copyFileTo
-  :: Logger
-  -> FilePath
-  -> FilePath
-  -> IO ()
-copyFileTo logger dir file =
-  copyFileToCwd
-      logger
-      Nothing
-      (makeSymbolicPath dir)
-      (makeRelativePathEx file)
-
--- | Given a relative path to a file, copy it to the given directory, preserving
--- the relative path and creating the parent directories if needed.
-copyFileToCwd
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> SymbolicPath Pkg (Dir target)
-  -> RelativePath Pkg File
-  -> IO ()
-copyFileToCwd logger mbWorkDir dir file = do
-  let targetFile = i $ dir </> unsafeCoerceSymbolicPath file
-  createDirectoryIfMissing True (takeDirectory targetFile)
-  installOrdinaryFile logger (i file) targetFile
-  where
-    i :: SymbolicPathX allowAbs Pkg to -> FilePath
-    i = interpretSymbolicPath mbWorkDir
-
--- | Common implementation of 'copyFiles', 'installOrdinaryFiles',
--- 'installExecutableFiles' and 'installMaybeExecutableFiles'.
+-- | Common implementation of 'copyFiles' and 'copyDirectoryRecursive'.
 copyFilesWith
   :: (FilePath -> FilePath -> IO ())
   -> FilePath
@@ -994,35 +909,6 @@ removeFileForcibly fp = catch (removeFile fp) $ \case
     -- Else we give up.
     | otherwise -> throwIO e
 
--- | This is like 'copyFiles' but uses 'installOrdinaryFile'.
-installOrdinaryFiles :: Logger -> FilePath -> [(FilePath, FilePath)] -> IO ()
-installOrdinaryFiles logger = copyFilesWith (installOrdinaryFile logger)
-
--- | This is like 'copyFiles' but uses 'installExecutableFile'.
-installExecutableFiles
-  :: Logger
-  -> FilePath
-  -> [(FilePath, FilePath)]
-  -> IO ()
-installExecutableFiles logger = copyFilesWith (installExecutableFile logger)
-
--- | This is like 'copyFiles' but uses 'installMaybeExecutableFile'.
-installMaybeExecutableFiles
-  :: Logger
-  -> FilePath
-  -> [(FilePath, FilePath)]
-  -> IO ()
-installMaybeExecutableFiles logger = copyFilesWith (installMaybeExecutableFile logger)
-
--- | This installs all the files in a directory to a target location,
--- preserving the directory layout. All the files are assumed to be ordinary
--- rather than executable files.
-installDirectoryContents :: Logger -> FilePath -> FilePath -> IO ()
-installDirectoryContents logger srcDir destDir = do
-  logDebug logger ("copy directory '" ++ srcDir ++ "' to '" ++ destDir ++ "'.")
-  srcFiles <- getDirectoryContentsRecursive srcDir
-  installOrdinaryFiles logger destDir [(srcDir, f) | f <- srcFiles]
-
 -- | Recursively copy the contents of one directory to another path.
 copyDirectoryRecursive :: Logger -> FilePath -> FilePath -> IO ()
 copyDirectoryRecursive logger srcDir destDir = do
@@ -1047,28 +933,6 @@ doesExecutableExist f = do
       perms <- getPermissions f
       return (executable perms)
     else return False
-
-setFileOrdinary, setFileExecutable :: FilePath -> IO ()
-#ifndef mingw32_HOST_OS
--- When running with a restrictive UMASK such as 0077 we still want to
--- install files and directories that are accessible to other users.
-setFileOrdinary   path = addFileMode path 0o644 -- file perms -rw-r--r--
-setFileExecutable path = addFileMode path 0o755 -- file perms -rwxr-xr-x
-
-addFileMode :: FilePath -> FileMode -> IO ()
-addFileMode name m = do
-  o <- fileMode <$> getFileStatus name
-  setFileMode name (m .|. o)
-#else
-setFileOrdinary   _ = return ()
-setFileExecutable _ = return ()
-#endif
--- This happens to be true on Unix and currently on Windows too:
--- | Copy a file and set the permissions of an installed ordinary or
--- executable file on the copy.
-copyOrdinaryFile, copyExecutableFile :: FilePath -> FilePath -> IO ()
-copyOrdinaryFile src dest = copyFile src dest >> setFileOrdinary dest
-copyExecutableFile src dest = copyFile src dest >> setFileExecutable dest
 
 -- | Copies a file to a new destination.
 copyFile :: FilePath -> FilePath -> IO ()
@@ -1156,114 +1020,6 @@ withTempFileEx opts template action = do
 -- the filename and add back the (un-interpreted) directory.
 -- This assumes 'openTempFile' returns a filepath of the form
 -- @inputDir </> fn@, where @fn@ does not contain any path separators.
-
--- | Create and use a temporary directory.
---
--- Creates a new temporary directory inside the given directory, making use
--- of the template. The temp directory is deleted after use. For example:
---
--- > withTempDirectory "src" "sdist." $ \tmpDir -> do ...
---
--- The @tmpDir@ will be a new subdirectory of the given directory, e.g.
--- @src/sdist.342@.
-withTempDirectory
-  :: FilePath
-  -> String
-  -> (FilePath -> IO a)
-  -> IO a
-withTempDirectory targetDir template f =
-  withTempDirectoryCwd
-      Nothing
-      (makeSymbolicPath targetDir)
-      template
-      (f . getSymbolicPath)
-
--- | Create and use a temporary directory.
---
--- Creates a new temporary directory inside the given directory, making use
--- of the template. The temp directory is deleted after use. For example:
---
--- > withTempDirectory "src" "sdist." $ \tmpDir -> do ...
---
--- The @tmpDir@ will be a new subdirectory of the given directory, e.g.
--- @src/sdist.342@.
-withTempDirectoryCwd
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ Working directory
-  -> SymbolicPath Pkg (Dir tmpDir1)
-  -> String
-  -> (SymbolicPath Pkg (Dir tmpDir2) -> IO a)
-  -> IO a
-withTempDirectoryCwd mbWorkDir targetDir template f =
-  withTempDirectoryCwdEx
-      defaultTempFileOptions
-      mbWorkDir
-      targetDir
-      template
-      (\x -> f x)
-
--- | A version of 'withTempDirectory' that additionally takes a
--- 'TempFileOptions' argument.
-withTempDirectoryEx
-  :: TempFileOptions
-  -> FilePath
-  -> String
-  -> (FilePath -> IO a)
-  -> IO a
-withTempDirectoryEx opts targetDir template f =
-  withTempDirectoryCwdEx opts Nothing (makeSymbolicPath targetDir) template $
-      \fp -> f (getSymbolicPath fp)
-
--- | A version of 'withTempDirectoryCwd' that additionally takes a
--- 'TempFileOptions' argument.
-withTempDirectoryCwdEx
-  :: forall a tmpDir1 tmpDir2
-   . TempFileOptions
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ Working directory
-  -> SymbolicPath Pkg (Dir tmpDir1)
-  -> String
-  -> (SymbolicPath Pkg (Dir tmpDir2) -> IO a)
-  -> IO a
-withTempDirectoryCwdEx opts mbWorkDir targetDir template f =
-  Exception.bracket
-      (createTempDirectory (i targetDir) template)
-      ( \tmpDirRelPath ->
-          unless (optKeepTempFiles opts) $
-            removePathForcibly (i targetDir </> tmpDirRelPath)
-      )
-      (\tmpDirRelPath -> f $ targetDir </> makeRelativePathEx tmpDirRelPath)
-  where
-    i = interpretSymbolicPath mbWorkDir -- See Note [Symbolic paths] in Distribution.Utils.Path
-
--- | Create a new directory, private to the current user on POSIX, inside
--- the given directory, with a name made from the template, the process id
--- and a counter. Returns the new directory's path relative to the given one.
-createTempDirectory :: FilePath -> String -> IO FilePath
-createTempDirectory dir template = do
-  pid <- c_getpid
-  let findTempName = do
-        (counter, _) <- atomicModifyIORef'_ tempDirectoryCounter (+ 1)
-        let relpath = template ++ "-" ++ show pid ++ show counter
-            dirpath = dir </> relpath
-        r <- Exception.try $ mkPrivateDir dirpath
-        case r of
-          Right _ -> pure relpath
-          Left e
-            | isAlreadyExistsError e -> findTempName
-            | otherwise -> ioError e
-  findTempName
-
-tempDirectoryCounter :: IORef Word
-tempDirectoryCounter = unsafePerformIO $ newIORef 0
-{-# NOINLINE tempDirectoryCounter #-}
-
-mkPrivateDir :: String -> IO ()
-#if defined(mingw32_HOST_OS)
-mkPrivateDir s = createDirectory s
-#else
-mkPrivateDir s = System.Posix.createDirectory s 0o700
-#endif
 
 -----------------------------------
 -- Safely reading and writing files

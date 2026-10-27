@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/bin"
-libdir     = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/build"
-dynlibdir  = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/build"
-datadir    = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/data"
-libexecdir = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/libexec"
-sysconfdir = "dist-latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/etc"
+bindir     = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/bin"
+libdir     = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/build"
+dynlibdir  = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/build"
+datadir    = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/data"
+libexecdir = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/libexec"
+sysconfdir = ".latti/build/cryptohash-sha256-0.11.102.1-0428a20881b34900/etc"
 
 getBinDir     = catchIO (getEnv "cryptohash_sha256_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "cryptohash_sha256_libdir")     (\_ -> return libdir)

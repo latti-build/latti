@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/bin"
-libdir     = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/build"
-dynlibdir  = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/build"
-datadir    = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/data"
-libexecdir = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/libexec"
-sysconfdir = "dist-latti/build/async-2.2.6-13f3f38e5b09f177/etc"
+bindir     = ".latti/build/async-2.2.6-13f3f38e5b09f177/bin"
+libdir     = ".latti/build/async-2.2.6-13f3f38e5b09f177/build"
+dynlibdir  = ".latti/build/async-2.2.6-13f3f38e5b09f177/build"
+datadir    = ".latti/build/async-2.2.6-13f3f38e5b09f177/data"
+libexecdir = ".latti/build/async-2.2.6-13f3f38e5b09f177/libexec"
+sysconfdir = ".latti/build/async-2.2.6-13f3f38e5b09f177/etc"
 
 getBinDir     = catchIO (getEnv "async_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "async_libdir")     (\_ -> return libdir)

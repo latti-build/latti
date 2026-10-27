@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/bin"
-libdir     = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/build"
-dynlibdir  = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/build"
-datadir    = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/data"
-libexecdir = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/libexec"
-sysconfdir = "dist-latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/etc"
+bindir     = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/bin"
+libdir     = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/build"
+dynlibdir  = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/build"
+datadir    = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/data"
+libexecdir = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/libexec"
+sysconfdir = ".latti/build/serialise-0.2.6.1-1d7aaf4cc1a77be9/etc"
 
 getBinDir     = catchIO (getEnv "serialise_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "serialise_libdir")     (\_ -> return libdir)

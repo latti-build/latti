@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/bin"
-libdir     = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/build"
-dynlibdir  = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/build"
-datadir    = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/data"
-libexecdir = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/libexec"
-sysconfdir = "dist-latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/etc"
+bindir     = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/bin"
+libdir     = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/build"
+dynlibdir  = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/build"
+datadir    = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/data"
+libexecdir = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/libexec"
+sysconfdir = ".latti/build/cborg-0.2.10.0-e17a1a352d5b68ae/etc"
 
 getBinDir     = catchIO (getEnv "cborg_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "cborg_libdir")     (\_ -> return libdir)

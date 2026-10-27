@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/bin"
-libdir     = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/build"
-dynlibdir  = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/build"
-datadir    = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/data"
-libexecdir = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/libexec"
-sysconfdir = "dist-latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/etc"
+bindir     = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/bin"
+libdir     = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/build"
+dynlibdir  = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/build"
+datadir    = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/data"
+libexecdir = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/libexec"
+sysconfdir = ".latti/build/pubgrub-cabal-0.1.0.0-1319b4fc28c82be1/etc"
 
 getBinDir     = catchIO (getEnv "pubgrub_cabal_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "pubgrub_cabal_libdir")     (\_ -> return libdir)

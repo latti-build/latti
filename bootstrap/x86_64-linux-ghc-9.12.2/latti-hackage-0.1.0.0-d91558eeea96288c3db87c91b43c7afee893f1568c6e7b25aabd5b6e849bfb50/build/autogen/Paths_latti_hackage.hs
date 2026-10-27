@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/bin"
-libdir     = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/build"
-dynlibdir  = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/build"
-datadir    = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/data"
-libexecdir = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/libexec"
-sysconfdir = "dist-latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/etc"
+bindir     = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/bin"
+libdir     = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/build"
+dynlibdir  = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/build"
+datadir    = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/data"
+libexecdir = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/libexec"
+sysconfdir = ".latti/build/latti-hackage-0.1.0.0-d91558eeea96288c/etc"
 
 getBinDir     = catchIO (getEnv "latti_hackage_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "latti_hackage_libdir")     (\_ -> return libdir)

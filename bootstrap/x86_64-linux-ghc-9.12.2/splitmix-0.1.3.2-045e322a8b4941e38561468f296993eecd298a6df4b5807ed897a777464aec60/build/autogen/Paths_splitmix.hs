@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/bin"
-libdir     = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/build"
-dynlibdir  = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/build"
-datadir    = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/data"
-libexecdir = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/libexec"
-sysconfdir = "dist-latti/build/splitmix-0.1.3.2-045e322a8b4941e3/etc"
+bindir     = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/bin"
+libdir     = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/build"
+dynlibdir  = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/build"
+datadir    = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/data"
+libexecdir = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/libexec"
+sysconfdir = ".latti/build/splitmix-0.1.3.2-045e322a8b4941e3/etc"
 
 getBinDir     = catchIO (getEnv "splitmix_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "splitmix_libdir")     (\_ -> return libdir)

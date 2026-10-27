@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/bin"
-libdir     = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/build"
-dynlibdir  = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/build"
-datadir    = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/data"
-libexecdir = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/libexec"
-sysconfdir = "dist-latti/build/HTTP-4000.5.0-c075a260cddd3191/etc"
+bindir     = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/bin"
+libdir     = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/build"
+dynlibdir  = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/build"
+datadir    = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/data"
+libexecdir = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/libexec"
+sysconfdir = ".latti/build/HTTP-4000.5.0-c075a260cddd3191/etc"
 
 getBinDir     = catchIO (getEnv "HTTP_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "HTTP_libdir")     (\_ -> return libdir)

@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/bin"
-libdir     = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/build"
-dynlibdir  = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/build"
-datadir    = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/data"
-libexecdir = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/libexec"
-sysconfdir = "dist-latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/etc"
+bindir     = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/bin"
+libdir     = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/build"
+dynlibdir  = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/build"
+datadir    = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/data"
+libexecdir = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/libexec"
+sysconfdir = ".latti/build/co-log-core-0.3.2.7-54c745a5f5f38c62/etc"
 
 getBinDir     = catchIO (getEnv "co_log_core_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "co_log_core_libdir")     (\_ -> return libdir)

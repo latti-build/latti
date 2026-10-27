@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/bin"
-libdir     = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/build"
-dynlibdir  = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/build"
-datadir    = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/data"
-libexecdir = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/libexec"
-sysconfdir = "dist-latti/build/vector-0.13.2.0-6c5fe9947000ab53/etc"
+bindir     = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/bin"
+libdir     = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/build"
+dynlibdir  = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/build"
+datadir    = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/data"
+libexecdir = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/libexec"
+sysconfdir = ".latti/build/vector-0.13.2.0-6c5fe9947000ab53/etc"
 
 getBinDir     = catchIO (getEnv "vector_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "vector_libdir")     (\_ -> return libdir)

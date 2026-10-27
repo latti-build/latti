@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/bin"
-libdir     = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/build"
-dynlibdir  = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/build"
-datadir    = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/data"
-libexecdir = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/libexec"
-sysconfdir = "dist-latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/etc"
+bindir     = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/bin"
+libdir     = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/build"
+dynlibdir  = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/build"
+datadir    = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/data"
+libexecdir = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/libexec"
+sysconfdir = ".latti/build/primitive-0.9.1.0-7101d8a06a75c9ba/etc"
 
 getBinDir     = catchIO (getEnv "primitive_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "primitive_libdir")     (\_ -> return libdir)
