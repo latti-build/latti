@@ -1,6 +1,6 @@
 # Dogfooding: `mise run bootstrap` builds latti from the committed Ninja
 # export under bootstrap/ and installs it into .local/bin, which mise puts
-# on PATH inside this checkout (DESIGN.md §17, PLAN.md step 8). It needs
+# on PATH inside this checkout (DESIGN.md §17, "Self-hosting"). It needs
 # ghc, ninja, curl and tar, not cabal. Run it again to pick up changes;
 # nothing rebuilds it automatically.
 
@@ -22,7 +22,7 @@ description = "Build latti from the export and check it writes the same export b
 dir = "{{config_root}}"
 run = "sh bootstrap/check.sh"
 
-# The old way, with the system cabal, for a machine without an export.
+# With the system cabal, for a machine without an export.
 [tasks.bootstrap-cabal]
 description = "Build latti with the system cabal and install it into .local/bin"
 dir = "{{config_root}}"

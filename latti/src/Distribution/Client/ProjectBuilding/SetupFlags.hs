@@ -10,9 +10,9 @@
 -- paths take the same flags; the external path filters them for the Cabal
 -- version it talks to ("Distribution.Client.SetupCompat").
 --
--- From cabal-install's "Distribution.Client.ProjectPlanning", where these
--- lived among the planner; they read the unit's place in the build
--- environment ('ConcreteUnit'), which the planner does not know.
+-- cabal-install has these in "Distribution.Client.ProjectPlanning", among
+-- the planner; here they read the unit's place in the build environment
+-- ('ConcreteUnit'), which the planner does not know.
 module Distribution.Client.ProjectBuilding.SetupFlags (
     setupHsCommonFlags,
     setupHsConfigureFlags,

@@ -17,7 +17,7 @@ Arguments after -- go to both builds.
 Projects: hls
 
 Options:
-  --fresh     start from a fresh source tree and an empty store
+  --fresh     start from a fresh source tree, so every unit builds again
   --update    run `latti update` before building
   -h, --help  show this help
 
@@ -25,7 +25,7 @@ Environment:
   LATTI              the latti executable; by default, harness/run builds
                      latti:exe:latti with cabal and uses that
   GHC                the compiler, passed to latti as -w (default: ghc)
-  LATTI_HARNESS_DIR  where downloads, sources, the store and logs go
+  LATTI_HARNESS_DIR  where downloads, sources, latti's cache and logs go
                      (default: $XDG_CACHE_HOME/latti-harness, else
                      ~/.cache/latti-harness)
 EOF
@@ -75,7 +75,7 @@ sha256() {
     fi | cut -d' ' -f1
 }
 
-# Run latti in the source tree, against the harness's cache and store.
+# Run latti in the source tree, against the harness's cache.
 latti_() {
     if [ -n "${GHC:-}" ]; then
         (cd "$src" && LATTI_CACHE_DIR=$cache "$latti" -w "$GHC" "$@")
@@ -126,7 +126,7 @@ fi
 # --- the source --------------------------------------------------------------
 
 if $fresh; then
-    say "fresh: removing the source tree and the store"
+    say "fresh: removing the source tree, and the cache but its packages"
     rm -rf "$src"
     if [ -d "$cache" ]; then
         for entry in "$cache"/* "$cache"/.[!.]*; do

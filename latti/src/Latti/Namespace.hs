@@ -1,4 +1,4 @@
--- | The namespaces of a plan (@DESIGN.md@ §5, 2026-10-14 and 2026-10-19).
+-- | The namespaces of a plan (@DESIGN.md@ §5).
 --
 -- The main plan is one namespace: one version per name, one assignment of
 -- automatic flags. Each distinct set of setup dependencies, and each

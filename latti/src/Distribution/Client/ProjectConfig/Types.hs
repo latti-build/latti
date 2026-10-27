@@ -171,7 +171,7 @@ data ProjectConfigShared = ProjectConfigShared
     , projectConfigActiveRepos :: Flag ActiveRepos
     , projectConfigIndexState :: Flag TotalIndexState
     , -- solver configuration: what PubGrub reads ("Latti.Solve"). The
-      -- modular solver's settings went with it (2026-10-21).
+      -- modular solver's settings have no field here.
       projectConfigConstraints :: [(UserConstraint, ConstraintSource)]
     , projectConfigAllowOlder :: Maybe AllowOlder
     , projectConfigAllowNewer :: Maybe AllowNewer

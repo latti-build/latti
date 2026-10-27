@@ -17,11 +17,11 @@
 -- Building a project is therefore split into three phases:
 --
 -- 1. The construction of the install plan, which is pure, done here. It
---    is cached, locked and compared, so it says nothing about where
---    anything is on this machine.
+--    is locked and compared, so it says nothing about where anything is
+--    on this machine.
 -- 2. Attaching the build environment to it, once, after it is pruned to
 --    the targets: "Latti.ConcretePlan".
--- 3. The execution of the concrete plan, done in "ProjectBuilding".
+-- 3. The execution of the concrete plan, done by "Latti.Build".
 --
 -- The plan has two parts:
 --
@@ -34,9 +34,9 @@
 --   with different compilers or for different platforms, these would
 --   become per-package.
 --
--- The build environment (the configured programs, the store, the project's
--- build directory, the package dbs) is returned beside the plan by
--- 'rebuildInstallPlan', built every run and never cached with it.
+-- The build environment (the configured programs, the package dbs, a
+-- scratch directory) is returned beside the plan by
+-- 'rebuildInstallPlan', from the toolchain probes ("Latti.Toolchain").
 module Distribution.Client.ProjectPlanning (
     -- * Types for the elaborated install plan
     ElaboratedInstallPlan,
@@ -326,9 +326,9 @@ rebuildInstallPlan ::
         )
 rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
     -- The plan is computed every run: with the lock holding the solver's
-    -- output it is cheap, and nothing of it is cached (DESIGN.md §8,
-    -- 2026-10-21). The toolchain, found by running programs, is the one
-    -- thing kept between runs, under a fingerprint of the installation.
+    -- output it is cheap, and nothing of it is cached (DESIGN.md §8).
+    -- The toolchain, found by running programs, is the one thing kept
+    -- between runs, under a fingerprint of the installation.
     toolchain <- probeToolchain logger distDirLayout projectConfig
     (solverPlan, namespaces, totalIndexState, activeRepos) <-
         phaseRunSolver toolchain
@@ -1348,9 +1348,8 @@ solvedPackage
 
 -- | Normalise program arguments with 'programNormaliseArgs', for the
 -- version of each program as configured, so that two argument lists that
--- mean the same thing compare equal. The unit hash and the file monitors
--- see the result ('cfgProgramArgsNormalised'); configure gets the
--- arguments as written.
+-- mean the same thing compare equal. The unit hash sees the result
+-- ('cfgProgramArgsNormalised'); configure gets the arguments as written.
 normaliseProgramArgs ::
     ProgramDb ->
     PD.PackageDescription ->

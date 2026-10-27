@@ -4,19 +4,19 @@
 
 -- | The actions of one component, from the unit's projected
 -- 'LocalBuildInfo', the component and the inventory of its sources
--- (DESIGN.md §8; PLAN.md, action graph steps 3 and 4). 'componentActions'
--- is what Cabal's @buildComponent@ and @GHC.build@ decided, as a list:
--- a workspace component's module graph, autogen, the preprocessing, the
--- compiles, the extra sources, the links, and the copies into the unit's
--- directory. A pure function: everything read from the file system is in
--- the 'ComponentSources' ("Latti.Analysis.Sources").
+-- (DESIGN.md §8). 'componentActions' is what Cabal's @buildComponent@ and
+-- @GHC.build@ decided, as a list: a workspace component's module graph,
+-- autogen, the preprocessing, the compiles, the extra sources, the links,
+-- and the copies into the unit's directory. A pure function: everything
+-- read from the file system is in the 'ComponentSources'
+-- ("Latti.Analysis.Sources").
 --
 -- Cabal's code decides each GHC invocation as an options record
 -- ("Distribution.Simple.GHC.Build.Steps"); here it becomes a command
--- (DESIGN.md §8, commands are values, 2026-10-26), with what a workspace
--- unit adds so that its compiles say what they read (§11, 2026-10-22).
+-- (DESIGN.md §8, commands are values), with what a workspace unit adds
+-- so that its compiles say what they read (§11).
 --
--- Cabal's driver also registered each library of a per-package build
+-- Cabal's driver also registers each library of a per-package build
 -- into the package's internal db, for the components after it. No
 -- in-library unit needs that (see "Distribution.Client.InLibrary"), and
 -- a unit's registration is the register phase's, into the unit's own db
@@ -59,7 +59,7 @@ import System.FilePath (dropExtension, isAbsolute, joinPath, normalise, replaceE
 import qualified System.FilePath as FilePath
 
 -- | What a workspace unit's compiles are given so that they say what they
--- read (DESIGN.md §11, 2026-10-22): a discovery action runs the
+-- read (DESIGN.md §11): a discovery action runs the
 -- dependency plugin, or @ghc -M@ with a compiler the plugin is not for,
 -- before them; each dumps its interfaces; a C or C++ source's compile
 -- writes the C compiler's dependency file.
@@ -128,7 +128,7 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
     -- What an installed package exposes beyond its libraries, copied
     -- into the unit's directory so that a dependent sees the same
     -- whether the unit came from a source distribution or a checkout
-    -- (DESIGN.md §17, 2026-10-15): the install-includes into include/,
+    -- (DESIGN.md §17): the install-includes into include/,
     -- the data-files into data/.
     let installIncludes =
             [ CopyFile{copyFileFrom = path found, copyFileTo = path (distPref </> makeRelativePathEx ("include" FilePath.</> name))}

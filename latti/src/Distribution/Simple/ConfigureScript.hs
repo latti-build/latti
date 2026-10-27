@@ -254,8 +254,8 @@ toUnix s = let tmp = normalise s
                parts = FilePath.splitDirectories rest
            in  l ++ intercalate "/" parts
 #else
--- The path is Unix already; Cabal rebuilt it from its components, which
--- doubled the leading slash.
+-- The path is Unix already; Cabal rebuilds it from its components, which
+-- doubles the leading slash.
 toUnix = FilePath.normalise
 #endif
 

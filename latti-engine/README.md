@@ -6,11 +6,11 @@ traces, and the database that keeps the traces between runs. It is generic
 in the action type and knows nothing of Haskell, GHC or Cabal; `latti` hands
 it its actions through a record of functions (`Rules`) and runs them itself.
 
-It replaces, in the prototype, cabal-install's `Rebuild` monad, its file
-monitors and its two-level job control (`PLAN.md`, "Before M0: the
-executor"). It is the engine M0 then grows: the content-addressed store of
-§9 goes behind the `Store` interface, and the compile node splits per
-module.
+In the prototype it runs `latti build`'s action graph (`Latti.Build`), in
+place of cabal-install's `Rebuild` monad, its file monitors and its
+two-level job control. It is the engine M0 then grows: the
+content-addressed store of §9 goes behind the `Store` interface, and the
+compile node splits per module.
 
 ## What it is
 
@@ -39,7 +39,7 @@ and comes with per-module compilation.
   digest and §8 wants the graph as a value. This is the part of Shake that
   Lattice uses, about a thousand lines, over a graph it already has.
 - **Not an incremental query engine.** Nothing here memoises planning
-  (DESIGN.md §8, 2026-10-21). The graph is recomputed every run and handed
+  (DESIGN.md §8). The graph is recomputed every run and handed
   in whole.
 - **No content-addressed store yet.** Outputs live where the actions write
   them; a trace whose outputs are gone or changed is rebuilt, not restored.

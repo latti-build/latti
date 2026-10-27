@@ -1,12 +1,12 @@
 {-# LANGUAGE DeriveFunctor #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | The actions of a component's build, as data (DESIGN.md §8,
--- 2026-10-14). "Latti.Analysis.Component" yields a component's actions,
--- in the order the export makes their nodes.
+-- | The actions of a component's build, as data (DESIGN.md §8).
+-- "Latti.Analysis.Component" yields a component's actions, in the order
+-- the export makes their nodes.
 --
--- An action holds its command as a value (§8, commands are values,
--- 2026-10-26): a GHC action its arguments, with each path a piece
+-- An action holds its command as a value (§8, commands are values): a
+-- GHC action its arguments, with each path a piece
 -- ("Latti.Cmd"), and what the command line does not say, its outputs
 -- and what it discovers, as fields; a preprocessor keeps an
 -- 'Invocation'; the others name the program by what it does and hold its
@@ -21,7 +21,7 @@
 -- would read a candidate's object name that file and read it (§8:
 -- dynamic outputs add edges, never nodes). @hsc2hs@ needs none of this:
 -- it writes its C file exactly when the source has a @#def@, which the
--- inventory reads off the source (2026-10-15).
+-- inventory reads off the source.
 module Latti.Action (
     Action (..),
     Step (..),
@@ -67,7 +67,7 @@ data Candidates p = Candidates
 
 -- | Where a workspace compile dumps its interfaces, whose usages name
 -- what Template Haskell read, and the module graph's makefile they are
--- read against (DESIGN.md §11, 2026-10-22).
+-- read against (DESIGN.md §11).
 data Dumps p = Dumps
     { dumpMakefile :: p
     , dumpDirectory :: p
@@ -78,7 +78,7 @@ data Dumps p = Dumps
 -- the per-unit kinds are the unit record's ("Latti.Analysis").
 data Step p
     = -- | The module graph of a workspace component, from the dependency
-      -- plugin or @ghc -M@ (DESIGN.md §11, 2026-10-22): the makefile (and
+      -- plugin or @ghc -M@ (DESIGN.md §11): the makefile (and
       -- the plugin's JSON), and the dyndep file that gives every compile
       -- of the component its modules' sources and CPP includes.
       Depend

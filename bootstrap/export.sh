@@ -1,8 +1,9 @@
 #!/bin/sh
 # Write the export for this machine's GHC from latti.lock, with the latti
-# given or the bootstrapped one (PLAN.md step 8). The export is what
-# bootstrap.sh builds; commit it when the plan, the lock or the exporter
-# changes. Run from anywhere; everything happens in the repository root.
+# given or the bootstrapped one (DESIGN.md §17, "Self-hosting"). The
+# export is what bootstrap.sh builds; commit it when the plan, the lock or
+# the exporter changes. Run from anywhere; everything happens in the
+# repository root.
 #
 #     sh bootstrap/export.sh                 # with .local/bin/latti
 #     sh bootstrap/export.sh path/to/latti   # with that latti

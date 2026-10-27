@@ -1,7 +1,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
--- | The one solver setting the plan still carries. The modular solver's
--- other settings went with it (2026-10-21).
+-- | The one solver setting the plan carries. cabal-install's modular
+-- solver has others; latti resolves with PubGrub ("Latti.Solve").
 module Distribution.Solver.Types.Settings
     ( IndependentGoals(..)
     ) where

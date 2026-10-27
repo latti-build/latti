@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build latti from the committed export for this machine's GHC and install
-# it into .local/bin (DESIGN.md §17, PLAN.md step 8). Needs ghc, ninja,
+# it into .local/bin (DESIGN.md §17, "Self-hosting"). Needs ghc, ninja,
 # curl and tar on the PATH, and on Windows an MSYS2 sh, for network's
 # configure script. Run from anywhere; everything happens in the
 # repository root.

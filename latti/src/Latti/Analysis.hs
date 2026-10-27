@@ -2,17 +2,15 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RecordWildCards #-}
 
--- | What building one unit consists of, as data (DESIGN.md §8,
--- 2026-10-14). The analysis of a concrete unit yields a 'UnitBuild': where
--- its sources come from, how its phases run, and what each phase is
--- given. Nothing here runs anything. The builder
--- ("Distribution.Client.ProjectBuilding.UnpackedPackage") interprets the
--- record, and the plan report prints it ('unitSteps').
+-- | What building one unit consists of, as data (DESIGN.md §8). The
+-- analysis of a concrete unit yields a 'UnitBuild': where its sources
+-- come from, how its phases run, and what each phase is given. Nothing
+-- here runs anything. The export ("Latti.Export") makes the unit's edges
+-- from the record, and the plan report prints it ('unitSteps').
 --
--- This is the unit record of @PLAN.md@ ("Before M0: the action graph and
--- self-hosting", step 2): the phases cabal-install's builder ran as @IO@
--- closures, as values. The build phase's value is interpreted as the list
--- of the components' actions ("Latti.Analysis.Component", step 3).
+-- This is the unit record: the phases cabal-install's builder runs as
+-- @IO@ closures, as values. The build phase's value is interpreted as the
+-- list of the components' actions ("Latti.Analysis.Component").
 module Latti.Analysis (
     -- * The unit record
     UnitBuild (..),
@@ -204,7 +202,7 @@ analysePlan env settings plan =
 
 -- | The record of one unit: a pure function of the plan, the environment
 -- and the settings. A Hooks package whose setup closure lacks Cabal is
--- refused here, as the Setup compile used to. The package db paths a
+-- refused here, before its Setup is compiled. The package db paths a
 -- Setup executable is given are absolute already: every unit's is under
 -- the project's build directory, whose root is found absolute.
 analyseUnit ::
@@ -274,7 +272,7 @@ analyseUnit
             ElabComponent _ -> False
 
         -- Where the sources are, or go, and the build directory relative
-        -- to there: one layout for every unit (DESIGN.md §17, 2026-10-15).
+        -- to there: one layout for every unit (DESIGN.md §17).
         unitSource = case elabPkgSourceLocation pkg of
             LocalUnpackedPackage _ -> LocalSource
             loc@RepoTarballPackage{} -> TarballSource loc (elabPkgSourceHash pkg)

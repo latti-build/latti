@@ -3,14 +3,13 @@
 
 -- | The inventory of a component's sources: the planning queries of
 -- DESIGN.md §8, resolved before the component's actions are made and
--- recorded as fields (PLAN.md, action graph step 4). Which file is the
--- main module; which modules have a source a preprocessor turns into
--- Haskell, with which preprocessor, whether an @.hs-boot@ sits beside it,
--- and whether @hsc2hs@ will write a C file for it; and the modules a test
--- suite's @test-code-generators@ write, which run here because their
--- output names modules. This is the one place the in-library build reads
--- the source tree before building; "Latti.Analysis.Component" is a pure
--- function of the result.
+-- recorded as fields. Which file is the main module; which modules have a
+-- source a preprocessor turns into Haskell, with which preprocessor,
+-- whether an @.hs-boot@ sits beside it, and whether @hsc2hs@ will write a
+-- C file for it; and the modules a test suite's @test-code-generators@
+-- write, which run here because their output names modules. This is the
+-- one place the in-library build reads the source tree before building;
+-- "Latti.Analysis.Component" is a pure function of the result.
 module Latti.Analysis.Sources (
     ComponentSources (..),
     PreprocessedSource (..),
@@ -70,7 +69,7 @@ data ComponentSources = ComponentSources
     -- ^ A library's @install-includes@: each header's name under the
     -- unit's @include/@, and where it was found, in the package's
     -- include directories or the build directory, as Cabal's install
-    -- looked (DESIGN.md §17, 2026-10-15). Empty for other components.
+    -- looks (DESIGN.md §17). Empty for other components.
     , sourcesDataFiles :: [(SymbolicPath Pkg File, FilePath)]
     -- ^ The package's @data-files@, as the globs match them: each file
     -- and its name under the unit's @data/@.
@@ -102,11 +101,11 @@ library is written beside its artifacts.
 
 \* For executables, test suites and benchmarks, targetDir is the unit's
 bin/, where the executable is linked, so a unit's executables are at
-<unit>/bin/<name> (DESIGN.md §17, 2026-10-15).
+<unit>/bin/<name> (DESIGN.md §17).
 
-Cabal linked an executable into its build directory, <buildDir>/<name>,
-and had to move the artifacts one level down, to <buildDir>/<name>/<name>-tmp,
-so that a module directory could not clash with the executable (#9498).
+Cabal links an executable into its build directory, <buildDir>/<name>,
+and has to move the artifacts one level down, to <buildDir>/<name>/<name>-tmp,
+so that a module directory cannot clash with the executable (#9498).
 With the executable outside the build directory, there is nothing to
 separate.
 
@@ -128,7 +127,7 @@ shorten, and the paths are used as they are.
 buildTargetDirOf :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg ('Dir Artifacts)
 buildTargetDirOf lbi clbi = coerceSymbolicPath (componentBuildDir lbi clbi)
 
--- | The inventory of one component. Fails as Cabal's preprocessing did:
+-- | The inventory of one component. Fails as Cabal's preprocessing does:
 -- a library, foreign library or executable module with no source at all,
 -- or a main file that is nowhere, is an error here; a test suite's or
 -- benchmark's missing module is left for the compiler to report.

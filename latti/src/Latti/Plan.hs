@@ -2,8 +2,8 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | @latti plan@: the action graph of the project, as JSON or as a Ninja
--- build (DESIGN.md §13; PLAN.md, action graph step 7). The action-level
--- query: what @latti build@ would run, as data, without running it.
+-- build (DESIGN.md §13). The action-level query: what @latti build@
+-- would run, as data, without running it.
 --
 -- The plan is made as for @build@, with the lock read and left alone,
 -- and pruned to the targets; the test suites among them get their test

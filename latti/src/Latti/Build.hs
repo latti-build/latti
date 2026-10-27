@@ -4,8 +4,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- | Building the plan: the action graph of "Latti.Export", run by the
--- engine (@latti-engine@; DESIGN.md §11; PLAN.md, "Before M0: the
--- executor", step 2).
+-- engine (@latti-engine@; DESIGN.md §11).
 --
 -- The graph @latti build@ runs is the graph @latti plan@ exports, so the
 -- two cannot disagree: every unit's edges, from a Configure unit's script
@@ -212,8 +211,8 @@ unitsByEdge g =
 -- | A workspace unit's sources, as inputs of the edges of the unit that
 -- read files of the tree they neither name nor discover
 -- ('edgeReadsSourceTree'): every file under the unit's source directory,
--- which is what cabal-install's file monitor watched. The compiles name
--- their sources and discover the rest (DESIGN.md §11, 2026-10-22); a
+-- which is what cabal-install's file monitor watches. The compiles name
+-- their sources and discover the rest (DESIGN.md §11); a
 -- preprocessor, a configure script or a Setup does not say what it
 -- read. A tarball's sources do not change under the build: its hash is
 -- in the lock.
@@ -270,7 +269,7 @@ runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole, rtUnitO
             let uid = installedUnitId unit
                 logFile = unitLogFile rtSettings rtShared unit
             -- The first edge of a unit starts its log, and says so in a
-            -- parallel build, as cabal-install's store builds did.
+            -- parallel build, as cabal-install's store builds do.
             first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
             when first $ do
                 for_ logFile $ \f -> do
@@ -414,8 +413,8 @@ readDyndep target file = do
             | otherwise -> w : joinEscaped rest
         [] -> []
 
--- | What an edge discovered it read, once it ran (DESIGN.md §11,
--- 2026-10-22): the files its dependency files name, and the files its
+-- | What an edge discovered it read, once it ran (DESIGN.md §11): the
+-- files its dependency files name, and the files its
 -- modules' splices declared, less what the edge wrote itself (the object
 -- of a home module a splice loaded). A file that is not there is left
 -- out, as is a dependency file that is not, since the edge read nothing

@@ -1,8 +1,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | The graph constructor of the analysis (DESIGN.md §8, 2026-10-26;
--- PLAN.md, "Before M0: the graph constructor", step 1). An analysis
+-- | The graph constructor of the analysis (DESIGN.md §8). An analysis
 -- makes its nodes in the 'Analysis' monad: it declares each output below
 -- the root that owns it, binds it by making the action that writes it,
 -- and names what an action reads by 'Artifact's, which only a declared

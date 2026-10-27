@@ -329,7 +329,7 @@ depLibraryPaths
         allDepLibDirs = concatMap getDynDir external_ipkgs
 
         -- Cabal canonicalised these here, which reads the file system;
-        -- the records' paths are used as they are (PLAN.md, step 4).
+        -- the records' paths are used as they are.
         allDepLibDirsC = internalLibs ++ allDepLibDirs
 
         p = prefix installDirs

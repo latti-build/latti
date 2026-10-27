@@ -4,10 +4,10 @@
 {-# LANGUAGE RankNTypes #-}
 
 -- | The compile actions of a component's extra sources, its C, C++,
--- JavaScript, assembler and C-- files: Cabal's @buildAllExtraSources@
--- with its option computation kept and its spawns gone (PLAN.md, action
--- graph step 3). 'extraSourceSteps' is a pure function to one 'GhcStep' per
--- source and needed way, in the order Cabal compiled them.
+-- JavaScript, assembler and C-- files: Cabal's @buildAllExtraSources@ with
+-- its option computation and without its spawns. 'extraSourceSteps' is a
+-- pure function to one 'GhcStep' per source and needed way, in the order
+-- Cabal compiles them.
 module Distribution.Simple.GHC.Build.ExtraSources
   ( extraSourceSteps
   ) where

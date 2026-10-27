@@ -19,12 +19,12 @@
 --   compiler and platform; a component's dependencies count only if it is
 --   buildable and enabled. Test suites and benchmarks are enabled for local
 --   packages and for no others (§6).
--- * Every package is reached in a namespace (§5, 2026-10-14): the local
+-- * Every package is reached in a namespace (§5): the local
 --   packages in the main plan; a package's library dependencies in the
 --   package's own namespace; its setup dependencies in the namespace of its
 --   setup dependencies, and its build tools in the namespace of its tools
 --   ("Latti.Namespace"). An edge goes to the version of that name the
---   resolution has in that namespace (§5, 2026-10-19).
+--   resolution has in that namespace (§5).
 -- * A library or setup dependency the resolution has no package for, in
 --   that namespace, goes to a package installed with the compiler. Build
 --   tools are always built, so only the resolution can provide one.

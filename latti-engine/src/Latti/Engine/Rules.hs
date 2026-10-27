@@ -10,7 +10,7 @@
 -- runs, how to run it, and what it discovered it read while running. The
 -- graph is the actions and the producer of every output path; edges are
 -- paths, so a dependent names what it reads and the graph says who writes
--- it (§8, 2026-10-21).
+-- it (§8).
 module Latti.Engine.Rules (
     -- * Rules
     Rules (..),
@@ -54,8 +54,8 @@ data Rules k a = Rules
     -- ^ Run it. Throws on failure.
     , ruleDiscovered :: a -> IO [FilePath]
     -- ^ After it ran: the files it discovered it read, which it could not
-    -- know before (Template Haskell's @addDependentFile@, §11,
-    -- 2026-10-21). Their digests complete its trace.
+    -- know before (Template Haskell's @addDependentFile@, §11). Their
+    -- digests complete its trace.
     }
 
 -- | The actions, by key, and the producer of every output path. Paths are

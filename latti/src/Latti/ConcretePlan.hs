@@ -7,21 +7,21 @@
 --
 -- The elaborated plan ('ElaboratedInstallPlan') says what to build: each
 -- unit's package, configuration, dependencies and identity, for one
--- compiler and platform. It is cached, locked and compared, and nothing in
--- it says where anything is. Where things are comes from two places. The
+-- compiler and platform. It is locked and compared, and nothing in it says
+-- where anything is. Where things are comes from two places. The
 -- 'BuildEnvironment' is what this machine provides: the configured
 -- programs, the package dbs and a scratch directory. The 'DistDirLayout'
--- is where the project configuration puts the build products: its root
--- and @--builddir@. 'concretise' joins the three once, after the plan is
+-- is where the project configuration puts the build products: its root and
+-- @--builddir@. 'concretise' joins the three once, after the plan is
 -- pruned to the targets: every unit gets its directory and the layout
 -- inside it, its own package db and the stack of its dependencies' dbs,
 -- its cache and source directories and the paths of the build tools it
 -- depends on, as a 'ConcreteUnit'. The dry run, the build and @plan.json@
--- read the concrete plan and the environment, and nothing else: the
--- layout is consumed here, the planner never sees the concrete plan, and
--- the environment is never serialised.
+-- read the concrete plan and the environment, and nothing else: the layout
+-- is consumed here, the planner never sees the concrete plan, and the
+-- environment is never serialised.
 --
--- There is one build style (DESIGN.md §17, 2026-10-15): every unit,
+-- There is one build style (DESIGN.md §17): every unit,
 -- workspace package or dependency, builds in a directory of its own under
 -- the project's build directory, and its record points there. A
 -- dependency's tarball is unpacked under the build directory and built
@@ -386,7 +386,7 @@ unitExecutable ConcreteUnit{unitPlan, unitBuildDirectory, unitInstallDirs} compo
 -- under @build/@ and links executables, test suites and benchmarks into
 -- @bin/@, the register writes into @package.db/@, the install-includes
 -- copies into @include/@ and the data-files copies into @data/@
--- (DESIGN.md §17, 2026-10-15); the others are named and never written.
+-- (DESIGN.md §17); the others are named and never written.
 unitDirs :: FilePath -> InstallDirs.InstallDirs FilePath
 unitDirs dir =
     InstallDirs.InstallDirs

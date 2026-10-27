@@ -3,9 +3,9 @@
 -- latti has its own cache root, holding the package cache (the Hackage index
 -- and downloaded tarballs) and the build logs. Nothing is shared with
 -- cabal-install: the package cache holds files the two tools write in
--- different formats, and each rewrote the other's index cache
--- (@01-index.cache@) when they shared it. There is no store: every unit
--- builds under the project's build directory (DESIGN.md §17, 2026-10-15).
+-- different formats, and each rewrites the other's index cache
+-- (@01-index.cache@) when they share it. There is no store: every unit
+-- builds under the project's build directory (DESIGN.md §17).
 module Latti.Directories (
     defaultLattiCacheDir,
     defaultLogsDir,

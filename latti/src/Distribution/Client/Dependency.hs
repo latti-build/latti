@@ -127,9 +127,9 @@ import Data.Ord (comparing)
 
 -- | What the planner gives the solver ("Latti.Solve"): the constraints, and
 -- the installed and source packages it chooses from. cabal-install's modular
--- solver also took targets, preferences and its search settings here; latti
+-- solver also takes targets, preferences and its search settings here; latti
 -- resolves with PubGrub, whose roots are the project's packages and which
--- reads none of those, so they went with the modular solver (2026-10-21).
+-- reads none of those, so they are not here.
 data DepResolverParams = DepResolverParams
     { depResolverConstraints :: [LabeledPackageConstraint]
     , depResolverInstalledPkgIndex :: InstalledPackageIndex

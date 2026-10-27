@@ -10,6 +10,6 @@ packages:
   latti-engine
   latti
   -- The solver, from a sibling checkout until how latti depends on it is
-  -- settled (PLAN.md, "the solver in latti/"). Not to be pushed as is.
+  -- settled (PLAN.md, "Decisions the plan forces"). Not to be pushed as is.
   ../pubgrub-hs/pubgrub
   ../pubgrub-hs/pubgrub-cabal

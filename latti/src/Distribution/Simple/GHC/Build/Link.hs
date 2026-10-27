@@ -4,16 +4,16 @@
 {-# LANGUAGE RankNTypes #-}
 
 -- | The link actions of a component: Cabal's @linkOrLoadComponent@ with
--- its option computation kept and its spawns gone (PLAN.md, action graph
--- step 3). 'linkSteps' is a pure function to the 'GhcStep's that make a
--- library's archives and shared libraries per wanted way, an executable,
--- or a foreign library. The repl is gone with it: latti has no @repl@.
+-- its option computation and without its spawns. 'linkSteps' is a pure
+-- function to the 'GhcStep's that make a library's archives and shared
+-- libraries per wanted way, an executable, or a foreign library. Cabal's
+-- repl loading is not here: latti has no @repl@.
 --
 -- Everything here is a function of the configuration: the runtime paths
 -- ('getRPaths') are the dependencies' library directories as their
 -- records give them, and the @extra-lib-dirs@ go to the linker as
--- written (Cabal dropped the ones that did not exist, and canonicalised
--- the former; step 4 of the plan took both out).
+-- written (Cabal drops the ones that do not exist, and canonicalises the
+-- rest; latti does neither).
 module Distribution.Simple.GHC.Build.Link
   ( linkSteps
   , getRPaths

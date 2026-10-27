@@ -1,7 +1,7 @@
 -- | What building the plan's units came to: the outcome of each, for the
--- failure report ("Latti.Orchestration"). The dry-run status types that
--- lived beside them went with cabal-install's builder (2026-10-21): the
--- engine's traces say what would build ("Latti.Build").
+-- failure report ("Latti.Orchestration"). cabal-install's dry-run status
+-- types are not here: the engine's traces say what would build
+-- ("Latti.Build").
 module Distribution.Client.ProjectBuilding.Types (
     -- * Build outcomes
     BuildOutcomes,

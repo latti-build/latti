@@ -10,9 +10,9 @@
 --
 -- Portability :  portable
 --
--- The file suffixes the build knows, and the preprocessors by name. The
--- 'PreProcessor' record of closures that Cabal kept here is gone: a
--- preprocessor is one of 'Preprocessor', and its invocation on a source
+-- The file suffixes the build knows, and the preprocessors by name.
+-- Cabal keeps a 'PreProcessor' record of closures here; latti has none:
+-- a preprocessor is one of 'Preprocessor', and its invocation on a source
 -- is data ("Distribution.Simple.PreProcess").
 module Distribution.Simple.PreProcess.Types
   ( Suffix (..)

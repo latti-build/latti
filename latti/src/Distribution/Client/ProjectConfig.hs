@@ -12,8 +12,8 @@
 --   subset of @cabal.project@ (@packages:@, @with-compiler:@, @constraints:@,
 --   @allow-newer:@) and rejects everything else. There are no conditionals,
 --   no imports, no @cabal.project.local@ or @.freeze@ files, and no
---   user-wide config file: everything the global config used to supply is a
---   fixed default ('defaultProjectConfig').
+--   user-wide config file: everything cabal-install's global config
+--   supplies is a fixed default ('defaultProjectConfig').
 -- * Project packages are local directories, local @.cabal@ files, or
 --   packages by name from Hackage. Globs, tarballs and source repositories
 --   are not supported.

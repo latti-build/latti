@@ -26,8 +26,8 @@ It has its own `cabal.project`, which says how to run it.
 
 A prototype `latti` (`build`, `test`, `update`) built on cabal-install's
 planner and builder, the parts of the Cabal library they run and the types
-of cabal-install-solver, carried as source; the rest was cut away. It
-resolves with PubGrub, and depends on `Cabal-syntax` only.
+of cabal-install-solver, carried as source, and nothing else of
+cabal-install. It resolves with PubGrub, and depends on `Cabal-syntax` only.
 
 The parsing packages are each verified against the implementation they replace on all 199,633
 `.cabal` files in the Hackage index; see its README for what that means and how

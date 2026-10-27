@@ -219,9 +219,9 @@ statement r Edge{..} =
         ++ ["  dyndep = " ++ npath r file | Just file <- [edgeDyndep]]
         -- Ninja reads a depfile's paths from its root: one written
         -- relative to another directory, as the C compiler writes them
-        -- relative to the package, cannot be named (DESIGN.md §11,
-        -- 2026-10-22). It is kept on disk, without @deps = gcc@, for
-        -- latti build to read too.
+        -- relative to the package, cannot be named (DESIGN.md §11). It
+        -- is kept on disk, without @deps = gcc@, for latti build to read
+        -- too.
         ++ ["  depfile = " ++ npath r file | Depfile file dir <- take 1 edgeDiscovered, absolute r dir `sameDirectory` rRoot r]
         ++ [""]
     , concatMap snd rendered

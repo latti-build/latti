@@ -6,7 +6,7 @@
 -- "Distribution.Simple.GHC.Build.Modules", @.ExtraSources@ and @.Link@
 -- make them; "Latti.Analysis.Component" turns them into
 -- 'Latti.Action.Step's, which hold commands (DESIGN.md §8, commands are
--- values, 2026-10-26). 'GhcOptions' goes no further than that.
+-- values). 'GhcOptions' goes no further than that.
 module Distribution.Simple.GHC.Build.Steps
   ( GhcStep (..)
   , Candidates (..)

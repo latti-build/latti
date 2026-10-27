@@ -3,10 +3,10 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RankNTypes #-}
 
--- | The compile actions of a component: Cabal's @buildHaskellModules@
--- with its option computation kept and its spawns gone (PLAN.md, action
--- graph step 3). 'compileSteps' is a pure function of the configuration
--- to the list of @ghc --make@ invocations, in order, as 'GhcStep's.
+-- | The compile actions of a component: Cabal's @buildHaskellModules@ with
+-- its option computation and without its spawns. 'compileSteps' is a pure
+-- function of the configuration to the list of @ghc --make@ invocations,
+-- in order, as 'GhcStep's.
 module Distribution.Simple.GHC.Build.Modules
   ( compileSteps
   , BuildWay (..)
