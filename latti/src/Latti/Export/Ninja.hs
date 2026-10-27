@@ -263,7 +263,7 @@ generatedInputs r c = case c of
 -- (the dependency plugin's) or another root below it (a package's
 -- unpacked sources); or under @gen/@ at its path under the root. No path
 -- in the export names the build directory, which projects keep out of
--- version control by its name (@dist-latti/@), at any depth.
+-- version control by its name (@.latti/@), at any depth.
 stored :: Renderer -> Rooted Root -> FilePath
 stored r@Renderer{rRoot, rExport, rDist} rooted@(Rooted root rel) = case root of
     UnitDir unit -> rExport </> unitName unit </> renderRelPath rel

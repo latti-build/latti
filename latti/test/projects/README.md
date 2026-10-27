@@ -7,7 +7,7 @@ promises, and checks that a second run is "Up to date". The first build
 writes `latti.lock`; the later steps run with `--locked`, so they plan from
 the lock without solving, and a second run that is "Up to date" shows the
 plan from the lock has the solver's unit ids. Each project ends by deleting
-its `dist-latti` and running `latti lock --locked`, which must not solve.
+its `.latti` and running `latti lock --locked`, which must not solve.
 `with-split` then gains a dependency (`splitmix`) and a tighter bound on
 `split`, which the lock does not fit: `build --locked` must refuse without
 solving, and `latti lock` must solve around the lock, adding `splitmix`

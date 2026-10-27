@@ -138,7 +138,7 @@ options =
         "o"
         ["output"]
         (ReqArg (\p f -> Right f{flagOutput = Just p}) "PATH")
-        "Where plan writes: a file for json (the default is standard output), a directory for ninja (the default is dist-latti/ninja)."
+        "Where plan writes: a file for json (the default is standard output), a directory for ninja (the default is .latti/ninja)."
     , Option
         "h"
         ["help"]

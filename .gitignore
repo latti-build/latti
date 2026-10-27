@@ -1,6 +1,7 @@
 dist-newstyle/
 *.hi
 *.o
+.latti/
 dist-latti/
 .local/
 bootstrap/*/ghc.ninja
