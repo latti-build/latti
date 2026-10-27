@@ -1,0 +1,34 @@
+# GitHub Pages for latti-build/latti.  Change this if the site moves to a
+# custom domain; every URL on the site is built from it.
+base_url = "https://latti-build.github.io/latti"
+
+title = "Lattice"
+description = "Lattice is a build system for Haskell, in design. Its command is latti."
+
+compile_sass = false
+build_search_index = false
+generate_feeds = false
+
+taxonomies = []
+
+[markdown]
+# The anchor goes after the heading text; templates/anchor-link.html draws it.
+insert_anchor_links = "right"
+smart_punctuation = false
+
+[markdown.highlighting]
+# Emitted as CSS classes.  static/site.css maps them onto the design system's
+# five syntax roles, so code follows the page theme like everything else.
+style = "class"
+theme = "github-light"
+
+[extra]
+repo_url = "https://github.com/latti-build/latti"
+
+# The top-level parts of the documentation, in navigation order.  sync.py
+# creates these from the repository's own markdown; keep the two in step.
+doc_sections = [
+  { path = "design/_index.md", name = "Design" },
+  { path = "plan/_index.md", name = "Plan" },
+  { path = "packages/_index.md", name = "Packages" },
+]

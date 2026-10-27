@@ -1,0 +1,19 @@
+[tools]
+zola = "latest"
+
+[tasks.sync]
+description = "Generate the site's content and design-system files from the repository"
+dir = "{{config_root}}"
+run = "python3 sync.py"
+
+[tasks.serve]
+description = "Sync, then serve the site at http://127.0.0.1:1111"
+dir = "{{config_root}}"
+depends = ["sync"]
+run = "zola serve"
+
+[tasks.build]
+description = "Sync, then build the site into public/"
+dir = "{{config_root}}"
+depends = ["sync"]
+run = "zola build"

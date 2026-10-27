@@ -1,0 +1,137 @@
+/* Lattice website — layout and the mapping from Zola's markdown output onto
+   the design system. Loaded after tokens.css and lattice.css; uses only their
+   custom properties. */
+
+/* ---------- Frame ---------- */
+html { scroll-padding-top: var(--space-5); }
+body { min-height: 100vh; display: flex; flex-direction: column; }
+body > .lt-doc, body > .home { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
+
+.skip { position: absolute; left: -9999px; top: var(--space-2); z-index: 10; }
+.skip:focus { left: var(--space-4); background: var(--surface-raised); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+
+.lt-topbar { position: relative; }
+.lt-topbar nav { flex-wrap: wrap; }
+@media (max-width: 639px) {
+  .lt-topbar { height: auto; min-height: 56px; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-4); }
+  .lt-topbar nav { order: 3; width: 100%; gap: var(--space-4); }
+}
+
+.site-foot { border-top: 1px solid var(--line); margin-top: var(--space-8); }
+.site-foot-inner {
+  max-width: var(--page-max); margin: 0 auto; box-sizing: border-box;
+  padding: var(--space-6) var(--space-5) var(--space-8);
+  display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); align-items: center;
+  font-size: 14px; line-height: 22px; color: var(--ink-muted);
+}
+.site-foot-inner a { color: var(--ink-muted); }
+.site-foot-inner a:hover { color: var(--ink); }
+@media (max-width: 839px) { .site-foot-inner { padding-left: var(--space-4); padding-right: var(--space-4); } }
+
+/* ---------- Home ---------- */
+.home { max-width: 1120px; margin: 0 auto; padding: 0 var(--space-5); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: var(--space-7); align-items: center; padding: var(--space-9) 0 var(--space-8); }
+.hero h1 { font-size: 44px; line-height: 52px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 var(--space-4); max-width: 18ch; }
+.actions { display: flex; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-5); }
+.band { border-top: 1px solid var(--line); padding: var(--space-8) 0; display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: var(--space-7); }
+.band h2 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0 0 var(--space-3); }
+.band p { margin: 0 0 var(--space-4); }
+.band .lt-table-wrap, .band .lt-cmd { align-self: start; }
+.lt-cmd .lt-comment { color: var(--ink-muted); font-style: italic; }
+.lt-cmd .lt-decision { vertical-align: 0; }
+.home .lt-admonition p { margin: 0; }
+.home .lt-admonition p + p { margin-top: var(--space-2); }
+.lt-table td .lt-planned + a, .lt-table td .lt-decision + a { margin-left: var(--space-1); }
+
+.sources { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-3) var(--space-5); align-self: start; }
+.sources dt { font-weight: 600; }
+.sources dd { margin: 0; max-width: var(--measure); }
+.sources cite { font-style: italic; }
+
+.next { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); align-self: start; }
+.next li { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.next a { font-weight: 600; }
+.next span { color: var(--ink-muted); }
+
+@media (max-width: 860px) {
+  .hero, .band { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+  .hero { padding-top: var(--space-7); }
+  .hero h1 { font-size: 36px; line-height: 44px; }
+  .band { padding: var(--space-7) 0; }
+}
+@media (max-width: 639px) {
+  .home { padding: 0 var(--space-4); }
+  .sources, .next li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .sources dd { margin-bottom: var(--space-3); }
+}
+
+/* ---------- Documentation frame ---------- */
+.lt-sidebar { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; box-sizing: border-box; }
+.nav-num { font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+a[aria-current="page"] .nav-num { color: var(--ink); }
+
+/* Below 840px the sidebar is hidden (lattice.css); the menu takes its place. */
+.site-menu { display: none; margin-bottom: var(--space-5); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.site-menu > summary { cursor: pointer; padding: var(--space-2) var(--space-3); font-weight: 600; font-size: 15px; }
+.site-menu .lt-sidebar { position: static; max-height: none; display: block; padding: 0 var(--space-2) var(--space-3); border-top: 1px solid var(--line); }
+@media (max-width: 839px) {
+  .site-menu { display: block; }
+  .lt-doc > main { padding-top: var(--space-4); }
+}
+
+.lt-pagehead .lt-lede { margin-top: var(--space-3); }
+.lt-pagehead-meta code { font-size: 13px; }
+
+.pager { display: flex; justify-content: space-between; gap: var(--space-4); margin-top: var(--space-8); padding-top: var(--space-5); border-top: 1px solid var(--line); max-width: var(--measure-wide); }
+.pager a { display: flex; flex-direction: column; text-decoration: none; padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); max-width: 48%; }
+.pager a:hover { background: var(--surface-sunken); color: var(--ink); }
+.pager a span { font-size: 13px; line-height: 20px; color: var(--ink-muted); }
+.pager-next { margin-left: auto; text-align: right; }
+
+/* ---------- Markdown in .lt-prose ---------- */
+.lt-prose > ul.contents { list-style: none; padding: 0; }
+.lt-prose blockquote { margin-left: 0; padding-left: var(--space-4); border-left: 1px solid var(--line-strong); color: var(--ink-muted); }
+.lt-prose img { max-width: 100%; height: auto; }
+.lt-prose h4 { font-size: 16px; line-height: 26px; font-weight: 600; margin: var(--space-5) 0 var(--space-2); }
+
+/* The date beside a decision label. */
+.lt-when { font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); white-space: nowrap; }
+
+/* Tables: the design system's data table, without needing a wrapper. */
+.lt-prose > table {
+  display: block; overflow-x: auto; max-width: var(--measure-wide); width: max-content;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  border-collapse: separate; border-spacing: 0;
+  font-size: 14px; line-height: 22px; margin: var(--space-5) 0;
+}
+@media (max-width: 1023px) { .lt-prose > table { width: auto; } }
+.lt-prose > table th, .lt-prose > table td { padding: var(--space-2) var(--space-4); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.lt-prose > table thead th { font: 600 13px/20px var(--font-sans); color: var(--ink-muted); border-bottom-color: var(--line-strong); white-space: nowrap; }
+.lt-prose > table tbody tr:last-child > * { border-bottom: 0; }
+
+/* Code blocks: the design system's code block. site.js adds the head. */
+.lt-prose pre {
+  margin: 0; padding: var(--space-3) var(--space-4); overflow-x: auto;
+  font: 400 14px/22px var(--font-mono); font-variant-ligatures: none; tab-size: 2;
+  color: var(--ink); background: var(--surface-sunken);
+}
+.lt-prose > pre { border: 1px solid var(--line); border-radius: var(--radius-md); margin: var(--space-5) 0; max-width: var(--measure-wide); box-sizing: border-box; }
+.lt-prose .lt-codeblock pre { padding: var(--space-3) var(--space-4); }
+.lt-prose pre code { font: inherit; background: none; border: 0; padding: 0; }
+.lt-prose .lt-codeblock-head span:first-child { text-transform: none; }
+.lt-prose .giallo-l { display: inline; }
+
+/* Highlighting: the github-light theme's colour classes onto the five
+   syntax roles, so code follows the page theme. */
+.z-code { color: var(--ink); background: var(--surface-sunken); }
+.z-8 { color: var(--syntax-keyword); }
+.z-6 { color: var(--syntax-type); }
+.z-2 { color: var(--syntax-string); }
+.z-1, .z-9 { color: var(--syntax-literal); }
+.z-5 { color: var(--syntax-comment); font-style: italic; }
+.z-4 { color: var(--ink-muted); }
+.z-3 { color: var(--success); }
+.z-7 { color: var(--error); }
+.z-bg3 { background: var(--success-soft); }
+.z-bg5 { background: var(--error-soft); }
+.z-b { font-weight: 600; }
