@@ -237,7 +237,7 @@ def plan_pages():
             {
                 "template": "doc-section.html",
                 "weight": 2,
-                "extra": {"kind": "Plan", "blurb": "What has to be built, in what order, and what already exists."},
+                "extra": {"kind": "Plan", "blurb": "The work that remains, in order."},
             },
         )
     ]
@@ -381,9 +381,7 @@ SECTION_DEFAULT = {
 # changes the override stops matching and the default applies, so prefer
 # writing the file name in the source (`PLAN.md` §3) to adding a line here.
 SECTION_OVERRIDES = [
-    ("PLAN.md", "being integrated into `latti/` (", "PLAN.md"),
     ("PLAN.md", "the order here is not the build order (see ", "PLAN.md"),
-    ("PLAN.md", "added 2026-10-12, ", "EXACT.md"),
 ]
 
 
