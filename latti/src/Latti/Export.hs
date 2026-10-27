@@ -1508,7 +1508,7 @@ relativePath from to
 -- before it, as @cd@ does, since 'normalise' keeps them. A path package
 -- outside the project is @root/../pubgrub-hs/pubgrub@ here, and without
 -- this 'relativePath' would count three directories from it up to
--- @root/dist-latti@ rather than two. A leading @..@, and one at the top of
+-- @root/.latti@ rather than two. A leading @..@, and one at the top of
 -- an absolute path, stays.
 pathComponents :: FilePath -> [FilePath]
 pathComponents = reverse . foldl step [] . splitDirectories . normalise

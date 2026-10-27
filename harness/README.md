@@ -30,10 +30,10 @@ Everything goes under `$LATTI_HARNESS_DIR`, by default
 |---|---|
 | `downloads/` | release tarballs, checked against the pinned hash |
 | `cache/` | `LATTI_CACHE_DIR` for every harness: the Hackage index, its derived index and the package tarballs in `packages/`, the dependencies' build logs in `logs/` |
-| `PROJECT/NAME-VERSION/` | the unpacked source, built in place: every unit builds under its `dist-latti/` |
+| `PROJECT/NAME-VERSION/` | the unpacked source, built in place: every unit builds under its `.latti/` |
 | `PROJECT/build.log` | the output of the last build |
 
-The source tree, with its `latti.lock` and `dist-latti/`, is kept between
+The source tree, with its `latti.lock` and `.latti/`, is kept between
 runs, so a second run is incremental. `--fresh` removes the source tree,
 and with it every unit's build, and everything in `cache/` but
 `packages/`; the index and the downloaded package tarballs stay. The

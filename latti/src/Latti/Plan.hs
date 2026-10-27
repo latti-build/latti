@@ -46,7 +46,7 @@ import qualified System.IO as IO
 data PlanFormat
     = -- | JSON, to standard output or the file named.
       PlanJson
-    | -- | A Ninja build, into the directory named, or @dist-latti/ninja@.
+    | -- | A Ninja build, into the directory named, or @.latti/ninja@.
       PlanNinja
     deriving (Eq, Show)
 

@@ -40,13 +40,13 @@ data Step
     | -- | Run @latti@ with these arguments; its last line must be @Up to date@.
       UpToDate [String]
     | -- | Run the executable of this name that the build produced under
-      -- @dist-latti@; its output must be this.
+      -- @.latti@; its output must be this.
       RunsAndPrints String String
     | -- | Run @latti run@ with these arguments; it must exit with this
       -- status, and its standard output must be exactly this text: latti's
       -- own messages go to standard error.
       Runs [String] ExitCode String
-    | -- | Delete @dist-latti@, so planning starts cold, and run
+    | -- | Delete @.latti@, so planning starts cold, and run
       -- @latti lock --locked@: the plan must come from @latti.lock@ without
       -- solving, and the lock must not change.
       ColdLock
@@ -118,7 +118,7 @@ projects =
         , -- An index state between two entries of the index plans at the
           -- earlier one and is kept as written: --locked allows no change.
           -- The project depends on base alone, so no pin can disagree with
-          -- the older index. ColdLock deleted dist-latti, so the first
+          -- the older index. ColdLock deleted .latti, so the first
           -- build builds again.
           SetIndexState "2020-01-01T00:00:00Z"
         , Latti ["build", "--locked"]
@@ -263,7 +263,7 @@ runStep latti cache dir step = case step of
     RunsAndPrints exe expected -> do
         found <- findBuilt dir exe
         case found of
-            Nothing -> report ("run " ++ exe) False "executable not found under dist-latti"
+            Nothing -> report ("run " ++ exe) False "executable not found under .latti"
             Just path -> do
                 (code, out, err) <- readProcessWithExitCode path [] ""
                 report ("run " ++ exe) (code == ExitSuccess && out == expected) (out ++ err)
@@ -271,7 +271,7 @@ runStep latti cache dir step = case step of
         (code, out, err) <- runLattiApart ("run" : args)
         report ("latti run " ++ unwords args) (code == status && out == expected) (out ++ err)
     ColdLock -> do
-        removePathForcibly (dir </> "dist-latti")
+        removePathForcibly (dir </> ".latti")
         (code, out) <- runLatti ["lock", "--locked"]
         let solved = "Resolving dependencies..." `elem` lines out
         report "latti lock --locked (cold, from the lock)" (code == ExitSuccess && not solved) out
@@ -314,7 +314,7 @@ runStep latti cache dir step = case step of
                 if not okPlan
                     then return False
                     else do
-                        let ninjaIn args = readCreateProcessWithExitCode (proc "ninja" ("-f" : "dist-latti/ninja/build.ninja" : args)){cwd = Just fresh} ""
+                        let ninjaIn args = readCreateProcessWithExitCode (proc "ninja" ("-f" : ".latti/ninja/build.ninja" : args)){cwd = Just fresh} ""
                         (c1, o1, e1) <- ninjaIn []
                         ok1 <- report "ninja" (c1 == ExitSuccess) (o1 ++ e1)
                         (c2, o2, e2) <- ninjaIn ["-n"]
@@ -324,7 +324,7 @@ runStep latti cache dir step = case step of
                         oks <- forM exes $ \(exe, expected) -> do
                             found <- findBuilt fresh exe
                             case found of
-                                Nothing -> report ("ninja: run " ++ exe) False "executable not found under dist-latti"
+                                Nothing -> report ("ninja: run " ++ exe) False "executable not found under .latti"
                                 Just path -> do
                                     (c, o, e) <- readProcessWithExitCode path [] ""
                                     report ("ninja: run " ++ exe) (c == ExitSuccess && o == expected) (o ++ e)
@@ -376,12 +376,12 @@ runStep latti cache dir step = case step of
             hPutStrLn stderr out
         return ok
 
--- | The executable of this name that a build left under @dist-latti@: in
--- the @bin/@ of a unit's directory, @dist-latti/build/<unit>/bin@, and
+-- | The executable of this name that a build left under @.latti@: in
+-- the @bin/@ of a unit's directory, @.latti/build/<unit>/bin@, and
 -- nowhere else.
 findBuilt :: FilePath -> String -> IO (Maybe FilePath)
 findBuilt dir exe = do
-    let root = dir </> "dist-latti" </> "build"
+    let root = dir </> ".latti" </> "build"
     units <- listDirectory root
     found <-
         filterM

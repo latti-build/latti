@@ -137,8 +137,7 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distDirectory :: FilePath
     distDirectory =
         distProjectRootDirectory
-            </> fromMaybe "dist-latti" mdistDirectory
-    -- TODO: switch to just dist at some point, or some other new name
+            </> fromMaybe ".latti" mdistDirectory
 
     distBuildRootDirectory :: FilePath
     distBuildRootDirectory = distDirectory </> "build"
