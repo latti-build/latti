@@ -32,9 +32,11 @@ sync` again after editing `DESIGN.md`, `PLAN.md` or a README.
   is `EXACT.md`. `SECTION_OVERRIDES` lists the few bare references that mean
   something else. Writing the file name in the source is better than adding
   to that list;
-- turns a bold `**Implemented.**`, `**Planned.**` or `**Open.**` into the
-  design system's status label: filled and solid, half-filled and dashed,
-  hollow and dotted;
+- turns a bold `**Implemented.**`, `**Partial.**`, `**Planned.**` or
+  `**Open.**` into the design system's status label. The fill says how
+  much is built (filled, half, hollow) and the border how settled the
+  design is (solid for a complete design, dashed for planned, dotted for
+  open);
 - copies `design-system/` into `static/` and generates `static/tokens.css`
   from `design-system/tokens.json`.
 

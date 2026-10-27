@@ -136,8 +136,11 @@ a[aria-current="page"] .nav-num { color: var(--ink); }
 .z-bg5 { background: var(--error-soft); }
 .z-b { font-weight: 600; }
 
-/* Status labels. The design system draws three shapes for its decision
-   label; the design's statuses use them: implemented is the filled, solid
-   default, planned the half-filled, dashed one, open the hollow, dotted. */
+/* Status labels, on the design system's decision label. The glyph's fill
+   says how much is built and the border how settled the design is:
+   implemented is filled and solid (the default), partial half-filled and
+   solid, planned hollow and dashed, open hollow and dotted (lattice.css).
+   Dashes mean "not yet real", as everywhere in the design system. */
+.lt-decision[data-status="partial"]::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 .lt-decision[data-status="planned"] { color: var(--decision-proposed); border-style: dashed; }
-.lt-decision[data-status="planned"]::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.lt-decision[data-status="planned"]::before { background: transparent; }

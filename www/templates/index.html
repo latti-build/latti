@@ -16,7 +16,7 @@
     <div class="hero-status">
       <div class="lt-admonition" data-kind="planned">
         <p class="lt-admonition-title">Where it is</p>
-        <p>Lattice is a design and a working prototype. There is no release yet. The design marks every feature as <span class="lt-decision" data-status="implemented">Implemented</span>, <span class="lt-decision" data-status="planned">Planned</span> or <span class="lt-decision" data-status="open">Open</span>.</p>
+        <p>Lattice is a design and a working prototype. There is no release yet. The design marks every feature as <span class="lt-decision" data-status="implemented">Implemented</span>, <span class="lt-decision" data-status="partial">Partial</span>, <span class="lt-decision" data-status="planned">Planned</span> or <span class="lt-decision" data-status="open">Open</span>.</p>
         <p>The prototype, <code>latti</code>, builds real projects today, itself included. It still runs code inherited from cabal-install and the Cabal library, which is being replaced piece by piece.</p>
       </div>
     </div>
@@ -76,7 +76,7 @@ In order, the following will be built (use -v for more details):
           <tr><td>Messages as JSON: <code>--message-format json</code></td><td><span class="lt-decision" data-status="implemented">Implemented</span></td></tr>
           <tr><td>Per-module compilation of workspace packages, with early cutoff</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/compilation.md') }}">§10</a></td></tr>
           <tr><td>A global store keyed by action, and no per-project build directory</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/store.md') }}">§9</a></td></tr>
-          <tr><td>Configure packages built natively, with a configure action</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/build-types.md') }}">§3</a></td></tr>
+          <tr><td>Configure packages built natively, with a configure action</td><td><span class="lt-decision" data-status="partial">Partial</span> <a href="{{ get_url(path='@/design/build-types.md') }}">§3</a></td></tr>
           <tr><td>Backpack</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/package-model.md') }}">§2</a></td></tr>
           <tr><td>Windows as a tier-1 platform</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/windows-rules.md') }}">§14</a></td></tr>
           <tr><td>Stackage snapshots as a package source</td><td><span class="lt-decision" data-status="planned">Planned</span> <a href="{{ get_url(path='@/design/dependency-resolution-and-the-lock-file.md') }}">§5</a></td></tr>
