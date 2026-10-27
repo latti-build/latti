@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ config.title }}{% endblock %}</title>
+<meta name="description" content="{% block description %}{{ config.description }}{% endblock %}">
+<script>
+  // Set the theme before first paint (design system README, "Theme switching").
+  try {
+    var p = localStorage.getItem("lattice.theme") || "system";
+    var dark = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  } catch (e) { document.documentElement.removeAttribute("data-theme"); }
+</script>
+<link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
+<link rel="icon" href="{{ get_url(path='favicon-32.png') }}" type="image/png" sizes="32x32">
+<link rel="preload" href="{{ get_url(path='fonts/AtkinsonHyperlegibleNext-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ get_url(path='tokens.css') }}">
+<link rel="stylesheet" href="{{ get_url(path='lattice.css') }}">
+<link rel="stylesheet" href="{{ get_url(path='site.css') }}">
+<script src="{{ get_url(path='site.js') }}" defer></script>
+<script src="{{ get_url(path='lattice.js') }}" defer></script>
+</head>
+<body>
+{% set here = current_path | default(value="/") %}
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="lt-topbar">
+  <a class="lt-topbar-brand" href="{{ get_url(path='@/_index.md') }}">{% include "partials/mark.html" %}<span>lattice</span></a>
+  <nav aria-label="Site">
+    {% for entry in config.extra.doc_sections %}
+      {% set sec = get_section(path=entry.path, metadata_only=true) %}
+      <a href="{{ sec.permalink }}"{% if sec.path in here %} aria-current="page"{% endif %}>{{ entry.name }}</a>
+    {% endfor %}
+  </nav>
+  <div class="lt-topbar-end">
+    <button type="button" class="lt-button theme-toggle" data-size="small" data-lt-theme-toggle aria-pressed="false" hidden>Switch theme</button>
+    <a class="lt-button" data-size="small" href="{{ config.extra.repo_url }}">Source</a>
+  </div>
+</header>
+
+{% block body %}{% endblock %}
+
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    {% include "partials/mark.html" %}
+    <span>Lattice and <code>latti</code> are working titles.</span>
+    <a href="{{ config.extra.repo_url }}">Source</a>
+    <a href="{{ get_url(path='@/design/_index.md') }}">Design</a>
+    <a href="{{ get_url(path='@/plan/_index.md') }}">Plan</a>
+    <span>Text set in Atkinson Hyperlegible, by the Braille Institute.</span>
+  </div>
+</footer>
+
+</body>
+</html>

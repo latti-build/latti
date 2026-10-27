@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="lt-doc">
+  <nav class="lt-sidebar" aria-label="Documentation">
+    {% include "partials/sidebar.html" %}
+  </nav>
+  <main id="main">
+    <details class="site-menu">
+      <summary>Menu</summary>
+      <nav class="lt-sidebar" aria-label="Documentation, menu">
+        {% include "partials/sidebar.html" %}
+      </nav>
+    </details>
+    {% block doc %}{% endblock %}
+  </main>
+  {% block toc %}{% endblock %}
+</div>
+{% endblock %}

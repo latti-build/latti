@@ -1,0 +1,15 @@
+{% set here = current_path | default(value="/") %}
+{# The documentation navigation: one group per part of the site.  Used in the
+   sidebar and, below 840px, in the menu at the top of the page. #}
+{% for entry in config.extra.doc_sections %}
+  {% set sec = get_section(path=entry.path) %}
+  <div class="lt-sidebar-group">
+    <p class="lt-sidebar-title">{{ entry.name }}</p>
+    <ul>
+      <li><a href="{{ sec.permalink }}"{% if here == sec.path %} aria-current="page"{% endif %}>{% if sec.pages %}Overview{% else %}{{ sec.title }}{% endif %}</a></li>
+      {% for p in sec.pages %}
+        <li><a href="{{ p.permalink }}"{% if here == p.path %} aria-current="page"{% endif %}>{% if p.extra.section %}<span class="nav-num">{{ p.extra.section }}</span> {% endif %}{{ p.title }}</a></li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endfor %}

@@ -1,0 +1,17 @@
+{# Expects `doc` (the page or section) and `parent` (a section, or none). #}
+<header class="lt-pagehead">
+  {% if parent %}
+  <nav class="lt-breadcrumb" aria-label="Breadcrumb"><ol>
+    <li><a href="{{ parent.permalink }}">{{ parent.title }}</a></li>
+  </ol></nav>
+  {% endif %}
+  <p class="lt-pagetype">{{ doc.extra.kind | default(value="Page") }}{% if doc.extra.section %} · {{ doc.extra.section }}{% endif %}</p>
+  <h1>{{ doc.title }}</h1>
+  {% if doc.extra.blurb %}<p class="lt-lede">{{ doc.extra.blurb }}</p>{% endif %}
+  {% if doc.extra.source %}
+  <div class="lt-pagehead-meta">
+    <span>From <a href="{{ config.extra.repo_url }}/blob/main/{{ doc.extra.source }}"><code>{{ doc.extra.source }}</code></a></span>
+    {% if doc.extra.path %}<span>Package <a href="{{ config.extra.repo_url }}/tree/main/{{ doc.extra.path }}"><code>{{ doc.extra.path }}/</code></a></span>{% endif %}
+  </div>
+  {% endif %}
+</header>

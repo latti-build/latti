@@ -1,0 +1,20 @@
+{% extends "doc-base.html" %}
+{% block title %}{{ section.title }} — {{ config.title }}{% endblock %}
+{% block description %}{{ section.extra.blurb | default(value=config.description) }}{% endblock %}
+{% block doc %}
+{% set doc = section %}
+{% set parent = false %}
+{% include "partials/pagehead.html" %}
+<div class="lt-prose">
+{{ section.content | safe }}
+{% if section.pages %}
+<h2 id="contents">Contents<a class="lt-heading-anchor" href="#contents" aria-label="Link to this section">#</a></h2>
+<ul class="contents">
+  {% for p in section.pages %}
+    <li><a href="{{ p.permalink }}">{% if p.extra.section %}<span class="nav-num">{{ p.extra.section }}</span> {% endif %}{{ p.title }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endblock %}
+{% block toc %}{% set toc = section.toc %}{% include "partials/toc.html" %}{% endblock %}

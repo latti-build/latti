@@ -1,0 +1,17 @@
+{% extends "doc-base.html" %}
+{% block title %}{{ page.title }} — {{ config.title }}{% endblock %}
+{% block doc %}
+{% set doc = page %}
+{% set parent = get_section(path=page.ancestors | last) %}
+{% include "partials/pagehead.html" %}
+<div class="lt-prose">
+{{ page.content | safe }}
+</div>
+{% if page.lower or page.higher %}
+<nav class="pager" aria-label="Previous and next">
+  {% if page.higher %}<a class="pager-prev" href="{{ page.higher.permalink }}"><span>Previous</span>{% if page.higher.extra.section %}{{ page.higher.extra.section }} {% endif %}{{ page.higher.title }}</a>{% endif %}
+  {% if page.lower %}<a class="pager-next" href="{{ page.lower.permalink }}"><span>Next</span>{% if page.lower.extra.section %}{{ page.lower.extra.section }} {% endif %}{{ page.lower.title }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
+{% block toc %}{% set toc = page.toc %}{% include "partials/toc.html" %}{% endblock %}

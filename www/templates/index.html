@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+
+{% block body %}
+{% set design = "@/design/_index.md" %}
+<main id="main" class="home">
+
+  <section class="hero">
+    <div>
+      <h1>A build system for Haskell, designed in the open.</h1>
+      <p class="lt-lede">Lattice builds <code>.cabal</code> packages without the Cabal library. Each build is a graph of actions with declared inputs and outputs. An action whose inputs did not change is reused, and a lock file pins every dependency. Its command is <code>latti</code>.</p>
+      <div class="actions">
+        <a class="lt-button" data-variant="primary" href="{{ get_url(path='@/design/_index.md') }}">Read the design</a>
+        <a class="lt-button" href="#try-it">Build the prototype</a>
+      </div>
+    </div>
+    <div class="hero-status">
+      <div class="lt-admonition" data-kind="planned">
+        <p class="lt-admonition-title">Where it is</p>
+        <p>Lattice is a design and a working prototype. There is no release yet. The design records every decision as <span class="lt-decision" data-status="decided">Decided</span>, <span class="lt-decision" data-status="proposed">Proposed</span> or <span class="lt-decision" data-status="open">Open</span>, with a date.</p>
+        <p>The prototype, <code>latti</code>, builds real projects today, itself included. It still runs code inherited from cabal-install and the Cabal library, which is being replaced piece by piece.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="h-flow">
+    <div>
+      <h2 id="h-flow">From an edit to a running program</h2>
+      <p>The first run solves the dependencies, writes <code>latti.lock</code>, downloads what it needs and builds. The next run with nothing changed only runs the program.</p>
+      <p>After one module changes, the plan lists the two units that must rebuild and says why for each: the file changed, or a dependency was rebuilt.</p>
+      <p><a href="{{ get_url(path='@/design/target-graph-and-build-graph.md') }}">How Lattice decides what to build</a></p>
+    </div>
+    <div>
+      <div class="lt-cmd">
+        <div class="lt-cmd-head"><span>Terminal</span>{% set copy_label = "Copy the command" %}{% include "partials/copy.html" %}</div>
+<pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
+<span class="lt-output">Resolving dependencies...
+latti.lock created, with 2 packages.
+Downloading  split-0.2.5.1
+Downloaded   split-0.2.5.1
+Build profile: -w ghc-9.12.2 -O1
+In order, the following will be built (use -v for more details):
+ - split-0.2.5.1 (lib) (first build)
+ - with-split-0.1 (lib) (first build)
+ - with-split-0.1 (exe:with-split) (first build)
+<span class="lt-out-strong">a b</span></span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
+<span class="lt-output"><span class="lt-out-strong">a b</span></span>
+<span class="lt-output lt-comment"># edit src/WithSplit.hs to upper-case its input</span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
+<span class="lt-output">Build profile: -w ghc-9.12.2 -O1
+In order, the following will be built (use -v for more details):
+ - with-split-0.1 (lib) (file src/WithSplit.hs changed)
+ - with-split-0.1 (exe:with-split) (dependency rebuilt)
+<span class="lt-out-strong">A B</span></span></code></pre>
+        <p class="lt-cmd-note">The prototype on its <code>with-split</code> test project, with GHC 9.12.2 on Linux. GHC's own compile lines are left out. This output format is inherited from cabal-install; Lattice's own is <span class="lt-decision" data-status="proposed">Proposed</span>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="h-status">
+    <div>
+      <h2 id="h-status">What works today, and what is designed</h2>
+      <p>The prototype covers the everyday commands. The parts that make Lattice different from cabal-install are designed and not built yet.</p>
+      <p><a href="{{ get_url(path='@/plan/_index.md') }}">The implementation plan</a> says in what order they come.</p>
+    </div>
+    <div class="lt-table-wrap" role="region" aria-labelledby="cap-s" tabindex="0">
+      <table class="lt-table">
+        <caption id="cap-s" class="lt-sr">Capabilities and their status</caption>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          <tr><td>Build, test and run: <code>latti build</code>, <code>latti test</code>, <code>latti run</code></td><td>Available</td></tr>
+          <tr><td>A lock file, <code>latti.lock</code>, with every tarball checked against its hash; <code>--locked</code> to refuse a change</td><td>Available</td></tr>
+          <tr><td>Dependency resolution with PubGrub, solving around the lock when the project changes</td><td>Available</td></tr>
+          <tr><td>Simple, Configure, Custom and Hooks packages, and Backpack</td><td>Available</td></tr>
+          <tr><td>The build as a Ninja file: <code>latti plan --format ninja</code>. latti bootstraps from it.</td><td>Available</td></tr>
+          <tr><td>Messages as JSON: <code>--message-format json</code></td><td>Available</td></tr>
+          <tr><td>Per-module compilation of workspace packages, with early cutoff</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/compilation.md') }}">§10</a></td></tr>
+          <tr><td>A global store keyed by action, and no per-project build directory</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/store.md') }}">§9</a></td></tr>
+          <tr><td>Windows as a tier-1 platform</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/windows-rules.md') }}">§14</a></td></tr>
+          <tr><td>Stack projects and Stackage snapshots</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/scope.md') }}">§1</a></td></tr>
+          <tr><td>Remote cache and remote execution</td><td><span class="lt-planned">Planned</span> <a href="{{ get_url(path='@/design/non-goals.md') }}">§15</a></td></tr>
+          <tr><td><code>latti install</code></td><td>Not planned <a href="{{ get_url(path='@/design/non-goals.md') }}">§15</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="h-measure">
+    <div>
+      <h2 id="h-measure">Measured, not claimed</h2>
+      <p>Lattice reads <code>.cabal</code> files with its own parser. It is checked against <code>Cabal-syntax</code> on every file in the Hackage index, and the bar for a change is zero disagreements.</p>
+      <p>There are no build-speed numbers yet. They will come with the project, the machine, the commands and the raw data.</p>
+      <p><a href="{{ get_url(path='@/packages/latti-parsing.md') }}">How the parser is checked and measured</a></p>
+    </div>
+    <div class="lt-table-wrap" role="region" aria-labelledby="cap-m" tabindex="0">
+      <table class="lt-table">
+        <caption id="cap-m">The field parser against <code>Cabal-syntax</code></caption>
+        <thead><tr><th scope="col">Check</th><th scope="col" class="lt-num">Result</th></tr></thead>
+        <tbody>
+          <tr><td><code>.cabal</code> files in the Hackage index, parsed by both</td><td class="lt-num">199,633</td></tr>
+          <tr><td>Files where the two disagree</td><td class="lt-num">0</td></tr>
+          <tr><td>Time for the 200 largest files of the cabal repository, <code>Cabal-syntax</code></td><td class="lt-num">7.8 ms</td></tr>
+          <tr><td>The same, <code>latti-parsing</code></td><td class="lt-num">7.2 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="band" id="try-it" aria-labelledby="h-try">
+    <div>
+      <h2 id="h-try">Build the prototype</h2>
+      <p>The repository carries the prototype's own build as a Ninja file, written by <code>latti plan</code>. <code>mise run bootstrap</code> builds <code>latti</code> from it with <code>ninja</code>, no cabal needed, and installs it into <code>.local/bin</code>, which mise puts on the PATH inside the checkout.</p>
+      <p>The export exists for Linux on x86-64 with GHC 9.12.2. Elsewhere, build it with cabal.</p>
+    </div>
+    <div>
+      <div class="lt-cmd">
+        <div class="lt-cmd-head">
+          <div class="lt-tabs" role="tablist" aria-label="Build with">
+            <button type="button" class="lt-tab" role="tab" id="t-ninja" aria-controls="p-ninja" aria-selected="true">With ninja</button>
+            <button type="button" class="lt-tab" role="tab" id="t-cabal" aria-controls="p-cabal" aria-selected="false" tabindex="-1">With cabal</button>
+          </div>
+          {% set copy_label = "Copy the commands" %}{% include "partials/copy.html" %}
+        </div>
+        <div class="lt-tabpanel" role="tabpanel" id="p-ninja" aria-labelledby="t-ninja"><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">cd latti</span></span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">mise run bootstrap</span></span></code></pre></div>
+        <div class="lt-tabpanel" role="tabpanel" id="p-cabal" aria-labelledby="t-cabal" hidden><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">cd latti</span></span>
+<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">mise run bootstrap-cabal</span></span></code></pre></div>
+        <p class="lt-cmd-note">Needs GHC 9.12.2, plus <code>ninja</code>, <code>curl</code> and <code>tar</code> for the export. Then <code>latti update</code> fetches the Hackage index.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="h-why">
+    <div>
+      <h2 id="h-why">What it takes from where</h2>
+      <p>Lattice is not a drop-in replacement for cabal or stack. It supports largely the same features and the same day-to-day workflow, and takes its shape from newer tools.</p>
+    </div>
+    <dl class="sources">
+      <dt>Buck2</dt>
+      <dd>The build as a graph of first-order actions, keyed by their inputs, in one store shared by every project.</dd>
+      <dt>uv and cargo</dt>
+      <dd>One tool for the whole workflow, a lock file by default, and errors that end with the fix.</dd>
+      <dt><cite>Build Systems à la Carte</cite></dt>
+      <dd>The theory: a suspending scheduler and a rebuilder on constructive traces.</dd>
+      <dt>cabal-install</dt>
+      <dd>The <code>.cabal</code> format, unchanged. No new manifest, and no package left behind because of it.</dd>
+    </dl>
+  </section>
+
+  <section class="band" aria-labelledby="h-read">
+    <div>
+      <h2 id="h-read">Where to read next</h2>
+    </div>
+    <ul class="next">
+      {% for entry in config.extra.doc_sections %}
+        {% set sec = get_section(path=entry.path, metadata_only=true) %}
+        <li><a href="{{ sec.permalink }}">{{ entry.name }}</a><span>{{ sec.extra.blurb }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+
+</main>
+{% endblock %}

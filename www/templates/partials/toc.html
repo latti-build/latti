@@ -1,0 +1,14 @@
+{% if toc | length > 1 %}
+<aside class="lt-toc" aria-label="On this page">
+  <div class="lt-toc-inner">
+    <p class="lt-toc-title">On this page</p>
+    <ol>
+      {% for h in toc %}
+        <li><a href="#{{ h.id }}">{{ h.title }}</a></li>
+        {% for c in h.children %}<li class="lt-toc-sub"><a href="#{{ c.id }}">{{ c.title }}</a></li>{% endfor %}
+      {% endfor %}
+    </ol>
+    <a class="lt-toc-top" href="#main">Back to top</a>
+  </div>
+</aside>
+{% endif %}
