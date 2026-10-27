@@ -137,7 +137,7 @@ the departures are in §17). Reading the plugin's JSON is M0's.
 
 ### Before M0: the graph constructor in `latti/`
 
-Decided in `DESIGN.md` §8: a unit's analysis makes its nodes through an
+Planned in `DESIGN.md` §8: a unit's analysis makes its nodes through an
 eDSL that declares outputs, binds them and hands back artifacts, instead
 of building the IR by hand; the departure is in §17. It comes before the
 per-module split because the split multiplies the places where a
@@ -198,7 +198,7 @@ a finding to explain, not to accept.
 
 ### Before M0: the session, `latti repl` and the editor helper in `latti/`
 
-A draft. Proposed in `DESIGN.md` §13, after the experiments recorded
+A draft. Open in `DESIGN.md` §13, after the experiments recorded
 there: a multiple-home-unit session made from the plan, `latti repl` and
 `latti ide hie-bios` as its two consumers. The prototype's inherited code
 stays as it is where the session can use it; everything new is
@@ -411,8 +411,8 @@ are not serialised: nothing locks `dist-latti/`.
   `hie.yaml` using the helper, once step 8 passes on it.
   `latti/README.md` lists the two commands with their departures from
   `DESIGN.md`, and the session's place among the build directory's
-  caches. If the user decides, the `DESIGN.md` §13 entry moves from
-  proposed to decided. The Windows VM runs step 8's fixtures once it has
+  caches. If the user agrees, the `DESIGN.md` §13 entry moves from
+  open to implemented. The Windows VM runs step 8's fixtures once it has
   GHC; `-working-dir` with drive letters and the `shell:` form under
   `cmd.exe` are what is untested there.
 
