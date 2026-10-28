@@ -1,0 +1,42 @@
+# The solver, pubgrub and pubgrub-cabal, which cabal.project, latti.lock and
+# the bootstrap export take as path packages from ../pubgrub-hs. It comes
+# from latti-build/pubgrub-hs, a private repository, at the commit below:
+# move the commit when latti needs a newer solver. The org's GitHub App,
+# latti-build, reads it, with a token limited to that repository and to
+# reading its contents, which lasts for the job.
+#
+# actions/checkout only writes inside the workspace, so the checkout is
+# moved beside it afterwards.
+name: pubgrub-hs
+description: Check out pubgrub-hs beside the repository, at ../pubgrub-hs
+
+inputs:
+  client-id:
+    description: The client ID of the latti-build GitHub App
+    required: true
+  private-key:
+    description: A private key of the latti-build GitHub App
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      id: token
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: latti-build
+        repositories: pubgrub-hs
+        permission-contents: read
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: latti-build/pubgrub-hs
+        ref: 5229adac185218a7d7203e4583cd3716d8500e37
+        token: ${{ steps.token.outputs.token }}
+        persist-credentials: false
+        path: pubgrub-hs
+
+    - shell: bash
+      run: mv pubgrub-hs ../pubgrub-hs
