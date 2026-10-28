@@ -1008,7 +1008,12 @@ anything that is not in the provider.
 is `<package id>[-<component>]-<hash>`: the package id and the
 component (`-l-NAME`, `-e-NAME` and so on, nothing for the main library)
 for people to read, and the first 16 hex digits (64 bits) of the
-SHA-256 of the configured unit's inputs, which cover both. A Backpack
+SHA-256 of the configured unit's inputs, which cover both. The inputs
+name the unit's `pkgconfig-depends` without the versions the machine
+has: a system library's version is a fact of the machine, an input of
+the actions that use it (§9, §10), and nothing compiles it into code,
+where a boot package's unit id, which the inputs keep, is in every
+symbol GHC generates (§17, "Self-hosting"). A Backpack
 instantiation appends its `+` suffix as Cabal's `mkDefUnitId` does. The
 id only has to be unique among the units that meet in one plan, one
 package db or one link; nothing addresses content by it, since the
