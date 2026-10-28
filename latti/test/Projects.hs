@@ -69,6 +69,17 @@ data Step
     | -- | Run @latti plan@: its standard output must be JSON holding each
       -- of these texts.
       PlanJson [String]
+    | -- | The analysis reads the sources, never what the build writes
+      -- (DESIGN.md §8): with no @.latti/build@, @latti plan --locked@
+      -- prints a plan, @latti build --locked@ builds it, and @latti plan
+      -- --locked@ must print the same plan again.
+      PlanStable
+    | -- | No action writes into a source tree (DESIGN.md §8): with
+      -- @.latti/build@ deleted and the project's files and the unpacked
+      -- dependencies under @.latti/src@ made read-only, @latti build
+      -- --locked@ must succeed. Read-only directories stop nothing on
+      -- Windows, where the step is weaker.
+      BuildReadOnly
 
 data Project = Project
     { projectName :: String
@@ -83,6 +94,8 @@ projects =
         , UpToDate ["build", "--locked"]
         , RunsAndPrints "with-split" "a b\n"
         , PlanJson ["\"edges\"", "\"rule\":\"ghc\"", "\"fetch\":\"http"]
+        , PlanStable
+        , BuildReadOnly
         , Export [("with-split", "a b\n")]
         , Runs ["with-split"] ExitSuccess "a b\n"
         , -- No program: the project's only executable.
@@ -112,6 +125,8 @@ projects =
         "backpack"
         [ Latti ["build"]
         , RunsAndPrints "backpack" "instantiated\n"
+        , PlanStable
+        , BuildReadOnly
         , Export [("backpack", "instantiated\n")]
         , UpToDate ["build", "--locked"]
         , ColdLock
@@ -131,6 +146,8 @@ projects =
         "configure"
         [ Latti ["build"]
         , RunsAndPrints "configured" "library configured\nexecutable configured\n"
+        , PlanStable
+        , BuildReadOnly
         , Export [("configured", "library configured\nexecutable configured\n")]
         , UpToDate ["build", "--locked"]
         , -- A source change rebuilds without configuring again: the
@@ -145,6 +162,8 @@ projects =
         [ Latti ["build"]
         , RunsAndPrints "discovered" "hello\nmessage\n42\n"
         , UpToDate ["build", "--locked"]
+        , PlanStable
+        , BuildReadOnly
         , Export [("discovered", "hello\nmessage\n42\n")]
         , -- A file of the package that nothing reads is no input.
           Edit "NOTES.txt" "read by nothing" "still read by nothing"
@@ -298,6 +317,22 @@ runStep latti cache dir step = case step of
         (code, out, err) <- runLattiApart ["plan"]
         let ok = code == ExitSuccess && take 1 out == "{" && all (`isInfixOf` out) has
         report "latti plan" ok (take 2000 out ++ err)
+    PlanStable -> do
+        removePathForcibly (dir </> ".latti" </> "build")
+        (c1, before, e1) <- runLattiApart ["plan", "--locked"]
+        (c2, built) <- runLatti ["build", "--locked"]
+        (c3, after, e3) <- runLattiApart ["plan", "--locked"]
+        report
+            "latti plan, latti build, latti plan (the same plan)"
+            (all (== ExitSuccess) [c1, c2, c3] && before == after)
+            (e1 ++ built ++ e3 ++ firstDifference before after)
+    BuildReadOnly -> do
+        removePathForcibly (dir </> ".latti" </> "build")
+        sources <- sourceTrees dir
+        mapM_ (setWritable False) sources
+        (code, out) <- runLatti ["build", "--locked"]
+        mapM_ (setWritable True) sources
+        report "latti build --locked, with read-only sources" (code == ExitSuccess) out
     Export exes -> do
         ninja <- findExecutable "ninja"
         case ninja of
@@ -375,6 +410,40 @@ runStep latti cache dir step = case step of
             hPutStrLn stderr ("--- " ++ takeFileName dir ++ ": " ++ what ++ " failed")
             hPutStrLn stderr out
         return ok
+
+-- | The first line where two outputs differ, numbered from 1.
+firstDifference :: String -> String -> String
+firstDifference a b = go (1 :: Int) (lines a) (lines b)
+  where
+    go n (x : xs) (y : ys)
+        | x == y = go (n + 1) xs ys
+        | otherwise = shown n x y
+    go n (x : _) [] = shown n x ""
+    go n [] (y : _) = shown n "" y
+    go _ [] [] = ""
+    shown n x y = "first difference, line " ++ show n ++ ":\n< " ++ take 2000 x ++ "\n> " ++ take 2000 y ++ "\n"
+
+-- | Every file and directory of the project's sources, and of the
+-- dependencies' unpacked sources under @.latti/src@: the project's own,
+-- less @.latti@, and everything under @.latti/src@.
+sourceTrees :: FilePath -> IO [FilePath]
+sourceTrees dir = do
+    entries <- listDirectory dir
+    own <- concat <$> mapM (walk . (dir </>)) (filter (/= ".latti") entries)
+    let unpacked = dir </> ".latti" </> "src"
+    deps <- doesDirectoryExist unpacked
+    (dir :) . (own ++) <$> (if deps then walk unpacked else return [])
+  where
+    walk path = do
+        isDir <- doesDirectoryExist path
+        if isDir
+            then (path :) . concat <$> (mapM (walk . (path </>)) =<< listDirectory path)
+            else return [path]
+
+setWritable :: Bool -> FilePath -> IO ()
+setWritable w path = do
+    p <- getPermissions path
+    setPermissions path (setOwnerWritable w p)
 
 -- | The executable of this name that a build left under @.latti@: in
 -- the @bin/@ of a unit's directory, @.latti/build/<unit>/bin@, and

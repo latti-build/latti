@@ -6,7 +6,13 @@ the `latti` executable from a fresh build directory, checks what the project
 promises, and checks that a second run is "Up to date". The first build
 writes `latti.lock`; the later steps run with `--locked`, so they plan from
 the lock without solving, and a second run that is "Up to date" shows the
-plan from the lock has the solver's unit ids. Each project ends by deleting
+plan from the lock has the solver's unit ids. The buildable projects but
+`custom` and `hooks` also check the separation of sources and outputs
+(`DESIGN.md` §8): with `.latti/build` deleted, `latti plan` prints the
+same plan before a build and after it, and a build with the project's
+files and the unpacked dependencies under `.latti/src` made read-only
+succeeds (on Windows a read-only directory stops nothing, so that check
+is weaker there). Each project ends by deleting
 its `.latti` and running `latti lock --locked`, which must not solve.
 `with-split` then gains a dependency (`splitmix`) and a tighter bound on
 `split`, which the lock does not fit: `build --locked` must refuse without
@@ -33,7 +39,7 @@ unit's build included, starts empty each time. It is not part of `cabal test`.
 
 | project | what it covers |
 |---|---|
-| `with-split` | a library, an executable and a test suite depending on `split` from Hackage: a dependency's build, the project's build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
+| `with-split` | a library with a generated `Paths_with_split` among its modules, an executable and a test suite depending on `split` from Hackage: a dependency's build, the project's build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan`; then a hand-set index state in the lock, between two index entries (accepted and kept as written) and past the newest one (refused) |
 | `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
 | `discovered` | what the build learns only by running (DESIGN.md §11): a header a module includes through CPP, reported by `ghc -M`; a file a Template Haskell splice declares with `addDependentFile`, read from the interface dump; a header a C source includes, from the C compiler's dependency file. Each edit rebuilds the library and relinks the executable, whose own sources did not change, through the db's stamp; an edit to a file nothing reads leaves the build up to date. The export tracks the two headers, not the splice's file |
