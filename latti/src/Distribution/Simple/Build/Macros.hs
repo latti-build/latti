@@ -38,6 +38,14 @@ import Distribution.Version
 import qualified Distribution.Simple.Build.Macros.Z as Z
 
 -- | The contents of the @cabal_macros.h@ for the given configured package.
+--
+-- @TOOL_VERSION_@ and @MIN_TOOL_VERSION_@ macros are defined for the GHC
+-- installation's own programs and for the tools the component declares
+-- (@build-tool-depends@, and what stays in @build-tools@), not for every
+-- program configured: Cabal's header also names whatever C compiler,
+-- @pkg-config@ or @strip@ the machine has on its PATH, an input no package
+-- declares, which makes the header, and the export that stores it, differ
+-- between machines (DESIGN.md §8).
 generateCabalMacrosHeader :: PackageDescription -> LocalBuildInfo -> ComponentLocalBuildInfo -> String
 generateCabalMacrosHeader pkg_descr lbi clbi =
   Z.render
@@ -52,6 +60,7 @@ generateCabalMacrosHeader pkg_descr lbi clbi =
             , Z.ztoolZ = minor
             }
           | prog <- configuredPrograms $ withPrograms lbi
+          , programId prog `elem` macroTools
           , ver <- maybeToList (programVersion prog)
           , let (major1, major2, minor) = majorMinor ver
           ]
@@ -65,6 +74,14 @@ generateCabalMacrosHeader pkg_descr lbi clbi =
       , Z.zMangleStr = map fixchar
       }
   where
+    bi = componentBuildInfo (getComponent pkg_descr (componentLocalName clbi))
+    macroTools =
+      installationTools
+        ++ [unUnqualComponentName exe | ExeDependency _ exe _ <- buildToolDepends bi]
+        ++ [name | LegacyExeDependency name _ <- buildTools bi]
+    -- The programs a GHC binary distribution ships, whose versions are
+    -- the installation's.
+    installationTools = ["ghc", "ghc-pkg", "haddock", "hpc", "runghc", "hsc2hs"]
     getPid (_, MungedPackageId (MungedPackageName pn _) v) =
       -- NB: Drop the library name! We're just reporting package versions.
       -- This would have to be revisited if you are allowed to depend
