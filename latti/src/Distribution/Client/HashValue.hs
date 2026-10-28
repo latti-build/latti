@@ -78,9 +78,7 @@ hashFromTUF (Sec.Hash hashstr) =
         Right hash -> HashValue hash
         Left _ -> error "hashFromTUF: cannot decode base16"
 
--- | Truncate a 32 byte SHA256 hash to
---
--- For example 20 bytes render as 40 hex chars, which we use for unit-ids.
--- Or even 4 bytes for 'hashedInstalledPackageIdShort'
+-- | Truncate a 32 byte SHA256 hash to its first @n@ bytes. 8 bytes render
+-- as 16 hex chars, which unit ids use ("Distribution.Client.PackageHash").
 truncateHash :: Int -> HashValue -> HashValue
 truncateHash n (HashValue h) = HashValue (BS.take n h)

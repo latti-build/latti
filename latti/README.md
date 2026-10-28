@@ -129,7 +129,7 @@ entry of the Hackage index. On all of Hackage it produces the same
 | Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each would rewrite the other's if they shared it. `latti update` downloads the index there |
 | build logs of dependencies | `logs/` under `$LATTI_CACHE_DIR`, default `~/.cache/latti` |
 | what a build keeps between runs | `.latti/cache/`: `plan.json`, `toolchain` (the probes, `Latti.Toolchain`), `traces` (the engine's, `Latti.Build`) and `environments/` (`latti run`'s) |
-| every unit's build | `.latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id with the hash cut to 16 hex digits, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
+| every unit's build | `.latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
 
 ## Is it cabal-install?
 
@@ -152,8 +152,10 @@ differences are deliberate:
   unit's `include/`, the `data-files` copied into its `data/`, and nothing
   from the source tree, so a package built from a checkout and the same
   package built from its sdist look the same to a dependent. Records are
-  `${pkgroot}`-relative. Every unit id is a hash of the same inputs; a
-  project package has no source hash, so its id is stable across edits.
+  `${pkgroot}`-relative. Every unit id is a hash of the same inputs,
+  cut to 16 hex digits on every platform where cabal-install has a form
+  per platform (`DESIGN.md` §8); a project package has no source hash,
+  so its id is stable across edits.
   cabal-install builds local packages inplace with `-inplace` ids and
   everything else into a global store through a copy phase. Dependencies
   are rebuilt per project, cargo's model, until the §9 store exists.
@@ -283,6 +285,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Types.Repo` | the `Binary` and `Structured` orphans for `URI`, from `Compat.Orphans` |
 | `Types.PackageLocation`, `FetchUtils` | `PackageLocation` only says where a package comes from; it has no `local` parameter, which in cabal-install holds the path of a fetch made before solving. Fetching returns a `FetchedSource` (a directory, or a tarball to unpack) instead of a resolved location |
 | `Types.BuildResults` | no `Binary` or `Structured` for `BuildFailure`: nothing serialises it, and it needed an orphan `Binary SomeException` |
+| `PackageHash` | one unit id form on every platform, `<package id>[-<component>]-<16 hex digits>` (`DESIGN.md` §8), where cabal-install has three: the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS |
 | `DistDirLayout`, `Errors`, `Version` | imports and directory names only |
 | `IndexUtils`, `Types.SourcePackageDb` | imports and directory names; and the tar block of each release's entry at the index state, which `packageListFromCache` reads and cabal-install's `mkAvailablePackage` drops, is kept per repository in `SourcePackageDb`'s `packageBlocks`, for the derived index (`Latti.DerivedIndex`); the index cache reader and its types are exported for `latti update` |
 

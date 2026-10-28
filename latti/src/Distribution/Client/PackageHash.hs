@@ -18,10 +18,6 @@ module Distribution.Client.PackageHash (
     hashedInstalledPackageId,
     hashPackageHashInputs,
     renderPackageHashInputs,
-
-    -- ** Platform-specific variations
-    hashedInstalledPackageIdLong,
-    hashedInstalledPackageIdShort,
 ) where
 
 import Distribution.Pretty (prettyShow)
@@ -31,7 +27,6 @@ import Distribution.Client.Types.ConfiguredId
     ( InstalledPackageId )
 import Distribution.Package (
     PackageId,
-    PackageIdentifier (..),
     PkgconfigName,
     mkComponentId,
  )
@@ -49,11 +44,7 @@ import Distribution.Simple.InstallDirs (
     fromPathTemplate,
  )
 import qualified Distribution.Solver.Types.ComponentDeps as CD
-import Distribution.System (
-    OS (OSX, Windows),
-    Platform,
-    buildOS,
- )
+import Distribution.System (Platform)
 import Distribution.Types.Flag (
     FlagAssignment,
     showFlagAssignment,
@@ -72,31 +63,28 @@ import qualified Data.Set as Set
 -- Calculating package hashes
 --
 
--- | Calculate a 'InstalledPackageId' for a package using our nix-style
--- inputs hashing method.
+-- | The unit id of a package or component: its package id, its component,
+-- and the first 16 hex digits (64 bits) of the hash of its inputs, the
+-- same on every platform. The package id and the component are there for
+-- people to read; the hash covers them. 64 bits is ample for an id that
+-- only has to be unique among the units that meet in one plan, one
+-- package db or one link: nothing addresses content by it (the store's
+-- keys are action digests, DESIGN.md §9). Short ids keep the paths that
+-- carry them (a unit's directory, its record, its library) within
+-- Windows' 260 characters (DESIGN.md §14).
 --
--- Note that due to path length limitations on Windows, this function uses
--- a different method on Windows that produces shorted package ids.
--- See 'hashedInstalledPackageIdLong' vs 'hashedInstalledPackageIdShort'.
+-- cabal-install has three forms instead: the full SHA-256 on Linux, a
+-- name, version and hash cut to 64 characters on Windows, and on macOS a
+-- name without vowels and a 4-byte hash, for the Mach-O linker's limit on
+-- load commands. One form makes a plan's ids the same on every platform.
 hashedInstalledPackageId :: PackageHashInputs -> InstalledPackageId
 hashedInstalledPackageId
-    | buildOS == Windows = hashedInstalledPackageIdShort
-    | buildOS == OSX = hashedInstalledPackageIdVeryShort
-    | otherwise = hashedInstalledPackageIdLong
-
--- | Calculate a 'InstalledPackageId' for a package using our nix-style
--- inputs hashing method.
---
--- This produces large ids with big hashes. It is only suitable for systems
--- without significant path length limitations (ie not Windows).
-hashedInstalledPackageIdLong :: PackageHashInputs -> InstalledPackageId
-hashedInstalledPackageIdLong
     pkghashinputs@PackageHashInputs{pkgHashPkgId, pkgHashComponent} =
         mkComponentId $
-            prettyShow pkgHashPkgId -- to be a bit user friendly
+            prettyShow pkgHashPkgId
                 ++ maybe "" displayComponent pkgHashComponent
                 ++ "-"
-                ++ showHashValue (hashPackageHashInputs pkghashinputs)
+                ++ showHashValue (truncateHash 8 (hashPackageHashInputs pkghashinputs))
       where
         displayComponent :: CD.Component -> String
         displayComponent CD.ComponentLib = ""
@@ -106,76 +94,6 @@ hashedInstalledPackageIdLong
         displayComponent (CD.ComponentTest s) = "-t-" ++ prettyShow s
         displayComponent (CD.ComponentBench s) = "-b-" ++ prettyShow s
         displayComponent CD.ComponentSetup = "-setup"
-
--- | On Windows we have serious problems with path lengths. Windows imposes a
--- maximum path length of 260 chars, and even if we can use the windows long
--- path APIs ourselves, we cannot guarantee that ghc, gcc, ld, ar, etc etc all
--- do so too.
---
--- So our only choice is to limit the lengths of the paths, and the only real
--- way to do that is to limit the size of the 'InstalledPackageId's that we
--- generate. We do this by truncating the package names and versions and also
--- by truncating the hash sizes.
---
--- Truncating the package names and versions is technically ok because they are
--- just included for human convenience, the full source package id is included
--- in the hash.
---
--- Truncating the hash size is disappointing but also technically ok. We
--- rely on the hash primarily for collision avoidance not for any security
--- properties (at least for now).
-hashedInstalledPackageIdShort :: PackageHashInputs -> InstalledPackageId
-hashedInstalledPackageIdShort pkghashinputs@PackageHashInputs{pkgHashPkgId} =
-    mkComponentId $
-        intercalate
-            "-"
-            -- max length now 64
-            [ truncateStr 14 (prettyShow name)
-            , truncateStr 8 (prettyShow version)
-            , showHashValue (truncateHash 20 (hashPackageHashInputs pkghashinputs))
-            ]
-  where
-    PackageIdentifier name version = pkgHashPkgId
-
-    -- Truncate a string, with a visual indication that it is truncated.
-    truncateStr n s
-        | length s <= n = s
-        | otherwise = take (n - 1) s ++ "_"
-
--- | On macOS we shorten the name very aggressively.  The mach-o linker on
--- macOS has a limited load command size, to which the name of the library
--- as well as its relative path (\@rpath) entry count.  To circumvent this,
--- on macOS the libraries are not stored as
---  @store/<libraryname>/libHS<libraryname>.dylib@
--- where libraryname contains the libraries name, version and abi hash, but in
---  @store/lib/libHS<very short libraryname>.dylib@
--- where the very short library name drops all vowels from the package name,
--- and truncates the hash to 4 bytes.
---
--- We therefore we only need one \@rpath entry to @store/lib@ instead of one
--- \@rpath entry for each library. And the reduced library name saves some
--- additional space.
---
--- This however has two major drawbacks:
--- 1) Packages can collide more easily due to the shortened hash.
--- 2) The libraries are *not* prefix relocatable anymore as they all end up
---    in the same @store/lib@ folder.
---
--- The ultimate solution would have to include generating proxy dynamic
--- libraries on macOS, such that the proxy libraries and the linked libraries
--- stay under the load command limit, and the recursive linker is still able
--- to link all of them.
-hashedInstalledPackageIdVeryShort :: PackageHashInputs -> InstalledPackageId
-hashedInstalledPackageIdVeryShort pkghashinputs@PackageHashInputs{pkgHashPkgId} =
-    mkComponentId $
-        intercalate
-            "-"
-            [ filter (not . flip elem "aeiou") (prettyShow name)
-            , prettyShow version
-            , showHashValue (truncateHash 4 (hashPackageHashInputs pkghashinputs))
-            ]
-  where
-    PackageIdentifier name version = pkgHashPkgId
 
 -- | All the information that contributes to a package's hash, and thus its
 -- 'InstalledPackageId'.

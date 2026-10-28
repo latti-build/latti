@@ -1004,6 +1004,29 @@ and the `rts` entry; a package with several libraries wants the earlier
 libraries' records while building the later ones. None of these needs
 anything that is not in the provider.
 
+**Implemented. A unit id is short, and the same on every platform.** It
+is `<package id>[-<component>]-<hash>`: the package id and the
+component (`-l-NAME`, `-e-NAME` and so on, nothing for the main library)
+for people to read, and the first 16 hex digits (64 bits) of the
+SHA-256 of the configured unit's inputs, which cover both. A Backpack
+instantiation appends its `+` suffix as Cabal's `mkDefUnitId` does. The
+id only has to be unique among the units that meet in one plan, one
+package db or one link; nothing addresses content by it, since the
+store's keys are action digests and an environment is named by output
+digests (§9). 64 bits makes a collision among a million units about one
+in thirty million. The id is the name of everything that carries it, a
+unit's directory, its registration record, its library, so short ids
+are what keeps those paths within Windows' limit (§14) without a second,
+shortened name for the directory. *Rejected:* the full SHA-256, which
+buys nothing an id needs and put the export's paths past 260
+characters; cabal-install's per-platform forms (the full hash on Linux,
+a 64-character cut on Windows, a vowel-less name and a 4-byte hash on
+macOS for the Mach-O linker's load-command limit), which give one plan
+different ids on each platform. Whether a long dependency closure on
+macOS hits that load-command limit with these ids is not measured; if it
+does, the library's file name can be shortened on its own, without
+changing the id.
+
 **Planned. A provider's files are artifacts.** Its files and directories
 are artifacts (below): outputs of the unit's own nodes, or for a
 pre-installed unit files of the installation, never paths a dependent
@@ -2591,9 +2614,9 @@ and `latti/README.md` lists every difference from cabal-install.
   compiles it per version are to come.
 - **No store; one build style under the project's build directory**
   (§9). Every unit, workspace package or dependency, has a directory
-  `.latti/build/<unit>/`, where `<unit>` is the unit id with each hash
-  cut to 16 hex digits (Windows' path limit, §14; the record keeps the
-  full id), as cargo names `deps/<crate>-<hash>`. Inside it, `build/`
+  `.latti/build/<unit>/`, where `<unit>` is the unit id (§8, short for
+  Windows' path limit, §14), as cargo names `deps/<crate>-<hash>`.
+  Inside it, `build/`
   holds what the compiler writes, `bin/` the executables, test suites and
   benchmarks (the unit's install `bindir`, where a Setup's `copy`
   installs one and where a dependent's PATH points), beside
