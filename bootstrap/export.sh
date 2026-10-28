@@ -14,5 +14,12 @@ latti=${1:-.local/bin/latti}
 export=$(sh bootstrap/bootstrap.sh --export)
 
 # --locked: the export comes from the committed lock, never from a fresh
-# resolution, so that it is the same on every machine with this GHC.
+# resolution, so that it is the same on every machine with this GHC
+# installation.
 "$latti" plan --locked --format ninja -o "$export" latti:exe:latti
+
+# The installation the export was made with: the unit ids of its boot
+# packages, which the export's commands and records name, and which differ
+# between two builds of one GHC version. bootstrap.sh refuses any other
+# installation (DESIGN.md §17, "Self-hosting").
+sh bootstrap/bootstrap.sh --ghc-packages > "$export/ghc-packages"

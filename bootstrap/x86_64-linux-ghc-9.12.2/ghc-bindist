@@ -1,0 +1,4 @@
+# The GHC binary distribution this export was made with, and the only one
+# it builds with (ghc-packages lists its boot packages). Install it with
+#     ghcup install ghc --set -u URL 9.12.2
+https://downloads.haskell.org/ghc/9.12.2/ghc-9.12.2-x86_64-fedora38-linux.tar.xz
