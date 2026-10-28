@@ -49,7 +49,6 @@ import Distribution.Types.Flag (
     FlagAssignment,
     showFlagAssignment,
  )
-import Distribution.Types.PkgconfigVersion (PkgconfigVersion)
 
 import qualified Data.ByteString.Lazy.Char8 as LBS
 import Data.List (intercalate)
@@ -103,7 +102,11 @@ data PackageHashInputs = PackageHashInputs
     , pkgHashSourceHash :: Maybe PackageSourceHash
     -- ^ The tarball's hash; a workspace package has none, so its id is
     -- stable across edits and distinct per configuration.
-    , pkgHashPkgConfigDeps :: Set (PkgconfigName, Maybe PkgconfigVersion)
+    , pkgHashPkgConfigDeps :: Set PkgconfigName
+    -- ^ The names only: the version of a system library is the machine's,
+    -- an input of the actions that use it, not of the unit's identity,
+    -- which nothing compiles into code (DESIGN.md §8). cabal-install hashes
+    -- the version too.
     , pkgHashDirectDeps :: Set InstalledPackageId
     , pkgHashOtherConfig :: PackageHashConfigInputs
     }
@@ -208,13 +211,7 @@ renderPackageHashInputs
               , entry
                     "pkg-config-deps"
                     ( intercalate ", "
-                        . map
-                            ( \(pn, mb_v) ->
-                                prettyShow pn
-                                    ++ case mb_v of
-                                        Nothing -> ""
-                                        Just v -> " " ++ prettyShow v
-                            )
+                        . map prettyShow
                         . Set.toList
                     )
                     pkgHashPkgConfigDeps

@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -w #-}
 
 {-|
-Module      : Paths_latti
+Module      : Paths_zlib
 Description : Data file location, and package version and installation
               directories.
 
@@ -18,7 +18,7 @@ For further information about Cabal's options for its configuration step, and
 their default values, see the Cabal User Guide.
 -}
 
-module Paths_latti (
+module Paths_zlib (
     version,
     getBinDir, getLibDir, getDynLibDir, getDataDir, getLibexecDir,
     getDataFileName, getSysconfDir
@@ -36,7 +36,7 @@ catchIO = Exception.catch
 
 -- |The package version.
 version :: Version
-version = Version [0,1,0,0] []
+version = Version [0,7,1,1] []
 
 -- |If the argument is a filename, the result is the name of a corresponding
 -- file on the system on which the program is running, if the file were listed
@@ -49,52 +49,52 @@ getDataFileName name = do
 
 -- |The location of the directory specified by Cabal's @--bindir@ option (where
 -- executables that the user might invoke are installed). This can be overridden
--- at runtime using the environment variable latti_bindir.
+-- at runtime using the environment variable zlib_bindir.
 getBinDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--libdir@ option (where
 -- object libraries are installed). This can be overridden at runtime using the
--- environment variable latti_libdir.
+-- environment variable zlib_libdir.
 getLibDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--dynlibdir@ option
 -- (where dynamic libraries are installed). This can be overridden at runtime
--- using the environment variable latti_dynlibdir.
+-- using the environment variable zlib_dynlibdir.
 getDynLibDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--datadir@ option (where
 -- architecture-independent data files are installed). This can be overridden at
--- runtime using the environment variable latti_datadir.
+-- runtime using the environment variable zlib_datadir.
 getDataDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--libexedir@ option
 -- (where executables that are not expected to be invoked directly by the user
 -- are installed). This can be overridden at runtime using the environment
--- variable latti_libexedir.
+-- variable zlib_libexedir.
 getLibexecDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--sysconfdir@ option
 -- (where configuration files are installed). This can be overridden at runtime
--- using the environment variable latti_sysconfdir.
+-- using the environment variable zlib_sysconfdir.
 getSysconfDir :: IO FilePath
 
 
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/bin"
-libdir     = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/build"
-dynlibdir  = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/build"
-datadir    = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/data"
-libexecdir = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/libexec"
-sysconfdir = ".latti/build/latti-0.1.0.0-e-latti-964dec362637ebb6/etc"
+bindir     = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/bin"
+libdir     = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/build"
+dynlibdir  = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/build"
+datadir    = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/data"
+libexecdir = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/libexec"
+sysconfdir = ".latti/build/zlib-0.7.1.1-f4a72aa03880272e/etc"
 
-getBinDir     = catchIO (getEnv "latti_bindir")     (\_ -> return bindir)
-getLibDir     = catchIO (getEnv "latti_libdir")     (\_ -> return libdir)
-getDynLibDir  = catchIO (getEnv "latti_dynlibdir")  (\_ -> return dynlibdir)
-getDataDir    = catchIO (getEnv "latti_datadir")    (\_ -> return datadir)
-getLibexecDir = catchIO (getEnv "latti_libexecdir") (\_ -> return libexecdir)
-getSysconfDir = catchIO (getEnv "latti_sysconfdir") (\_ -> return sysconfdir)
+getBinDir     = catchIO (getEnv "zlib_bindir")     (\_ -> return bindir)
+getLibDir     = catchIO (getEnv "zlib_libdir")     (\_ -> return libdir)
+getDynLibDir  = catchIO (getEnv "zlib_dynlibdir")  (\_ -> return dynlibdir)
+getDataDir    = catchIO (getEnv "zlib_datadir")    (\_ -> return datadir)
+getLibexecDir = catchIO (getEnv "zlib_libexecdir") (\_ -> return libexecdir)
+getSysconfDir = catchIO (getEnv "zlib_sysconfdir") (\_ -> return sysconfdir)
 
 
 

@@ -285,7 +285,7 @@ lines of its own: `Latti.*`, `app/` and `test/`.
 | `Types.Repo` | the `Binary` and `Structured` orphans for `URI`, from `Compat.Orphans` |
 | `Types.PackageLocation`, `FetchUtils` | `PackageLocation` only says where a package comes from; it has no `local` parameter, which in cabal-install holds the path of a fetch made before solving. Fetching returns a `FetchedSource` (a directory, or a tarball to unpack) instead of a resolved location |
 | `Types.BuildResults` | no `Binary` or `Structured` for `BuildFailure`: nothing serialises it, and it needed an orphan `Binary SomeException` |
-| `PackageHash` | one unit id form on every platform, `<package id>[-<component>]-<16 hex digits>` (`DESIGN.md` §8), where cabal-install has three: the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS |
+| `PackageHash` | one unit id form on every platform, `<package id>[-<component>]-<16 hex digits>` (`DESIGN.md` §8), where cabal-install has three: the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS; `pkgconfig-depends` are hashed by name, without the system library's version |
 | `DistDirLayout`, `Errors`, `Version` | imports and directory names only |
 | `IndexUtils`, `Types.SourcePackageDb` | imports and directory names; and the tar block of each release's entry at the index state, which `packageListFromCache` reads and cabal-install's `mkAvailablePackage` drops, is kept per repository in `SourcePackageDb`'s `packageBlocks`, for the derived index (`Latti.DerivedIndex`); the index cache reader and its types are exported for `latti update` |
 

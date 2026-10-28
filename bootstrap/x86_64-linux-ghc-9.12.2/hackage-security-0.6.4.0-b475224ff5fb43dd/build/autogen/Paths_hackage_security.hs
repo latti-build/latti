@@ -82,12 +82,12 @@ getSysconfDir :: IO FilePath
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/bin"
-libdir     = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/build"
-dynlibdir  = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/build"
-datadir    = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/data"
-libexecdir = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/libexec"
-sysconfdir = ".latti/build/hackage-security-0.6.4.0-48e3ddfc3e1aab87/etc"
+bindir     = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/bin"
+libdir     = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/build"
+dynlibdir  = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/build"
+datadir    = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/data"
+libexecdir = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/libexec"
+sysconfdir = ".latti/build/hackage-security-0.6.4.0-b475224ff5fb43dd/etc"
 
 getBinDir     = catchIO (getEnv "hackage_security_bindir")     (\_ -> return bindir)
 getLibDir     = catchIO (getEnv "hackage_security_libdir")     (\_ -> return libdir)

@@ -3011,7 +3011,7 @@ packageHashInputs pkgshared src cfg pkgOrComp =
                         ElabComponent comp -> Just (compSolverName comp)
                 , pkgHashSourceHash = solvedSourceHash src
                 , pkgHashPkgConfigDeps =
-                    Set.fromList $ case pkgOrComp of
+                    Set.fromList . map fst $ case pkgOrComp of
                         ElabPackage pkg -> pkgPkgConfigDependencies pkg
                         ElabComponent comp -> compPkgConfigDependencies comp
                 , pkgHashDirectDeps =
