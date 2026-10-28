@@ -24,7 +24,10 @@ sh bootstrap/export.sh .local/bin/latti
 if diff -r -x ghc.ninja "$before/export" "$export" > "$before/diff"; then
     echo "check: $export is the fixpoint: the bootstrapped latti writes it back unchanged."
 else
-    echo "check: the bootstrapped latti writes a different export than the committed one:" >&2
+    echo "check: the bootstrapped latti writes a different export than the committed one," >&2
+    echo "check: in these files:" >&2
+    diff -rq -x ghc.ninja "$before/export" "$export" >&2 || true
+    echo "check: the first differences:" >&2
     head -n 40 "$before/diff" >&2
     echo "check: run bootstrap/export.sh and commit $export." >&2
     exit 1

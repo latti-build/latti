@@ -1266,7 +1266,16 @@ Per component, in the package's component order:
 - *autogen*: write `Paths_<pkg>.hs`, `PackageInfo_<pkg>.hs`,
   `cabal_macros.h`, and an empty `.hsig` per Backpack requirement, into
   the component's autogen directory. A pure function of the plan; the
-  exporter writes them at export time (§13).
+  exporter writes them at export time (§13). **Implemented.** The macros
+  header's `TOOL_VERSION_` and `MIN_TOOL_VERSION_` macros cover the GHC
+  installation's programs (`ghc`, `ghc-pkg`, `haddock`, `hpc`,
+  `runghc`, `hsc2hs`) and the tools the component declares, nothing
+  else. *Rejected:* Cabal's macros for every configured program, which
+  make the C compiler, `pkg-config` and `strip` on the machine's PATH an
+  input of every compile that no package declares, and the header differ
+  between machines; a package testing `MIN_TOOL_VERSION_gcc` no longer
+  preprocesses, which no package in latti's closure does, and how many on
+  Hackage do is not measured.
 - *preprocess*: per module, and the main file, whose source is a `.hsc`,
   `.chs`, `.x`, `.y`, `.ly` or `.cpphs` file: `hsc2hs` (the C compiler as
   `--cc` and `--ld`, the include and library directories, libraries and

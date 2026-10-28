@@ -447,12 +447,21 @@ resolves with PubGrub (`DESIGN.md` §5). The
 **Changed in cabal-install-solver:** `ConstraintSourceLock` labels the
 constraints that hold locked packages.
 
+**Changed in Cabal:** `Build.Macros` defines `TOOL_VERSION_` and
+`MIN_TOOL_VERSION_` macros in `cabal_macros.h` for the GHC installation's
+programs and the tools the component declares, not for every configured
+program: Cabal's header also records the C compiler, `pkg-config` and
+`strip` found on the PATH, which no package declares and which made the
+export differ between machines (`DESIGN.md` §8). No package in latti's
+closure tests those macros.
+
 **Unchanged:** everything else, including the Backpack modules, the program
 database, `GHC` (less its three `build*` entry points and its installs),
 `Test`, the `SetupHooks` rules machinery and the `Setup.*` flag types.
 
-The behaviour differences from the `Cabal` library are the two above:
-Cabal's package checks are not run, and GHC is the only compiler.
+The behaviour differences from the `Cabal` library are the three above:
+Cabal's package checks are not run, GHC is the only compiler, and
+`cabal_macros.h` has tool macros for declared tools only.
 
 ## Logging
 
