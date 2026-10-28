@@ -169,7 +169,7 @@ layout is fixed:
 
 Toolchain: GHC 9.12.2 and cabal from ghcup, plus `ninja`. `mise.toml` is
 for dogfooding: `mise run bootstrap` builds `latti` with `ninja` from the
-committed export under `bootstrap/` (one per platform and GHC version,
+committed export under `bootstrap/` (one per platform and GHC installation,
 made by `latti plan --format ninja` from `latti.lock`) and installs it
 into `.local/bin` (ignored), which mise puts on `PATH` inside the
 checkout. Rerun it to pick up changes; nothing rebuilds it

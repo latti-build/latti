@@ -2029,7 +2029,9 @@ Ninja is an export and an oracle, never the engine (§15).
   exporter writes with the names latti found the programs by, less the
   compiler's version suffix, for the user to edit; the compiler's
   library directory is `ghc_libdir` in a separate `ghc.ninja`, the one
-  file of the export that is the machine's and not committed. Two
+  file of the export that is the machine's and not committed. The
+  export is made for one GHC installation and refuses others (§17,
+  "Self-hosting"). Two
   rules, with and without a response file, both `restat`, so a `ghc
   --make` that rewrote nothing does not cascade. Generated inputs
   (autogen modules, the macros header, each unit's `${pkgroot}` record)
@@ -2697,7 +2699,7 @@ The `latti` executable's Hackage closure is 21 packages, all `Simple` but
 package; no alex, happy or pkg-config. So the bootstrap needs the
 configure action and hsc2hs preprocessing from the first export, and
 never a Setup executable or the `Cabal` library. `mise run bootstrap` is
-`ninja` on the committed export for the host's OS and GHC version
+`ninja` on the committed export for the host's OS and GHC installation
 (`bootstrap/`, made by `latti plan --format ninja` from `latti.lock`),
 and CI checks the fixpoint: the export the bootstrapped latti produces
 must equal the committed one, which proves the export fresh and the
@@ -2709,6 +2711,24 @@ the export over it from the committed `latti.lock`, and compares the two;
 a validation inside the build file could not compare a directory with
 itself. The committed export is the Linux one; the Windows one has to be
 made on Windows (§16, item 14).
+
+An export belongs to one GHC installation, not only to a platform and a
+GHC version. Its commands and records name the boot packages by unit id
+(§8), and GHC compiles those ids into the code it generates, so a build
+of a unit against one installation's `base` does not link against
+another's; two binary distributions of one GHC version have different
+ids. The export lists them in `ghc-packages`, which `export.sh` writes
+from the installation it ran on, and names that installation's binary
+distribution in `ghc-bindist`; `bootstrap.sh` compares `ghc-packages`
+with the GHC on the PATH and refuses a different one, saying how to
+install the right one or build with cabal, and CI installs that
+distribution with ghcup. *Rejected:* naming boot packages by package id
+and hashing them into unit ids by package id, which would make an export
+as portable as the lock but give one unit id to builds that cannot link
+against each other; rewriting the export's boot ids to the machine's
+before building, which works only if the unit ids that hash them are
+rewritten too. Lattice provisioning GHC (§10, §15) is what would make an
+installation a pinned input instead of a requirement.
 
 ## References
 

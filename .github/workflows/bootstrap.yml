@@ -23,10 +23,14 @@ jobs:
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-      - uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d # v2.12.1
-        with:
-          ghc-version: "9.12.2"
-          cabal-version: "latest"
+      # The GHC installation the export was made with, from its binary
+      # distribution, not the one ghcup picks for Ubuntu: the export names
+      # its boot packages' unit ids, and bootstrap.sh refuses any other.
+      - name: Install GHC
+        run: |
+          url=$(sed -n '/^[^#]/p' bootstrap/x86_64-linux-ghc-9.12.2/ghc-bindist)
+          ghcup install ghc --set -u "$url" 9.12.2
+          ghcup whereis bindir >> "$GITHUB_PATH"
       - run: sudo apt-get install -y ninja-build
       - run: sh bootstrap/bootstrap.sh
       - run: .local/bin/latti --version

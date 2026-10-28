@@ -687,7 +687,12 @@ and installs the result into `.local/bin`. It needs `ghc`, `ninja`,
 script. The one path of the machine the build names, the compiler's
 library directory where the boot packages are, is the variable
 `ghc_libdir` in `ghc.ninja`, which `bootstrap.sh` writes from `ghc
---print-libdir` and which is not committed. `bootstrap/export.sh`
+--print-libdir` and which is not committed. An export works with the
+GHC installation it was made with only, since it names that
+installation's boot packages by unit id: `ghc-packages` lists them,
+`ghc-bindist` says which binary distribution it is, and `bootstrap.sh`
+refuses any other GHC, with the `ghcup` command that installs the right
+one. `bootstrap/export.sh`
 rewrites the export with the bootstrapped latti (or the latti given),
 and `bootstrap/check.sh` is the fixpoint check: the latti the export
 builds must write the export back unchanged, which CI runs on every

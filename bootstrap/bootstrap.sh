@@ -5,8 +5,9 @@
 # configure script. Run from anywhere; everything happens in the
 # repository root.
 #
-#     sh bootstrap/bootstrap.sh            # build and install
-#     sh bootstrap/bootstrap.sh --export   # print the export's directory and stop
+#     sh bootstrap/bootstrap.sh                 # build and install
+#     sh bootstrap/bootstrap.sh --export        # print the export's directory and stop
+#     sh bootstrap/bootstrap.sh --ghc-packages  # print this GHC's boot unit ids and stop
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -28,11 +29,34 @@ if [ "${1:-}" = "--export" ]; then
     exit 0
 fi
 
+# The unit ids of the installation's boot packages, sorted: the names of
+# the records in its global package db. GHC compiles them into the code it
+# generates, so they identify the installation, not just its version.
+ghc_packages() {
+    ls "$(ghc --print-libdir)/package.conf.d" | sed -n 's/\.conf$//p' | LC_ALL=C sort
+}
+
+if [ "${1:-}" = "--ghc-packages" ]; then
+    ghc_packages
+    exit 0
+fi
+
 if [ ! -f "$export/build.ninja" ]; then
     echo "bootstrap: no export for this machine: $export is missing." >&2
     echo "bootstrap: the exports there are:" >&2
     ls bootstrap | grep -- '-ghc-' >&2 || true
     echo "bootstrap: build latti with cabal once and run bootstrap/export.sh to make one." >&2
+    exit 1
+fi
+
+# The export names the boot packages of the installation it was made with,
+# and works with that installation only: ghc-bindist says where to get it.
+if ! ghc_packages | cmp -s - "$export/ghc-packages"; then
+    echo "bootstrap: this GHC is not the installation $export was made with." >&2
+    echo "bootstrap: its boot packages differ (< the export's, > this GHC's):" >&2
+    ghc_packages | diff "$export/ghc-packages" - | grep '^[<>]' | head -n 10 >&2 || true
+    echo "bootstrap: install it with: ghcup install ghc --set -u $(sed -n '/^[^#]/p' "$export/ghc-bindist") $version" >&2
+    echo "bootstrap: or build latti with cabal: mise run bootstrap-cabal" >&2
     exit 1
 fi
 
