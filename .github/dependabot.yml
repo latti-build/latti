@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the local action that checks out pubgrub-hs.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     # The commits CI job accepts only Conventional Commits with a type that
