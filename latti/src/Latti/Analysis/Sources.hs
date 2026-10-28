@@ -10,6 +10,12 @@
 -- write, which run here because their output names modules. This is the
 -- one place the in-library build reads the source tree before building;
 -- "Latti.Analysis.Component" is a pure function of the result.
+--
+-- It looks in source directories only, never in a directory the build
+-- writes (the unit's build directory, its autogen directories), so the
+-- plan is the same before a build and after one (DESIGN.md §8). A
+-- generated module is the output of the action that writes it, not a
+-- file found on disk.
 module Latti.Analysis.Sources (
     ComponentSources (..),
     PreprocessedSource (..),
@@ -25,7 +31,6 @@ import Distribution.ModuleName (ModuleName)
 import Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Build (AutogenFile (..), addExtraOtherModules, addSrcDir, benchmarkExeV10asExe, builtinAutogenFiles, generateCode, testSuiteExeV10AsExe)
-import Distribution.Simple.BuildPaths (autogenComponentModulesDir, autogenPackageModulesDir)
 import Distribution.Simple.CCompiler (cSourceExtensions)
 import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.GHC.Build.Utils (exeMainModuleName, isHaskell)
@@ -43,7 +48,8 @@ import Data.Char (isAlphaNum, isSpace)
 import Data.List (intercalate)
 import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import Data.Traversable (for)
-import System.Directory (doesFileExist)
+import System.Directory (doesDirectoryExist, doesFileExist)
+import qualified System.FilePath as FilePath
 import System.FilePath (replaceExtension, takeExtension)
 
 -- | What the inventory found.
@@ -131,11 +137,11 @@ buildTargetDirOf lbi clbi = coerceSymbolicPath (componentBuildDir lbi clbi)
 -- a library, foreign library or executable module with no source at all,
 -- or a main file that is nowhere, is an error here; a test suite's or
 -- benchmark's missing module is left for the compiler to report.
-inventory :: Logger -> LocalBuildInfo -> TargetInfo -> IO ComponentSources
-inventory logger lbi target0 = do
+inventory :: Logger -> Bool -> LocalBuildInfo -> TargetInfo -> IO ComponentSources
+inventory logger fromTarball lbi target0 = do
     -- The component as built: a test suite or a benchmark is an
     -- executable, with the modules its code generators write.
-    comp <- case targetComponent target0 of
+    comp0 <- case targetComponent target0 of
         CTest TestSuite{testInterface = TestSuiteUnsupported tt} ->
             dieWithException (NoSupportBuildingTestSuite tt)
         CTest TestSuite{testInterface = TestSuiteLibV09 v _} ->
@@ -149,9 +155,10 @@ inventory logger lbi target0 = do
             return (CExe exe{buildInfo = addSrcDir (addExtraOtherModules (buildInfo exe) generated) genDir})
         CBench bm -> return (CExe (benchmarkExeV10asExe bm))
         c -> return c
+    comp <- withShipped comp0
     let bi = componentBuildInfo comp
         buildTargetDir = buildTargetDirOf lbi clbi
-        searchDirs = hsSourceDirs bi ++ [autogenComponentModulesDir lbi clbi, autogenPackageModulesDir lbi]
+        searchDirs = hsSourceDirs bi
         -- A test suite's or benchmark's module may be missing: Cabal
         -- left that to the compiler, as its main file could be written
         -- later by a code generator.
@@ -168,22 +175,22 @@ inventory logger lbi target0 = do
             CTest{} -> error "inventory: a test suite is an executable here"
             CBench{} -> error "inventory: a benchmark is an executable here"
     moduleSources <-
-        catMaybes <$> for modules0 (\m -> lookupSource buildTargetDir searchDirs (moduleNameSymbolicPath m) failOnMissing)
+        catMaybes <$> for modules0 (\m -> lookupSource searchDirs (moduleNameSymbolicPath m) failOnMissing)
     let preprocessedModules = [pps | Right pps <- moduleSources]
     foundModules <- fmap concat . for [file | Left file <- moduleSources] $ \file -> do
         boot <- doesFileExist (replaceExtension (i file) "hs-boot")
         return (file : [makeSymbolicPath (replaceExtension (getSymbolicPath file) "hs-boot") | boot])
 
-    -- The main file: found where Cabal looked after preprocessing, the
-    -- build directory first, or predicted when a preprocessor writes it.
+    -- The main file: found in the source directories, or predicted when
+    -- a preprocessor writes it.
     (main, preprocessedMain, foundMain, modules) <- case comp of
         CExe Executable{buildInfo = bi', modulePath} -> do
             let stem = dropExtensionsSymbolicPath modulePath
-            source <- lookupSource buildTargetDir (hsSourceDirs bi') stem failOnMissing
+            source <- lookupSource (hsSourceDirs bi') stem failOnMissing
             (mainFile, pps) <- case source of
                 Just (Right pps) -> return (coerceSymbolicPath buildTargetDir </> (stem <.> "hs"), Just pps)
                 _ -> do
-                    found <- findFirstFile i [dir </> modulePath | dir <- ordNub (coerceSymbolicPath buildTargetDir : hsSourceDirs bi')]
+                    found <- findFirstFile i [dir </> modulePath | dir <- ordNub (hsSourceDirs bi')]
                     (,) <$> maybe (dieWithException (FindFile (getSymbolicPath modulePath))) return found <*> pure Nothing
             mods <- exeLikeModules mainFile bi'
             return (Just mainFile, pps, [mainFile | isNothing pps], mods)
@@ -236,6 +243,32 @@ inventory logger lbi target0 = do
         dataDirCWD :: SymbolicPath CWD (Dir DataDir)
         dataDirCWD = makeSymbolicPath (i (dataDir pkg))
 
+    -- Some old packages' tarballs ship a dist/ of preprocessed sources,
+    -- written by the Cabal that made the sdist, for a tool the builder
+    -- might lack. It is part of the unpacked source tree, and is searched
+    -- as one more source directory of the component, after its own, at
+    -- the place that Cabal's layout gives the component (dist/build for
+    -- the library, dist/build/<name>/<name>-tmp for an executable, a test
+    -- suite or a benchmark). A workspace package's dist/ is an old
+    -- build's output, and is not looked at.
+    withShipped c
+        | not fromTarball = return c
+        | Just dir <- shippedDir c = do
+            shipped <- doesDirectoryExist (i dir)
+            return (if shipped then appendSourceDir dir c else c)
+        | otherwise = return c
+    shippedDir :: Component -> Maybe (SymbolicPath Pkg (Dir Source))
+    shippedDir c = case c of
+        CLib Library{libName = LMainLibName} -> Just (makeSymbolicPath (FilePath.joinPath ["dist", "build"]))
+        CExe Executable{exeName} ->
+            let n = unUnqualComponentName exeName
+             in Just (makeSymbolicPath (FilePath.joinPath ["dist", "build", n, n ++ "-tmp"]))
+        _ -> Nothing
+    appendSourceDir dir c = case c of
+        CLib lib -> CLib lib{libBuildInfo = (libBuildInfo lib){hsSourceDirs = hsSourceDirs (libBuildInfo lib) ++ [dir]}}
+        CExe exe -> CExe exe{buildInfo = (buildInfo exe){hsSourceDirs = hsSourceDirs (buildInfo exe) ++ [dir]}}
+        _ -> c
+
     pkg = localPkgDescr lbi
     clbi = targetCLBI target0
     mbWorkDir = mbWorkDirLBI lbi
@@ -243,15 +276,14 @@ inventory logger lbi target0 = do
     i = interpretSymbolicPathLBI lbi
 
     -- The one source a preprocessor is run on for this module path, if
-    -- there is one; else the plain source, looked for in the build
-    -- directory too, or nothing when there is none and that is allowed.
+    -- there is one; else the plain source, or nothing when there is none
+    -- and that is allowed.
     lookupSource ::
-        SymbolicPath Pkg ('Dir Artifacts) ->
         [SymbolicPath Pkg (Dir Source)] ->
         RelativePath Source File ->
         Bool ->
         IO (Maybe (Either (SymbolicPath Pkg File) PreprocessedSource))
-    lookupSource buildTargetDir dirs base failOnMissing = do
+    lookupSource dirs base failOnMissing = do
         found <- findFileCwdWithExtension' mbWorkDir (ppSuffixes knownSuffixHandlers) dirs base
         case found of
             Just (dir, file) -> do
@@ -275,9 +307,10 @@ inventory logger lbi target0 = do
                                 }
             Nothing -> do
                 -- No preprocessable source: look for an ordinary one,
-                -- in the build directory too, to make sure one exists
-                -- at all for this module.
-                plain <- findFileCwdWithExtension mbWorkDir builtinSuffixes (coerceSymbolicPath buildTargetDir : dirs) base
+                -- to make sure one exists at all for this module. A
+                -- builtin generated module has none: the autogen action
+                -- writes it.
+                plain <- findFileCwdWithExtension mbWorkDir builtinSuffixes dirs base
                 if isNothing plain && failOnMissing && getSymbolicPath base `notElem` autogenModulePaths
                     then
                         dieWithException $
@@ -290,7 +323,7 @@ inventory logger lbi target0 = do
     builtinSuffixes = builtinHaskellSuffixes ++ map Suffix cSourceExtensions
 
     -- The generated modules are written by the autogen action, after
-    -- this inventory; their sources are not looked for.
+    -- this inventory, into a directory it does not search.
     autogenModulePaths =
         [ModuleName.toFilePath m | AutogenModule m _ <- Map.keys (builtinAutogenFiles pkg lbi clbi)]
 

@@ -124,17 +124,16 @@ ensureSources logger ctxProjectConfig ctxBuildSettings plan builds =
 
 -- | Unpack a unit's tarball where its record says ('unitWorkDir'), under
 -- the project's build directory: the tarball's own @.cabal@ file is
--- replaced by the revision the plan chose, and a @dist/@ of preprocessed
--- sources some packages ship is moved into the unit's build directory,
--- where the build looks for them (a hack cabal-install keeps for old
--- packages, kept here for the same ones).
+-- replaced by the revision the plan chose. A @dist/@ of preprocessed
+-- sources some packages ship stays where it is, part of the source tree,
+-- which the inventory searches ("Latti.Analysis.Sources"); cabal-install
+-- moves it into the unit's build directory instead.
 unpackSources :: Logger -> ConcreteUnit -> UnitBuild -> FilePath -> IO ()
-unpackSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball = do
+unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball = do
     let srcdir = getSymbolicPath unitWorkDir
         parentdir = takeDirectory srcdir
         pkgid = packageId pkg
         cabalFile = parentdir </> prettyShow pkgid </> prettyShow (packageName pkgid) <.> "cabal"
-        shippedDist = parentdir </> prettyShow pkgid </> "dist"
     createDirectoryIfMissing True parentdir
     logDebug logger ("Extracting " ++ tarball ++ " to " ++ parentdir ++ "...")
     Tar.extractTarGzFile parentdir (prettyShow pkgid) tarball
@@ -144,10 +143,6 @@ unpackSources logger unit@ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} ta
     for_ (elabPkgDescriptionOverride pkg :: Maybe CabalFileText) $ \text -> do
         logDebug logger ("Updating " ++ prettyShow (packageName pkgid) <.> "cabal" ++ " with the latest revision from the index.")
         writeFileAtomic cabalFile text
-    shipped <- doesDirectoryExist shippedDist
-    when shipped $ do
-        logDebug logger ("Moving '" ++ shippedDist ++ "' to '" ++ unitBuildDirectory unit ++ "'")
-        renameDirectory shippedDist (unitBuildDirectory unit)
 
 --------------------------------------------------------------------------------
 -- The graph as actions

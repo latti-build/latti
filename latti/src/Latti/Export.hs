@@ -753,7 +753,7 @@ inLibraryGraph
                                     }
                         | otherwise = Nothing
                 for (zip (True : repeat False) targets) $ \(first, target) -> do
-                    sources <- inventory logger lbi target
+                    sources <- inventory logger (not ctxLocal) lbi target
                     actions <-
                         either dieWithException return $
                             componentActions numJobs distPref first discovery target lbiExport sources

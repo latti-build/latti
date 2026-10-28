@@ -955,6 +955,32 @@ discovery edge, before any of its compiles run, and cannot add a unit; the
 whole action graph, across units, is scheduled by one suspending scheduler
 (§11), a unit boundary being an ordinary edge.
 
+**Implemented. Sources are read-only inputs; build directories hold
+outputs only.** No action writes into a source tree but *unpack*, which
+makes one: the compiler, the preprocessors and the configure script
+write under the unit's build directory, the script run from there so
+that an autoconf script builds out of tree. And analysis never reads a
+directory the build writes: a component's sources are looked for in its
+source directories only, so a generated module (`Paths_<pkg>`, a
+preprocessor's output) is the output of the action that writes it, never
+a file found on disk, and the plan is the same before a build and after
+one. Some old packages' tarballs ship a `dist/` of preprocessed sources
+for a tool the builder might lack; it stays in the unpacked tree, and is
+searched as one more source directory of the component, after its own,
+where Cabal's layout puts the component (`dist/build`, or
+`dist/build/<name>/<name>-tmp`); a workspace package's `dist/` is an old
+build's output and is not looked at. The exceptions are the writes
+Lattice does not control: a Setup-mode unit's, and a configure script's
+that does not build out of tree. The rule is what lets the store (§9)
+share one unpacked tree between projects. `latti-projects` checks both
+halves: the plan before and after a build is the same, and a build with
+the project's and the dependencies' source trees read-only succeeds. No
+fixture has a shipped `dist/`, so that case is untested. *Rejected:*
+cabal-install's search of the build and autogen directories for sources,
+which makes the graph depend on whether a build ran and takes a stale
+output for a source; moving a shipped `dist/` into the build directory,
+as cabal-install does, which puts sources among outputs.
+
 **Open. Programs that run before the graph exists.** A test suite's
 `test-code-generators`, whose output lists module names, and a Hooks
 unit's rules (§3) produce nodes, not edges, so they run at analysis time.
@@ -1247,10 +1273,10 @@ Per unit, before its components:
   file. Reads the URLs and the SHA-256s from the lock; writes the two
   files. A node only in the portable export (§13); `latti build` fetches
   in-process (§5).
-- *unpack*: extract the tarball, write the revision's `.cabal` file over
-  the one in it, and move a shipped `dist/` of preprocessed sources into
-  the build directory. Reads the tarball and the revision text; writes
-  the source tree.
+- *unpack*: extract the tarball and write the revision's `.cabal` file
+  over the one in it. Reads the tarball and the revision text; writes
+  the source tree, the one action that does. A shipped `dist/` of
+  preprocessed sources stays in it (below).
 - *configure*: Configure units, main library and executables only (§3).
   Reads the script and whatever the script reads; writes
   `<pkg>.buildinfo`, a second input of the unit's compile, link and
