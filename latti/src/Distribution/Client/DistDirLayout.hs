@@ -8,7 +8,6 @@ module Distribution.Client.DistDirLayout (
     -- * 'DistDirLayout'
     DistDirLayout (..),
     defaultDistDirLayout,
-    unitDirectoryName,
     distProjectFileMain,
 
     -- * 'ProjectRoot'
@@ -25,8 +24,6 @@ import Distribution.Pretty (prettyShow)
 
 import System.FilePath
 
-import Data.Char (isHexDigit)
-import Data.List (intercalate)
 import Data.Maybe (fromMaybe)
 import Distribution.Package (
     PackageId,
@@ -52,9 +49,10 @@ data DistDirLayout = DistDirLayout
     -- its state including the build artifacts from each package we build.
     , distBuildDirectory :: UnitId -> FilePath
     -- ^ A unit's directory: its build, its package db, its executables
-    -- and its file monitors' state. One per unit, named by the unit id
-    -- ('unitDirectoryName'), every one a sibling of the others under
-    -- 'distBuildRootDirectory' (DESIGN.md §17).
+    -- and its file monitors' state. One per unit, named by the unit id,
+    -- every one a sibling of the others under 'distBuildRootDirectory'
+    -- (DESIGN.md §17). Unit ids are short ("Distribution.Client.PackageHash"),
+    -- which keeps the paths below it within Windows' limit (DESIGN.md §14).
     , distBuildRootDirectory :: FilePath
     , distDownloadSrcDirectory :: FilePath
     -- ^ The directory under dist where we download tarballs and source
@@ -143,7 +141,7 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distBuildRootDirectory = distDirectory </> "build"
 
     distBuildDirectory :: UnitId -> FilePath
-    distBuildDirectory uid = distBuildRootDirectory </> unitDirectoryName uid
+    distBuildDirectory uid = distBuildRootDirectory </> prettyShow uid
 
     distUnpackedSrcRootDirectory :: FilePath
     distUnpackedSrcRootDirectory = distDirectory </> "src"
@@ -182,26 +180,6 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
 
     distHaddockOutputDir :: Maybe FilePath
     distHaddockOutputDir = haddockOutputDir
-
--- | The name of a unit's directory: its unit id, with every hash in it
--- cut to 16 hex digits, as cargo names its units. The platform, the
--- compiler, the optimisation level and a Backpack instantiation are
--- inputs to the hash, so they need no directory of their own, and two
--- configurations of one component get two directories. The full hash
--- stays in the unit id the record carries; the cut one keeps the paths
--- under a unit's directory short, which Windows needs (DESIGN.md §14).
---
--- >>> unitDirectoryName (mkUnitId "latti-0.1.0.0-e-latti-1b0f6579f62fe7824755d6d72467a51aabd0ba0b3fcbfc9f39f1aa94ec139618")
--- "latti-0.1.0.0-e-latti-1b0f6579f62fe782"
-unitDirectoryName :: UnitId -> FilePath
-unitDirectoryName = intercalate "+" . map (intercalate "-" . map cut . splitOn '-') . splitOn '+' . prettyShow
-  where
-    cut part
-        | length part > 16, all isHexDigit part = take 16 part
-        | otherwise = part
-    splitOn c str = case break (== c) str of
-        (part, []) -> [part]
-        (part, _ : rest) -> part : splitOn c rest
 
 defaultCabalDirLayout :: IO CabalDirLayout
 defaultCabalDirLayout =
