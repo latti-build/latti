@@ -35,6 +35,7 @@ module Latti.Engine.Trace (
 
 import Codec.Serialise (Serialise, deserialiseOrFail, serialise)
 import Control.Exception (IOException, try)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -108,7 +109,11 @@ loadDatabase path = do
     if not exists
         then return (Right emptyDatabase)
         else do
-            r <- try (LBS.readFile path)
+            -- Strictly: the decoder stops at the end of the value without
+            -- asking for the end of the file, so a lazy read would leave the
+            -- file open until a collection, and on Windows 'saveDatabase'
+            -- cannot rename over an open file.
+            r <- try (LBS.fromStrict <$> BS.readFile path)
             case r of
                 Left (e :: IOException) -> return (Left (show e))
                 Right bytes -> case deserialiseOrFail bytes of

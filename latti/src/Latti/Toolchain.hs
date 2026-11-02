@@ -48,6 +48,7 @@ import Distribution.Utils.NubList (fromNubList)
 
 import Control.Exception (IOException, try)
 import Data.Binary (Binary, decodeOrFail, encode)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map as Map
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
@@ -202,7 +203,10 @@ readRecord file = do
     if not exists
         then return Nothing
         else do
-            r <- try (LBS.readFile file)
+            -- Strictly, so the file is closed before 'writeRecord' renames
+            -- over it: the decoder does not ask for the end of the file, and
+            -- Windows cannot rename over an open one.
+            r <- try (LBS.fromStrict <$> BS.readFile file)
             return $ case r of
                 Left (_ :: IOException) -> Nothing
                 Right bytes -> case decodeOrFail bytes of
