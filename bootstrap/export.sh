@@ -13,6 +13,13 @@ cd "$(dirname "$0")/.."
 latti=${1:-.local/bin/latti}
 export=$(sh bootstrap/bootstrap.sh --export)
 
+# The exporter writes over the directory and does not remove what it no
+# longer writes, so a unit that left the plan would stay committed. Start
+# from ghc-bindist alone, the one file written by hand.
+if [ -d "$export" ]; then
+    find "$export" -mindepth 1 -maxdepth 1 ! -name ghc-bindist -exec rm -rf {} +
+fi
+
 # --locked: the export comes from the committed lock, never from a fresh
 # resolution, so that it is the same on every machine with this GHC
 # installation.

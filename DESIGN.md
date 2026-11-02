@@ -2736,7 +2736,11 @@ and `latti/README.md` lists every difference from cabal-install.
 **Implemented.** The Ninja export is how latti comes to build itself.
 The `latti` executable's Hackage closure is 21 packages, all `Simple` but
 `network`, which is `Configure` and uses `hsc2hs`; no Custom or Hooks
-package; no alex, happy or pkg-config. So the bootstrap needs the
+package; no alex, happy or pkg-config. `cabal.project` turns off zlib's
+`pkg-config` flag, so zlib links `-lz` from the default search path:
+what pkg-config says (a library directory, C flags) differs between
+Linux distributions, and the export would carry it, belonging to one
+distribution as well as one GHC installation. So the bootstrap needs the
 configure action and hsc2hs preprocessing from the first export, and
 never a Setup executable or the `Cabal` library. `mise run bootstrap` is
 `ninja` on the committed export for the host's OS and GHC installation

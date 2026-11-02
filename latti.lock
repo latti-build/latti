@@ -728,4 +728,4 @@ package zlib
     revision: 1
     cabal-hash: sha256:56d8bb3f9656059ff24b705d59cc65f6f37e3ea92b6b5f5bb202bd607738bb6f
     tarball-hash: sha256:bf95ab01ed924be800addea195fba5ca97ec69f378368f6ff466bdc29666c1c1
-    flags: +pkg-config
+    flags: -pkg-config
