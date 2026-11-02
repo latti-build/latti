@@ -93,10 +93,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "zlib-0.7.1.1-f4a72aa03880272e"
+#define CURRENT_PACKAGE_KEY "zlib-0.7.1.1-874d9aa3c2e1de6e"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "zlib-0.7.1.1-f4a72aa03880272e"
+#define CURRENT_COMPONENT_ID "zlib-0.7.1.1-874d9aa3c2e1de6e"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.7.1.1"
