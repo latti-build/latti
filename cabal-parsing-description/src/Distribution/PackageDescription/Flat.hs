@@ -5,7 +5,7 @@
 -- | Parsing a @.cabal@ file into a 'GenericPackageDescription'.
 --
 -- This is a drop-in replacement for @Distribution.PackageDescription.Parsec@
--- that reads its fields with this repository's @flatparse@ parser instead of
+-- that reads its fields with this repository's parser, @latti-parsing@, instead of
 -- @Cabal-syntax@'s, and reimplements everything between the field list and the
 -- finished package description. The field grammars themselves come from
 -- @Cabal-syntax@ and are used exactly as they are.
@@ -21,8 +21,9 @@
 -- 5. Pre-1.2 files are desugared into sections.
 -- 6. The leading fields become the 'PackageDescription' via its grammar.
 -- 7. The sections become @['Stanza']@, and those are assembled.
--- 8. Three whole-package checks run, and the internal-dependency rewrite for
---    old spec versions.
+-- 8. The internal-dependency rewrite for old spec versions, then two
+--    whole-package checks: every flag used is defined, and @custom-setup@ is
+--    present where it is required.
 module Distribution.PackageDescription.Flat
   ( -- * Package descriptions
     parseGenericPackageDescription
@@ -125,7 +126,7 @@ checkScannedVersion (Just v) = case cabalSpecFromVersionDigits (versionNumbers v
         ++ ".\n"
         ++ cabalFormatVersionsDesc
 
--- See #4899
+-- See haskell/cabal#4899
 cabalFormatVersionsDesc :: String
 cabalFormatVersionsDesc =
   "Current cabal-version values are listed at https://cabal.readthedocs.io/en/stable/file-format-changelog.html."
@@ -154,8 +155,8 @@ build scanned fields0 = do
   checkFlagsAreDefined gpd'
   checkCustomSetupIsDeclared gpd'
 
-  -- See the nothunks test in Cabal: without this the resulting value keeps
-  -- thunks that measurably raise peak memory in the solver.
+  -- As in Cabal-syntax, whose nothunks test fails without it: the result
+  -- would keep thunks, which are thought to raise the solver's peak memory.
   gpd' `deepseq` pure gpd'
 
 -- | @cabal-version@ from the first-line scan if it was there, from the field
@@ -169,8 +170,9 @@ resolveSpecVersion Nothing headerFields =
   case lastOf (Map.lookup "cabal-version" headerFields) of
     Nothing -> pure CabalSpecV1_0
     Just (MkNamelessField pos fls) -> do
-      -- The value gets parsed twice, so keep the second pass quiet. Parse it at
-      -- 1.24: new enough for @||@ and @&&@, old enough to still allow @-any@.
+      -- The grammar parses this value again later and warns then, so keep this
+      -- pass quiet. Parse it at 1.24: new enough for @||@ and @&&@, old enough
+      -- to still allow @-any@.
       v <-
         withoutWarnings $
           unpack' SpecVersion <$> runFieldParser pos parsec CabalSpecV1_24 fls
@@ -215,7 +217,8 @@ warnAboutSyntax _ _ = pure ()
 --
 -- A left fold over the list, in file order, with the components appended in the
 -- order they appeared. The only thing to check here is that there is at most
--- one main library; everything else was checked where it was parsed.
+-- one main library; the rest is checked where it was parsed or by the
+-- whole-package checks below.
 assemble :: PackageDescription -> [Stanza] -> ParseResult src GenericPackageDescription
 assemble pd stanzas = do
   mapM_ reportDuplicateMainLib (drop 1 [p | StanzaMainLib p _ <- stanzas])
@@ -273,11 +276,10 @@ checkFlagsAreDefined gpd =
     defined = Set.fromList (map flagName (genPackageFlags gpd))
     used = Set.fromList (concatMap freeVars' (allCondTrees gpd))
 
-    -- 'freeVars' is monomorphic in the tree's payload, so each component kind
-    -- has to be visited at its own type; 'AnyCondTree' just hides that.
     freeVars' (AnyCondTree t) = t
 
--- | The condition variables of every conditional tree in the package.
+-- | The flags named in the conditions of every conditional tree in the
+-- package.
 --
 -- @Cabal-syntax@ reaches these with a traversal lens; enumerating the fields is
 -- both shorter and easier to check against the record.
@@ -294,7 +296,8 @@ allCondTrees gpd =
 
 newtype AnyCondTree = AnyCondTree [FlagName]
 
--- | @build-type: Custom@ (and @Hooks@) need a @custom-setup@ stanza.
+-- | @build-type: Hooks@ needs a @custom-setup@ stanza, and so does @Custom@
+-- from @cabal-version: 1.24@.
 checkCustomSetupIsDeclared :: GenericPackageDescription -> ParseResult src ()
 checkCustomSetupIsDeclared gpd = do
   when (buildType pd == Custom && missing && specVersion pd >= CabalSpecV1_24) $
@@ -314,8 +317,9 @@ checkCustomSetupIsDeclared gpd = do
 -- syntax to say which you meant. Rewrite those to the explicit form, so that
 -- everything downstream sees one convention.
 --
--- Note that the external reading is kept as well: pre-3.4, @foo@ could mean
--- either, and both are recorded.
+-- The main-library reading is replaced, not kept. A dependency on such a
+-- name that also names other libraries (@foo:{foo, bar}@) keeps those as an
+-- external dependency.
 resolveInternalDependencies :: CabalSpecVersion -> GenericPackageDescription -> GenericPackageDescription
 resolveInternalDependencies specVer gpd
   | specVer >= CabalSpecV3_4 = gpd

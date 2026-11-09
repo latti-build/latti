@@ -1,5 +1,7 @@
 {-# LANGUAGE PackageImports #-}
--- Emit test/Cases.hs with expectations taken from the reference, Cabal-syntax.
+-- Print latti-parsing/test/Cases.hs to standard output, with expectations taken
+-- from the reference, Cabal-syntax. No component builds this file; run it with
+-- Cabal-syntax in scope.
 module Main (main) where
 
 import qualified Data.ByteString as B
@@ -17,8 +19,8 @@ cases = handWritten ++ byteCases
 -- That is the position where every character class in the lexer is
 -- discriminating: whether the byte is @$namecore@, @$symbol@, @$paren@, a
 -- quote, a brace, a colon or a line terminator each gives a different parse.
--- A hand-written list will always miss one — @\+@ went missing from
--- @$symbol'@ for exactly that reason — so the whole alphabet is enumerated.
+-- A hand-written list will always miss one, so the whole alphabet is
+-- enumerated.
 byteCases :: [(String, String)]
 byteCases =
   [ ("byte " ++ hex w ++ " between name characters", ['a', toEnum w, 'b'] ++ "\n  c: 1\n")

@@ -9,7 +9,7 @@
 --
 -- > condition ::= disjunct ('||' disjunct)*
 -- > disjunct  ::= atom ('&&' atom)*
--- > atom      ::= 'true' | 'false' | '(' condition ')' | '!' atom
+-- > atom      ::= 'true' | 'True' | 'false' | 'False' | '(' condition ')' | '!' atom
 -- >             | 'os' '(' name ')' | 'arch' '(' name ')' | 'flag' '(' name ')'
 -- >             | 'impl' '(' name range? ')'
 -- > range     ::= conj ('||' conj)*
@@ -204,8 +204,8 @@ condition specVer = disjunction
         <|> (Var . PackageFlag <$ keyword "flag" <*> parens (value specVer))
         <|> (Var <$ keyword "impl" <*> parens implementation)
 
-    -- Both spellings: the capitalised ones draw a warning at the value layer
-    -- but have always been accepted here.
+    -- Both spellings, without a warning, as Cabal-syntax's condition parser
+    -- accepts them.
     boolLiteral =
       (Lit True <$ keyword "True")
         <|> (Lit True <$ keyword "true")

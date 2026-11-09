@@ -1,7 +1,7 @@
 -- | The laws of @latti-parsing/EXACT.md@ §12 that hold for any input, the
 -- token invariants of its §5, and the cursor laws of its §15. None of them
--- needs the reference: they compare 'parseDocument' with this package's own
--- 'readFields'.
+-- needs the reference: they compare 'parseDocument' with @latti-parsing@'s
+-- own 'readFields'.
 module Exact (exactViolations) where
 
 import qualified Data.ByteString as B

@@ -11,9 +11,9 @@
 -- * insert and delete a value line in every field, the same way;
 -- * delete every item, one at a time, and require 'checkedRender' to succeed;
 -- * for every item, check that inserting before or after it, or deleting it,
---   through a cursor is the container edit at that index, and that the new
---   item is in focus (law 10, @EXACT.md@ §15); likewise 'insertFirst' and
---   'insertLast' on the container's own cursor.
+--   through a cursor is the container edit at that index (law 10, @EXACT.md@
+--   §15), and that 'insertAfter' focuses the new item; likewise 'insertFirst'
+--   and 'insertLast' on the container's own cursor.
 module Edits (editViolations, EditStats (..), noStats, addStats) where
 
 import qualified Data.ByteString as B
