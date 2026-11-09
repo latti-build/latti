@@ -1439,7 +1439,7 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
         -- the benefit that every GHC invocation starts with a
         -- consistently well-defined clean slate) until we find a
         -- better way.
-        Map.insertWith (++) "ghc" ["-hide-all-packages"] $
+        capWarnings . Map.insertWith (++) "ghc" ["-hide-all-packages"] $
             Map.unionWith
                 (++)
                 ( Map.fromList
@@ -1450,6 +1450,13 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
                     ]
                 )
                 (perPkgOptionMapMappend (ectxOptions ctx) pkgid packageConfigProgramArgs)
+    -- A dependency compiles with its warnings off (DESIGN.md §12): @-w@
+    -- after every other option of the unit, which the program's override
+    -- arguments are, so that neither its @ghc-options@ nor the project's
+    -- turn them back on. In Setup mode it is the last @--ghc-option@.
+    capWarnings
+        | solvedLocalToProject = id
+        | otherwise = Map.insertWith (flip (++)) "ghc" ["-w"]
     cfgProgramArgsNormalised = normaliseProgramArgs compilerProgDb cfgPkgDescription cfgProgramArgs
     cfgProgramPathExtra = perPkgOptionNubList (ectxOptions ctx) pkgid packageConfigProgramPathExtra
     cfgConfigureScriptArgs = optList packageConfigConfigureArgs

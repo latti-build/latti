@@ -127,10 +127,6 @@ monitors.
   toolchain and 1.5 s when it reads the probe from
   `.latti/cache/toolchain`. Measure the rest: the index read, the
   graph, the traces.
-- [ ] **Dependencies without warnings** (`DESIGN.md` §12). Every unit
-  that is not a workspace package gets `-w` last among its GHC options,
-  as the last `--ghc-option` in Setup mode. The dependencies' unit ids
-  change, so the change rewrites the export under `bootstrap/`.
 
 ### Before M0: the dependency plugin in `latti/`
 

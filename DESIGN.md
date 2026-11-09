@@ -1906,7 +1906,7 @@ dependencies two profiles build identically share one set of actions. A
 plan has one profile, which is also what makes a session's units compile
 the same way (§13).
 
-**Planned. A dependency compiles with its warnings off.** A profile
+**Implemented. A dependency compiles with its warnings off.** A profile
 gives every unit that is not a workspace package `-w`, last among its
 GHC options, after the package's own `ghc-options`; in Setup mode it is
 the last `--ghc-option`. cargo passes `--cap-lints allow` to every
@@ -1930,7 +1930,9 @@ the cap holds for options and not for pragmas; a pragma that turns
 warnings into errors is rare on Hackage and is the package's bug. `-w`
 is one of the unit's options, so it enters the configured unit, the
 action digest and the export, unlike `-fdiagnostics-color` (§13), and
-GHC's recompilation check ignores it.
+GHC's recompilation check ignores it. The unit id leaves it out, as it
+leaves out every warning flag, unless the package's options turn
+warnings into errors.
 
 *Rejected: compiling a dependency with its warnings, as cabal and stack
 do,* for the reasons above.

@@ -1059,18 +1059,26 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
 -- command's paths are relative to the package directory, where GHC
 -- runs, or absolute; the run's are absolute, as every path of the graph
 -- is here.
+--
+-- The unit's own arguments for GHC come last, after the command's
+-- options, as Cabal's 'programInvocation' puts them: a dependency's @-w@
+-- (DESIGN.md §12) among them. The planner's @-hide-all-packages@ is left
+-- out: it is there for a Setup that runs GHC itself, and the command's
+-- options already say it.
 ghcRun :: Context -> ProgramDb -> [Arg FilePath] -> Run FilePath
 ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
     Run
         { runDirectory = ctxSourceDir
-        , runProgram = tool ctx (programOf ghcProgram progdb)
+        , runProgram = tool ctx ghc
         , runArguments = if responseFiles then rtsArgs else args
         , runResponseFile = if responseFiles then Just otherArgs else Nothing
         , runEnvironment = []
         , runAbsolute = False
         }
   where
-    args = map (fmap (normalise . (ctxSourceDir </>))) command
+    ghc = programOf ghcProgram progdb
+    unitArgs = map textArg (filter (/= "-hide-all-packages") (programOverrideArgs ghc))
+    args = map (fmap (normalise . (ctxSourceDir </>))) command ++ unitArgs
     (rtsArgs, otherArgs) = splitRTSArgsBy argText args
     responseFiles = case compilerCompatVersion GHC ctxCompiler of
         Just version -> version >= mkVersion [9, 4]
