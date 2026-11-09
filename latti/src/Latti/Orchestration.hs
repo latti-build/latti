@@ -54,6 +54,7 @@ import Data.Foldable (Foldable (..), traverse_)
 import Data.List (intercalate, partition)
 import Data.Map (Map)
 import qualified Data.Map as Map
+import GHC.Clock (getMonotonicTime)
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
 import Latti.Console (Console)
@@ -85,7 +86,7 @@ import Distribution.Types.Flag (
     showFlagAssignment,
  )
 import Distribution.Types.PackageVersionConstraint (PackageVersionConstraint (..))
-import Latti.Logger (LockOutcome (..), LockReport (..), Logger, Message (..), PlanReport (..), PlanUnit (..), logDebug, logInfo, (<&))
+import Latti.Logger (FinishedReport (..), LockOutcome (..), LockReport (..), Logger, Message (..), PlanReport (..), PlanUnit (..), logDebug, logInfo, (<&))
 
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
@@ -283,10 +284,10 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     pure (elaboratedPlan, env)
 
 -- | Phases 3 to 5 for the units a selection names: prune the plan to them,
--- find what is out of date, print the plan, build. Returns the pruned plan,
--- concrete: everything the selection needs, built unless this is a dry
--- run. With @reportUpToDate@ false, nothing is printed when nothing needs
--- building.
+-- find what is out of date, report the plan, build, and say how it went.
+-- Returns the pruned plan, concrete: everything the selection needs, built
+-- unless this is a dry run. With @reportUpToDate@ false, nothing is
+-- printed when nothing needs building.
 buildSelected ::
     Logger ->
     BaseContext ->
@@ -325,12 +326,27 @@ buildSelected logger ctx@BaseContext{..} console optDryRun optVerbose reportUpTo
         printPlan logger optVerbose ctx optDryRun (envShared env) prunedPlan builds stale
 
     -- Phase 5: do it. The traces are kept before the failures are
-    -- reported, which exits.
+    -- reported, which exits: a failed build ends with its error.
     unless optDryRun $ do
-        (buildOutcomes, traces') <- buildGraph logger console ctxBuildSettings env traces graph
+        start <- getMonotonicTime
+        (buildOutcomes, traces') <- buildGraph logger console (Map.mapMaybe reason stale) ctxBuildSettings env traces graph
         saveTraces ctxDistDirLayout traces'
         reportBuildFailures optVerbose prunedPlan buildOutcomes
+        end <- getMonotonicTime
+        let (compiler, optimisation) = buildProfile ctx (envShared env)
+        unless (Map.null stale) $
+            logger
+                <& FinishedEvent
+                    FinishedReport
+                        { finishedUnits = Map.size stale
+                        , finishedSeconds = end - start
+                        , finishedCompiler = compiler
+                        , finishedOptimisation = optimisation
+                        }
     pure prunedPlan
+  where
+    reason (UnitStale why) = Just why
+    reason UnitUpToDate = Nothing
 
 ------------------------------------------------------------------------------
 -- The lock
@@ -371,7 +387,9 @@ updateLock logger root dryRun locked oldLock newLock = do
 
 -- | A reduced cabal-install @printPlan@, as a 'Plan' event: the build
 -- profile and the units to build, in order, each with the reason it needs
--- building. The terminal renders it as cabal did; the JSON sink as data.
+-- building. The terminal renders it as cabal did under @--dry-run@ and
+-- @-v@, and says only @Up to date@ otherwise (@DESIGN.md@ §13, "Terminal
+-- output"); the JSON sink renders it as data.
 --
 -- Dropped relative to cabal-install: the configure flags (profiling) on each
 -- line, Backpack instantiations, and the "(interactive)" marker for repl.
@@ -386,24 +404,18 @@ printPlan ::
     -- | The units that would build, and why.
     Map UnitId UnitStatus ->
     IO ()
-printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared plan builds stale =
+printPlan logger verbose ctx dryRun elaboratedShared plan builds stale =
     logger
         <& PlanEvent
             PlanReport
                 { planDryRun = dryRun
-                , planCompiler = showCompilerId (pkgConfigCompiler elaboratedShared)
+                , planCompiler = compiler
                 , planOptimisation = optimisation
                 , planVerbose = verbose
                 , planUnits = [unit pkg | pkg <- InstallPlan.executionOrder plan, Map.member (installedUnitId pkg) stale]
                 }
   where
-    optimisation =
-        case packageConfigOptimization (projectConfigAllPackages ctxProjectConfig)
-            <> packageConfigOptimization (projectConfigLocalPackages ctxProjectConfig) of
-            Flag NoOptimisation -> "0"
-            Flag NormalOptimisation -> "1"
-            Flag MaximumOptimisation -> "2"
-            NoFlag -> "1"
+    (compiler, optimisation) = buildProfile ctx elaboratedShared
 
     unit :: ConcreteReadyPackage -> PlanUnit
     unit (ReadyPackage ConcreteUnit{unitPlan = elab}) =
@@ -432,6 +444,19 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
     targets elab =
         map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
             ++ map (("run " ++) . showComponentTarget (packageId elab)) (elabTestTargets elab)
+
+-- | The build profile as the plan and the closing line show it: the
+-- compiler id, @ghc-9.12.2@, and the optimisation level, @0@, @1@ or @2@.
+buildProfile :: BaseContext -> ElaboratedSharedConfig -> (String, String)
+buildProfile BaseContext{ctxProjectConfig} elaboratedShared = (showCompilerId (pkgConfigCompiler elaboratedShared), optimisation)
+  where
+    optimisation =
+        case packageConfigOptimization (projectConfigAllPackages ctxProjectConfig)
+            <> packageConfigOptimization (projectConfigLocalPackages ctxProjectConfig) of
+            Flag NoOptimisation -> "0"
+            Flag NormalOptimisation -> "1"
+            Flag MaximumOptimisation -> "2"
+            NoFlag -> "1"
 
 ------------------------------------------------------------------------------
 -- Reporting failures

@@ -22,6 +22,7 @@ module Latti.Logger (
     Status (..),
     PlanReport (..),
     PlanUnit (..),
+    FinishedReport (..),
     LockReport (..),
     LockOutcome (..),
     Severity (..),
@@ -33,6 +34,7 @@ module Latti.Logger (
     logWarn,
     logError,
     logStatus,
+    logStatusBecause,
 
     -- * Sinks
     terminalLogger,
@@ -80,10 +82,13 @@ type Logger = LogAction IO Message
 data Message
     = Text Severity String
     | -- | Something latti has started or finished doing to a package, such
-      -- as downloading or building it: the status and the package id.
-      StatusEvent Status String
+      -- as downloading or building it: the status, the package id and,
+      -- for a unit it builds, why.
+      StatusEvent Status String (Maybe String)
     | -- | What a run will build, or would.
       PlanEvent PlanReport
+    | -- | A build that built something, done.
+      FinishedEvent FinishedReport
     | -- | What happened to the lock file.
       LockEvent LockReport
     deriving (Eq, Show)
@@ -123,6 +128,16 @@ data PlanUnit = PlanUnit
     }
     deriving (Eq, Show)
 
+-- | How a build that built something went: how many units, in how long,
+-- with which compiler and optimisation, the profile 'PlanReport' names.
+data FinishedReport = FinishedReport
+    { finishedUnits :: Int
+    , finishedSeconds :: Double
+    , finishedCompiler :: String
+    , finishedOptimisation :: String
+    }
+    deriving (Eq, Show)
+
 data LockReport = LockReport
     { lockReportFile :: FilePath
     , lockReportOutcome :: LockOutcome
@@ -142,8 +157,9 @@ data LockOutcome = LockCreated | LockUpdated | LockWouldBeCreated | LockWouldCha
 
 severity :: Message -> Severity
 severity (Text s _) = s
-severity (StatusEvent _ _) = Info
+severity (StatusEvent{}) = Info
 severity (PlanEvent _) = Info
+severity (FinishedEvent _) = Info
 severity (LockEvent _) = Info
 
 logDebug, logInfo, logWarn, logError :: Logger -> String -> IO ()
@@ -153,7 +169,11 @@ logWarn logger = (logger <&) . Text Warning
 logError logger = (logger <&) . Text Error
 
 logStatus :: Logger -> Status -> String -> IO ()
-logStatus logger status = (logger <&) . StatusEvent status
+logStatus logger status subject = logger <& StatusEvent status subject Nothing
+
+-- | A status with the reason for it: why a unit builds.
+logStatusBecause :: Logger -> Status -> String -> String -> IO ()
+logStatusBecause logger status subject reason = logger <& StatusEvent status subject (Just reason)
 
 -- | A message for a human, without its final newline: 'styledLines'
 -- without the styles. This is what a build log and a terminal without
@@ -171,7 +191,8 @@ plainLines = intercalate "\n" . map (concatMap snd)
 
 -- | A message for a human, one 'Line' per line (@DESIGN.md@ §13,
 -- "Terminal output"). One line per message where the message is one line;
--- a multi-line message keeps its lines. Warnings and errors say so;
+-- a multi-line message keeps its lines, and the plan of a build has none:
+-- its units are announced as they build. Warnings and errors say so;
 -- nothing else is prefixed. The styles use only the sixteen named
 -- colours, which the terminal's theme maps, so they read on light and
 -- dark backgrounds alike.
@@ -183,12 +204,18 @@ styledLines (Text sev msg) = case lines (dropWhileEnd (== '\n') msg) of
     label Warning = styled (bold <> fg yellow) "warning" <> str ": "
     label Error = styled (bold <> fg red) "error" <> str ": "
     label _ = mempty
-styledLines (StatusEvent status subject) = [styled (bold <> fg green) (padLeft 12 (verb status)) <> str (" " ++ subject)]
-  where
-    verb = show
-    padLeft n v = replicate (n - length v) ' ' ++ v
+styledLines (StatusEvent status subject reason) =
+    [statusVerb (show status) <> str (" " ++ subject) <> foldMap (\r -> styled faint (" (" ++ r ++ ")")) reason]
+styledLines (FinishedEvent FinishedReport{finishedUnits, finishedSeconds, finishedCompiler, finishedOptimisation}) =
+    [ statusVerb "Finished"
+        <> str (" " ++ show finishedUnits ++ (if finishedUnits == 1 then " unit" else " units") ++ " in " ++ duration finishedSeconds)
+        <> str (" (" ++ finishedCompiler ++ ", -O" ++ finishedOptimisation ++ ")")
+    ]
 styledLines (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planVerbose, planUnits})
     | null planUnits = [styled (bold <> fg green) "Up to date"]
+    -- A build announces each unit as it starts and closes with the
+    -- profile; the list ahead of it would only repeat them.
+    | not planDryRun && not planVerbose = []
     | otherwise =
         (styled bold "Build profile:" <> str (" -w " ++ planCompiler ++ " -O" ++ planOptimisation))
             : (str ("In order, the following " ++ (if planDryRun then "would" else "will") ++ " be built") <> hint <> str ":")
@@ -229,6 +256,21 @@ styledLines (LockEvent LockReport{lockReportFile, lockReportOutcome, lockReportP
         | "~ " `isPrefixOf` l = styled (fg yellow) l
         | otherwise = str l
 
+-- | A status verb, right-aligned in a column of its own, as cargo aligns
+-- @Compiling@ and @Finished@.
+statusVerb :: String -> Line
+statusVerb v = styled (bold <> fg green) (replicate (12 - length v) ' ' ++ v)
+
+-- | Seconds as cargo shows them: @4.21s@, or @2m 03s@ from a minute on.
+duration :: Double -> String
+duration secs
+    | whole < 60 = show whole ++ "." ++ pad (centis `mod` 100) ++ "s"
+    | otherwise = show (whole `div` 60) ++ "m " ++ pad (whole `mod` 60) ++ "s"
+  where
+    centis = floor (secs * 100) :: Int
+    whole = centis `div` 100
+    pad n = (if n < 10 then "0" else "") ++ show n
+
 str :: String -> Line
 str s = [(mempty, s)]
 
@@ -245,8 +287,21 @@ json (Text sev msg) =
     level Info = "info"
     level Warning = "warning"
     level Error = "error"
-json (StatusEvent status subject) =
-    object ["type" .= String "status", "status" .= String (map toLower (show status)), "package" .= String subject]
+json (StatusEvent status subject reason) =
+    object
+        [ "type" .= String "status"
+        , "status" .= String (map toLower (show status))
+        , "package" .= String subject
+        , "reason" .= maybe Null String reason
+        ]
+json (FinishedEvent FinishedReport{finishedUnits, finishedSeconds, finishedCompiler, finishedOptimisation}) =
+    object
+        [ "type" .= String "finished"
+        , "units" .= finishedUnits
+        , "seconds" .= Number finishedSeconds
+        , "compiler" .= String finishedCompiler
+        , "optimisation" .= String finishedOptimisation
+        ]
 json (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planUnits}) =
     object
         [ "type" .= String "plan"
@@ -293,14 +348,14 @@ terminalLogger h choice threshold = do
     mode <- hGetBuffering h
     when (mode == NoBuffering) $ hSetBuffering h LineBuffering
     env <- renderEnv choice h
-    cfilter ((>= threshold) . severity) <$> lineLogger (toTerminal env . styledLines) h
+    cfilter (\m -> severity m >= threshold && shown m) <$> lineLogger (toTerminal env . styledLines) h
 
 -- | Everything at or above the severity, styled as 'terminalLogger' does
 -- and printed above the console's live area (@DESIGN.md@ §13, "Terminal
 -- output"), which keeps one message from interleaving with another.
 consoleLogger :: Console -> Severity -> Logger
 consoleLogger con threshold =
-    cfilter ((>= threshold) . severity) $
+    cfilter (\m -> severity m >= threshold && shown m) $
         LogAction (printAbove con . toTerminal (consoleEnv con) . styledLines)
 
 -- | @--color@: whether the terminal output is styled.
@@ -345,7 +400,12 @@ jsonLogger h threshold = cfilter ((>= threshold) . severity) <$> lineLogger (enc
 -- | Everything, rendered to the handle, with the same locking and flushing
 -- as 'terminalLogger'. A build log is one of these on the log file.
 handleLogger :: Handle -> IO Logger
-handleLogger = lineLogger render
+handleLogger h = cfilter shown <$> lineLogger render h
+
+-- | Whether a message has anything to show a human: a build's plan has
+-- not ('styledLines'), and printing it would print an empty line.
+shown :: Message -> Bool
+shown = not . null . styledLines
 
 lineLogger :: (Message -> String) -> Handle -> IO Logger
 lineLogger shown h = do

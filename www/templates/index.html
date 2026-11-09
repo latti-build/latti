@@ -35,24 +35,22 @@
 <pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
 <span class="lt-output">Resolving dependencies...
 latti.lock created, with 2 packages.
-Downloading  split-0.2.5.1
-Downloaded   split-0.2.5.1
-Build profile: -w ghc-9.12.2 -O1
-In order, the following will be built (use -v for more details):
- - split-0.2.5.1 (lib) (first build)
- - with-split-0.1 (lib) (first build)
- - with-split-0.1 (exe:with-split) (first build)
+ Downloading split-0.2.5.1
+  Downloaded split-0.2.5.1
+    Building split-0.2.5.1 (lib) (first build)
+    Building with-split-0.1 (lib) (first build)
+    Building with-split-0.1 (exe:with-split) (first build)
+    Finished 3 units in 6.15s (ghc-9.12.2, -O1)
 <span class="lt-out-strong">a b</span></span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
 <span class="lt-output"><span class="lt-out-strong">a b</span></span>
 <span class="lt-output lt-comment"># edit src/WithSplit.hs to upper-case its input</span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">latti run</span></span>
-<span class="lt-output">Build profile: -w ghc-9.12.2 -O1
-In order, the following will be built (use -v for more details):
- - with-split-0.1 (lib) (file src/WithSplit.hs changed)
- - with-split-0.1 (exe:with-split) (dependency rebuilt)
+<span class="lt-output">    Building with-split-0.1 (lib) (file src/WithSplit.hs changed)
+    Building with-split-0.1 (exe:with-split) (dependency rebuilt)
+    Finished 2 units in 2.11s (ghc-9.12.2, -O1)
 <span class="lt-out-strong">A B</span></span></code></pre>
-        <p class="lt-cmd-note">The prototype on its <code>with-split</code> test project, with GHC 9.12.2 on Linux. GHC's own compile lines are left out. This output format is inherited from cabal-install; Lattice's own is <span class="lt-decision" data-status="open">Open</span>.</p>
+        <p class="lt-cmd-note">The prototype on its <code>with-split</code> test project, with GHC 9.12.2 on Linux. GHC's own compile lines are left out; on a terminal they show in a live area that is erased when the build ends.</p>
       </div>
     </div>
   </section>

@@ -53,7 +53,7 @@ import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
 import Latti.Export
 import Latti.Invocation (EnvValue, resolveEnvironment)
-import Latti.Logger (Logger, Status (..), logDebug, logStatus, logWarn)
+import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause, logWarn)
 import Latti.Console (Console, closeWindow, consoleEnv, openWindow, printAbove, suspended, windowLine)
 import Latti.Process (Lines (..), Stdio, detached, piped, runProcess, terminal, withBuildLog, withLogFile)
 import Lipstick (ColorProfile (NoTTY), envProfile)
@@ -178,6 +178,8 @@ data Runtime = Runtime
     , rtStarted :: IORef (Set.Set UnitId)
     -- ^ The units a compiler edge has run for: the first announces the
     -- unit.
+    , rtReasons :: Map UnitId String
+    -- ^ Why each unit builds, which its announcement says.
     , rtConsole :: MVar ()
     -- ^ The terminal, held by one test run at a time.
     , rtRoot :: FilePath
@@ -284,7 +286,7 @@ sourceTree dist = go
 -- diagnostics, is printed above the area for a workspace unit or a helper,
 -- and only logged for a dependency.
 runEdge :: Runtime -> Edge FilePath -> IO ()
-runEdge rt@Runtime{rtLogger, rtStarted, rtConsole, rtUnitOf, rtLive} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool, edgeDescription, edgeRule} = do
+runEdge rt@Runtime{rtLogger, rtStarted, rtReasons, rtConsole, rtUnitOf, rtLive} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool, edgeDescription, edgeRule} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
     let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
         logFile = edgeLogFile rt e
@@ -295,7 +297,9 @@ runEdge rt@Runtime{rtLogger, rtStarted, rtConsole, rtUnitOf, rtLive} e@Edge{edge
         when (edgeRule `elem` ["ghc", "setup"]) $ do
             let uid = installedUnitId unit
             first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
-            when first $ logStatus rtLogger Building (unitName unit)
+            when first $ case Map.lookup uid rtReasons of
+                Just why -> logStatusBecause rtLogger Building (unitName unit) why
+                Nothing -> logStatus rtLogger Building (unitName unit)
     for_ logFile (createDirectoryIfMissing True . takeDirectory)
     case (edgePool, rtLive, logFile) of
         (Just ConsolePool, _, _) -> withMVar rtConsole $ \() -> maybe id suspended rtLive (run rtLogger terminal)
@@ -528,10 +532,11 @@ saveTraces layout db = do
     saveDatabase (tracesFile layout) db
 
 -- | What the engine needs to run a graph.
-newRuntime :: Logger -> Maybe Console -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
-newRuntime logger live settings BuildEnvironment{envShared} g = do
+newRuntime :: Logger -> Maybe Console -> Map UnitId String -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
+newRuntime logger live reasons settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
-    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g) <*> pure live
+    started <- newIORef Set.empty
+    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra started reasons <$> newMVar () <*> pure (graphRoot g) <*> pure live
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [EdgeKey]
@@ -543,11 +548,13 @@ targetsOf g = concat [unitGraphOutputs u ++ unitGraphTests u | u <- graphUnits g
 demandTests :: Graph FilePath -> IO ()
 demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibly
 
--- | Build the graph: every unit's outputs and test runs. Returns what
--- happened to each unit, for the failure report, and the traces to keep.
-buildGraph :: Logger -> Maybe Console -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
-buildGraph logger live settings env db g = do
-    rt <- newRuntime logger live settings env g
+-- | Build the graph: every unit's outputs and test runs. The reasons are
+-- why each unit builds, from 'checkGraph', which the unit's @Building@
+-- line says. Returns what happened to each unit, for the failure report,
+-- and the traces to keep.
+buildGraph :: Logger -> Maybe Console -> Map UnitId String -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
+buildGraph logger live reasons settings env db g = do
+    rt <- newRuntime logger live reasons settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     let config =
             Config
@@ -648,7 +655,7 @@ data UnitStatus
 -- would run, and why, or that a dependency would.
 checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (Map UnitId UnitStatus)
 checkGraph logger settings env db g = do
-    rt <- newRuntime logger Nothing settings env g
+    rt <- newRuntime logger Nothing Map.empty settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     let targets = mapMaybe (producer engine) (targetsOf g)
     statuses <- check (edgeRules rt) engine db targets

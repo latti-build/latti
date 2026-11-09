@@ -2292,8 +2292,8 @@ warnings:
   the end of the screen, draw. Its lines are never wrapped, which would
   break the count. `Latti.Console`.
 
-**Planned. A build says what it builds when it builds it, and how it
-went at the end.** cabal prints the plan's list (`In order, the
+**Implemented. A build says what it builds when it builds it, and how
+it went at the end.** cabal prints the plan's list (`In order, the
 following will be built`) before the first `Building` line, as nix
 prints `these 42 derivations will be built:`. cargo and stack list
 nothing ahead: one line per package as it starts, and cargo closes with
@@ -2305,10 +2305,12 @@ elsewhere:
 - *No list before a build.* The `Building` line carries the reason,
   dim: `Building demo-0.1 (lib) (file src/Demo.hs changed)`.
 - *A closing line* after a build that built something: `Finished 42
-  units in 2m 03s (ghc-9.12.2, -O1)`, its verb styled as a status. It
-  carries the profile, so no `Build profile:` line opens the build. A
-  build with nothing to do still says `Up to date`, and a build that
-  fails ends with its error, the line that matters, and no summary.
+  units in 2m 03s (ghc-9.12.2, -O1)`, its verb styled as a status. The
+  units are those that were out of date; the time is the build's, in
+  cargo's form (`4.21s`, and `2m 03s` from a minute on). It carries the
+  profile, so no `Build profile:` line opens the build. A build with
+  nothing to do still says `Up to date`, and a build that fails ends
+  with its error, the line that matters, and no summary.
 - *The list stays* where it is the answer: under `--dry-run`, and under
   `-v`, with each unit's steps.
 - *One event, many sinks.* The plan is an event in every mode, and

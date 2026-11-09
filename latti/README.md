@@ -517,9 +517,12 @@ Two modules of Lattice's own replace it:
   `-v`: Debug), writes each message as one locked, flushed line to stderr,
   and prefixes warnings and errors. `Message` is a sum type: `Text` for
   inherited code, and typed events for Lattice's own reports, a package's
-  status (`StatusEvent`, in place of cabal's `progressMessage`), the plan
-  (`PlanEvent`) and what happened to the lock (`LockEvent`). `styledLines`
-  renders each as lines of styled spans: the terminal shows them with
+  status (`StatusEvent`, in place of cabal's `progressMessage`, with the
+  reason a unit builds), the plan (`PlanEvent`), the end of a build that
+  built something (`FinishedEvent`) and what happened to the lock
+  (`LockEvent`). `styledLines` renders each as lines of styled spans, a
+  build's plan as none outside `--dry-run` and `-v`, since its units are
+  announced as they build: the terminal shows them with
   `lipstick` under `--color`, a build log as their plain text, and
   `--message-format json` renders
   as objects with their fields, one per line on stdout, plain messages
