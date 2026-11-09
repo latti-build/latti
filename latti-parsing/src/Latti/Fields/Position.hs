@@ -2,9 +2,9 @@
 
 -- | Source positions used as the annotation on parsed 'Latti.Fields.Field.Field's.
 --
--- Positions are 1-indexed @(row, column)@ pairs. The lexer counts columns in
--- bytes (with a correction for leading non-breaking spaces), so for non-ASCII
--- input columns can be approximate — see @GRAMMAR.md@.
+-- Positions are 1-indexed @(row, column)@ pairs. Columns count bytes, except
+-- that each non-breaking space in a line's indentation counts as one column,
+-- so for non-ASCII input columns can be approximate — see @GRAMMAR.md@.
 module Latti.Fields.Position
   ( Position (..)
   , incPos

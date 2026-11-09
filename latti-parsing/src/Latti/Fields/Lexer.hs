@@ -21,8 +21,8 @@
 -- This is a transcription of the Alex specification that @Cabal-syntax@ uses
 -- (@Distribution/Fields/Lexer.x@); the lexical grammar it implements is
 -- specified, implementation-independently, in @GRAMMAR.md@. The transcription
--- is deliberately literal: each @lex*@ function below corresponds to one Alex
--- start code, and Alex's longest-match/first-rule-wins resolution is worked out
+-- is deliberately literal: each @lexBol*@ and @lexIn*@ function below
+-- corresponds to one Alex start code, and Alex's longest-match/first-rule-wins resolution is worked out
 -- by hand at each decision point (see the comments on the individual
 -- functions).
 --
@@ -138,7 +138,7 @@ data LexWarningType
     LexWarningNBSP
   | -- | BOM at the start of the cabal file
     LexWarningBOM
-  | -- | Leading tags
+  | -- | A tab in a line's indentation
     LexWarningTab
   | -- | indentation decreases
     LexInconsistentIndentation
@@ -181,7 +181,7 @@ setMode m = put (fromEnum m)
 -------------------------------------------------------------------------------
 
 -- | Which lexing rules are in force. One constructor per Alex start code in
--- the original, in the same order.
+-- the original except @0@, which only skips the byte-order mark.
 data Mode
   = -- | start of a line, section context
     BolSection
@@ -703,8 +703,7 @@ lexicalError start = do
 ltest :: Mode -> String -> IO ()
 ltest mode s = traverse_ print (lexAll mode (B8.pack s))
 
--- | Run the lexer over a whole input from a given start mode. Exposed for
--- 'ltest' and for testing the lexer on its own.
+-- | Run the lexer over a whole input from a given start mode, for 'ltest'.
 lexAll :: Mode -> B.ByteString -> [Lexeme]
 lexAll mode input = runST $ do
   result <- runParserST (go id) () (fromEnum mode) input

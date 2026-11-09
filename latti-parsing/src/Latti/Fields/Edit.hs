@@ -420,8 +420,9 @@ fieldIndent = itemIndent . ItemField
 -- | Replace a field's whole value.
 --
 -- The shape is kept: a first line on the name's line stays there, and
--- continuation lines keep their indentation. An empty value takes the shape
--- of 'styleValueShape'. Comments between the old lines are dropped, because
+-- continuation lines keep their indentation. An empty value given one line
+-- puts it on the name's line; given more, it takes the shape of
+-- 'styleValueShape'. Comments between the old lines are dropped, because
 -- there is no old line left to attach them to; comments at the end of the
 -- value (Rule 2) are kept. An inline value takes at most one line. The
 -- whitespace after the colon of an empty value is kept as the padding before
@@ -585,8 +586,8 @@ setSectionArgs new (SectionItem ind name header body) = SectionItem ind name hea
 newDocument :: Style -> [NewItem] -> Document Token
 newDocument style = normalise . foldl add (Document [])
   where
-    -- Inserting at the end of the top level cannot fail: it is a layout
-    -- block, and nothing in it shares a line.
+    -- Inserting at the end of the top level cannot fail: a document is not
+    -- braced, and 'Last' goes in front of no item.
     add doc new = fromRight doc (insertItem style Last new doc)
 
 -------------------------------------------------------------------------------

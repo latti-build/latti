@@ -190,8 +190,9 @@ data Value tok
   | -- | The trivia between the colon and @{@; then @{@, 'Line' and trivia
     -- tokens, @}@.
     BracedValue [tok] (Braced tok [tok])
-  | -- | A non-layout context: 'Space' tokens and at most one 'Line', running
-    -- to the next brace.
+  | -- | A non-layout context: at most one 'Line', with the trivia in front
+    -- of it, which may hold newlines and comments, since that line may start
+    -- on a later line; empty if there is no line.
     InlineValue [tok]
   deriving (Eq, Show)
 

@@ -18,7 +18,8 @@
 -- grammar is unchanged — it is reproduced in "Latti.Fields.Parser", and
 -- specified in full in @GRAMMAR.md@ — and so is the shape of the code: each
 -- grammar function here corresponds to the like-named function in the
--- original. What each function returns is different: the tree it builds
+-- original, except 'fieldBraces' and 'bracedElements', which share the brace
+-- cases the original repeats. What each function returns is different: the tree it builds
 -- holds every token, trivia included, placed by the rules of
 -- "Latti.Fields.Placement" as it is built.
 --
@@ -34,17 +35,13 @@
 -- @lexToken@ is called in place of Parsec's @uncons@ and the lexer mode is just
 -- @flatparse@'s 'Int' state.
 --
--- Two consequences are worth knowing about:
---
--- * @flatparse@'s '<|>' /always/ backtracks, where Parsec only backtracks an
---   alternative that has not consumed input. Every point at which the original
---   was committed by having consumed a token is therefore marked here with an
---   explicit 'expect' (a @flatparse@ @cut@). Without them the parser would be
---   more permissive than @Cabal-syntax@ — an unterminated @{@ in a field value,
---   for instance, would quietly re-parse as literal field text.
---
--- * Errors are 'ParseError' values from this module, not Parsec's. Parsec is
---   not a dependency any more, so there is nothing to return; see 'ParseError'.
+-- One consequence is worth knowing about: @flatparse@'s '<|>' /always/
+-- backtracks, where Parsec only backtracks an alternative that has not
+-- consumed input. Every point at which the original was committed by having
+-- consumed a token is therefore marked here with an explicit 'expect' (a
+-- @flatparse@ @cut@). Without them the parser would be more permissive than
+-- @Cabal-syntax@ — an unterminated @{@ in a field value, for instance, would
+-- quietly re-parse as literal field text.
 module Latti.Fields.Grammar
   ( -- * Errors
     ParseError (..)
@@ -200,8 +197,6 @@ inLexerMode mode p = do
 
 -------------------------------------------------------------------------------
 -- Cabal file grammar
---
--- The grammar is set out in "Latti.Fields.Parser" and in GRAMMAR.md.
 -------------------------------------------------------------------------------
 
 -- | Top level of a file using cabal syntax: everything in it.
@@ -315,7 +310,7 @@ sectionLayoutOrBraces ilevel ind name header =
 -- | The body of a field, using either inline style or braces.
 --
 -- > fieldInlineOrBraces ::= '\n'? '{' content '}'
--- >                       | content
+-- >                       | line'?
 fieldInlineOrBraces :: [Token] -> Token -> [Token] -> Token -> Parser s (Item Token)
 fieldInlineOrBraces ind name bc colon =
   fieldBraces ind name bc colon
