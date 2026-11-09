@@ -131,15 +131,16 @@ build config rules g Database{databaseTraces, databaseFiles} targets = do
     files <- snapshotFileDigests (envFiles env)
     return (outcomes, Database traces files)
 
--- | The digest of a path: its producer's output, or the file itself.
+-- | The digest of a path, normalised: its producer's output, or the file
+-- itself.
 fetchPath :: Ord k => Env k a -> [k] -> FilePath -> IO (Either (Failure k) Digest)
-fetchPath env stack path = case producer (envGraph env) path of
+fetchPath env stack path = case producerOfNormalised (envGraph env) path of
     Just k ->
         fetchKey env stack k >>= \case
             Left (Cycle c) -> return (Left (Cycle c))
             Left Stopped -> return (Left Stopped)
             Left _ -> return (Left (Upstream k))
-            Right outs -> case Map.lookup (normalise path) outs of
+            Right outs -> case Map.lookup path outs of
                 Just d -> return (Right d)
                 -- Unreachable: a producer that returned wrote every output.
                 Nothing -> return (Left (Upstream k))
@@ -176,25 +177,24 @@ fetchKey env@Env{envSlots} stack k
 -- reported here, the one place that knows it.
 runTask :: forall k a. Ord k => Env k a -> [k] -> k -> IO (Either (Failure k) Outputs)
 runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, envFiles, envJobs, envStopped} stack k =
-    case lookupAction envGraph k of
+    case lookupNode envGraph k of
         Nothing -> finish (Left (UnknownKey k))
-        Just a -> do
+        Just (a, Paths{pathsInputs, pathsOrderOnly, pathsOutputs, pathsDiscovery}) -> do
             -- The static edges, all at once; the order-only ones only for
             -- their failures.
-            statics <- forConcurrently (map normalise (ruleInputs rules a)) fetchNamed
-            orders <- forConcurrently (map normalise (ruleOrderOnly rules a)) fetchNamed
+            statics <- forConcurrently pathsInputs fetchNamed
+            orders <- forConcurrently pathsOrderOnly fetchNamed
             -- Then the one monadic step: the edge file, and what it names.
-            edges <- case ruleDiscovery rules a of
+            edges <- case pathsDiscovery of
                 Nothing -> return (Right [])
                 Just file -> do
-                    let file' = normalise file
-                    r <- fetchNamed file'
+                    r <- fetchNamed file
                     case r of
                         (_, Left f) -> return (Left f)
                         (_, Right d) -> do
                             added <- map normalise <$> ruleReadEdges rules a
                             fetched <- forConcurrently added fetchNamed
-                            return (Right ((file', Right d) : fetched))
+                            return (Right ((file, Right d) : fetched))
             case edges >>= \added -> maybe (Right added) Left (firstFailure (statics ++ orders ++ added)) of
                 Left f -> finish (Left f)
                 Right added -> do
@@ -221,7 +221,7 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                                 Just (Left e) -> finish (Left (ActionFailed e))
                                 Just (Right ()) -> do
                                     discovered <- map normalise <$> ruleDiscovered rules a
-                                    recorded <- recordRun envFiles inputs (map normalise (ruleOutputs rules a)) discovered
+                                    recorded <- recordRun envFiles inputs pathsOutputs discovered
                                     case recorded of
                                         Left missing -> finish (Left (OutputNotWritten missing))
                                         Right trace -> do
@@ -276,8 +276,11 @@ data Status k
     deriving (Eq, Show)
 
 -- | The build's decisions without the build: for every key the targets
--- need, whether it would run. Sequential, and nothing is written.
-check :: forall k a. Ord k => Rules k a -> Graph k a -> Database k -> [k] -> IO (Map k (Status k))
+-- need, whether it would run. Sequential, and nothing is written but the
+-- returned database, whose file digests are refreshed where a file's stamp
+-- changed and its traces are the ones given. When every key is 'Current',
+-- 'build' would run nothing and return this database.
+check :: forall k a. Ord k => Rules k a -> Graph k a -> Database k -> [k] -> IO (Map k (Status k), Database k)
 check rules g Database{databaseTraces, databaseFiles} targets = do
     files <- newFileDigests databaseFiles
     memo <- newIORef Map.empty
@@ -292,12 +295,10 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                     return r
 
         compute :: k -> IO (Status k, Maybe Outputs)
-        compute k = case lookupAction g k of
+        compute k = case lookupNode g k of
             Nothing -> return (Stale NeverBuilt, Nothing)
-            Just a -> do
-                let statics = map normalise (ruleInputs rules a)
-                    orders = map normalise (ruleOrderOnly rules a)
-                    discovery = map normalise (maybeToList (ruleDiscovery rules a))
+            Just (a, Paths{pathsInputs = statics, pathsOrderOnly = orders, pathsDiscovery}) -> do
+                let discovery = maybeToList pathsDiscovery
                 staticsD <- forM statics pathDigest
                 ordersD <- forM orders pathDigest
                 discoveryD <- forM discovery pathDigest
@@ -305,7 +306,7 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                     s : _ -> return (s, Nothing)
                     [] -> do
                         -- The edge file is current, so what it names is.
-                        added <- case ruleDiscovery rules a of
+                        added <- case pathsDiscovery of
                             Nothing -> return []
                             Just _ -> map normalise <$> ruleReadEdges rules a
                         addedD <- forM added pathDigest
@@ -322,9 +323,10 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                                     UpToDate outs -> (Current, Just outs)
                                     Rebuild reason -> (Stale reason, Nothing)
 
-        -- A path's digest now, or the status that stops the question.
+        -- A normalised path's digest now, or the status that stops the
+        -- question.
         pathDigest :: FilePath -> IO (Either (Status k) Digest)
-        pathDigest p = case producer g p of
+        pathDigest p = case producerOfNormalised g p of
             Just k ->
                 statusOf k >>= \case
                     (Current, Just outs) | Just d <- Map.lookup p outs -> return (Right d)
@@ -332,4 +334,6 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
             Nothing -> maybe (Left (Stale (InputMissing p))) Right <$> fileDigest files p
 
     mapM_ statusOf targets
-    Map.map fst <$> readIORef memo
+    statuses <- Map.map fst <$> readIORef memo
+    files' <- snapshotFileDigests files
+    return (statuses, Database databaseTraces files')

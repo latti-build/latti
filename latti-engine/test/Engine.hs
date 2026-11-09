@@ -22,8 +22,10 @@ import Data.IORef
 import Data.List (isInfixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
+import Data.Time (UTCTime (..), fromGregorian)
 import Latti.Engine
-import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile, setModificationTime)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (readFile')
@@ -163,9 +165,14 @@ buildWorldWith keepGoing World{wDir, wRules, wGraph, wRuns, wEvents} targets = d
     return (result, ran)
 
 checkWorld :: World -> [String] -> IO (Map String (Status String))
-checkWorld World{wDir, wRules, wGraph} targets = do
+checkWorld w targets = fst <$> checkWorldDatabase w targets
+
+-- | The dry run with the database it returns, and the one it was given.
+checkWorldDatabase :: World -> [String] -> IO (Map String (Status String), (Database String, Database String))
+checkWorldDatabase World{wDir, wRules, wGraph} targets = do
     db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> "db")
-    check wRules wGraph db targets
+    (statuses, db') <- check wRules wGraph db targets
+    return (statuses, (db, db'))
 
 reasonsOf :: World -> IO (Map String Reason)
 reasonsOf World{wEvents} = do
@@ -228,6 +235,7 @@ cases :: [World -> IO Bool]
 cases =
     [ firstBuild
     , secondBuildIsFresh
+    , touchedSourceRefreshed
     , editReachesDependents
     , earlyCutoff
     , discoveredInput
@@ -274,6 +282,21 @@ secondBuildIsFresh w = do
         [ ("nothing ran", null ran)
         , ("every good key fresh", all (\k -> outcomeIs result k isFresh) good)
         , ("sem fresh too", outcomeIs result "sem" isFresh)
+        ]
+
+-- | a is written again with the same bytes: the dry run finds everything
+-- current, and the database it returns has a's new stamp, so that a build
+-- that runs nothing can keep it without hashing a again.
+touchedSourceRefreshed :: World -> IO Bool
+touchedSourceRefreshed w@World{wDir} = do
+    let a = wDir </> "a.txt"
+    setModificationTime a (UTCTime (fromGregorian 2001 1 1) 0)
+    (statuses, (before, after)) <- checkWorldDatabase w good
+    let stampIn db = fst <$> Map.lookup a (databaseFiles db)
+    checkAll
+        "touched source"
+        [ ("every good key current", all (\k -> Map.lookup k statuses == Just Current) good)
+        , ("a's stamp refreshed", stampIn before /= stampIn after && isJust (stampIn after))
         ]
 
 -- | b changes: cat, dyn (b is an edge), sem and its dependents rerun; the

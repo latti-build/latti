@@ -60,3 +60,4 @@ test-suite engine
         , directory
         , filepath
         , latti-engine
+        , time

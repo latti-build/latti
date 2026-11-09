@@ -18,10 +18,13 @@ module Latti.Engine.Rules (
     -- * The graph
     Graph,
     GraphError (..),
+    Paths (..),
     graph,
     graphActions,
     lookupAction,
+    lookupNode,
     producer,
+    producerOfNormalised,
 ) where
 
 import Control.Monad (foldM)
@@ -58,11 +61,21 @@ data Rules k a = Rules
     -- digests complete its trace.
     }
 
--- | The actions, by key, and the producer of every output path. Paths are
--- kept normalised.
+-- | The actions, by key, each with its paths, and the producer of every
+-- output path. Every path is normalised once, here, so that the build and
+-- the dry run, which look each one up several times, never normalise a
+-- path the graph names.
 data Graph k a = Graph
-    { graphActions :: Map k a
+    { graphNodes :: Map k (a, Paths)
     , graphProducers :: Map FilePath k
+    }
+
+-- | An action's paths, as its 'Rules' give them, normalised.
+data Paths = Paths
+    { pathsInputs :: [FilePath]
+    , pathsOrderOnly :: [FilePath]
+    , pathsOutputs :: [FilePath]
+    , pathsDiscovery :: Maybe FilePath
     }
 
 data GraphError k
@@ -81,33 +94,51 @@ data GraphError k
 graph :: forall k a. Ord k => Rules k a -> [a] -> Either (GraphError k) (Graph k a)
 graph rules actions = do
     byKey <- foldM addAction Map.empty actions
-    producers <- foldM addOutputs Map.empty actions
-    let g = Graph{graphActions = byKey, graphProducers = producers}
-    case staticCycle rules g of
+    producers <- foldM addOutputs Map.empty (Map.toList byKey)
+    let g = Graph{graphNodes = byKey, graphProducers = producers}
+    case staticCycle g of
         Just cycle' -> Left (StaticCycle cycle')
         Nothing -> Right g
   where
     addAction m a =
         let k = ruleKey rules a
-         in if Map.member k m then Left (DuplicateKey k) else Right (Map.insert k a m)
-    addOutputs m a = foldM (addOutput (ruleKey rules a)) m (ruleOutputs rules a)
-    addOutput k m path =
-        let p = normalise path
-         in case Map.lookup p m of
-                Just k' -> Left (DuplicateProducer p k' k)
-                Nothing -> Right (Map.insert p k m)
+         in if Map.member k m then Left (DuplicateKey k) else Right (Map.insert k (a, pathsOf a) m)
+    pathsOf a =
+        Paths
+            { pathsInputs = map normalise (ruleInputs rules a)
+            , pathsOrderOnly = map normalise (ruleOrderOnly rules a)
+            , pathsOutputs = map normalise (ruleOutputs rules a)
+            , pathsDiscovery = normalise <$> ruleDiscovery rules a
+            }
+    addOutputs m (k, (_, paths)) = foldM (addOutput k) m (pathsOutputs paths)
+    addOutput k m p = case Map.lookup p m of
+        Just k' -> Left (DuplicateProducer p k' k)
+        Nothing -> Right (Map.insert p k m)
+
+-- | The actions, by key.
+graphActions :: Graph k a -> Map k a
+graphActions Graph{graphNodes} = Map.map fst graphNodes
 
 lookupAction :: Ord k => Graph k a -> k -> Maybe a
-lookupAction Graph{graphActions} k = Map.lookup k graphActions
+lookupAction g k = fst <$> lookupNode g k
+
+-- | An action and its paths.
+lookupNode :: Ord k => Graph k a -> k -> Maybe (a, Paths)
+lookupNode Graph{graphNodes} k = Map.lookup k graphNodes
 
 -- | The action that writes a path, if any; otherwise the path is a source.
 producer :: Ord k => Graph k a -> FilePath -> Maybe k
-producer Graph{graphProducers} path = Map.lookup (normalise path) graphProducers
+producer g = producerOfNormalised g . normalise
+
+-- | 'producer' of a path that is normalised already, such as one of an
+-- action's 'Paths'.
+producerOfNormalised :: Ord k => Graph k a -> FilePath -> Maybe k
+producerOfNormalised Graph{graphProducers} path = Map.lookup path graphProducers
 
 -- | A depth-first search over the static edges. The result is the cycle,
 -- closed: the first key appears at both ends.
-staticCycle :: forall k a. Ord k => Rules k a -> Graph k a -> Maybe [k]
-staticCycle rules g@Graph{graphActions} = go Set.empty (Map.keys graphActions)
+staticCycle :: forall k a. Ord k => Graph k a -> Maybe [k]
+staticCycle g@Graph{graphNodes} = go Set.empty (Map.keys graphNodes)
   where
     go :: Set k -> [k] -> Maybe [k]
     go _ [] = Nothing
@@ -122,8 +153,8 @@ staticCycle rules g@Graph{graphActions} = go Set.empty (Map.keys graphActions)
         | otherwise = Set.insert k <$> foldM (\d -> visit d (k : stack)) done (dependencies k)
 
     dependencies :: k -> [k]
-    dependencies k = case Map.lookup k graphActions of
+    dependencies k = case Map.lookup k graphNodes of
         Nothing -> []
-        Just a ->
-            mapMaybe (producer g) $
-                ruleInputs rules a ++ ruleOrderOnly rules a ++ maybeToList (ruleDiscovery rules a)
+        Just (_, Paths{pathsInputs, pathsOrderOnly, pathsDiscovery}) ->
+            mapMaybe (producerOfNormalised g) $
+                pathsInputs ++ pathsOrderOnly ++ maybeToList pathsDiscovery

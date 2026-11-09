@@ -58,7 +58,7 @@ import GHC.Clock (getMonotonicTime)
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
 import Latti.Console (Console)
-import Latti.Build (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
+import Latti.Build (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, Checked (..), UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, prepareGraph, saveTraces)
 import Latti.Export (planGraph, resolveGraph)
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -320,16 +320,21 @@ buildSelected logger ctx@BaseContext{..} console optDryRun optVerbose reportUpTo
     -- The test runs asked for run every time.
     demandTests graph
     traces <- loadTraces logger ctxDistDirLayout
-    statuses <- checkGraph logger ctxBuildSettings env traces graph
+    prepared <- prepareGraph logger ctxBuildSettings env graph
+    Checked{checkedUnits = statuses, checkedCurrent, checkedDatabase, checkedRefreshed} <- checkGraph prepared traces
     let stale = Map.filter (\s -> case s of UnitStale _ -> True; UnitUpToDate -> False) statuses
     unless (not reportUpToDate && Map.null stale) $
         printPlan logger optVerbose ctx optDryRun (envShared env) prunedPlan builds stale
 
-    -- Phase 5: do it. The traces are kept before the failures are
-    -- reported, which exits: a failed build ends with its error.
-    unless optDryRun $ do
+    -- Phase 5: do it, unless the dry run found nothing to do, when the
+    -- build would run nothing and keep the database the dry run returned.
+    -- The traces are kept before the failures are reported, which exits: a
+    -- failed build ends with its error.
+    when (not optDryRun && checkedCurrent && checkedRefreshed) $
+        saveTraces ctxDistDirLayout checkedDatabase
+    unless (optDryRun || checkedCurrent) $ do
         start <- getMonotonicTime
-        (buildOutcomes, traces') <- buildGraph logger console (Map.mapMaybe reason stale) ctxBuildSettings env traces graph
+        (buildOutcomes, traces') <- buildGraph console (Map.mapMaybe reason stale) prepared checkedDatabase
         saveTraces ctxDistDirLayout traces'
         reportBuildFailures optVerbose prunedPlan buildOutcomes
         end <- getMonotonicTime

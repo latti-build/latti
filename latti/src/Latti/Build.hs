@@ -33,8 +33,11 @@ module Latti.Build (
     loadTraces,
     saveTraces,
     demandTests,
+    Prepared,
+    prepareGraph,
     buildGraph,
     checkGraph,
+    Checked (..),
     UnitStatus (..),
 
     -- * Build outcomes
@@ -531,12 +534,32 @@ saveTraces layout db = do
     createDirectoryIfMissing True (takeDirectory (tracesFile layout))
     saveDatabase (tracesFile layout) db
 
--- | What the engine needs to run a graph.
-newRuntime :: Logger -> Maybe Console -> Map UnitId String -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
-newRuntime logger live reasons settings BuildEnvironment{envShared} g = do
+-- | What the engine needs to run a graph, without a live area or reasons:
+-- the build adds those.
+newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
+newRuntime logger settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
     started <- newIORef Set.empty
-    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra started reasons <$> newMVar () <*> pure (graphRoot g) <*> pure live
+    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra started Map.empty <$> newMVar () <*> pure (graphRoot g) <*> pure Nothing
+
+-- | A graph ready for the engine, made once for the dry run and the build
+-- that follows it: the runtime, which walks the workspace units' source
+-- trees, the engine's graph, which checks the action graph, and the
+-- targets.
+data Prepared = Prepared
+    { preparedGraph :: Graph FilePath
+    , preparedRuntime :: Runtime
+    , preparedEngine :: Engine.Graph EdgeKey (Edge FilePath)
+    , preparedTargets :: [EdgeKey]
+    }
+
+prepareGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Prepared
+prepareGraph logger settings env g = do
+    rt <- newRuntime logger settings env g
+    engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
+    -- The targets whose producer the engine graph has: a unit's outputs
+    -- are its edges', so all of them.
+    return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine) (targetsOf g)}
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [EdgeKey]
@@ -552,11 +575,10 @@ demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibl
 -- why each unit builds, from 'checkGraph', which the unit's @Building@
 -- line says. Returns what happened to each unit, for the failure report,
 -- and the traces to keep.
-buildGraph :: Logger -> Maybe Console -> Map UnitId String -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
-buildGraph logger live reasons settings env db g = do
-    rt <- newRuntime logger live reasons settings env g
-    engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
-    let config =
+buildGraph :: Maybe Console -> Map UnitId String -> Prepared -> Database EdgeKey -> IO (BuildOutcomes, Database EdgeKey)
+buildGraph live reasons Prepared{preparedGraph = g, preparedRuntime, preparedEngine = engine, preparedTargets = targets} db = do
+    let rt@Runtime{rtLogger = logger, rtSettings = settings} = preparedRuntime{rtLive = live, rtReasons = reasons}
+        config =
             Config
                 { configJobs = buildSettingNumJobs settings
                 , configKeepGoing = buildSettingKeepGoing settings
@@ -566,9 +588,6 @@ buildGraph logger live reasons settings env db g = do
                     Finished _ _ -> return ()
                 }
         describe k = maybe k edgeDescription (lookupAction engine k)
-        -- The targets whose producer the engine graph has: a unit's
-        -- outputs are its edges', so all of them.
-        targets = mapMaybe (producer engine) (targetsOf g)
     (result, db') <- build config (edgeRules rt) engine db targets
     outcomes <- traverse (either (fmap Left . withLogTail) (pure . Right)) (unitOutcomes rt g result)
     return (outcomes, db')
@@ -651,15 +670,35 @@ data UnitStatus
     = UnitUpToDate
     | UnitStale String
 
+-- | What the dry run found.
+data Checked = Checked
+    { checkedUnits :: Map UnitId UnitStatus
+    -- ^ What a build would do to each unit.
+    , checkedCurrent :: Bool
+    -- ^ Every edge the targets need is up to date: a build would run
+    -- nothing, and need not be started.
+    , checkedDatabase :: Database EdgeKey
+    -- ^ The database given, with the digests of the files whose stamp
+    -- changed refreshed: what a build starts from.
+    , checkedRefreshed :: Bool
+    -- ^ Whether any digest was refreshed, so that the database is worth
+    -- keeping even when nothing builds.
+    }
+
 -- | What a build would do to each unit: the first of its edges that
 -- would run, and why, or that a dependency would.
-checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (Map UnitId UnitStatus)
-checkGraph logger settings env db g = do
-    rt <- newRuntime logger Nothing Map.empty settings env g
-    engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
-    let targets = mapMaybe (producer engine) (targetsOf g)
-    statuses <- check (edgeRules rt) engine db targets
-    return $
+checkGraph :: Prepared -> Database EdgeKey -> IO Checked
+checkGraph Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = targets} db = do
+    (statuses, db') <- check (edgeRules rt) engine db targets
+    return
+        Checked
+            { checkedUnits = units statuses
+            , checkedCurrent = all (== Current) statuses
+            , checkedDatabase = db'
+            , checkedRefreshed = databaseFiles db' /= databaseFiles db
+            }
+  where
+    units statuses =
         Map.fromList
             [ (installedUnitId unit, status)
             | UnitGraph{unitGraphUnit = unit, unitGraphEdges} <- graphUnits g
