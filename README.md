@@ -65,7 +65,7 @@ every way the prototype differs from cabal-install.
 
 | directory | what it is |
 |---|---|
-| [`latti/`](latti/README.md) | The `latti` executable: cabal-install's planner and builder with the rest of cabal-install cut away, replaced piece by piece by Lattice's own `Latti.*` modules. Resolves with PubGrub, reads every `.cabal` file through `cabal-parsing-description`, runs its builds through `latti-engine`. |
+| [`latti/`](latti/README.md) | The `latti` executable: cabal-install's planner with the rest of cabal-install cut away, replaced piece by piece by Lattice's own `Latti.*` modules. Resolves with PubGrub, reads every `.cabal` file through `cabal-parsing-description`, runs its builds through `latti-engine`. |
 | [`latti-engine/`](latti-engine/README.md) | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a graph whose edges are paths. Generic in the action type; nothing of Cabal or GHC in it. |
 | [`latti-parsing/`](latti-parsing/README.md) | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to fields and sections, plus a lossless syntax tree for exact printing and editing. Depends only on GHC's boot libraries. [`GRAMMAR.md`](latti-parsing/GRAMMAR.md) is the grammar, [`EXACT.md`](latti-parsing/EXACT.md) the editing design. |
 | [`cabal-parsing-description/`](cabal-parsing-description/README.md) | From fields to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s field grammars unchanged. |
@@ -91,7 +91,7 @@ from Hackage. The toolchain is GHC 9.12.2 and cabal from ghcup, plus
 ```console
 $ cabal build all
 $ cabal test all                 # every package's suites; no reference parser needed
-$ cabal run latti-projects       # end-to-end: builds latti/test/projects from an empty .latti; needs ninja and network
+$ cabal run latti-projects       # end-to-end: builds latti/test/projects from an empty .latti; needs network, and ninja for the export check
 ```
 
 The parsers are checked against the implementation they replace. The bar

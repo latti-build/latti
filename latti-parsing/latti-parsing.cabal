@@ -10,9 +10,13 @@ description:
 
     The combinators are vendored, not depended on: the field layer is part of
     @Cabal-syntax@, a GHC boot package, and boot packages may only depend on
-    boot packages. Only @base@ and @bytestring@ are needed at the parsing layer.
+    boot packages. Every dependency of this package is a boot package.
 
     The grammar is unchanged; see @GRAMMAR.md@.
+
+    The parser also builds a lossless syntax tree that renders back byte for
+    byte. The editing modules add, remove and rewrite fields and sections in
+    the style of the surrounding file; see @EXACT.md@.
 
 -- Four modules (Field, Internal, Position, Pretty) are taken from
 -- Cabal-syntax, with little more than the module names changed, so this
@@ -45,9 +49,10 @@ library
     ghc-options:      -O2
     hs-source-dirs:   src
     default-language: Haskell2010
-    -- The counterparts of the Cabal-syntax modules that describe the fields
-    -- format itself: everything needed to parse a cabal file and read the
-    -- result. Cabal-syntax also exposes Distribution.Fields.Lexer, which here
+    -- Field, Parser, Position and Pretty are the counterparts of the
+    -- Cabal-syntax modules that describe the fields format itself; Syntax,
+    -- Cursor, Edit, Optics and Style are the lossless tree and its editing
+    -- (EXACT.md). Cabal-syntax also exposes Distribution.Fields.Lexer, which here
     -- would leak the parser's internals; .LexerMonad, whose warning types
     -- .Parser exports here; and .ConfVar, .ParseResult and the rest of
     -- Distribution.Parsec, which belong to the package-description layer.

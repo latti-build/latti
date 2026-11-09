@@ -1,5 +1,6 @@
-# GitHub Pages for latti-build/latti.  Change this if the site moves to a
-# custom domain; every URL on the site is built from it.
+# GitHub Pages for latti-build/latti, where CI's pages job publishes the
+# Haddock documentation; the site needs a URL of its own before it is
+# deployed (README.md, "Publishing").  Every URL on the site is built from it.
 base_url = "https://latti-build.github.io/latti"
 
 title = "Lattice"

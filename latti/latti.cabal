@@ -1,12 +1,12 @@
 cabal-version: 3.6
 name:          latti
 version:       0.1.0.0
-synopsis:      Prototype Lattice build tool, built on cabal-install's planner and builder
+synopsis:      Prototype Lattice build tool, built on cabal-install's planner
 description:
-    A command-line build tool around cabal-install's @ProjectPlanning@ and
-    @ProjectBuilding@, with the rest of cabal-install cut away: a small
-    command line, a reader for a subset of @cabal.project@, and this
-    repository's own @.cabal@ parser. See README.md.
+    A command-line build tool around cabal-install's @ProjectPlanning@, with
+    the rest of cabal-install cut away: a small command line, a reader for a
+    subset of @cabal.project@, this repository's own @.cabal@ parser, and
+    @latti-engine@ to run the build. See README.md.
 
     This is a prototype. It carries the build code of the Cabal library as
     source and runs it, and the types of cabal-install-solver, which
@@ -294,9 +294,10 @@ executable latti
       , latti
 
 -- End to end: builds each project under test/projects with the latti
--- executable against an empty store, and checks that a second run is up to
--- date. Needs GHC and the Hackage index, and downloads what it lacks, so it
--- is run by hand (`cabal run latti-projects`), not by `cabal test`.
+-- executable from an empty build directory, and checks that a second run is
+-- up to date. Needs GHC and network, since it downloads the Hackage index
+-- and the packages it lacks, and ninja for the export check, which it skips
+-- without ninja. So it is run by hand (`cabal run latti-projects`), not by `cabal test`.
 -- test/projects/README.md says what each project covers.
 executable latti-projects
     import:           warnings
