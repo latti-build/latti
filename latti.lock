@@ -2,7 +2,7 @@
 lock-version: 2
 compiler: ghc-9.12.2
 platforms: x86_64-linux
-index-state: 2026-11-09T05:08:26Z
+index-state: 2026-11-09T09:46:15Z
 
 package Cabal-syntax
     version: 3.18.2.0
@@ -397,6 +397,13 @@ package latti-parsing
     version: 0.1.0.0
     source: path latti-parsing
 
+package lipstick
+    version: 0.1.0.0
+    source: hackage
+    revision: 0
+    cabal-hash: sha256:0e8ed8391b7171180c2eb39d5f046bfddc66575651b1b62587e3c78a4753575a
+    tarball-hash: sha256:0214b71722535d8531c8f1768f5469378f1122ed8626e41169ebd24ff7895008
+
 package math-functions
     version: 0.3.4.4
     source: hackage
@@ -570,6 +577,13 @@ package tasty
     cabal-hash: sha256:2065ef38e061551c7e3a997c4a4eac1b68dbf0553cc6177f01c8f7982f4cd375
     tarball-hash: sha256:c76120141bd61c4418b3ed5efc5fe3094186d47cfe12d7be552320139f52c6c7
     flags: +unix
+
+package terminal-size
+    version: 0.3.4
+    source: hackage
+    revision: 1
+    cabal-hash: sha256:21d7f1320eeb86177e860ec07a3d8e7510977b1b415a96ebb62ee4ad72955770
+    tarball-hash: sha256:b0f070d6926cdaacf3a412c5518e5c23afca1e0ed00808a5328c96e468b67f49
 
 package text-iso8601
     version: 0.2.0.0

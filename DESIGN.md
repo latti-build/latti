@@ -1927,7 +1927,8 @@ directories (XDG on Unix, the known folders on Windows, §14).
 **Implemented.** In practice: human-readable output by default and a
 machine-readable form on request, primary output on stdout and messages
 on stderr, colour and progress only on a terminal and never under
-`NO_COLOR`, exit code zero only on success, standard flag names
+`NO_COLOR` unless `--color always` asks for it ("Terminal output"
+below), exit code zero only on success, standard flag names
 (`--help`, `--version`, `--quiet`, `--verbose`, `--dry-run`), no prompts
 when stdin is not a terminal, and error messages that say what went
 wrong and what to do about it.
@@ -1949,7 +1950,8 @@ wrong and what to do about it.
   preserving formatting, through the editing layer below), `upgrade`,
   `tree`, `why`, `sdist`, `tool run` (the `uvx` analogue), `--watch` on
   `build` and `test`, shell completions. Cargo-like output: one line per
-  package, errors rendered once.
+  package in place of the plan's list, a closing summary, errors rendered
+  once (how the lines are styled is settled: "Terminal output" below).
 
 ### `latti run`
 
@@ -2150,14 +2152,78 @@ Holding a package's output in memory to show it only on failure is a
 further sink and changes nothing upstream. So is `--message-format
 json`: one JSON object per line on stdout, where machine-readable output
 belongs; a plain message is `{"type": "message", "severity", "text"}`,
-and Lattice's own events, the plan and what happened to the lock, are
-objects with their fields, which the terminal renders as the lines cabal
-prints.
+and Lattice's own events, a package's status (`{"type": "status",
+"status", "package"}`, the status being `downloading`, `downloaded` or
+`building`), the plan and what happened to the lock, are objects with
+their fields, which the terminal renders as "Terminal output" below
+describes.
 
 *Rejected:* cabal's `Verbosity`, which makes the producer decide
 threshold, format and destination at once, writes notices to stdout,
 stores the verbosity inside its exceptions, and shares its handles
 between messages and child output.
+
+### Terminal output
+
+**Implemented. The terminal sink styles messages after cargo and uv,
+with `lipstick`.** cabal styles none of its own output. stack colours
+its messages and lets the user restyle them. cargo and uv right-align a
+bold green verb (`Compiling`, `Finished`), print `error:` in bold red
+and `warning:` in bold yellow, and dim the detail. Lattice does what
+cargo and uv do:
+
+- *What is styled.* A package's status is its verb in bold green,
+  right-aligned in twelve columns (`Downloading`, `Downloaded`,
+  `Building`), then the package id. `error:` is bold red and `warning:`
+  bold yellow. In the plan, the package id is bold and the reason it is
+  built, its steps under `-v` and the hint about `-v` are dim; `Up to
+  date` is bold green. In what happened to the lock, the file is bold
+  and each change takes the colour of its marker: green `+`, red `-`,
+  yellow `~`. The help's headings are bold. Argument errors, which come
+  before the logger exists, are rendered as the logger renders an error.
+- *How.* Only the sixteen named colours, plus bold and dim. The
+  terminal's theme maps them, so the styles read on light and dark
+  backgrounds alike, and a user who wants other colours changes the
+  theme. No borders, boxes or tables, and no emoji: one record per
+  line, which `grep` reads. Messages keep their natural width and are
+  never wrapped, as the Logging section requires.
+- *When.* `--color WHEN`, with `auto`, the default, `always` or `never`.
+  `auto` styles a stream that is a terminal whose `TERM` is not `dumb`,
+  drops the colours but keeps bold and dim under a non-empty `NO_COLOR`,
+  and styles a stream that is not a terminal under `CLICOLOR_FORCE`
+  (unless it is `0`). `always` styles even under `NO_COLOR`, since a
+  flag is more specific than the environment. `never` writes no escape
+  sequence at all. Messages and help are checked separately, on stderr
+  and stdout. `FORCE_COLOR` is not read; `CLICOLOR_FORCE` is the one
+  override.
+- *Detected once, never asked.* The sink detects what stderr shows when
+  it is built and never queries the terminal: the query reads stdin,
+  which belongs to the program under `latti run`, and costs a round trip
+  before the first message.
+- *Plain is exact.* Without escape sequences, a message is its plain
+  text, byte for byte, which is also what a build log holds.
+  `--message-format json`, `latti plan`'s output and the stdout of
+  `latti run` are never styled.
+- *The library.* `lipstick`, from Hackage. It also switches on the
+  Windows console's escape sequences (§14).
+
+*Departure from clig.dev:* `--color WHEN` rather than `--no-color`, in
+the spelling of cargo, uv, git, ripgrep and GNU `ls`; one flag covers
+both directions.
+
+*Rejected:*
+
+- *Hex or 256-colour brand colours:* they ignore the user's theme and
+  fail on one of light and dark backgrounds.
+- *Asking the terminal for its background:* it reads stdin, which
+  `latti run` hands to the program, and only matters for colours
+  outside the sixteen.
+- *Wrapping messages to the terminal's width:* it breaks `grep` and
+  copying, for no gain on a line-oriented log.
+- *User-configurable styles, as stack's `--stack-colors`:* the sixteen
+  colours are already the user's, through the theme.
+- *Reading `FORCE_COLOR`:* `CLICOLOR_FORCE` and `--color always`
+  already cover it.
 
 ### Editing files in place
 

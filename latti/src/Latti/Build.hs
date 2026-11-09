@@ -53,7 +53,7 @@ import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
 import Latti.Export
 import Latti.Invocation (EnvValue, resolveEnvironment)
-import Latti.Logger (Logger, logDebug, logWarn)
+import Latti.Logger (Logger, Status (..), logDebug, logStatus, logWarn)
 import Latti.Process (Stdio, detached, runProcess, terminal, withBuildLog)
 import Latti.ResponseFile (withResponseFile)
 import Latti.Tarball (extractTarGzFile)
@@ -66,7 +66,6 @@ import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
 import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride)
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
-import Distribution.Client.Utils (ProgressPhase (..), progressMessage)
 import Distribution.Package (PackageId, UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', ordNub, removeFileForcibly, toUTF8LBS, writeFileAtomic)
@@ -276,7 +275,7 @@ runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole, rtUnitO
                     createDirectoryIfMissing True (takeDirectory f)
                     removeFileForcibly f
                 when (buildSettingNumJobs rtSettings > 1 && not (elabLocalToProject (unitPlan unit))) $
-                    progressMessage rtLogger ProgressBuilding (prettyShow (packageId unit))
+                    logStatus rtLogger Building (prettyShow (packageId unit))
             case (edgePool, logFile) of
                 (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
                 (_, Just f) -> withBuildLog rtLogger f run

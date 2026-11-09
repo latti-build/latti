@@ -34,9 +34,10 @@ latti update                        # refresh the Hackage index
 
 Targets are `PKG`, `PKG:lib`, `PKG:NAME` or `PKG:KIND:NAME`, with KIND one of
 `lib`, `flib`, `exe`, `test`, `bench`. The options are `-q`, `-v`, `-vv`,
-`-j[N]`, `-w PATH`, `--dry-run`, `--locked`, `--keep-going`, `--offline`
-and `--message-format json`. `latti --help` lists them. Messages go to
-stderr; `-q` keeps only warnings and errors, and quiets the tools too, `-v`
+`-j[N]`, `-w PATH`, `--dry-run`, `--locked`, `--keep-going`, `--offline`,
+`--color auto|always|never` and `--message-format json`. `latti --help`
+lists them. Messages go to stderr, styled on a terminal (`DESIGN.md` §13,
+"Terminal output"); `-q` keeps only warnings and errors, and quiets the tools too, `-v`
 adds what latti is doing, and `-vv` also makes the tools verbose. With
 `--message-format json` every message is one JSON object on stdout instead
 (see [Logging](#logging)).
@@ -512,9 +513,12 @@ Two modules of Lattice's own replace it:
   line: it drops what is below the threshold (`-q`: Warning; default: Info;
   `-v`: Debug), writes each message as one locked, flushed line to stderr,
   and prefixes warnings and errors. `Message` is a sum type: `Text` for
-  inherited code, and typed events for Lattice's own reports, the plan
-  (`PlanEvent`) and what happened to the lock (`LockEvent`), which the terminal
-  renders as the lines cabal printed and `--message-format json` renders
+  inherited code, and typed events for Lattice's own reports, a package's
+  status (`StatusEvent`, in place of cabal's `progressMessage`), the plan
+  (`PlanEvent`) and what happened to the lock (`LockEvent`). `styledLines`
+  renders each as lines of styled spans: the terminal shows them with
+  `lipstick` under `--color`, a build log as their plain text, and
+  `--message-format json` renders
   as objects with their fields, one per line on stdout, plain messages
   included as `{"type": "message", "severity", "text"}`. There is no notice level: cabal's
   `notice` is Info here, its `info` and `debug` are Debug. A sink that needs

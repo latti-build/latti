@@ -9,14 +9,15 @@
 module Main (main) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Latti.Logger (Logger, Severity (..), jsonLogger, logError, terminalLogger)
+import Latti.Logger (ColorChoice (..), Line, Logger, Message (..), Severity (..), jsonLogger, logError, renderEnv, styledLines, terminalLogger, toTerminal)
+import Lipstick (bold)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, catches, throwIO)
 import Control.Monad (unless, when)
 import Data.List (intercalate)
 import System.Console.GetOpt
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.IO (hPutStr, hPutStrLn, stderr, stdout)
+import System.IO (Handle, hPutStrLn, stderr, stdout)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import Text.Read (readMaybe)
 
@@ -55,6 +56,7 @@ data Flags = Flags
     , flagKeepGoing :: Bool
     , flagOffline :: Bool
     , flagMessageFormat :: MessageFormat
+    , flagColor :: ColorChoice
     , flagFormat :: PlanFormat
     -- ^ What @plan@ writes.
     , flagOutput :: Maybe FilePath
@@ -75,6 +77,7 @@ defaultFlags =
         , flagKeepGoing = False
         , flagOffline = False
         , flagMessageFormat = Human
+        , flagColor = ColorAuto
         , flagFormat = PlanJson
         , flagOutput = Nothing
         , flagHelp = False
@@ -132,6 +135,11 @@ options =
         "How messages are written: human (the default) or json, one object per line on stdout."
     , Option
         ""
+        ["color"]
+        (ReqArg setColor "WHEN")
+        "Whether messages and help are styled: auto (the default: on a terminal, unless NO_COLOR is set), always or never."
+    , Option
+        ""
         ["format"]
         (ReqArg setFormat "FORMAT")
         "What plan writes: json (the default), or ninja, a build for ninja."
@@ -155,6 +163,10 @@ options =
     setMessageFormat "human" f = Right f{flagMessageFormat = Human}
     setMessageFormat "json" f = Right f{flagMessageFormat = Json}
     setMessageFormat s _ = Left ("bad message format '" ++ s ++ "': expected human or json")
+    setColor "auto" f = Right f{flagColor = ColorAuto}
+    setColor "always" f = Right f{flagColor = ColorAlways}
+    setColor "never" f = Right f{flagColor = ColorNever}
+    setColor s _ = Left ("bad color '" ++ s ++ "': expected auto, always or never")
     setFormat "json" f = Right f{flagFormat = PlanJson}
     setFormat "ninja" f = Right f{flagFormat = PlanNinja}
     setFormat s _ = Left ("bad format '" ++ s ++ "': expected json or ninja")
@@ -179,33 +191,41 @@ commands =
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
 
-usage :: String
+-- | The help, with its headings in bold.
+usage :: [Line]
 usage =
-    unlines
-        ( [ "Usage: latti COMMAND [OPTIONS] [TARGET...]"
-          , "       latti run [OPTIONS] [PROGRAM [ARGS...]]"
-          , ""
-          , "Commands:"
-          ]
-            ++ ["  " ++ pad 8 name ++ desc | (name, _, desc) <- commands]
-            ++ [ ""
-               , "Targets:"
-               , "  PKG              every component of the workspace package PKG"
-               , "  PKG:lib          the main library of PKG"
-               , "  PKG:NAME         the component of PKG called NAME"
-               , "  PKG:KIND:NAME    with KIND one of lib, flib, exe, test, bench"
-               , ""
-               , "Programs, for run (options go before the program; everything after it is its own):"
-               , "  NAME             an executable of the project, else a program on the PATH"
-               , "  PKG:KIND:NAME    an executable or test suite of the project"
-               , "  PATH             a program named by a path, as it is"
-               , "  (none)           the only executable of the current package or project"
-               , ""
-               ]
-        )
-        ++ usageInfo "Options:" options
+    [ heading "Usage:" ++ plain " latti COMMAND [OPTIONS] [TARGET...]"
+    , plain "       latti run [OPTIONS] [PROGRAM [ARGS...]]"
+    , []
+    , heading "Commands:"
+    ]
+        ++ [plain ("  " ++ pad 8 name ++ desc) | (name, _, desc) <- commands]
+        ++ [ []
+           , heading "Targets:"
+           , plain "  PKG              every component of the workspace package PKG"
+           , plain "  PKG:lib          the main library of PKG"
+           , plain "  PKG:NAME         the component of PKG called NAME"
+           , plain "  PKG:KIND:NAME    with KIND one of lib, flib, exe, test, bench"
+           , []
+           , heading "Programs, for run" ++ plain " (options go before the program; everything after it is its own):"
+           , plain "  NAME             an executable of the project, else a program on the PATH"
+           , plain "  PKG:KIND:NAME    an executable or test suite of the project"
+           , plain "  PATH             a program named by a path, as it is"
+           , plain "  (none)           the only executable of the current package or project"
+           , []
+           , heading "Options:"
+           ]
+        -- usageInfo's first line is the heading it is given.
+        ++ map plain (drop 1 (lines (usageInfo "" options)))
   where
     pad n s = s ++ replicate (n - length s) ' '
+    heading s = [(bold, s)]
+    plain s = [(mempty, s)]
+
+printUsage :: ColorChoice -> Handle -> IO ()
+printUsage choice h = do
+    env <- renderEnv choice h
+    hPutStrLn h (toTerminal env usage)
 
 ------------------------------------------------------------------------------
 -- Main
@@ -214,21 +234,23 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
-        [] -> hPutStr stderr usage >> exitFailure
+        [] -> printUsage ColorAuto stderr >> exitFailure
         (cmdName : rest)
-            | cmdName `elem` ["-h", "--help", "help"] -> putStr usage
+            | cmdName `elem` ["-h", "--help", "help"] -> printUsage ColorAuto stdout
             | cmdName == "--version" -> putStrLn ("latti " ++ prettyShow lattiVersion)
             | otherwise -> case [c | (n, c, _) <- commands, n == cmdName] of
                 [cmd] -> runCmd cmd rest
-                _ -> failWith ("unknown command '" ++ cmdName ++ "'. Commands: " ++ intercalate ", " [n | (n, _, _) <- commands])
+                _ -> failWith ColorAuto ("unknown command '" ++ cmdName ++ "'. Commands: " ++ intercalate ", " [n | (n, _, _) <- commands])
 
-failWith :: String -> IO a
-failWith msg = failWithAll [msg]
+failWith :: ColorChoice -> String -> IO a
+failWith choice msg = failWithAll choice [msg]
 
--- | Several errors, one line each, then the usage hint once.
-failWithAll :: [String] -> IO a
-failWithAll msgs = do
-    mapM_ (\msg -> hPutStrLn stderr ("latti: " ++ msg)) msgs
+-- | Several errors, one line each, rendered as the logger renders an
+-- error, then the usage hint once.
+failWithAll :: ColorChoice -> [String] -> IO a
+failWithAll choice msgs = do
+    env <- renderEnv choice stderr
+    mapM_ (hPutStrLn stderr . toTerminal env . styledLines . Text Error) msgs
     hPutStrLn stderr "Run 'latti --help' for usage."
     exitFailure
 
@@ -239,14 +261,17 @@ runCmd cmd args = do
             CmdRun -> RequireOrder
             _ -> Permute
         (updates, positional, errs) = getOpt ordering options args
+        parsed = foldl (>>=) (Right defaultFlags) updates
+        -- The errors honour --color when it was given right.
+        choice = either (const ColorAuto) flagColor parsed
     -- getOpt ends each message with a newline.
-    unless (null errs) $ failWithAll (map (filter (/= '\n')) errs)
-    flags <- either failWith pure (foldl (>>=) (Right defaultFlags) updates)
-    when (flagHelp flags) $ putStr usage >> exitSuccess
+    unless (null errs) $ failWithAll choice (map (filter (/= '\n')) errs)
+    flags <- either (failWith choice) pure parsed
+    when (flagHelp flags) $ printUsage (flagColor flags) stdout >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow lattiVersion) >> exitSuccess
 
     logger <- case flagMessageFormat flags of
-        Human -> terminalLogger stderr (threshold flags)
+        Human -> terminalLogger stderr (flagColor flags) (threshold flags)
         Json -> jsonLogger stdout (threshold flags)
     withTopHandler logger $ runWith logger flags cmd positional
 
@@ -278,12 +303,13 @@ threshold flags
 
 runWith :: Logger -> Flags -> Cmd -> [String] -> IO ()
 runWith logger flags cmd positional = do
+    let failWith' = failWith (flagColor flags)
     defaults <- defaultProjectConfig
     let cliConfig = defaults <> flagsToConfig flags
 
     case cmd of
         CmdUpdate -> do
-            unless (null positional) $ failWith "update takes no arguments"
+            unless (null positional) $ failWith' "update takes no arguments"
             projectConfigWithSolverRepoContext
                 logger
                 (projectConfigShared cliConfig)
@@ -291,11 +317,11 @@ runWith logger flags cmd positional = do
                 (updateIndex logger)
         _ -> do
             case cmd of
-                CmdLock | not (null positional) -> failWith "lock takes no targets"
+                CmdLock | not (null positional) -> failWith' "lock takes no targets"
                 _ -> pure ()
             targets <- case cmd of
                 CmdRun -> pure []
-                _ -> either failWith pure (traverse parseTarget positional)
+                _ -> either failWith' pure (traverse parseTarget positional)
             root <- findProjectRoot
             let distDirLayout = defaultDistDirLayout root Nothing Nothing
             (projectConfig, localPackages) <- rebuildProjectConfig logger distDirLayout cliConfig

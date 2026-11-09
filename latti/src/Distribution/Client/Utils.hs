@@ -11,12 +11,8 @@ module Distribution.Client.Utils (
     determineNumJobs,
     numberOfProcessors,
     withTempFileName,
-    ProgressPhase (..),
-    progressMessage,
     concatMapM,
 ) where
-
-import Latti.Logger (Logger, logInfo)
 
 import qualified Control.Exception.Safe as Safe (
     bracket,
@@ -92,35 +88,6 @@ determineNumJobs numJobsFlag =
 
 --------------------
 -- Modification time
-
-
--- | Phase of building a dependency. Represents current status of package
--- dependency processing. See #4040 for details.
-data ProgressPhase
-    = ProgressDownloading
-    | ProgressDownloaded
-    | ProgressStarting
-    | ProgressBuilding
-    | ProgressInstalling
-    | ProgressCompleted
-
-progressMessage :: Logger -> ProgressPhase -> String -> IO ()
-progressMessage logger phase subject = do
-    logInfo logger $ phaseStr ++ subject ++ "\n"
-  where
-    phaseStr = case phase of
-        ProgressDownloading ->
-            "Downloading  "
-        ProgressDownloaded ->
-            "Downloaded   "
-        ProgressStarting ->
-            "Starting     "
-        ProgressBuilding ->
-            "Building     "
-        ProgressInstalling ->
-            "Installing   "
-        ProgressCompleted ->
-            "Completed    "
 
 
 -- | From Control.Monad.Extra

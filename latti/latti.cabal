@@ -216,7 +216,7 @@ library
         Distribution.Verbosity
         Distribution.ZinzaPrelude
     build-depends:
-      , base >=4.17 && <5
+      , base >=4.20 && <5
       , Cabal-syntax ^>=3.18
       , latti-parsing
       , cabal-parsing-description
@@ -249,6 +249,7 @@ library
       , zlib       >= 0.6      && < 0.8
       , hackage-security >= 0.6.2.0 && < 0.7
       , safe-exceptions >= 0.1.7.0 && < 0.2
+      , lipstick ^>= 0.1
     if os(windows)
       build-depends: Win32 >= 2.4.0.0 && < 2.15
 
@@ -262,6 +263,7 @@ executable latti
       , base
       , Cabal-syntax
       , latti
+      , lipstick
 
 -- End to end: builds each project under test/projects with the latti
 -- executable from an empty build directory, and checks that a second run is

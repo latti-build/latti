@@ -28,7 +28,7 @@ module Distribution.Client.FetchUtils (
 ) where
 
 import Distribution.Pretty (prettyShow)
-import Latti.Logger (Logger, logDebug, logWarn)
+import Latti.Logger (Logger, Status (..), logDebug, logStatus, logWarn)
 
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..),
@@ -39,10 +39,6 @@ import Distribution.Client.Types.Repo
 
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
- )
-import Distribution.Client.Utils (
-    ProgressPhase (..),
-    progressMessage,
  )
 import Distribution.Package (
     PackageId,
@@ -174,9 +170,9 @@ fetchRepoTarball logger' repoCtxt repo pkgid = do
             logDebug logger $ prettyShow pkgid ++ " has already been downloaded."
             return (packageFile repo pkgid)
         else do
-            progressMessage logger ProgressDownloading (prettyShow pkgid)
+            logStatus logger Downloading (prettyShow pkgid)
             res <- downloadRepoPackage
-            progressMessage logger ProgressDownloaded (prettyShow pkgid)
+            logStatus logger Downloaded (prettyShow pkgid)
             return res
   where
     -- whether we download or not is non-deterministic

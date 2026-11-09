@@ -5,7 +5,8 @@
 -- something to say takes a 'Logger' and emits; it never decides whether,
 -- where or how the message is shown. That is the sink's business, and the
 -- sink is built once, in @Main@, from the command line: 'terminalLogger'
--- drops messages below a 'Severity' and formats the rest. Sinks compose
+-- drops messages below a 'Severity' and styles the rest for the terminal
+-- (@DESIGN.md@ §13, "Terminal output"). Sinks compose
 -- with '<>', so a build log is @logger <> fileLogger@, and a sink that
 -- renders JSON or holds a package's output until it fails changes nothing
 -- in the code that emits.
@@ -18,6 +19,7 @@ module Latti.Logger (
     -- * The logger
     Logger,
     Message (..),
+    Status (..),
     PlanReport (..),
     PlanUnit (..),
     LockReport (..),
@@ -30,9 +32,15 @@ module Latti.Logger (
     logInfo,
     logWarn,
     logError,
+    logStatus,
 
     -- * Sinks
     terminalLogger,
+    ColorChoice (..),
+    renderEnv,
+    Line,
+    styledLines,
+    toTerminal,
     jsonLogger,
     handleLogger,
     nullLogger,
@@ -49,7 +57,13 @@ module Latti.Logger (
 import Colog.Core (LogAction (..), Severity (..), cfilter, cmap, (<&))
 import Control.Concurrent.MVar (newMVar, withMVar)
 import Control.Monad (when)
-import Data.List (dropWhileEnd, intercalate)
+import Data.Char (toLower)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf)
+import qualified Data.Text as T
+import Lipstick (ColorProfile (..), Inline, Mod, RenderEnv, bold, defaultRenderEnv, envProfile, envWidth, faint, fg, fromInline, green, red, toAnsiLines, yellow)
+import qualified Lipstick
+import Lipstick.Terminal (detectProfile, profileFromEnv)
+import System.Environment (getEnvironment)
 import System.IO (BufferMode (..), Handle, hFlush, hGetBuffering, hPutStr, hSetBuffering)
 
 import Distribution.Client.Utils.Json (Value (..), encodeToString, object, (.=))
@@ -62,6 +76,9 @@ type Logger = LogAction IO Message
 -- as one object each, with their fields.
 data Message
     = Text Severity String
+    | -- | Something latti has started or finished doing to a package, such
+      -- as downloading or building it: the status and the package id.
+      StatusEvent Status String
     | -- | What a run will build, or would.
       PlanEvent PlanReport
     | -- | What happened to the lock file.
@@ -113,11 +130,16 @@ data LockReport = LockReport
     }
     deriving (Eq, Show)
 
+-- | The statuses of 'StatusEvent', rendered as their verbs.
+data Status = Downloading | Downloaded | Building
+    deriving (Eq, Show, Enum, Bounded)
+
 data LockOutcome = LockCreated | LockUpdated | LockWouldBeCreated | LockWouldChange
     deriving (Eq, Show)
 
 severity :: Message -> Severity
 severity (Text s _) = s
+severity (StatusEvent _ _) = Info
 severity (PlanEvent _) = Info
 severity (LockEvent _) = Info
 
@@ -127,50 +149,88 @@ logInfo logger = (logger <&) . Text Info
 logWarn logger = (logger <&) . Text Warning
 logError logger = (logger <&) . Text Error
 
--- | A message for a human, without its final newline. One line per message
--- where the message is one line; a multi-line message keeps its lines.
--- Warnings and errors say so; nothing else is prefixed.
+logStatus :: Logger -> Status -> String -> IO ()
+logStatus logger status = (logger <&) . StatusEvent status
+
+-- | A message for a human, without its final newline: 'styledLines'
+-- without the styles. This is what a build log and a terminal without
+-- colour show.
 render :: Message -> String
-render (Text sev msg) = prefix sev ++ dropWhileEnd (== '\n') msg
+render = plainLines . styledLines
+
+-- | A line of text as spans, each with its style. The text is kept as
+-- it is, so the plain rendering is exact; only a styled terminal shows
+-- it through lipstick.
+type Line = [(Mod Inline, String)]
+
+plainLines :: [Line] -> String
+plainLines = intercalate "\n" . map (concatMap snd)
+
+-- | A message for a human, one 'Line' per line (@DESIGN.md@ §13,
+-- "Terminal output"). One line per message where the message is one line;
+-- a multi-line message keeps its lines. Warnings and errors say so;
+-- nothing else is prefixed. The styles use only the sixteen named
+-- colours, which the terminal's theme maps, so they read on light and
+-- dark backgrounds alike.
+styledLines :: Message -> [Line]
+styledLines (Text sev msg) = case lines (dropWhileEnd (== '\n') msg) of
+    [] -> [label sev]
+    l : ls -> (label sev <> str l) : map str ls
   where
-    prefix Warning = "Warning: "
-    prefix Error = "Error: "
-    prefix _ = ""
-render (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planVerbose, planUnits})
-    | null planUnits = "Up to date"
+    label Warning = styled (bold <> fg yellow) "warning" <> str ": "
+    label Error = styled (bold <> fg red) "error" <> str ": "
+    label _ = mempty
+styledLines (StatusEvent status subject) = [styled (bold <> fg green) (padLeft 12 (verb status)) <> str (" " ++ subject)]
+  where
+    verb = show
+    padLeft n v = replicate (n - length v) ' ' ++ v
+styledLines (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planVerbose, planUnits})
+    | null planUnits = [styled (bold <> fg green) "Up to date"]
     | otherwise =
-        intercalate "\n" $
-            ("Build profile: -w " ++ planCompiler ++ " -O" ++ planOptimisation)
-                : ("In order, the following " ++ (if planDryRun then "would" else "will") ++ " be built" ++ hint ++ ":")
-                : map unit planUnits
+        (styled bold "Build profile:" <> str (" -w " ++ planCompiler ++ " -O" ++ planOptimisation))
+            : (str ("In order, the following " ++ (if planDryRun then "would" else "will") ++ " be built") <> hint <> str ":")
+            : map unit planUnits
   where
-    hint = if planVerbose then "" else " (use -v for more details)"
+    hint = if planVerbose then mempty else styled faint " (use -v for more details)"
     unit PlanUnit{unitPackage, unitComponent, unitTargets, unitStanzas, unitFlags, unitReason, unitSteps} =
-        unwords $
-            filter
-                (not . null)
-                [ " -"
-                , unitPackage
-                , case unitComponent of
-                    Just component -> "(" ++ component ++ ")"
-                    Nothing -> targets ++ unitStanzas
-                , unitFlags
-                , "(" ++ unitReason ++ ")"
-                , if planVerbose && not (null unitSteps) then "[" ++ intercalate ", " unitSteps ++ "]" else ""
-                ]
+        joinWords
+            [ Just (str " -")
+            , Just (styled bold unitPackage)
+            , nonEmpty str $ case unitComponent of
+                Just component -> "(" ++ component ++ ")"
+                Nothing -> targets ++ unitStanzas
+            , nonEmpty str unitFlags
+            , Just (styled faint ("(" ++ unitReason ++ ")"))
+            , if planVerbose && not (null unitSteps) then Just (styled faint ("[" ++ intercalate ", " unitSteps ++ "]")) else Nothing
+            ]
       where
         targets
             | null unitTargets = ""
             | otherwise = "(" ++ intercalate ", " unitTargets ++ ")"
-render (LockEvent LockReport{lockReportFile, lockReportOutcome, lockReportPackages, lockReportChanges}) =
+    nonEmpty f s = if null s then Nothing else Just (f s)
+    joinWords ws = foldr1 (\a b -> a <> str " " <> b) [w | Just w <- ws]
+styledLines (LockEvent LockReport{lockReportFile, lockReportOutcome, lockReportPackages, lockReportChanges}) =
     case lockReportOutcome of
         LockCreated -> created "created"
         LockWouldBeCreated -> created "would be created"
         LockUpdated -> changed "updated"
         LockWouldChange -> changed "would change"
   where
-    created what = lockReportFile ++ " " ++ what ++ ", with " ++ show lockReportPackages ++ " packages."
-    changed what = intercalate "\n" ((lockReportFile ++ " " ++ what ++ ":") : map ("  " ++) lockReportChanges)
+    file = styled bold lockReportFile
+    created what = [file <> str (" " ++ what ++ ", with " ++ show lockReportPackages ++ " packages.")]
+    changed what = (file <> str (" " ++ what ++ ":")) : map ((str "  " <>) . change) lockReportChanges
+    -- The marker 'Latti.Locking.lockChanges' starts each line with.
+    change l
+        | "+ " `isPrefixOf` l = styled (fg green) l
+        | "- " `isPrefixOf` l = styled (fg red) l
+        | "~ " `isPrefixOf` l = styled (fg yellow) l
+        | otherwise = str l
+
+str :: String -> Line
+str s = [(mempty, s)]
+
+styled :: Mod Inline -> String -> Line
+styled m s = [(m, s)]
 
 -- | A message as one JSON object, for @--message-format json@: a
 -- @"type"@ field says which, and the fields of a typed event are its own.
@@ -182,6 +242,8 @@ json (Text sev msg) =
     level Info = "info"
     level Warning = "warning"
     level Error = "error"
+json (StatusEvent status subject) =
+    object ["type" .= String "status", "status" .= String (map toLower (show status)), "package" .= String subject]
 json (PlanEvent PlanReport{planDryRun, planCompiler, planOptimisation, planUnits}) =
     object
         [ "type" .= String "plan"
@@ -216,17 +278,53 @@ json (LockEvent LockReport{lockReportFile, lockReportOutcome, lockReportPackages
         LockWouldBeCreated -> "would-create"
         LockWouldChange -> "would-change"
 
--- | Everything at or above the severity, rendered to the handle. Each
--- message is one write under a lock, so the lines of concurrent build
--- threads do not interleave, and the handle is flushed after each, so a
--- message is on screen before the process it announces starts.
-terminalLogger :: Handle -> Severity -> IO Logger
-terminalLogger h threshold = do
+-- | Everything at or above the severity, styled for the handle under the
+-- colour choice ('renderEnv'). Each message is one write under a lock, so
+-- the lines of concurrent build threads do not interleave, and the handle
+-- is flushed after each, so a message is on screen before the process it
+-- announces starts.
+terminalLogger :: Handle -> ColorChoice -> Severity -> IO Logger
+terminalLogger h choice threshold = do
     -- A terminal's stderr is unbuffered, which writes a message character
     -- by character; each message is flushed as a whole below anyway.
     mode <- hGetBuffering h
     when (mode == NoBuffering) $ hSetBuffering h LineBuffering
-    cfilter ((>= threshold) . severity) <$> handleLogger h
+    env <- renderEnv choice h
+    cfilter ((>= threshold) . severity) <$> lineLogger (toTerminal env . styledLines) h
+
+-- | @--color@: whether the terminal output is styled.
+data ColorChoice
+    = -- | When the handle is a terminal, unless @NO_COLOR@ is set or
+      -- @TERM@ is @dumb@ (or with @CLICOLOR_FORCE@).
+      ColorAuto
+    | -- | Always, even under @NO_COLOR@: the flag is the more specific.
+      ColorAlways
+    | -- | Never: no escape sequences at all.
+      ColorNever
+    deriving (Eq, Show)
+
+-- | What a handle shows under a colour choice, detected once. Never asks
+-- the terminal anything: that reads stdin, which belongs to the program
+-- under @latti run@, and takes a round trip. Lines keep their natural
+-- width, so messages are never wrapped.
+renderEnv :: ColorChoice -> Handle -> IO RenderEnv
+renderEnv choice h = do
+    -- Detecting also switches on the Windows console's escape sequences.
+    detected <- detectProfile h
+    profile <- case choice of
+        ColorAuto -> pure detected
+        ColorNever -> pure NoTTY
+        ColorAlways -> profileFromEnv True . filter ((/= "NO_COLOR") . fst) <$> getEnvironment
+    pure defaultRenderEnv{envProfile = profile, envWidth = Nothing}
+
+-- | Styled lines as text for an environment, without the final newline.
+-- Without escape sequences, the plain text, unchanged.
+toTerminal :: RenderEnv -> [Line] -> String
+toTerminal env
+    | envProfile env == NoTTY = plainLines
+    | otherwise = intercalate "\n" . map (T.unpack . T.concat . toAnsiLines env . fromInline . foldMap spanOf)
+  where
+    spanOf (m, s) = Lipstick.styled m (T.pack s)
 
 -- | Everything at or above the severity, one JSON object per line
 -- (@--message-format json@). Locked and flushed like 'terminalLogger'.
