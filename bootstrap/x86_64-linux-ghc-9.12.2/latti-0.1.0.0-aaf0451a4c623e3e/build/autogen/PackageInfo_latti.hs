@@ -36,7 +36,7 @@ version = Version [0,1,0,0] []
 
 -- |The content of the @synopsis@ field of the package's Cabal file.
 synopsis :: String
-synopsis = "Prototype Lattice build tool, built on cabal-install's planner and builder"
+synopsis = "Prototype Lattice build tool, built on cabal-install's planner"
 -- |The content of the @copyright@ field of the package's Cabal file.
 copyright :: String
 copyright = "2003-2025, Cabal Development Team (Cabal, cabal-install-solver, cabal-install); 2026, Andrea Bedini"
