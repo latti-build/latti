@@ -117,14 +117,22 @@ website refer to them.
   Haskell, and `build-tool-depends` (alex, happy, …) are supported. Build
   tools are built from Hackage like any other dependency, resolved in their
   own namespace (§5), and put on the PATH of the build that needs them.
-- **Planned.** `c2hs` and `pkgconfig-depends`: no test exercises
-  either.
+- **Implemented.** `pkgconfig-depends`: the library's flags come from
+  `pkg-config` (`Latti.Provider`), and the names enter the unit id (§8).
+  No fixture exercises it.
+- **Partial.** `c2hs`, with its C source compiled only when c2hs writes
+  one (§8). Built: c2hs comes from Hackage as a build tool, preprocesses,
+  and the module compiles. Missing: a `.chs` module that needs no C
+  wrapper fails the build, because the engine runs the compile of the
+  `.chs.c` that c2hs did not write (`PLAN.md`, "c2hs without a C
+  source").
 - **Implemented.** `mixins` for renaming and hiding.
-- **Planned.** **Backpack signatures are supported in the design**, with
-  the implementation deferred. The one thing this requires of every other
-  part: the identity of a build target and of a store entry is a *unit*, a
-  component together with its instantiation, never a bare package or
-  component (§9).
+- **Implemented.** **Backpack signatures are supported.** The one thing
+  this requires of every other part: the identity of a build target and of
+  a store entry is a *unit*, a component together with its instantiation,
+  never a bare package or component (§9). The `backpack` fixture builds and
+  runs a signature, an implementation and an instantiating executable
+  (`latti-projects`); a session over an indefinite unit is open (§13).
 - **Open.** hpack (`package.yaml`) is read natively when stack support
   arrives, since most stack projects have no `.cabal` file checked in.
 
@@ -833,7 +841,7 @@ URL sources with one HTTP client in its own process, `http-client` with
   removes a node.
 - `latti build` builds every target of the workspace packages, including
   test and benchmark executables, without running them. `latti test` builds
-  and runs. Narrowing flags and target patterns exist for building less.
+  and runs. Target patterns build less (§8).
 - Dependencies' own test suites and benchmarks are never resolved or built.
 - A test-only dependency may influence a shared dependency's flag choice.
   Accepted: there is one plan per project and it is deterministic. Within
@@ -1243,11 +1251,12 @@ If `ninja` runs the export with latti absent, then every action is a
 command, every dependency is a file edge, and nothing is read from ambient
 state. Ninja's `dyndep` is this section's discipline: a file produced by a
 dependency may add implicit inputs and outputs to build statements that
-already exist, one per explicit output, and may not add a statement. So a
-workspace package exports one compile edge per module from the static
-module list (per-module compilation, §10), with the object file explicit
-and the interface and dynamic twins implicit, and one module-graph edge
-per unit whose output is the dyndep file every compile edge names. Header
+already exist, one per explicit output, and may not add a statement. So,
+with per-module compilation (§10, planned), a workspace package exports
+one compile edge per module from the static module list, with the object
+file explicit and the interface and dynamic twins implicit, and one
+module-graph edge per unit whose output is the dyndep file every compile
+edge names; the export today has one `--make` edge per component (§17). Header
 dependencies of C sources use Ninja's other mechanism, a dependency file
 the C compiler writes. A stub header from a foreign export is an implicit
 output of the module's compile edge, reported by the module graph, which
@@ -2370,7 +2379,7 @@ package has not verified.
 
 **Deferred, not cut.** `foreign-library`; native Hooks (`latti-hooks`,
 §3); cross-compilation and non-native backends (the toolchain abstraction
-keeps them possible); Backpack implementation; Lattice installing GHC
+keeps them possible); Lattice installing GHC
 itself;
 hpack; a native project file; snapshots; remote cache and remote
 execution; the items in §5's "reopen when" table.
