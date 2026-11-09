@@ -71,9 +71,9 @@ after the last syntax token of a file is warned about here either.
 Code moving over from `Cabal-syntax`'s field layer renames its imports from
 `Distribution.Fields.*` and `Distribution.Parsec.Position` to `Latti.Fields.*`. Beyond that, code that only
 rendered a `ParseError` with `show` needs no change; code that took it apart
-with `Text.Parsec.Error` does. `Latti.Fields.Field`, `.Position`, `.Pretty`,
-the warning types, and the `readFields` / `readFields'` entry points are
-unchanged; the warning types are imported from `Latti.Fields.Parser`, next to
+with `Text.Parsec.Error` does. `Latti.Fields.Field`, `.Position`, `.Pretty`
+and the warning types are unchanged, and so are the `readFields` /
+`readFields'` entry points apart from the `ParseError` they return; the warning types are imported from `Latti.Fields.Parser`, next to
 the `readFields'` that returns them, because once the `Lex` monad and
 `toPWarnings` are gone they are all `.LexerMonad` would hold.
 
@@ -90,12 +90,12 @@ them is done by the layer that defines `PWarning`. In this repository that is
 nothing outside that package imports it — within the cabal tree, only
 `Cabal-syntax`'s own `Distribution.Fields.Parser` does. Exposing it
 here would mean exposing a good deal more than the reference does, because
-there is no separate lexer pass to hide behind: `lexToken :: P s e LToken`
-cannot be named without also exposing the parser monad, its reader
-environment, the event log the warnings accumulate in, and the mode type. The
-exposed modules are therefore the counterparts of the four `Cabal-syntax`
-modules that describe the fields format — enough to parse a cabal file and
-read the result, and nothing else.
+there is no separate lexer pass to hide behind: `lexToken :: P s e Lexeme`
+cannot be named without also exposing the vendored parser monad, the
+`Lexeme` type and the mode type. Of the exposed modules, `.Field`, `.Parser`,
+`.Position` and `.Pretty` are therefore the counterparts of the four
+`Cabal-syntax` modules that describe the fields format; the others are the
+syntax-tree modules in the table above.
 
 Dependency-wise: `alex` and `parsec` are gone and nothing external replaces
 them. `directory`, `filepath`, `mtl`, `time` and `transformers`, which the
@@ -130,7 +130,9 @@ is `other-modules`, so it is an implementation detail rather than a second
 public parser-combinator API inside Cabal. Swapping it back for the real
 `flatparse` is a one-line change in each of the two importing modules.
 
-The whole parsing layer therefore needs only `base` and `bytestring`. Building
+The parser therefore needs only GHC boot packages: `base`, `bytestring`,
+`array` for the line index behind error positions, and `binary` and
+`deepseq` for the instances `Position` carries over from `Cabal-syntax`. Building
 the identical source against real `flatparse` instead — the one-line swap in
 each module, plus the dependency — parses the benchmark corpus in the same
 time, to within the measurement noise on this machine, and allocates 0.3%
@@ -142,8 +144,9 @@ not paying for itself in speed, but it is not costing anything either.
 
 `differential/` runs both implementations side by side and compares the parsed
 fields and the warning lists exactly (via `Show`, which is derived and identical
-on both sides). The reference is `Cabal-syntax` 3.18.1.0, from Hackage; the
-second corpus is a checkout of the cabal repository next to this one:
+on both sides). The reference is `Cabal-syntax` from Hackage, at whichever
+version the `differential` project resolves: its `cabal.project` does not pin
+one. The second corpus is a checkout of the cabal repository next to this one:
 
 ```
 <parent>/latti   (this repository)
@@ -153,7 +156,7 @@ second corpus is a checkout of the cabal repository next to this one:
 ```console
 $ cd differential
 
-# Every version of every package ever published to Hackage.
+# Every version of every package ever published to Hackage (index of 2026-10-12).
 $ cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 checked 201135 entries, 0 disagreements
 
@@ -176,27 +179,28 @@ $ cabal run differential -- --fuzz-lines 500000
 fuzzed 500000 inputs, 0 disagreements
 ```
 
-The `--tar` corpus is the strongest of these: 201,135 real `.cabal` files,
+The `--tar` corpus is the strongest of these: 201,135 real `.cabal` files
+(index of 2026-10-12),
 spanning every quirk two decades of Hackage has accumulated. The byte fuzzer
 covers what real files do not — braces, quoted strings and their escapes, both
 halves of a UTF-8 non-breaking space, tabs, all three line terminators, and a
 control byte no rule accepts — and about 80% of its inputs are rejected by both
 implementations, so it exercises the error paths too.
 
-`test/Spec.hs` is a golden suite that runs without the reference installed; its
-expectations are generated from `Cabal-syntax` by `differential/gen/Gen.hs`.
-Two thirds of it is a hand-written list of awkward inputs; the rest is one case
-per byte value, each putting that byte between two name characters at the start
-of a line in section context.
+`test/Cases.hs` is a golden suite, run by `test/Spec.hs` without the reference
+installed; `differential/gen/Gen.hs` generates it from `Cabal-syntax`. 37 of
+its 293 cases are a hand-written list of awkward inputs; the other 256 are one
+per byte value, each putting that byte between two name characters at the
+start of a line in section context.
 
-Those 256 cases exist because none of the corpora above caught a real bug:
-`\+` was missing from the transcription of Alex's `$symbol'` class, so `foo+`
-lexed as one name here and as `foo` followed by the operator `+` in the
-reference — different parses for `a+b`, and this parser *accepting* files like
-`x+y: 1` that `Cabal-syntax` rejects. No `.cabal` file on Hackage puts a `+` in
-a field or section name, and the fuzzer's alphabet did not include one, so
-199,633 files and 700k fuzzed inputs all agreed. A character class is a set,
-and the only honest way to test a set is to enumerate it.
+Those 256 cases exist because a byte missing from a character class changes
+the parse only where that byte sits in a name. Without `\+` in Alex's
+`$symbol'` class, `foo+` lexes as one name instead of `foo` followed by the
+operator `+`, so `a+b` parses differently and `x+y: 1`, which `Cabal-syntax`
+rejects, is accepted. No `.cabal` file on Hackage puts a `+` in a field or
+section name, and a fuzzer reaches such a byte only if its alphabet happens
+to hold it. A character class is a set, and the only honest way to test a set
+is to enumerate it.
 
 ## Is it faster?
 
@@ -205,7 +209,7 @@ full `[Field Position]`:
 
 ```
 Cabal-syntax (alex + parsec)   7.8 ms
-latti-parsing (vendored fp)    7.2 ms
+latti-parsing (flatparse)      7.2 ms
 ```
 
 About the same. Most of the time is the tree: `readFields` parses the whole
@@ -264,7 +268,7 @@ case select (Path [Step Child (Named "library") [], Step Child (Named "build-dep
 ```
 
 **Does it round-trip?** The laws of `EXACT.md` §12 are part of every check
-`differential/` makes. On all 201,135 `.cabal` files in the Hackage index,
+`differential/` makes. On all 201,135 `.cabal` files in the Hackage index of 2026-10-12,
 the cabal repository's 1,363 files, and 700k fuzzed inputs, rendering the
 parsed document gives back the input exactly, the fields and warnings are
 those of `Cabal-syntax`, and the placement rules are a fixed point. The same
@@ -288,14 +292,12 @@ checked 16894013 edits on 201135 files (54997 not expressible in the layout), 0 
 
 The edits "not expressible in the layout" are the ones the API refuses
 with `NoLayout`: a second line in an inline value, an item in a braced block
-written on one line. The run over the index is the one that finds
-bugs. Each of these came from a Hackage file: deleting `if … { … }` left a
-following `else { … }` on the same line at column 0, outside its section;
-deleting an `if` let a more deeply indented `else` join the field before it
-(lvish 1.1.1.1); spaces after a closing brace ended up after an item
-inserted behind it (happstack-data 6.0.0); and dozens of old files with
-whitespace after the colon of an empty field are why law 5 has an
-exception. `EXACT.md` §8 and §12 state the rules they led to. The run
+written on one line. The run over the index is the one that reaches the hard
+layouts: an `else { … }` sharing a line with the `if … { … }` before it, an
+`else` indented deeper than the `if` before it (lvish 1.1.1.1), spaces after
+a closing brace (happstack-data 6.0.0), and dozens of old files with
+whitespace after the colon of an empty field, which is why law 5 has an
+exception. `EXACT.md` §8 and §12 state the rule for each. The run
 over the whole index takes about an hour and three quarters, because every
 check re-renders and re-parses the whole file several times. The run above,
 with the cursor laws included, is on the index of 2026-10-12.
@@ -315,8 +317,8 @@ parseDocument + render      8.3 ms
 The sibling package `cabal-parsing-description` builds a full
 `GenericPackageDescription` parser on top of this one, using `Cabal-syntax`'s
 `FieldGrammar` unchanged and reimplementing everything between the fields and
-the finished description. It parses all 199,633 Hackage
-`.cabal` files to a description identical to `Cabal-syntax`'s own parser, with
+the finished description. It parses every `.cabal` file of the Hackage index
+it was measured on (199,633 files) to a description identical to `Cabal-syntax`'s own parser, with
 identical warnings and errors. See [its README](../cabal-parsing-description/README.md).
 
 [cabal-syntax]: https://hackage.haskell.org/package/Cabal-syntax
