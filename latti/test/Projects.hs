@@ -188,6 +188,16 @@ projects =
         , ColdLock
         ]
     , Project
+        "preprocessed"
+        [ Latti ["build"]
+        , RunsAndPrints "preprocessed" "42\n"
+        , UpToDate ["build", "--locked"]
+        , PlanStable
+        , BuildReadOnly
+        , Export [("preprocessed", "42\n")]
+        , ColdLock
+        ]
+    , Project
         "custom"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
