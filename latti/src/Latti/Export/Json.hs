@@ -2,8 +2,9 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | The action graph as JSON (DESIGN.md §13): @plan.json@, the plan as
--- the prototype writes it, with each unit's edges, and the fetch and
--- unpack edges of the packages taken from a repository. Paths are
+-- the prototype writes it, with each unit's edges, the fetch and unpack
+-- edges of the packages taken from a repository, and the edges of the
+-- helpers the build compiles (the dependency plugin). Paths are
 -- absolute, programs are where latti found them: this is the plan on
 -- this machine, for a tool or a person to read, not a build to run
 -- elsewhere.

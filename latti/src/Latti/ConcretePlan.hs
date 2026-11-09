@@ -10,15 +10,17 @@
 -- compiler and platform. It is locked and compared, and nothing in it says
 -- where anything is. Where things are comes from two places. The
 -- 'BuildEnvironment' is what this machine provides: the configured
--- programs, the package dbs and a scratch directory. The 'DistDirLayout'
--- is where the project configuration puts the build products: its root and
--- @--builddir@. 'concretise' joins the three once, after the plan is
--- pruned to the targets: every unit gets its directory and the layout
--- inside it, its own package db and the stack of its dependencies' dbs,
--- its cache and source directories and the paths of the build tools it
--- depends on, as a 'ConcreteUnit'. The dry run, the build and @plan.json@
--- read the concrete plan and the environment, and nothing else: the layout
--- is consumed here, the planner never sees the concrete plan, and the
+-- programs, the package dbs, what @pkg-config@ says and the installed
+-- packages. The 'DistDirLayout' is where the project configuration puts
+-- the build products: its root and its build directory, @.latti@.
+-- 'concretise' joins the three once, after the plan is pruned to the
+-- targets: every unit gets its directory and the layout inside it, its
+-- own package db and the stack of its dependencies' dbs, its source
+-- directory and the paths of the build tools it depends on, as a
+-- 'ConcreteUnit'. The dry run, the build and @plan.json@ read the
+-- concrete plan, the environment, and from the layout only the project
+-- root and the build directory, which root the graph's paths and hold
+-- the traces. The planner never sees the concrete plan, and the
 -- environment is never serialised.
 --
 -- There is one build style (DESIGN.md §17): every unit,
@@ -90,9 +92,9 @@ import System.FilePath ((<.>), (</>))
 
 -- | Where a plan is executed: everything the build needs that is a fact
 -- about this machine rather than about the plan or the project. Built
--- once per run, after planning, and never cached: a plan cache that held
--- it would be invalidated by a moved store or a reinstalled compiler, and
--- a lock could leak paths. The project's own build directory is not here:
+-- once per run, after planning, from the toolchain probes, and never
+-- cached, locked or serialised: a lock that held it would leak this
+-- machine's paths. The project's own build directory is not here:
 -- it is project configuration, and 'concretise' lays each unit's
 -- directories out from it.
 data BuildEnvironment = BuildEnvironment
@@ -110,8 +112,7 @@ data BuildEnvironment = BuildEnvironment
     -- There is no store db and no project db: each unit registers into a
     -- db of its own, 'unitPackageDB' (DESIGN.md §9).
     , envTempDirectory :: FilePath
-    -- ^ Scratch space for the build: where a Setup's register output is
-    -- read back from. Nothing in it outlives the build.
+    -- ^ @.latti/tmp@. Set, and read by nothing.
     , envPkgConfigBuildInfo :: Map [PkgconfigName] PD.BuildInfo
     -- ^ What @pkg-config@ says about each set of packages a component of
     -- the plan names in @pkgconfig-depends@: the include and library
@@ -222,10 +223,10 @@ data ConcreteUnit = ConcreteUnit
     -- directory its build writes into, which holds its package db, its
     -- @include/@ and @data/@ (DESIGN.md §17).
     , unitCacheDirectory :: FilePath
-    -- ^ Where its file monitors keep their state, under its directory.
+    -- ^ @cache/@ under its directory. Set, and read by nothing.
     , unitSourceDirectory :: FilePath
     -- ^ Where its sources are, or will be unpacked to: the directory of a
-    -- local package, or a directory under the project's build directory
+    -- workspace package at a path, or a directory under the project's build directory
     -- for a tarball.
     , unitProgramPaths :: Map String FilePath
     -- ^ The program paths its configure is given: the compiler's configured
@@ -235,13 +236,9 @@ data ConcreteUnit = ConcreteUnit
     -- ^ The directories of the executables it depends on, in the order of
     -- its dependencies; they go on the PATH of every phase of its build.
     , unitDependencyBuildCacheFiles :: [FilePath]
-    -- ^ The build cache files of its dependencies. They change when
-    -- a dependency is rebuilt, and the build file monitor watches them, so
-    -- the unit rebuilds after its dependencies do (cabal #4202). Their
-    -- hashes end up in this unit's own build cache, so this tracks
-    -- transitive dependencies. It is the sources of the dependencies that
-    -- are tracked this way, not their build products, which is wrong for
-    -- unchanging rebuilds.
+    -- ^ The @cache/build@ file of each direct dependency, where
+    -- cabal-install's build file monitor kept its state. Set, and read by
+    -- nothing: the engine's traces decide what rebuilds.
     }
 
 instance Package ConcreteUnit where

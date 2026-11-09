@@ -11,11 +11,14 @@
 -- one place the in-library build reads the source tree before building;
 -- "Latti.Analysis.Component" is a pure function of the result.
 --
--- It looks in source directories only, never in a directory the build
--- writes (the unit's build directory, its autogen directories), so the
--- plan is the same before a build and after one (DESIGN.md §8). A
--- generated module is the output of the action that writes it, not a
--- file found on disk.
+-- It looks for modules and main files in source directories only, never
+-- in a directory the build writes (the unit's build directory, its
+-- autogen directories), so the plan is the same before a build and after
+-- one (DESIGN.md §8). A generated module is the output of the action that
+-- writes it, not a file found on disk. The one exception is an
+-- install-include, which is also looked for under the component's build
+-- directory, where a configure script run during the analysis may have
+-- written it.
 module Latti.Analysis.Sources (
     ComponentSources (..),
     PreprocessedSource (..),

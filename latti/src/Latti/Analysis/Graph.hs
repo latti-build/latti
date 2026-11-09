@@ -5,12 +5,12 @@
 -- makes its nodes in the 'Analysis' monad: it declares each output below
 -- the root that owns it, binds it by making the action that writes it,
 -- and names what an action reads by 'Artifact's, which only a declared
--- output or a source yields. Running the monad gives the nodes with
--- their inputs and outputs as rooted paths ("Latti.Path"), the
--- first-order IR of §8: edges are still paths, and an artifact is the
--- path, made by its producer instead of worked out again by its
+-- output, a source or a candidate yields. Running the monad gives the
+-- nodes with their inputs and outputs as rooted paths ("Latti.Path"),
+-- the first-order IR of §8: edges are still paths, and an artifact is
+-- the path, made by its producer instead of worked out again by its
 -- consumer. The consumer resolves the paths: the build against the
--- layout, the export into the variable of each root.
+-- layout, the Ninja export relative to the project root.
 --
 -- What this adds over building the nodes by hand is the checks, all
 -- collected and reported together when the analysis is run: an output
@@ -93,8 +93,8 @@ output Output{outputId, outputPath} = Artifact outputPath (Produced outputId)
 --------------------------------------------------------------------------------
 -- The analysis
 
--- | Where each root is: the project, a unit's directory, a component's,
--- the compiler's installation.
+-- | Where each root is (in the export: the project, the build directory,
+-- a unit's directory, a package's sources).
 type Layout root = root -> FilePath
 
 -- | An analysis over roots @root@, making nodes that carry an @n@: what

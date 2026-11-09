@@ -16,15 +16,16 @@
 -- "Latti.Analysis.Component" over the inventory of the unpacked sources;
 -- the Setup phases of a Custom or Hooks unit are one edge each, with a
 -- stamp for an output where the phase has none to declare. What the
--- build does in-process that the graph has to say in files: a unit's
--- registration is the write of its @${pkgroot}@-relative records into
--- its own db and a @ghc-pkg recache@ over it; the generated modules and
--- headers are written at export time and copied into place; a
--- dependency edge between units is the dependent's compile reading the
--- dependency's @package.cache@. The edges are made with absolute paths
--- and 'planGraph' gives each its root ('Root'); 'resolveGraph' makes
--- them absolute again for the build and the JSON, and the Ninja renderer
--- makes them relative to the project root.
+-- build does in-process that the graph has to say in files: an
+-- in-library unit's registration is the write of its
+-- @${pkgroot}@-relative records into its own db and a @ghc-pkg recache@
+-- over it; the generated modules and headers are written at export time
+-- and copied into place; a dependency edge between units is every
+-- program-running edge of the dependent reading the dependency's
+-- @package.cache@ and db stamp ('dbStamp'). The edges are made with
+-- absolute paths and 'planGraph' gives each its root ('Root');
+-- 'resolveGraph' makes them absolute again for the build and the JSON,
+-- and the Ninja renderer makes them relative to the project root.
 module Latti.Export (
     -- * The graph
     Graph (..),
@@ -435,8 +436,8 @@ planGraph logger root dist env settings plan builds = do
                 [(UnitDir (installedUnitId unit), unitBuildDirectory unit) | (unit, _) <- units]
                     ++ [(Sources (packageId unit), getSymbolicPath (unitWorkDir build)) | (unit, build) <- units]
                     ++ [(BuildDir, dist), (Project, root)]
-    -- Dependencies first: a unit's edges wait for what its dependencies'
-    -- edges write.
+    -- Dependencies first: a unit's edges read the data files its build
+    -- tools' units copy, which it finds in their graphs (@done@).
     unitGraphs <-
         foldM
             ( \done (unit, build) -> do
@@ -477,13 +478,13 @@ data Context = Context
     , ctxLocal :: Bool
     -- ^ A workspace unit, whose sources may change under the build: its
     -- compiles discover what they read (DESIGN.md §11). A
-    -- tarball's sources are pinned by its hash in the lock.
+    -- tarball's sources are pinned by its hash, which the plan holds.
     , ctxPlatform :: Platform
     , ctxCompiler :: Compiler
     , ctxImplicit :: [FilePath]
     -- ^ What every edge of the unit that runs a program reads: the
-    -- @package.cache@ of each db of its dependencies that the plan
-    -- builds, and the executables it depends on with their data files.
+    -- @package.cache@ and the stamp of each db of its dependencies that
+    -- the plan builds, and the executables it depends on with their data files.
     , ctxOrderOnly :: [FilePath]
     -- ^ What must be in place first: the unpacked sources.
     , ctxDataDirs :: [(String, EnvValue)]
@@ -1130,8 +1131,8 @@ invocationRun ctx@Context{ctxSourceDir, ctxDataDirs} Invocation{invocationProgra
         , runAbsolute = False
         }
 
--- | The archive of a library's objects, as 'Distribution.Simple.Program.Ar'
--- spells it in one call: through a response file when @ar@ reads one.
+-- | The archive of a library's objects, as Cabal's
+-- @Distribution.Simple.Program.Ar@ spells it in one call: through a response file when @ar@ reads one.
 -- The archive is written afresh: the edge removes the old one first.
 arCommands :: Context -> ProgramDb -> FilePath -> [FilePath] -> [Command FilePath]
 arCommands ctx@Context{ctxSourceDir, ctxPlatform = Platform _ os, ctxCompiler} progdb target objects =
@@ -1253,7 +1254,7 @@ ghcPkgOf Context{ctxUnit} =
 
 -- | A test suite's run, in the console: the executable with its
 -- arguments and environment, then a stamp. Its output goes to the
--- terminal; the log the build writes is not kept.
+-- terminal, and no log is written.
 testRunEdge :: Context -> TestRun -> Edge FilePath
 testRunEdge Context{ctxUnit, ctxSourceDir} TestRun{..} =
     (edge "test" ("test " ++ name ++ ": " ++ prettyShow (packageId ctxUnit)) [stamp] [testRunExecutable] [Exec run, Touch stamp])
@@ -1482,8 +1483,8 @@ absolutePath :: Context -> SymbolicPath Pkg to -> FilePath
 absolutePath Context{ctxWorkDir} p = normalise (interpretSymbolicPath (Just ctxWorkDir) p)
 
 -- | Whether a path is the directory or under it, as written: a path package
--- outside the project, @root/../pubgrub-hs/pubgrub@, counts as under the
--- root, so the export names it from the root (@../pubgrub-hs/pubgrub@)
+-- outside the project, @root/../sibling/pkg@, counts as under the root,
+-- so the export names it from the root (@../sibling/pkg@)
 -- rather than by an absolute path of this machine.
 isUnder :: FilePath -> FilePath -> Bool
 isUnder path dir = splitDirectories (normalise dir) `isPrefixOf` splitDirectories (normalise path)
@@ -1506,7 +1507,7 @@ relativePath from to
 
 -- | A path's components, with each @..@ taken back against the component
 -- before it, as @cd@ does, since 'normalise' keeps them. A path package
--- outside the project is @root/../pubgrub-hs/pubgrub@ here, and without
+-- outside the project is @root/../sibling/pkg@ here, and without
 -- this 'relativePath' would count three directories from it up to
 -- @root/.latti@ rather than two. A leading @..@, and one at the top of
 -- an absolute path, stays.

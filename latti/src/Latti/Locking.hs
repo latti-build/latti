@@ -11,12 +11,13 @@
 --   does not fit the project, the solver resolves around it, unless
 --   @--locked@ forbids it ('LockUse').
 -- * __Out of planning__ ('lockFromPlan'). One entry per package built from
---   source, local ones included; packages that come with the compiler are
+--   source, workspace packages included; packages that come with the compiler are
 --   pinned by the compiler and left out.
 -- * __Comparing__ ('lockChanges'). The changes between the old lock and the
 --   new one, one line each, for @--locked@ to refuse and for the normal
---   path to report. With a lock, the only change planning can make is to
---   drop entries the project no longer reaches.
+--   path to report. With a lock that fits, the only change planning can
+--   make is to drop entries the project no longer reaches; with one that
+--   does not, solving around it changes what moved.
 --
 -- The solver ("Latti.Solve") resolves for one platform, the one latti runs
 -- on, so a lock it writes declares that platform only, and a lock that
@@ -143,8 +144,8 @@ usedLock NoLock = Nothing
 usedLock (LockOrResolve lock) = Just lock
 usedLock (LockOnly lock) = Just lock
 
--- | What the planner's caches see of a 'LockUse': the lock's bytes, and
--- whether it may be solved around.
+-- | A 'LockUse' as a key: the lock's bytes, and whether it may be solved
+-- around. Nothing uses it.
 lockUseKey :: LockUse -> Maybe (Bool, BS.ByteString)
 lockUseKey NoLock = Nothing
 lockUseKey (LockOrResolve lock) = Just (True, renderLock lock)
@@ -176,10 +177,11 @@ lockSourceHashes lock =
 -- Out of planning
 -------------------------------------------------------------------------------
 
--- | The lock for a plan. Takes the elaborated plan (not the improved one),
--- the namespaces planning reached each package in, the shared
--- configuration, the index state planning reports, and the project root. Fails, naming the package, if a package lacks what its pin
--- needs; that would be a bug in the planner, not a user error.
+-- | The lock for a plan. Takes the project root, the elaborated plan, the
+-- namespaces planning reached each package in, the shared configuration
+-- and the index state planning reports. Fails, naming the package, if a
+-- package lacks what its pin needs; that would be a bug in the planner,
+-- not a user error.
 lockFromPlan ::
     FilePath ->
     ElaboratedInstallPlan ->
@@ -269,7 +271,7 @@ automaticFlags elab =
   where
     automatic = [flagName f | f <- genPackageFlags (elabGPkgDescription elab), not (flagManual f)]
 
--- | A local package's directory, relative to the project root, with @/@ as
+-- | A workspace package's directory, relative to the project root, with @/@ as
 -- the separator on every platform and @.@ for the root itself.
 projectRelative :: FilePath -> FilePath -> FilePath
 projectRelative root dir =
