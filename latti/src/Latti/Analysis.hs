@@ -89,7 +89,7 @@ data UnitBuild = UnitBuild
 
 -- | Where the unit's sources come from.
 data Source
-    = -- | A local package: its sources are in 'unitWorkDir' already.
+    = -- | A workspace package at a path: its sources are in 'unitWorkDir' already.
       LocalSource
     | -- | A tarball, fetched if need be and unpacked into 'unitWorkDir'.
       TarballSource
@@ -138,8 +138,8 @@ data BuildStep = BuildStep
 -- | Registration into the unit's own package db, @\<unit\>.conf@ and
 -- @package.cache@ (DESIGN.md §9). In-library, the records are the unit's
 -- providers ('Latti.Provider.unitRecords'), written @${pkgroot}@-relative;
--- a Setup executable writes its registration file, which latti reads
--- back, giving it the unit id, and writes the same way.
+-- a Setup executable writes its registration file into the db itself
+-- (@register --inplace --gen-pkg-config@), in Cabal's inplace shape.
 data RegisterStep = RegisterStep
     { registerCommonFlags :: Cabal.CommonSetupFlags
     , registerDB :: FilePath
@@ -147,7 +147,8 @@ data RegisterStep = RegisterStep
     }
 
 -- | The test phase: the runs of the unit's test suites that the targets
--- name, as data ("Latti.Test" runs them), and what @Setup test@ is given
+-- name, as data (the export makes each a @test@ edge, which
+-- "Latti.Build" runs), and what @Setup test@ is given
 -- in Setup mode.
 data TestStep = TestStep
     { testFlags :: Cabal.TestFlags
@@ -157,8 +158,8 @@ data TestStep = TestStep
 
 -- | One test suite's run (DESIGN.md §8, /test/): the executable, its
 -- arguments, what goes on its PATH and in its environment, and where its
--- output is logged. The log file's name is a template over the suite's
--- result, so it is settled when the run is over.
+-- stamp goes. No log is written, so the log template, its variables, the
+-- show-details setting and keep-tix are carried and read by nothing.
 data TestRun = TestRun
     { testRunName :: UnqualComponentName
     , testRunExecutable :: FilePath
@@ -174,7 +175,7 @@ data TestRun = TestRun
     , testRunTixFile :: Maybe FilePath
     -- ^ With coverage, the @.tix@ file the run writes, @HPCTIXFILE@.
     , testRunLogDir :: FilePath
-    -- ^ @test/@ under the unit's directory.
+    -- ^ @test/@ under the unit's directory, where the run's stamp goes.
     , testRunLogTemplate :: PathTemplate
     -- ^ The human-readable log's name under the log directory.
     , testRunTemplateEnv :: PathTemplateEnv

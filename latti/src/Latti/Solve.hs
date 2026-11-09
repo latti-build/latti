@@ -20,8 +20,8 @@
 --   their own, solved in turn.
 --
 -- Releases are read from the descriptions the index gives the planner,
--- with the project's packages shadowing the index: a name that is a
--- project package has the project's version and no other. Where the
+-- with the workspace packages at a path shadowing the index: a name that
+-- is one has the workspace's version and no other. Where the
 -- derived index ("Latti.DerivedIndex") has a release, its stored form is
 -- read instead of the description, which is then never parsed. Packages
 -- installed with the compiler are instances of their own, and those that
@@ -144,7 +144,7 @@ solve logger world = do
 --
 -- Every package the lock has in the main plan is held: the solver may only
 -- take it at its locked version, from source, with its locked automatic
--- flags. Local packages are not held, since their versions come from their
+-- flags. Workspace packages at a path are not held, since their versions come from their
 -- @.cabal@ files. When the solver finds no plan, the held packages in its
 -- conflict set are released and it runs again. It stops when it finds a
 -- plan, or when the conflict set holds no held package: then no change to
@@ -180,7 +180,7 @@ resolveAroundLock logger world lock = do
         Right (chosen, released) ->
             fmap (\r -> (r, released)) <$> solveNamespaces logger env lockedIn chosen
   where
-    -- The main plan's locked packages, local ones aside. A name locked at
+    -- The main plan's locked packages, workspace packages at a path aside. A name locked at
     -- several versions in the main plan cannot be held; it is left free.
     locked :: Held
     locked =
@@ -264,8 +264,8 @@ newEnv world = do
     stanzas name = if Map.member name locals then allStanzas else noStanzas
 
     -- Every release of every name, by the solver's version, built for a
-    -- name the first time the solver asks about it. A project package
-    -- shadows the index. Where two releases are one solver version (1.2
+    -- name the first time the solver asks about it. A workspace package
+    -- at a path shadows the index. Where two releases are one solver version (1.2
     -- and 1.2.0), the newer is kept.
     releases :: Map.Map PackageName (Map.Map V.Version (SourcePackage PackageLocation))
     releases =

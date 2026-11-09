@@ -210,7 +210,7 @@ unitsByEdge g =
 -- their sources and discover the rest (DESIGN.md §11); a
 -- preprocessor, a configure script or a Setup does not say what it
 -- read. A tarball's sources do not change under the build: its hash is
--- in the lock.
+-- pinned by the plan.
 localSourceInputs :: Graph FilePath -> IO (Map EdgeKey [FilePath])
 localSourceInputs g = do
     -- The graph's paths are absolute; the walk's must be too, or a

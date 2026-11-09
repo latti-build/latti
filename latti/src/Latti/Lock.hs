@@ -5,8 +5,8 @@
 -- The lock is written in the fields format that @.cabal@ and
 -- @cabal.project@ files use, read with @latti-parsing@. A header gives the
 -- format version, the compiler, the platforms the resolution covers and the
--- index state; then one @package@ section per package in the plan, local
--- packages included, with its version, the source it came from, the pin for
+-- index state; then one @package@ section per package in the plan,
+-- workspace packages included, with its version, the source it came from, the pin for
 -- that source, its automatic flag assignment, and the namespaces it is in
 -- when that is not the main plan alone:
 --
@@ -128,7 +128,7 @@ data Lock = Lock
     -- ^ the state of the Hackage index the resolution read, or 'NoTimestamp'
     -- when it read none; the field is then left out
     , lockPackages :: Map PackageIdentifier LockedPackage
-    -- ^ every package of the plan, local ones included
+    -- ^ every package of the plan, workspace packages included
     }
     deriving (Eq, Show)
 
@@ -146,7 +146,7 @@ data LockedPackage = LockedPackage
 -- | Where a package came from, and the pin that identifies exactly what was
 -- taken from there.
 data LockedSource
-    = -- | A local package. The path is relative to the project root and uses
+    = -- | A workspace package at a path. The path is relative to the project root and uses
       -- @/@ as the separator on every platform, so that machines sharing the
       -- lock write the same bytes. No pin: the files are the project's own.
       SourcePath FilePath

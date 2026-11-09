@@ -2,7 +2,8 @@
 {-# LANGUAGE RecordWildCards #-}
 
 -- | The action graph as a Ninja build (DESIGN.md §13): a directory
--- holding @build.ninja@, @vars.ninja@ and the inputs the plan generates.
+-- holding @build.ninja@, @vars.ninja@, @ghc.ninja@ and the inputs the
+-- plan generates.
 --
 -- The build runs from the project root, @ninja -f EXPORT/build.ninja@,
 -- and every path in it is relative to the root, so the export can be
@@ -14,8 +15,9 @@
 -- override. A generated input is stored under the export directory and
 -- copied into place by its edge. The compiler's library directory, which
 -- the boot packages' records point into, is the variable @ghc_libdir@
--- in @ghc.ninja@, a file per machine that the bootstrap writes from
--- @ghc --print-libdir@ and does not commit. The shell is @sh@ on Unix
+-- in @ghc.ninja@, a file per machine: the export writes it with the
+-- library directory latti found, @bootstrap.sh@ rewrites it from
+-- @ghc --print-libdir@, and it is not committed. The shell is @sh@ on Unix
 -- and @cmd@ on Windows, which is where the two renderings differ: the
 -- copy, the stamp, the hash check of a download, the environment of a
 -- command.
@@ -45,8 +47,8 @@ import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.FilePath (takeDirectory, takeFileName, (<.>), (</>))
 import qualified System.FilePath as FilePath
 
--- | Write the export into the directory: @build.ninja@, @vars.ninja@ and
--- the generated inputs.
+-- | Write the export into the directory: @build.ninja@, @vars.ninja@,
+-- @ghc.ninja@ and the generated inputs.
 writeNinjaExport :: FilePath -> Graph (Rooted Root) -> IO ()
 writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform = Platform _ os, graphCompilerId, graphCompilerLibDir} = do
     let r0 =

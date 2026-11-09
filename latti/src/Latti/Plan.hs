@@ -53,7 +53,7 @@ data PlanFormat
 -- | Run @latti plan@.
 runPlan :: Logger -> BaseContext -> Options -> PlanFormat -> Maybe FilePath -> IO ()
 runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
-    -- The lock is read, and left as it is: a query writes nothing.
+    -- The lock is read and never written.
     (elaboratedPlan, env) <- planProject logger ctx opts{optDryRun = True}
 
     -- What the targets name, and the test runs of the test suites among

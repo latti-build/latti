@@ -17,9 +17,9 @@
 --
 -- * Each package's description is finalised with its flags, for this
 --   compiler and platform; a component's dependencies count only if it is
---   buildable and enabled. Test suites and benchmarks are enabled for local
---   packages and for no others (§6).
--- * Every package is reached in a namespace (§5): the local
+--   buildable and enabled. Test suites and benchmarks are enabled for the
+--   workspace packages at a path and for no others (§6).
+-- * Every package is reached in a namespace (§5): the workspace
 --   packages in the main plan; a package's library dependencies in the
 --   package's own namespace; its setup dependencies in the namespace of its
 --   setup dependencies, and its build tools in the namespace of its tools
@@ -149,8 +149,8 @@ data Resolution = Resolution
     }
     deriving (Eq, Show)
 
--- | The resolution a lock records. A local package listed more than once
--- is left out, so that its flags are reported missing.
+-- | The resolution a lock records. A workspace package at a path listed
+-- more than once is left out, so that its flags are reported missing.
 resolutionFromLock :: Lock -> Resolution
 resolutionFromLock lock =
     Resolution
@@ -179,7 +179,7 @@ resolutionFromLock lock =
 -- | Build the plan a lock describes.
 --
 -- The source index is the one the solver would have been given: the index at
--- the lock's index state, with the project's local packages added and
+-- the lock's index state, with the workspace packages at a path added and
 -- bounds relaxed as the project asks. The roots are the project's
 -- packages. Each problem is one line.
 planFromLock ::
@@ -231,13 +231,13 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
             (validateSolverResult platform cinfo (IndependentGoals False) packages)
     pure (canonicalOrder plan, reached)
   where
-    -- The local packages, by name. Their versions come from their .cabal
-    -- files, not from the resolution.
+    -- The workspace packages at a path, by name. Their versions come
+    -- from their .cabal files, not from the resolution.
     locals :: Map.Map PackageName (SourcePackage PackageLocation)
     locals = Map.fromList [(packageName p, p) | SpecificSourcePackage p <- roots]
 
     -- Every version each namespace has for a name: the resolution's, with
-    -- local packages at their current version.
+    -- workspace packages at a path at their current version.
     available :: Map.Map Namespace (Map.Map PackageName [Version])
     available =
         Map.unionsWith
@@ -399,7 +399,7 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
         pure (spkg, nub (concat [ids | (_, Right ids) <- libEdges ++ exeEdges]), depErrs)
       where
         tagged n = fmap (map (\sid -> (sid, n)))
-        -- Who needs a dependency, in a message. A local package's
+        -- Who needs a dependency, in a message. A workspace package's
         -- components all count (DESIGN.md §6), so the message names the
         -- one that asks, a test suite included, in the target syntax. A
         -- dependency's are its library and executables, and its version
@@ -480,9 +480,9 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
         errs -> Left errs
 
 -- | The index must still have what the lock pinned: the same revision,
--- with the same bytes. A package the lock does not name, and a local one,
--- has nothing to check. Nor has one the lock names at a path: it was a
--- local package and has left the project, the solver took the same version
+-- with the same bytes. A package the lock does not name, and a workspace
+-- package at a path, has nothing to check. Nor has one the lock names at
+-- a path: it was a workspace package at a path and has left the project, the solver took the same version
 -- from the index in its place, and the lock pinned nothing of it.
 checkPin :: Lock -> SourcePackage PackageLocation -> Either String ()
 checkPin lock srcpkg = case (srcpkgSource srcpkg, lpSource <$> Map.lookup (packageId srcpkg) (lockPackages lock)) of

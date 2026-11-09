@@ -15,12 +15,12 @@
 --    targets. This also writes @plan.json@ (cabal-install does it there too,
 --    not after the build). Then make the lock from the plan and compare it
 --    with the one read: write it if it changed, or with @--locked@, stop.
--- 2. Resolve the targets against the local packages of the plan
---    ("Latti.Targets") and prune the plan to them with
---    'pruneInstallPlanToTargets'.
--- 3. Analyse the plan into unit records ("Latti.Analysis") and its action
---    graph ("Latti.Export"), the one @latti plan@ exports, with the
---    sources of every unit in place first.
+-- 2. Resolve the targets against the workspace packages of the plan
+--    ("Latti.Targets").
+-- 3. Prune the plan to them with 'pruneInstallPlanToTargets', and analyse
+--    it into unit records ("Latti.Analysis") and its action graph
+--    ("Latti.Export"), the one @latti plan@ exports, with the sources of
+--    every unit in place first.
 -- 4. Dry run: the engine says which units it would build and why, from
 --    its traces ("Latti.Build"). Print the plan. With @--dry-run@, stop.
 -- 5. Build the graph with the engine and report failures.
@@ -206,13 +206,13 @@ data Options = Options
     -- and every unit that was not built because a dependency failed.
     , optTargets :: [Target]
     -- ^ No targets means every component (for 'Test', every test suite) of
-    -- every project package.
+    -- every workspace package.
     }
 
 -- | Run a command. Exits through 'die'' (so with a non-zero code) on a bad
--- target, a lock that does not fit, or a failed build; returns normally
--- otherwise, including when 'Test' finds no test suite to run. 'Lock' stops
--- after phase 1.
+-- target, a lock that @--locked@ does not let change, or a failed build;
+-- returns normally otherwise, including when 'Test' finds no test suite to
+-- run. 'Lock' stops after phase 1.
 runCommand :: Logger -> BaseContext -> Command -> Options -> IO ()
 runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets} = do
     (elaboratedPlan, env) <- planProject logger ctx opts
@@ -229,8 +229,8 @@ runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets} = 
                 logInfo logger "No test suites to run."
             else () <$ buildSelected logger ctx optDryRun optVerbose True action selectedTargets elaboratedPlan env
 
--- | The packages @packages:@ lists by name. They are project packages
--- (DESIGN.md §4), as the local ones are.
+-- | The packages @packages:@ lists by name. They are workspace packages
+-- (DESIGN.md §4), as the ones at a path are.
 namedPackages :: BaseContext -> Set PackageName
 namedPackages BaseContext{ctxProjectConfig} =
     Set.fromList [pn | PackageVersionConstraint pn _ <- projectPackagesNamed ctxProjectConfig]
