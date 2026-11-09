@@ -350,9 +350,14 @@ data Root
 -- | Where each root is, absolute, and the root of each such directory.
 data Roots = Roots
     { rootsLayout :: Map Root FilePath
-    , rootsByDirectory :: Map [FilePath] Root
-    -- ^ By the directory's segments.
+    , rootsByDirectory :: Directories
     }
+
+-- | The roots by their directories' segments, a segment a level: the
+-- root at this directory, if any, and the directories below it. Every
+-- path of the graph is rooted, so a path is looked up a segment at a
+-- time, once, rather than by each of its prefixes in turn.
+data Directories = Directories (Maybe Root) (Map FilePath Directories)
 
 -- | The roots at these directories. Where two share a directory (a
 -- package at the project root), the earlier is the directory's root. A
@@ -362,10 +367,13 @@ rootsFrom :: [(Root, FilePath)] -> Roots
 rootsFrom dirs =
     Roots
         { rootsLayout = Map.fromList [(root, directory dir) | (root, dir) <- dirs]
-        , rootsByDirectory = Map.fromListWith (\_ earlier -> earlier) [(splitDirectories (directory dir), root) | (root, dir) <- dirs]
+        , rootsByDirectory = foldl (\t (root, dir) -> insert root (splitDirectories (directory dir)) t) (Directories Nothing Map.empty) dirs
         }
   where
     directory = dropTrailingPathSeparator . normalise
+    insert root segs (Directories here below) = case segs of
+        [] -> Directories (Just (fromMaybe root here)) below
+        seg : rest -> Directories here (Map.insert seg (insert root rest (Map.findWithDefault (Directories Nothing Map.empty) seg below)) below)
 
 -- | Each root and its directory.
 rootDirectories :: Roots -> [(Root, FilePath)]
@@ -384,12 +392,18 @@ graphLayout = rootLayout . graphRoots
 -- | An absolute path under the deepest root it lies under, without
 -- climbing; the whole path, 'Unrooted', under none.
 rootIn :: Roots -> FilePath -> Rooted Root
-rootIn Roots{rootsByDirectory} path =
-    case [Rooted root rel | n <- [length parts, length parts - 1 .. 1], Just root <- [Map.lookup (take n parts) rootsByDirectory], Right rel <- [relPath (joinPath (drop n parts))]] of
+rootIn Roots{rootsByDirectory = Directories _ top} path =
+    case [Rooted root rel | (root, rest) <- under top (splitDirectories (normalise path)) [], Right rel <- [relPath (joinPath rest)]] of
         rooted : _ -> rooted
         [] -> Rooted (Unrooted path) mempty
   where
-    parts = splitDirectories (normalise path)
+    -- The roots the path lies under, deepest first, each with the rest
+    -- of the path below it.
+    under below segs found = case segs of
+        seg : rest
+            | Just (Directories here below') <- Map.lookup seg below ->
+                under below' rest (maybe found (\root -> (root, rest) : found) here)
+        _ -> found
 
 -- | The graph with its paths absolute: for the build and the JSON export.
 resolveGraph :: Graph (Rooted Root) -> Graph FilePath
