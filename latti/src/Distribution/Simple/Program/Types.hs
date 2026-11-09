@@ -33,7 +33,6 @@ module Distribution.Simple.Program.Types
   ) where
 
 import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.PackageDescription
@@ -109,7 +108,6 @@ data ProgramSearchPathEntry
   deriving (Show, Eq, Generic)
 
 instance Binary ProgramSearchPathEntry
-instance Structured ProgramSearchPathEntry
 
 -- | Represents a program which has been configured and is thus ready to be run.
 --
@@ -146,10 +144,9 @@ data ConfiguredProgram = ConfiguredProgram
   -- monitor to detect when the re-configuring the program might give a
   -- different result (e.g. found in a different location).
   }
-  deriving (Eq, Generic, Read, Show)
+  deriving (Eq, Generic, Show)
 
 instance Binary ConfiguredProgram
-instance Structured ConfiguredProgram
 
 -- | Where a program was found. Also tells us whether it's specified by user or
 -- not.  This includes not just the path, but the program as well.
@@ -159,10 +156,9 @@ data ProgramLocation
     UserSpecified {locationPath :: FilePath}
   | -- | The program was found automatically.
     FoundOnSystem {locationPath :: FilePath}
-  deriving (Eq, Generic, Read, Show)
+  deriving (Eq, Generic, Show)
 
 instance Binary ProgramLocation
-instance Structured ProgramLocation
 
 -- | The full path of a configured program.
 programPath :: ConfiguredProgram -> FilePath

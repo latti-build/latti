@@ -1,5 +1,3 @@
-{-# LANGUAGE CApiFFI #-}
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveFunctor #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingVia #-}
@@ -28,9 +26,6 @@
 module Distribution.Simple.InstallDirs
   ( InstallDirs (..)
   , InstallDirTemplates
-  , defaultInstallDirs
-  , defaultInstallDirs'
-  , combineInstallDirs
   , absoluteInstallDirs
   , CopyDest (..)
   , prefixRelativeInstallDirs
@@ -47,30 +42,19 @@ module Distribution.Simple.InstallDirs
   , compilerTemplateEnv
   , packageTemplateEnv
   , abiTemplateEnv
-  , installDirsGrammar
-  , installDirsTemplateEnv
   ) where
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
 import Text.Read (readMaybe)
 
-import Distribution.Utils.Lens (Lens')
 import Distribution.Compiler
-import Distribution.FieldGrammar
 import Distribution.Package
-import Distribution.Parsec
 import Distribution.Pretty
-import Distribution.Simple.Flag
 import Distribution.Simple.InstallDirs.Internal
 import Distribution.System
 
-import System.Directory (getAppUserDataDirectory)
-import System.Environment (lookupEnv)
 import System.FilePath
   ( dropDrive
   , isPathSeparator
@@ -78,11 +62,6 @@ import System.FilePath
   , takeDirectory
   , (</>)
   )
-
-#ifdef mingw32_HOST_OS
-import Foreign
-import Foreign.C
-#endif
 
 -- ---------------------------------------------------------------------------
 -- Installation directories
@@ -113,41 +92,13 @@ data InstallDirs dir = InstallDirs
   , haddockdir :: dir
   , sysconfdir :: dir
   }
-  deriving (Eq, Read, Show, Functor, Generic)
+  deriving (Eq, Show, Functor, Generic)
 
-instance Binary dir => Binary (InstallDirs dir)
-instance NFData dir => NFData (InstallDirs dir)
-instance Structured dir => Structured (InstallDirs dir)
 
 deriving via (Generically (InstallDirs dir)) instance Monoid dir => Monoid (InstallDirs dir)
 
 deriving via (Generically (InstallDirs dir)) instance Semigroup dir => Semigroup (InstallDirs dir)
 
-combineInstallDirs
-  :: (a -> b -> c)
-  -> InstallDirs a
-  -> InstallDirs b
-  -> InstallDirs c
-combineInstallDirs combine a b =
-  InstallDirs
-    { prefix = prefix a `combine` prefix b
-    , bindir = bindir a `combine` bindir b
-    , libdir = libdir a `combine` libdir b
-    , libsubdir = libsubdir a `combine` libsubdir b
-    , dynlibdir = dynlibdir a `combine` dynlibdir b
-    , bytecodelibdir = bytecodelibdir a `combine` bytecodelibdir b
-    , flibdir = flibdir a `combine` flibdir b
-    , libexecdir = libexecdir a `combine` libexecdir b
-    , libexecsubdir = libexecsubdir a `combine` libexecsubdir b
-    , includedir = includedir a `combine` includedir b
-    , datadir = datadir a `combine` datadir b
-    , datasubdir = datasubdir a `combine` datasubdir b
-    , docdir = docdir a `combine` docdir b
-    , mandir = mandir a `combine` mandir b
-    , htmldir = htmldir a `combine` htmldir b
-    , haddockdir = haddockdir a `combine` haddockdir b
-    , sysconfdir = sysconfdir a `combine` sysconfdir b
-    }
 
 appendSubdirs :: (a -> a -> a) -> InstallDirs a -> InstallDirs a
 appendSubdirs append dirs =
@@ -186,81 +137,6 @@ type InstallDirTemplates = InstallDirs PathTemplate
 -- ---------------------------------------------------------------------------
 -- Default installation directories
 
-defaultInstallDirs :: CompilerFlavor -> Bool -> Bool -> IO InstallDirTemplates
-defaultInstallDirs = defaultInstallDirs' False
-
-defaultInstallDirs'
-  :: Bool {- use external internal deps -}
-  -> CompilerFlavor
-  -> Bool
-  -> Bool
-  -> IO InstallDirTemplates
-defaultInstallDirs' True comp userInstall hasLibs = do
-  dflt <- defaultInstallDirs' False comp userInstall hasLibs
-  -- Be a bit more hermetic about per-component installs
-  return
-    dflt
-      { datasubdir = toPathTemplate $ "$abi" </> "$libname"
-      , docdir = toPathTemplate $ "$datadir" </> "doc" </> "$abi" </> "$libname"
-      }
-defaultInstallDirs' False comp userInstall _hasLibs = do
-  installPrefix <-
-    if userInstall
-      then do
-        mDir <- lookupEnv "CABAL_DIR"
-        case mDir of
-          Nothing -> getAppUserDataDirectory "cabal"
-          Just dir -> return dir
-      else case buildOS of
-        Windows -> do
-          windowsProgramFilesDir <- getWindowsProgramFilesDir
-          return (windowsProgramFilesDir </> "Haskell")
-        Haiku -> return "/boot/system/non-packaged"
-        _ -> return "/usr/local"
-  installLibDir <-
-    case buildOS of
-      Windows -> return "$prefix"
-      _ -> return ("$prefix" </> "lib")
-  return $
-    fmap toPathTemplate $
-      InstallDirs
-        { prefix = installPrefix
-        , bindir = "$prefix" </> "bin"
-        , libdir = installLibDir
-        , libsubdir = case comp of
-            UHC -> "$pkgid"
-            _other -> "$abi" </> "$libname"
-        , dynlibdir =
-            "$libdir" </> case comp of
-              UHC -> "$pkgid"
-              _other -> "$abi"
-        , bytecodelibdir = "$libdir" </> "$libsubdir"
-        , libexecsubdir = "$abi" </> "$pkgid"
-        , flibdir = "$libdir"
-        , libexecdir = case buildOS of
-            Windows -> "$prefix" </> "$libname"
-            Haiku -> "$libdir"
-            _other -> "$prefix" </> "libexec"
-        , includedir = case buildOS of
-            Haiku -> "$prefix" </> "develop" </> "headers"
-            _other -> "$libdir" </> "$libsubdir" </> "include"
-        , datadir = case buildOS of
-            Windows -> "$prefix"
-            Haiku -> "$prefix" </> "data"
-            _other -> "$prefix" </> "share"
-        , datasubdir = "$abi" </> "$pkgid"
-        , docdir = case buildOS of
-            Haiku -> "$prefix" </> "documentation"
-            _other -> "$datadir" </> "doc" </> "$abi" </> "$pkgid"
-        , mandir = case buildOS of
-            Haiku -> "$docdir" </> "man"
-            _other -> "$datadir" </> "man"
-        , htmldir = "$docdir" </> "html"
-        , haddockdir = "$htmldir"
-        , sysconfdir = case buildOS of
-            Haiku -> "boot" </> "system" </> "settings"
-            _other -> "$prefix" </> "etc"
-        }
 
 -- ---------------------------------------------------------------------------
 -- Converting directories, absolute or prefix-relative
@@ -360,8 +236,6 @@ data CopyDest
 
 -- TODO: are these paths absolute or relative? Relative to what?
 
-instance Binary CopyDest
-instance Structured CopyDest
 
 -- | Check which of the paths are relative to the installation $prefix.
 --
@@ -405,9 +279,6 @@ prefixRelativeInstallDirs pkgId libname compilerId platform dirs =
 newtype PathTemplate = PathTemplate [PathComponent]
   deriving (Eq, Ord, Generic)
 
-instance Binary PathTemplate
-instance NFData PathTemplate
-instance Structured PathTemplate
 
 type PathTemplateEnv = [(PathTemplateVariable, PathTemplate)]
 
@@ -490,19 +361,6 @@ abiTemplateEnv compiler (Platform arch os) =
   , (AbiTagVar, PathTemplate [Ordinary $ abiTagString (compilerInfoAbiTag compiler)])
   ]
 
-installDirsTemplateEnv :: InstallDirs PathTemplate -> PathTemplateEnv
-installDirsTemplateEnv dirs =
-  [ (PrefixVar, prefix dirs)
-  , (BindirVar, bindir dirs)
-  , (LibdirVar, libdir dirs)
-  , (LibsubdirVar, libsubdir dirs)
-  , (DynlibdirVar, dynlibdir dirs)
-  , (BytecodelibdirVar, bytecodelibdir dirs)
-  , (DatadirVar, datadir dirs)
-  , (DatasubdirVar, datasubdir dirs)
-  , (DocdirVar, docdir dirs)
-  , (HtmldirVar, htmldir dirs)
-  ]
 
 -- ---------------------------------------------------------------------------
 -- Parsing and showing path templates:
@@ -516,137 +374,4 @@ installDirsTemplateEnv dirs =
 instance Show PathTemplate where
   show (PathTemplate template) = show (show template)
 
-instance Read PathTemplate where
-  readsPrec p s =
-    [ (PathTemplate template, s')
-    | (path, s') <- readsPrec p s
-    , (template, "") <- reads path
-    ]
 
-instance Parsec PathTemplate where
-  parsec = parsecPathTemplate
-
-parsecPathTemplate :: CabalParsing m => m PathTemplate
-parsecPathTemplate = toPathTemplate <$> parsecFilePath
-
--- ---------------------------------------------------------------------------
--- Internal utilities
-
-{- FOURMOLU_DISABLE -}
-getWindowsProgramFilesDir :: IO FilePath
-getWindowsProgramFilesDir = do
-#ifdef mingw32_HOST_OS
-  m <- shGetFolderPath csidl_PROGRAM_FILES
-#else
-  let m = Nothing
-#endif
-  return (fromMaybe "C:\\Program Files" m)
-{- FOURMOLU_ENABLE -}
-
-#ifdef mingw32_HOST_OS
-shGetFolderPath :: CInt -> IO (Maybe FilePath)
-shGetFolderPath n =
-  allocaArray long_path_size $ \pPath -> do
-     r <- c_SHGetFolderPath nullPtr n nullPtr 0 pPath
-     if (r /= 0)
-        then return Nothing
-        else do s <- peekCWString pPath; return (Just s)
-  where
-    long_path_size      = 1024 -- MAX_PATH is 260, this should be plenty
-
-csidl_PROGRAM_FILES :: CInt
-csidl_PROGRAM_FILES = 0x0026
--- csidl_PROGRAM_FILES_COMMON :: CInt
--- csidl_PROGRAM_FILES_COMMON = 0x002b
-
-foreign import capi unsafe "shlobj.h SHGetFolderPathW"
-            c_SHGetFolderPath :: Ptr ()
-                              -> CInt
-                              -> Ptr ()
-                              -> CInt
-                              -> CWString
-                              -> Prelude.IO CInt
-#endif
-
--- ---------------------------------------------------------------------------
--- FieldGrammar
-
-installDirsGrammar :: ParsecFieldGrammar' (InstallDirs (Flag PathTemplate))
-installDirsGrammar =
-  InstallDirs
-    <$> optionalFieldDef "prefix" installDirsPrefixLens mempty
-    <*> optionalFieldDef "bindir" installDirsBindirLens mempty
-    <*> optionalFieldDef "libdir" installDirsLibdirLens mempty
-    <*> optionalFieldDef "libsubdir" installDirsLibsubdirLens mempty
-    <*> optionalFieldDef "dynlibdir" installDirsDynlibdirLens mempty
-    <*> optionalFieldDef "bytecodelibdir" installDirsBytecodelibdirLens mempty
-    <*> pure NoFlag -- flibdir
-    <*> optionalFieldDef "libexecdir" installDirsLibexecdirLens mempty
-    <*> optionalFieldDef "libexecsubdir" installDirsLibexecsubdirLens mempty
-    <*> pure NoFlag -- includedir
-    <*> optionalFieldDef "datadir" installDirsDatadirLens mempty
-    <*> optionalFieldDef "datasubdir" installDirsDatasubdirLens mempty
-    <*> optionalFieldDef "docdir" installDirsDocdirLens mempty
-    <*> pure NoFlag -- mandir
-    <*> optionalFieldDef "htmldir" installDirsHtmldirLens mempty
-    <*> optionalFieldDef "haddockdir" installDirsHaddockdirLens mempty
-    <*> optionalFieldDef "sysconfdir" installDirsSysconfdirLens mempty
-
--- ---------------------------------------------------------------------------
--- Lenses
-
-installDirsPrefixLens :: Lens' (InstallDirs a) a
-installDirsPrefixLens f c = fmap (\x -> c{prefix = x}) (f (prefix c))
-{-# INLINEABLE installDirsPrefixLens #-}
-
-installDirsBindirLens :: Lens' (InstallDirs a) a
-installDirsBindirLens f c = fmap (\x -> c{bindir = x}) (f (bindir c))
-{-# INLINEABLE installDirsBindirLens #-}
-
-installDirsLibdirLens :: Lens' (InstallDirs a) a
-installDirsLibdirLens f c = fmap (\x -> c{libdir = x}) (f (libdir c))
-{-# INLINEABLE installDirsLibdirLens #-}
-
-installDirsLibsubdirLens :: Lens' (InstallDirs a) a
-installDirsLibsubdirLens f c = fmap (\x -> c{libsubdir = x}) (f (libsubdir c))
-{-# INLINEABLE installDirsLibsubdirLens #-}
-
-installDirsDynlibdirLens :: Lens' (InstallDirs a) a
-installDirsDynlibdirLens f c = fmap (\x -> c{dynlibdir = x}) (f (dynlibdir c))
-{-# INLINEABLE installDirsDynlibdirLens #-}
-
-installDirsBytecodelibdirLens :: Lens' (InstallDirs a) a
-installDirsBytecodelibdirLens f c = fmap (\x -> c{bytecodelibdir = x}) (f (bytecodelibdir c))
-{-# INLINEABLE installDirsBytecodelibdirLens #-}
-
-installDirsLibexecdirLens :: Lens' (InstallDirs a) a
-installDirsLibexecdirLens f c = fmap (\x -> c{libexecdir = x}) (f (libexecdir c))
-{-# INLINEABLE installDirsLibexecdirLens #-}
-
-installDirsLibexecsubdirLens :: Lens' (InstallDirs a) a
-installDirsLibexecsubdirLens f c = fmap (\x -> c{libexecsubdir = x}) (f (libexecsubdir c))
-{-# INLINEABLE installDirsLibexecsubdirLens #-}
-
-installDirsDatadirLens :: Lens' (InstallDirs a) a
-installDirsDatadirLens f c = fmap (\x -> c{datadir = x}) (f (datadir c))
-{-# INLINEABLE installDirsDatadirLens #-}
-
-installDirsDatasubdirLens :: Lens' (InstallDirs a) a
-installDirsDatasubdirLens f c = fmap (\x -> c{datasubdir = x}) (f (datasubdir c))
-{-# INLINEABLE installDirsDatasubdirLens #-}
-
-installDirsDocdirLens :: Lens' (InstallDirs a) a
-installDirsDocdirLens f c = fmap (\x -> c{docdir = x}) (f (docdir c))
-{-# INLINEABLE installDirsDocdirLens #-}
-
-installDirsHtmldirLens :: Lens' (InstallDirs a) a
-installDirsHtmldirLens f c = fmap (\x -> c{htmldir = x}) (f (htmldir c))
-{-# INLINEABLE installDirsHtmldirLens #-}
-
-installDirsHaddockdirLens :: Lens' (InstallDirs a) a
-installDirsHaddockdirLens f c = fmap (\x -> c{haddockdir = x}) (f (haddockdir c))
-{-# INLINEABLE installDirsHaddockdirLens #-}
-
-installDirsSysconfdirLens :: Lens' (InstallDirs a) a
-installDirsSysconfdirLens f c = fmap (\x -> c{sysconfdir = x}) (f (sysconfdir c))
-{-# INLINEABLE installDirsSysconfdirLens #-}

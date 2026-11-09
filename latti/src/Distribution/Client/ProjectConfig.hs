@@ -48,7 +48,6 @@ module Distribution.Client.ProjectConfig (
 
     -- * Resolving configuration
     lookupLocalPackageConfig,
-    projectConfigWithBuilderRepoContext,
     projectConfigWithSolverRepoContext,
     SolverSettings (..),
     resolveSolverSettings,
@@ -59,8 +58,6 @@ module Distribution.Client.ProjectConfig (
     checkBadPerPackageCompilerPaths,
     BadPerPackageCompilerPaths (..),
 
-    -- * Globals
-    maxNumFetchJobs,
 ) where
 
 import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
@@ -209,21 +206,6 @@ lookupLocalPackageConfig
                 field
                 (Map.lookup pkgname (getMapMappend projectConfigSpecificPackage))
 
--- | Use a 'RepoContext' based on the 'BuildTimeSettings'.
-projectConfigWithBuilderRepoContext ::
-    Logger ->
-    BuildTimeSettings ->
-    (RepoContext -> IO a) ->
-    IO a
-projectConfigWithBuilderRepoContext logger BuildTimeSettings{..} =
-    withRepoContext'
-        logger
-        buildSettingRemoteRepos
-        buildSettingLocalNoIndexRepos
-        buildSettingCacheDir
-        buildSettingHttpTransport
-        (Just buildSettingIgnoreExpiry)
-        buildSettingProgPathExtra
 
 -- | A 'RepoContext' from the project configuration alone, without the
 -- 'BuildTimeSettings': for the solver, @latti update@ and the tarball
@@ -296,7 +278,6 @@ resolveSolverSettings
         solverSettingAllowOlder = fromMaybe mempty projectConfigAllowOlder
         solverSettingAllowNewer = fromMaybe mempty projectConfigAllowNewer
         solverSettingIndexState = flagToMaybe projectConfigIndexState
-        solverSettingActiveRepos = flagToMaybe projectConfigActiveRepos
 
         ProjectConfigShared{..} = defaults <> projectConfigShared
 
@@ -801,8 +782,3 @@ checkBadPerPackageCompilerPaths compilerPrograms packagesConfig =
         [] -> return ()
         ps -> throwIO (BadPerPackageCompilerPaths ps)
 
--- | The maximum amount of fetch jobs that can run concurrently.
--- For instance, this is used to limit the amount of concurrent downloads from
--- hackage.
-maxNumFetchJobs :: Int
-maxNumFetchJobs = 2

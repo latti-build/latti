@@ -110,7 +110,6 @@ import Distribution.Solver.Types.OptionalStanza (
  )
 import qualified Distribution.Solver.Types.PackageIndex as CI
 import Distribution.Solver.Types.ResolverPackage (ResolverPackage (..))
-import Distribution.Solver.Types.Settings (IndependentGoals (..))
 import Distribution.Solver.Types.SolverId (SolverId (..))
 import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
@@ -228,7 +227,7 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
             (\_ rest -> rest)
             (Left . map Misfit . lines)
             Right
-            (validateSolverResult platform cinfo (IndependentGoals False) packages)
+            (validateSolverResult platform cinfo packages)
     pure (canonicalOrder plan, reached)
   where
     -- The workspace packages at a path, by name. Their versions come

@@ -29,7 +29,6 @@ module Distribution.Simple.Utils
     -- * logging and errors
   , die'
   , dieWithException
-  , dieWithLocation'
   , noticeDoc
   , setupMessage
 
@@ -41,15 +40,11 @@ module Distribution.Simple.Utils
   , rawSystemExit
   , rawSystemExitCode
   , proc
-  , rawSystemProc
-  , rawSystemExitWithEnv
-  , rawSystemExitWithEnvCwd
   , rawSystemStdout
   , rawSystemStdInOut
   , rawSystemIOWithEnv
   , fromCreatePipe
   , maybeExit
-  , xargs
   , findProgramVersion
 
     -- ** 'IOData' re-export
@@ -61,9 +56,6 @@ module Distribution.Simple.Utils
   , IOData (..)
   , KnownIODataMode (..)
   , IODataMode (..)
-
-    -- * copying files
-  , copyFiles
 
     -- * removing files
   , removeFileForcibly
@@ -80,29 +72,11 @@ module Distribution.Simple.Utils
   , exeExtensions
 
     -- * finding files
-  , findFileEx
-  , findFileCwd
   , findFirstFile
   , Suffix (..)
-  , findFileWithExtension
   , findFileCwdWithExtension
-  , findFileWithExtension'
   , findFileCwdWithExtension'
-  , findAllFilesWithExtension
-  , findAllFilesCwdWithExtension
-  , findModuleFileEx
-  , findModuleFileCwd
-  , findModuleFilesEx
-  , findModuleFilesCwd
   , getDirectoryContentsRecursive
-
-    -- * environment variables
-  , isInSearchPath
-  , addLibraryPath
-
-    -- * modification time
-  , moreRecentFile
-  , existsAndIsMoreRecentThan
 
     -- * temp files and dirs
   , TempFileOptions (..)
@@ -112,16 +86,11 @@ module Distribution.Simple.Utils
   , withTempFileEx
 
     -- * .cabal and .buildinfo files
-  , defaultPackageDescCwd
-  , findPackageDesc
-  , tryFindPackageDesc
   , findHookedPackageDesc
 
     -- * reading and writing files safely
   , withFileContents
   , writeFileAtomic
-  , rewriteFileEx
-  , rewriteFileLBS
 
     -- * Unicode
   , fromUTF8BS
@@ -165,13 +134,11 @@ module Distribution.Simple.Utils
   ) where
 
 import Latti.Process (Stdio (..), runProcess, runProcessWith)
-import Control.Exception (catch, evaluate, Exception(fromException), IOException, throwIO)
+import Control.Exception (catch, Exception(fromException), IOException, throwIO)
 import Control.Monad (filterM, unless, when)
 import Data.Foldable (find, traverse_)
-import Data.List (unfoldr)
 import Data.Maybe (fromMaybe)
 import System.Exit (ExitCode(..), exitWith)
-import Distribution.ModuleName as ModuleName
 import Distribution.Simple.Errors
 import Distribution.Simple.PreProcess.Types
 import Distribution.System
@@ -186,7 +153,6 @@ import Distribution.Version
 import Distribution.Parsec
 import Distribution.Pretty
 
-import qualified Data.ByteString.Lazy as BS
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (Async, waitCatch, withAsync)
@@ -199,7 +165,6 @@ import System.Directory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
-  , getModificationTime
   , getPermissions
   , getTemporaryDirectory
   , listDirectory
@@ -208,10 +173,8 @@ import System.Directory
   )
 import System.FilePath (takeFileName)
 import System.FilePath as FilePath
-  ( getSearchPath
-  , isExtensionOf
+  ( isExtensionOf
   , joinPath
-  , searchPathSeparator
   , splitDirectories
   , splitExtension
   , stripExtension
@@ -262,9 +225,6 @@ cabalVersion = mkVersion [3, 18, 1, 0]
 die' :: String -> IO a
 die' = throwIO . userError
 
-dieWithLocation' :: FilePath -> Maybe Int -> String -> IO a
-dieWithLocation' filename mb_lineno msg =
-  die' $ filename ++ maybe "" ((':' :) . show) mb_lineno ++ ": " ++ msg
 
 -- | Fail with one of the typed exceptions ('CabalException', or
 -- "Distribution.Client.Errors"' own), which say what went wrong in their
@@ -323,34 +283,6 @@ rawSystemExitCode
 rawSystemExitCode logger stdio mbWorkDir path args menv =
   rawSystemIOWithEnv logger stdio path args (fmap getSymbolicPath mbWorkDir) menv
 
--- | Run a process whose streams the 'Process.CreateProcess' already names,
--- returning its exit code. Create it with 'proc'.
-rawSystemProc :: Logger -> Process.CreateProcess -> IO ExitCode
-rawSystemProc logger cp = fst <$> runProcessWith logger cp (\_ _ _ -> return ())
-
--- | Execute the given command with the given arguments and
--- environment, exiting with the same exit code if the command fails.
-rawSystemExitWithEnv
-  :: Logger
-  -> Stdio
-  -> FilePath
-  -> [String]
-  -> [(String, String)]
-  -> IO ()
-rawSystemExitWithEnv logger stdio =
-  rawSystemExitWithEnvCwd logger stdio Nothing
-
--- | Like 'rawSystemExitWithEnv', but setting a working directory.
-rawSystemExitWithEnvCwd
-  :: Logger
-  -> Stdio
-  -> Maybe (SymbolicPath CWD (Dir to))
-  -> FilePath
-  -> [String]
-  -> [(String, String)]
-  -> IO ()
-rawSystemExitWithEnvCwd logger stdio mbWorkDir path args env =
-  maybeExit $ rawSystemExitCode logger stdio mbWorkDir path args (Just env)
 
 -- | Execute the given command with the given arguments, returning
 -- the command's exit code. Optional arguments set the working directory
@@ -523,35 +455,6 @@ findProgramVersion versionArg selectVersion logger path = do
     Just v -> logDebug logger $ path ++ " is version " ++ prettyShow v
   return version
 
--- | Like the Unix xargs program. Useful for when we've got very long command
--- lines that might overflow an OS limit on command line length and so you
--- need to invoke a command multiple times to get all the args in.
---
--- Use it with either of the rawSystem variants above. For example:
---
--- > xargs (32*1024) (rawSystemExit logger stdio) prog fixedArgs bigArgs
-xargs
-  :: Int
-  -> ([String] -> IO ())
-  -> [String]
-  -> [String]
-  -> IO ()
-xargs maxSize rawSystemFun fixedArgs bigArgs =
-  let fixedArgSize = sum (map length fixedArgs) + length fixedArgs
-      chunkSize = maxSize - fixedArgSize
-   in traverse_ (rawSystemFun . (fixedArgs ++)) (chunks chunkSize bigArgs)
-  where
-    chunks len = unfoldr $ \s ->
-      if null s
-        then Nothing
-        else Just (chunk [] len s)
-
-    chunk acc _ [] = (reverse acc, [])
-    chunk acc len (s : ss)
-      | len' < len = chunk (s : acc) (len - len' - 1) ss
-      | otherwise = (reverse acc, s : ss)
-      where
-        len' = length s
 
 -- ------------------------------------------------------------
 
@@ -562,46 +465,6 @@ xargs maxSize rawSystemFun fixedArgs bigArgs =
 ----------------
 -- Finding files
 
--- | Find a file by looking in a search path. The file path must match exactly.
---
--- @since 3.4.0.0
-findFileCwd
-  :: forall searchDir allowAbsolute
-   . Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ working directory
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ search directories
-  -> RelativePath searchDir File
-  -- ^ File Name
-  -> IO (SymbolicPathX allowAbsolute Pkg File)
-findFileCwd mbWorkDir searchPath fileName =
-  findFirstFile
-    (interpretSymbolicPath mbWorkDir)
-    [ path </> fileName
-    | path <- ordNub searchPath
-    ]
-    >>= maybe (dieWithException $ FindFile $ getSymbolicPath fileName) return
-
--- | Find a file by looking in a search path. The file path must match exactly.
-findFileEx
-  :: forall searchDir allowAbsolute
-   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ search directories
-  -> RelativePath searchDir File
-  -- ^ File Name
-  -> IO (SymbolicPathX allowAbsolute Pkg File)
-findFileEx = findFileCwd Nothing
-
--- | Find a file by looking in a search path with one of a list of possible
--- file extensions. The file base name should be given and it will be tried
--- with each of the extensions in each element of the search path.
-findFileWithExtension
-  :: [Suffix]
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -> RelativePath searchDir File
-  -> IO (Maybe (SymbolicPathX allowAbsolute Pkg File))
-findFileWithExtension =
-  findFileCwdWithExtension Nothing
 
 -- | Find a file by looking in a search path with one of a list of possible
 -- file extensions.
@@ -618,43 +481,6 @@ findFileCwdWithExtension cwd extensions searchPath baseName =
   fmap (uncurry (</>))
     <$> findFileCwdWithExtension' cwd extensions searchPath baseName
 
--- | @since 3.4.0.0
-findAllFilesCwdWithExtension
-  :: forall searchDir allowAbsolute
-   . Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ working directory
-  -> [Suffix]
-  -- ^ extensions
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ relative search locations
-  -> RelativePath searchDir File
-  -- ^ basename
-  -> IO [SymbolicPathX allowAbsolute Pkg File]
-findAllFilesCwdWithExtension mbWorkDir extensions searchPath basename =
-  findAllFiles
-    (interpretSymbolicPath mbWorkDir)
-    [ path </> basename <.> ext
-    | path <- ordNub searchPath
-    , Suffix ext <- ordNub extensions
-    ]
-
-findAllFilesWithExtension
-  :: [Suffix]
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -> RelativePath searchDir File
-  -> IO [SymbolicPathX allowAbsolute Pkg File]
-findAllFilesWithExtension =
-  findAllFilesCwdWithExtension Nothing
-
--- | Like 'findFileWithExtension' but returns which element of the search path
--- the file was found in, and the file path relative to that base directory.
-findFileWithExtension'
-  :: [Suffix]
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -> RelativePath searchDir File
-  -> IO (Maybe (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File))
-findFileWithExtension' =
-  findFileCwdWithExtension' Nothing
 
 -- | Like 'findFileCwdWithExtension' but returns which element of the search path
 -- the file was found in, and the file path relative to that base directory.
@@ -687,82 +513,6 @@ findFirstFile file = findFirst
         then return (Just x)
         else findFirst xs
 
-findAllFiles :: (a -> FilePath) -> [a] -> IO [a]
-findAllFiles file = filterM (doesFileExist . file)
-
--- | Finds the files corresponding to a list of Haskell module names.
---
--- As 'findModuleFileEx' but for a list of module names.
-findModuleFilesEx
-  :: forall searchDir allowAbsolute
-   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ build prefix (location of objects)
-  -> [Suffix]
-  -- ^ search suffixes
-  -> [ModuleName]
-  -- ^ modules
-  -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesEx searchPath extensions moduleNames =
-  traverse (findModuleFileEx searchPath extensions) moduleNames
-
--- | Finds the files corresponding to a list of Haskell module names.
---
--- As 'findModuleFileCwd' but for a list of module names.
-findModuleFilesCwd
-  :: forall searchDir allowAbsolute
-   . Maybe (SymbolicPath CWD (Dir Pkg))
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ build prefix (location of objects)
-  -> [Suffix]
-  -- ^ search suffixes
-  -> [ModuleName]
-  -- ^ modules
-  -> IO [(SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)]
-findModuleFilesCwd cwd searchPath extensions moduleNames =
-  traverse (findModuleFileCwd cwd searchPath extensions) moduleNames
-
--- | Find the file corresponding to a Haskell module name.
---
--- This is similar to 'findFileWithExtension'' but specialised to a module
--- name. The function fails if the file corresponding to the module is missing.
-findModuleFileEx
-  :: forall searchDir allowAbsolute
-   . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ build prefix (location of objects)
-  -> [Suffix]
-  -- ^ search suffixes
-  -> ModuleName
-  -- ^ module
-  -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileEx =
-  findModuleFileCwd Nothing
-
--- | Find the file corresponding to a Haskell module name.
---
--- This is similar to 'findFileCwdWithExtension'' but specialised to a module
--- name. The function fails if the file corresponding to the module is missing.
-findModuleFileCwd
-  :: forall searchDir allowAbsolute
-   . Maybe (SymbolicPath CWD (Dir Pkg))
-  -> [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
-  -- ^ build prefix (location of objects)
-  -> [Suffix]
-  -- ^ search suffixes
-  -> ModuleName
-  -- ^ module
-  -> IO (SymbolicPathX allowAbsolute Pkg (Dir searchDir), RelativePath searchDir File)
-findModuleFileCwd cwd searchPath extensions mod_name = do
-  mbRes <-
-    findFileCwdWithExtension'
-      cwd
-      extensions
-      searchPath
-      (makeRelativePathEx $ ModuleName.toFilePath mod_name)
-  case mbRes of
-    Nothing ->
-      dieWithException $
-        FindModuleFileEx mod_name extensions (map getSymbolicPath searchPath)
-    Just res -> return res
 
 -- | List all the files in a directory and all subdirectories.
 --
@@ -794,54 +544,10 @@ getDirectoryContentsRecursive topdir = recurseDirectories [""]
 ------------------------
 -- Environment variables
 
--- | Is this directory in the system search path?
-isInSearchPath :: FilePath -> IO Bool
-isInSearchPath path = fmap (elem path) getSearchPath
-
-addLibraryPath
-  :: OS
-  -> [FilePath]
-  -> [(String, String)]
-  -> [(String, String)]
-addLibraryPath os paths = addEnv
-  where
-    pathsString = intercalate [searchPathSeparator] paths
-    ldPath = case os of
-      OSX -> "DYLD_LIBRARY_PATH"
-      _ -> "LD_LIBRARY_PATH"
-
-    addEnv [] = [(ldPath, pathsString)]
-    addEnv ((key, value) : xs)
-      | key == ldPath =
-          if null value
-            then (key, pathsString) : xs
-            else (key, value ++ (searchPathSeparator : pathsString)) : xs
-      | otherwise = (key, value) : addEnv xs
 
 --------------------
 -- Modification time
 
--- | Compare the modification times of two files to see if the first is newer
--- than the second. The first file must exist but the second need not.
--- The expected use case is when the second file is generated using the first.
--- In this use case, if the result is True then the second file is out of date.
-moreRecentFile :: FilePath -> FilePath -> IO Bool
-moreRecentFile a b = do
-  exists <- doesFileExist b
-  if not exists
-    then return True
-    else do
-      tb <- getModificationTime b
-      ta <- getModificationTime a
-      return (ta > tb)
-
--- | Like 'moreRecentFile', but also checks that the first file exists.
-existsAndIsMoreRecentThan :: FilePath -> FilePath -> IO Bool
-existsAndIsMoreRecentThan a b = do
-  exists <- doesFileExist a
-  if not exists
-    then return False
-    else a `moreRecentFile` b
 
 ----------------------------------------
 -- Copying and installing files and dirs
@@ -865,28 +571,6 @@ copyFilesWith doCopy targetDir srcFiles = do
     | (srcBase, srcFile) <- srcFiles
     ]
 
--- | Copies a bunch of files to a target directory, preserving the directory
--- structure in the target location. The target directories are created if they
--- do not exist.
---
--- The files are identified by a pair of base directory and a path relative to
--- that base. It is only the relative part that is preserved in the
--- destination.
---
--- For example:
---
--- > copyFiles normal "dist/src"
--- >    [("", "src/Foo.hs"), ("dist/build/", "src/Bar.hs")]
---
--- This would copy \"src\/Foo.hs\" to \"dist\/src\/src\/Foo.hs\" and
--- copy \"dist\/build\/src\/Bar.hs\" to \"dist\/src\/src\/Bar.hs\".
---
--- This operation is not atomic. Any IO failure during the copy (including any
--- missing source files) leaves the target in an unknown state so it is best to
--- use it with a freshly created directory so that it can be simply deleted if
--- anything goes wrong.
-copyFiles :: FilePath -> [(FilePath, FilePath)] -> IO ()
-copyFiles = copyFilesWith copyFile
 
 -- | A robust helper to remove an existing file, which does not throw
 -- an exception if such file never existed, thus akin to removePathForcibly.
@@ -1023,31 +707,6 @@ withTempFileEx opts template action = do
 -----------------------------------
 -- Safely reading and writing files
 
--- | Write a file but only if it would have new content. If we would be writing
--- the same as the existing content then leave the file as is so that we do not
--- update the file's modification time.
---
--- NB: Before Cabal-3.0 the file content was assumed to be
---     ASCII-representable. Since Cabal-3.0 the file is assumed to be
---     UTF-8 encoded.
-rewriteFileEx :: FilePath -> String -> IO ()
-rewriteFileEx path =
-  rewriteFileLBS path . toUTF8LBS
-
--- | Same as `rewriteFileEx` but for 'ByteString's.
-rewriteFileLBS :: FilePath -> BS.ByteString -> IO ()
-rewriteFileLBS path newContent =
-  flip catch mightNotExist $ do
-    existingContent <- BS.readFile path
-    _ <- evaluate (BS.length existingContent)
-    unless (existingContent == newContent) $
-      writeFileAtomic path newContent
-  where
-    mightNotExist e
-      | isDoesNotExistError e =
-          writeFileAtomic path newContent
-      | otherwise =
-          ioError e
 
 shortRelativePath :: FilePath -> FilePath -> FilePath
 shortRelativePath from to =
@@ -1105,43 +764,6 @@ exeExtensions = case (buildArch, buildOS) of
 
 -- ------------------------------------------------------------
 
--- | Package description file (/pkgname/@.cabal@) in the current
--- working directory.
-defaultPackageDescCwd :: IO (RelativePath Pkg File)
-defaultPackageDescCwd = tryFindPackageDesc Nothing
-
--- | Find a package description file in the given directory.  Looks for
---  @.cabal@ files.
-findPackageDesc
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ package directory
-  -> IO (Either CabalException (RelativePath Pkg File))
-findPackageDesc mbPkgDir =
-  do
-    let pkgDir = maybe "." getSymbolicPath mbPkgDir
-    files <- listDirectory pkgDir
-    -- to make sure we do not mistake a ~/.cabal/ dir for a <pkgname>.cabal
-    -- file we filter to exclude dirs and null base file names:
-    cabalFiles <-
-      filterM
-        (doesFileExist . uncurry (</>))
-        [ (pkgDir, file)
-        | file <- files
-        , let (name, ext) = splitExtension file
-        , not (null name) && ext == ".cabal"
-        ]
-    case map snd cabalFiles of
-      [] -> return (Left NoDesc)
-      [cabalFile] -> return (Right $ makeRelativePathEx cabalFile)
-      multiple -> return (Left $ MultiDesc multiple)
-
--- | Like 'findPackageDesc', but throws in case of error.
-tryFindPackageDesc
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -- ^ directory in which to look
-  -> IO (RelativePath Pkg File)
-tryFindPackageDesc dir =
-  either dieWithException return =<< findPackageDesc dir
 
 -- | Find auxiliary package information in the given directory.
 --  Looks for @.buildinfo@ files.

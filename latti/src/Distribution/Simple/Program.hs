@@ -53,14 +53,12 @@ module Distribution.Simple.Program
   , ProgArg
   , ProgramLocation (..)
   , runProgram
-  , runProgramCwd
   , getProgramOutput
   , suppressOverrideArgs
 
     -- * Program invocations
   , ProgramInvocation (..)
   , emptyProgramInvocation
-  , simpleProgramInvocation
   , programInvocation
   , runProgramInvocation
   , getProgramInvocationOutput
@@ -88,15 +86,11 @@ module Distribution.Simple.Program
   , userSpecifiedArgs
   , lookupProgram
   , lookupProgramVersion
-  , updateProgram
   , configureProgram
   , configureAllKnownPrograms
-  , reconfigurePrograms
   , requireProgram
   , requireProgramVersion
   , needProgram
-  , runDbProgram
-  , runDbProgramCwd
   , getDbProgramOutput
   , getDbProgramOutputCwd
 
@@ -121,7 +115,6 @@ module Distribution.Simple.Program
   , haddockProgram
   , ldProgram
   , tarProgram
-  , cppProgram
   , pkgConfigProgram
   , hpcProgram
   ) where
@@ -149,19 +142,6 @@ runProgram
 runProgram logger stdio prog args =
   runProgramInvocation logger stdio (programInvocation prog args)
 
--- | Runs the given configured program.
-runProgramCwd
-  :: Logger
-  -> Stdio
-  -> Maybe (SymbolicPath CWD (Dir to))
-  -- ^ Working directory
-  -> ConfiguredProgram
-  -- ^ The program to run
-  -> [ProgArg]
-  -- ^ Any /extra/ arguments to add
-  -> IO ()
-runProgramCwd logger stdio mbWorkDir prog args =
-  runProgramInvocation logger stdio (programInvocationCwd mbWorkDir prog args)
 
 -- | Runs the given configured program and gets the output.
 getProgramOutput
@@ -174,38 +154,6 @@ getProgramOutput
 getProgramOutput logger prog args =
   getProgramInvocationOutput logger (programInvocation prog args)
 
--- | Looks up the given program in the program database and runs it.
-runDbProgram
-  :: Logger
-  -> Stdio
-  -> Program
-  -- ^ The program to run
-  -> ProgramDb
-  -- ^ look up the program here
-  -> [ProgArg]
-  -- ^ Any /extra/ arguments to add
-  -> IO ()
-runDbProgram logger stdio prog progDb args =
-  runDbProgramCwd logger stdio Nothing prog progDb args
-
--- | Looks up the given program in the program database and runs it.
-runDbProgramCwd
-  :: Logger
-  -> Stdio
-  -> Maybe (SymbolicPath CWD (Dir to))
-  -- ^ working directory
-  -> Program
-  -- ^ The program to run
-  -> ProgramDb
-  -- ^ look up the program here
-  -> [ProgArg]
-  -- ^ Any /extra/ arguments to add
-  -> IO ()
-runDbProgramCwd logger stdio mbWorkDir prog programDb args =
-  case lookupProgram prog programDb of
-    Nothing ->
-      dieWithException $ ProgramNotFound (programName prog)
-    Just configuredProg -> runProgramCwd logger stdio mbWorkDir configuredProg args
 
 -- | Looks up the given program in the program database and runs it.
 getDbProgramOutput

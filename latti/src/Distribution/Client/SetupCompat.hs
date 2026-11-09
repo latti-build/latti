@@ -12,7 +12,6 @@ module Distribution.Client.SetupCompat (
     filterBuildFlags,
     filterTestFlags,
     filterRegisterFlags,
-    filterCopyFlags,
 ) where
 
 import Control.Exception (assert)
@@ -337,16 +336,3 @@ filterRegisterFlags flags cabalLibVersion =
             filterCommonFlags (registerCommonFlags flags) cabalLibVersion
         }
 
--- | Given some 'CopyFlags' for the version of @Cabal@ that
--- latti carries, and a target older 'Version' of
--- @Cabal@ that we want to pass these flags to, convert the
--- flags into a form that will be accepted by the older
--- @Setup@ script.  Generally speaking, this just means filtering
--- out flags that the old @Cabal@ library doesn't understand, but
--- in some cases it may also mean "emulating" a feature using
--- some more legacy flags.
-filterCopyFlags :: CopyFlags -> Version -> CopyFlags
-filterCopyFlags flags cabalLibVersion =
-    flags
-        { copyCommonFlags = filterCommonFlags (copyCommonFlags flags) cabalLibVersion
-        }

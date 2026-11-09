@@ -56,7 +56,7 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
-import Latti.Build (UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
+import Latti.Build (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
 import Latti.Export (planGraph, resolveGraph)
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -94,11 +94,6 @@ import Distribution.Client.DistDirLayout (
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectPlanOutput (writePlanExternalRepresentation)
 import Latti.ConcretePlan
-import Distribution.Client.ProjectBuilding.Types (
-    BuildFailure (..),
-    BuildFailureReason (..),
-    BuildOutcomes,
- )
 import Distribution.Client.ProjectConfig (resolveBuildTimeSettings)
 import Distribution.Client.ProjectConfig.Types (
     BuildTimeSettings,
@@ -254,7 +249,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
 
     -- Phase 1: plan the whole project, independently of the targets, and
     -- bring the lock up to date with the plan.
-    (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, _) <-
+    (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState) <-
         rebuildInstallPlan
             logger
             ctxDistDirLayout
@@ -492,8 +487,6 @@ reportBuildFailures verbose plan buildOutcomes
             BuildStopped ->
                 "Did not build " ++ name ++ " because the build stopped at the first failure."
             GracefulFailure msg -> msg
-            DownloadFailed e -> failed "Failed to download " e
-            UnpackFailed e -> failed "Failed to unpack " e
             ConfigureFailed e -> failed "Failed to configure " e
             BuildFailed e -> failed "Failed to build " e
             TestsFailed e -> failed "Tests failed for " e

@@ -32,77 +32,40 @@
 -- config files.
 module Distribution.Simple.Setup
   ( GlobalFlags (..)
-  , emptyGlobalFlags
   , defaultGlobalFlags
   , globalCommand
   , CommonSetupFlags (..)
   , defaultCommonSetupFlags
-  , commonSetupTempFileOptions
   , ConfigFlags (..)
   , emptyConfigFlags
   , defaultConfigFlags
   , configureCommand
-  , configPrograms
   , readPackageDb
   , readPackageDbList
   , showPackageDb
   , showPackageDbList
-  , CopyFlags (..)
-  , emptyCopyFlags
-  , defaultCopyFlags
-  , copyCommand
-  , InstallFlags (..)
-  , emptyInstallFlags
-  , defaultInstallFlags
-  , installCommand
   , HaddockTarget (..)
-  , HaddockFlags (..)
-  , emptyHaddockFlags
-  , defaultHaddockFlags
-  , haddockCommand
-  , Visibility (..)
-  , HaddockProjectFlags (..)
-  , emptyHaddockProjectFlags
-  , defaultHaddockProjectFlags
-  , haddockProjectCommand
   , BuildFlags (..)
-  , emptyBuildFlags
   , defaultBuildFlags
   , buildCommand
   , DumpBuildInfo (..)
-  , ReplFlags (..)
-  , defaultReplFlags
-  , replCommand
-  , ReplOptions (..)
   , RegisterFlags (..)
-  , emptyRegisterFlags
   , defaultRegisterFlags
   , registerCommand
-  , unregisterCommand
   , TestFlags (..)
-  , emptyTestFlags
   , defaultTestFlags
   , testCommand
   , TestShowDetails (..)
-  , BenchmarkFlags (..)
-  , emptyBenchmarkFlags
-  , defaultBenchmarkFlags
-  , benchmarkCommand
   , CopyDest (..)
   , configureArgs
   , configureOptions
   , configureCCompiler
-  , configureLinker
   , buildOptions
-  , haddockOptions
-  , haddockProjectOptions
   , installDirsOptions
   , testOptions'
-  , benchmarkOptions'
   , programDbOptions
   , programDbPaths'
   , programFlagsDescription
-  , replOptions
   , splitArgs
   , defaultDistPref
   , optionDistPref
@@ -115,75 +78,25 @@ module Distribution.Simple.Setup
   , flagToMaybe
   , flagToList
   , maybeToFlag
-  , BooleanFlag (..)
   , boolOpt
   , boolOpt'
   , trueArg
-  , falseArg
   , optionVerbosity
-  , BuildingWhat (..)
-  , buildingWhatCommonFlags
-  , buildingWhatVerbosity
-  , buildingWhatWorkingDir
-  , buildingWhatDistPref
   ) where
 
-import Distribution.Verbosity (VerbosityLevel (..))
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
-import GHC.Generics (Generic)
 
 import Distribution.Simple.Flag
 import Distribution.Simple.InstallDirs
 import Distribution.Types.DumpBuildInfo
 
-import Distribution.Simple.Setup.Benchmark
 import Distribution.Simple.Setup.Build
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Setup.Config
-import Distribution.Simple.Setup.Copy
 import Distribution.Simple.Setup.Global
 import Distribution.Simple.Setup.Haddock
-import Distribution.Simple.Setup.Install
 import Distribution.Simple.Setup.Register
   ( RegisterFlags (..)
   , defaultRegisterFlags
-  , emptyRegisterFlags
   , registerCommand
-  , unregisterCommand
   )
-import Distribution.Simple.Setup.Repl
 import Distribution.Simple.Setup.Test
-import Distribution.Utils.Path
-
-
--- | What kind of build phase are we doing/hooking into?
---
--- Is this a normal build, or is it perhaps for running an interactive
--- session or Haddock?
-data BuildingWhat
-  = -- | A normal build.
-    BuildNormal BuildFlags
-  | -- | Build steps for an interactive session.
-    BuildRepl ReplFlags
-  | -- | Build steps for generating documentation.
-    BuildHaddock HaddockFlags
-  deriving (Generic, Show)
-
-buildingWhatCommonFlags :: BuildingWhat -> CommonSetupFlags
-buildingWhatCommonFlags = \case
-  BuildNormal flags -> buildCommonFlags flags
-  BuildRepl flags -> replCommonFlags flags
-  BuildHaddock flags -> haddockCommonFlags flags
-
-buildingWhatVerbosity :: BuildingWhat -> VerbosityLevel
-buildingWhatVerbosity = fromFlag . setupVerbosity . buildingWhatCommonFlags
-
-buildingWhatWorkingDir :: BuildingWhat -> Maybe (SymbolicPath CWD (Dir Pkg))
-buildingWhatWorkingDir = flagToMaybe . setupWorkingDir . buildingWhatCommonFlags
-
-buildingWhatDistPref :: BuildingWhat -> SymbolicPath Pkg (Dir Dist)
-buildingWhatDistPref = fromFlag . setupDistPref . buildingWhatCommonFlags
-
-instance Binary BuildingWhat
-instance Structured BuildingWhat

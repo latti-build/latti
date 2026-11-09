@@ -34,7 +34,7 @@ import Latti.Path (Rooted (..), renderRelPath, resolve, segments)
 import Distribution.Package (UnitId, installedUnitId)
 import Distribution.Simple.Compiler (CompilerId (..))
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.Program.ResponseFile (escapeResponseFileArg)
+import Latti.ResponseFile (escapeResponseFileArg)
 import Distribution.Simple.Utils (toUTF8LBS, writeFileAtomic)
 import Distribution.System (OS (..), Platform (..))
 

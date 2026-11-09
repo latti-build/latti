@@ -13,19 +13,14 @@ module Distribution.Client.Types.AllowNewer (
 ) where
 
 import Distribution.Parsec (CabalParsing, Parsec (..), parsecLeadingCommaNonEmpty)
-import Distribution.Pretty (Pretty (..))
 import Distribution.Types.PackageId (PackageId, PackageIdentifier (..))
 import Distribution.Types.PackageName (PackageName, mkPackageName)
 import Distribution.Types.Version (nullVersion)
 
 import Control.Applicative (Alternative (..))
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import Data.Foldable (Foldable (..))
 import qualified Distribution.Compat.CharParsing as P
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
-import qualified Text.PrettyPrint as Disp
 
 -- $setup
 -- >>> import Distribution.Parsec
@@ -36,11 +31,11 @@ import qualified Text.PrettyPrint as Disp
 
 -- | 'RelaxDeps' in the context of upper bounds (i.e. for @--allow-newer@ flag)
 newtype AllowNewer = AllowNewer {unAllowNewer :: RelaxDeps}
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | 'RelaxDeps' in the context of lower bounds (i.e. for @--allow-older@ flag)
 newtype AllowOlder = AllowOlder {unAllowOlder :: RelaxDeps}
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | Generic data type for policy when relaxing bounds in dependencies.
 -- Don't use this directly: use 'AllowOlder' or 'AllowNewer' depending
@@ -60,12 +55,12 @@ data RelaxDeps
       --
       -- (TODO: consider normalising 'RelaxDeps' and/or 'RelaxedDep')
       RelaxDepsAll
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | Dependencies can be relaxed either for all packages in the install plan, or
 -- only for some packages.
 data RelaxedDep = RelaxedDep !RelaxDepScope !RelaxDepMod !RelaxDepSubject
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | Specify the scope of a relaxation, i.e. limit which depending
 -- packages are allowed to have their version constraints relaxed.
@@ -76,7 +71,7 @@ data RelaxDepScope
       RelaxDepScopePackage !PackageName
     | -- | Apply relaxation to a specific version of a package only
       RelaxDepScopePackageId !PackageId
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | Modifier for dependency relaxation
 data RelaxDepMod
@@ -84,32 +79,18 @@ data RelaxDepMod
       RelaxDepModNone
     | -- | Apply relaxation only to @^>=@ constraints
       RelaxDepModCaret
-    deriving (Eq, Generic, Read, Show)
+    deriving (Eq, Generic, Show)
 
 -- | Express whether to relax bounds /on/ @all@ packages, or a single package
 data RelaxDepSubject
     = RelaxDepSubjectAll
     | RelaxDepSubjectPkg !PackageName
-    deriving (Eq, Generic, Ord, Read, Show)
+    deriving (Eq, Generic, Ord, Show)
 
-instance Pretty RelaxedDep where
-    pretty (RelaxedDep scope rdmod subj) = case scope of
-        RelaxDepScopeAll -> Disp.text "*:" Disp.<> modDep
-        RelaxDepScopePackage p0 -> pretty p0 Disp.<> Disp.colon Disp.<> modDep
-        RelaxDepScopePackageId p0 -> pretty p0 Disp.<> Disp.colon Disp.<> modDep
-      where
-        modDep = case rdmod of
-            RelaxDepModNone -> pretty subj
-            RelaxDepModCaret -> Disp.char '^' Disp.<> pretty subj
 
 instance Parsec RelaxedDep where
     parsec = P.char '*' *> relaxedDepStarP <|> (parsec >>= relaxedDepPkgidP)
 
-instance Parsec AllowOlder where
-    parsec = AllowOlder <$> parsec
-
-instance Parsec AllowNewer where
-    parsec = AllowNewer <$> parsec
 
 -- continuation after *
 relaxedDepStarP :: CabalParsing m => m RelaxedDep
@@ -142,9 +123,6 @@ relaxedDepPkgidP pid@(PackageIdentifier pn v)
 modP :: P.CharParsing m => m RelaxDepMod
 modP = RelaxDepModCaret <$ P.char '^' <|> pure RelaxDepModNone
 
-instance Pretty RelaxDepSubject where
-    pretty RelaxDepSubjectAll = Disp.text "*"
-    pretty (RelaxDepSubjectPkg pn) = pretty pn
 
 instance Parsec RelaxDepSubject where
     parsec = RelaxDepSubjectAll <$ P.char '*' <|> pkgn
@@ -156,14 +134,6 @@ instance Parsec RelaxDepSubject where
                     then RelaxDepSubjectAll
                     else RelaxDepSubjectPkg pn
 
-instance Pretty RelaxDeps where
-    pretty rd | not (isRelaxDeps rd) = Disp.text "none"
-    pretty (RelaxDepsSome pkgs) =
-        Disp.fsep
-            . Disp.punctuate Disp.comma
-            . map pretty
-            $ pkgs
-    pretty RelaxDepsAll = Disp.text "all"
 
 -- |
 --
@@ -200,29 +170,6 @@ instance Parsec RelaxDeps where
                     mempty
             xs' -> mkRelaxDepSome xs'
 
-instance Binary RelaxDeps
-instance Binary RelaxDepMod
-instance Binary RelaxDepScope
-instance Binary RelaxDepSubject
-instance Binary RelaxedDep
-instance Binary AllowNewer
-instance Binary AllowOlder
-
-instance Structured RelaxDeps
-instance Structured RelaxDepMod
-instance Structured RelaxDepScope
-instance Structured RelaxDepSubject
-instance Structured RelaxedDep
-instance Structured AllowNewer
-instance Structured AllowOlder
-
-instance NFData RelaxDeps
-instance NFData RelaxDepMod
-instance NFData RelaxDepScope
-instance NFData RelaxDepSubject
-instance NFData RelaxedDep
-instance NFData AllowNewer
-instance NFData AllowOlder
 
 -- | Return 'True' if 'RelaxDeps' specifies a non-empty set of relaxations
 --

@@ -7,14 +7,12 @@ module Distribution.Client.Types.ConfiguredId (
     HasConfiguredId (..),
 ) where
 
-import Data.Binary (Binary)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo, installedComponentId, sourceComponentName)
 import Distribution.Package (Package (..))
 import Distribution.Types.AnnotatedId (AnnotatedId (..))
 import Distribution.Types.ComponentId (ComponentId)
 import Distribution.Types.ComponentName (ComponentName)
 import Distribution.Types.PackageId (PackageId)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 -------------------------------------------------------------------------------
@@ -60,14 +58,10 @@ annotatedIdToConfiguredId aid =
         , confInstId = ann_id aid
         }
 
-instance Binary ConfiguredId
-instance Structured ConfiguredId
 
 instance Show ConfiguredId where
     show cid = show (confInstId cid)
 
-instance Package ConfiguredId where
-    packageId = confSrcId
 
 -------------------------------------------------------------------------------
 -- HasConfiguredId class

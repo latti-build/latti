@@ -6,8 +6,6 @@ module Distribution.Solver.Types.ResolverPackage
     , resolverPackageExeDeps
     ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Solver.Types.InstSolverPackage
@@ -29,8 +27,6 @@ data ResolverPackage loc = PreExisting InstSolverPackage
                          | Configured  (SolverPackage loc)
   deriving (Eq, Show, Generic)
 
-instance Binary loc => Binary (ResolverPackage loc)
-instance Structured loc => Structured (ResolverPackage loc)
 
 instance Package (ResolverPackage loc) where
   packageId (PreExisting ipkg)     = packageId ipkg

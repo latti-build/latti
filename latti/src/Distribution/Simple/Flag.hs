@@ -20,16 +20,13 @@ module Distribution.Simple.Flag
   ( Flag
   , pattern Flag
   , pattern NoFlag
-  , allFlags
   , toFlag
   , fromFlag
   , fromFlagOrDefault
-  , flagElim
   , flagToMaybe
   , flagToList
   , maybeToFlag
   , mergeListFlag
-  , BooleanFlag (..)
   ) where
 
 import Data.Monoid (Last (..))
@@ -87,23 +84,11 @@ fromFlagOrDefault def = fromMaybe def . getLast
 flagToMaybe :: Flag a -> Maybe a
 flagToMaybe = getLast
 
--- | Pushes a function through a 'Flag' value, and returns a default
--- if the 'Flag' value is 'NoFlag'.
---
--- @since 3.4.0.0
-flagElim :: b -> (a -> b) -> Flag a -> b
-flagElim n f = maybe n f . getLast
 
 -- | Converts a 'Flag' value to a list.
 flagToList :: Flag a -> [a]
 flagToList = maybeToList . getLast
 
--- | Returns 'True' only if every 'Flag' 'Bool' value is Flag True, else 'False'.
-allFlags :: [Flag Bool] -> Flag Bool
-allFlags flags =
-  if all (\f -> fromFlagOrDefault False f) flags
-    then Flag True
-    else NoFlag
 
 -- | Converts a 'Maybe' value to a 'Flag' value.
 maybeToFlag :: Maybe a -> Flag a
@@ -114,9 +99,3 @@ mergeListFlag :: Flag [a] -> Flag [a] -> Flag [a]
 mergeListFlag currentFlags v =
   Flag $ concat (flagToList currentFlags ++ flagToList v)
 
--- | Types that represent boolean flags.
-class BooleanFlag a where
-  asBool :: a -> Bool
-
-instance BooleanFlag Bool where
-  asBool = id

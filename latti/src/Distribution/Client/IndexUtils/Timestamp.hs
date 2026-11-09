@@ -27,7 +27,6 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 
 import qualified Codec.Archive.Tar.Entry as Tar
 import Control.Applicative (Alternative (..))
-import Control.DeepSeq (NFData)
 import Control.Monad (when)
 import Data.Binary (Binary)
 import Data.Char (isDigit)
@@ -39,7 +38,7 @@ import qualified Text.PrettyPrint as Disp
 
 -- | UNIX timestamp (expressed in seconds since unix epoch, i.e. 1970).
 data Timestamp = NoTimestamp | TS Int64 -- Tar.EpochTime
-    deriving (Eq, Generic, NFData, Ord, Show)
+    deriving (Eq, Generic, Ord, Show)
 
 epochTimeToTimestamp :: Tar.EpochTime -> Timestamp
 epochTimeToTimestamp = TS

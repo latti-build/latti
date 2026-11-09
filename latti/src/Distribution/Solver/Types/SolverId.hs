@@ -5,8 +5,6 @@ module Distribution.Solver.Types.SolverId
 
 where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Package (PackageId, Package(..), UnitId)
@@ -20,8 +18,6 @@ data SolverId = PreExistingId { solverSrcId :: PackageId, solverInstId :: UnitId
               | PlannedId     { solverSrcId :: PackageId }
   deriving (Eq, Ord, Generic)
 
-instance Binary SolverId
-instance Structured SolverId
 
 instance Show SolverId where
     show = show . solverSrcId

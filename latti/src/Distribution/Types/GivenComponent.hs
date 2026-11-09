@@ -5,8 +5,6 @@ module Distribution.Types.GivenComponent
   , PromisedComponent (..)
   ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Types.ComponentId
@@ -26,10 +24,8 @@ data GivenComponent = GivenComponent
   -- only, not for any component
   , givenComponentId :: ComponentId
   }
-  deriving (Generic, Read, Show, Eq)
+  deriving (Generic, Show, Eq)
 
-instance Binary GivenComponent
-instance Structured GivenComponent
 
 -- | A 'PromisedComponent' represents a promised library depended on and explicitly
 -- specified by the user/client with @--promised-dependency@
@@ -43,7 +39,5 @@ data PromisedComponent = PromisedComponent
   -- only, not for any component
   , promisedComponentId :: ComponentId
   }
-  deriving (Generic, Read, Show, Eq)
+  deriving (Generic, Show, Eq)
 
-instance Binary PromisedComponent
-instance Structured PromisedComponent

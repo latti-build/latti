@@ -95,7 +95,7 @@ runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
 -- them as build targets, which builds the suites; this adds their runs.
 withTestTargets :: Map.Map UnitId [ComponentTarget] -> ElaboratedInstallPlan -> ElaboratedInstallPlan
 withTestTargets tests plan =
-    InstallPlan.new (InstallPlan.planIndepGoals plan) $
+    InstallPlan.new $
         Graph.fromDistinctList (map setTests (InstallPlan.toList plan))
   where
     setTests node = case node of

@@ -37,7 +37,6 @@ module Distribution.Simple.Program.Builtin
   , haddockProgram
   , ldProgram
   , tarProgram
-  , cppProgram
   , pkgConfigProgram
   , hpcProgram
   ) where
@@ -360,8 +359,6 @@ tarProgram =
         return $ tarProg{programProperties = m}
     }
 
-cppProgram :: Program
-cppProgram = simpleProgram "cpp"
 
 pkgConfigProgram :: Program
 pkgConfigProgram =

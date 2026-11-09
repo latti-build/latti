@@ -36,7 +36,6 @@ module Distribution.Simple.Command
 
     -- ** Liftings & Projections
   , liftOption
-  , liftOptionL
 
     -- * Option Descriptions
   , OptDescr (..)
@@ -58,12 +57,9 @@ module Distribution.Simple.Command
   , boolOpt
   , boolOpt'
   , choiceOpt
-  , choiceOptFromEnum
   ) where
 
-import Data.Char (isAlpha, toLower)
 
-import Distribution.Utils.Lens (ALens', (#~), (^#))
 import Distribution.ReadE
 
 data CommandUI flags = CommandUI
@@ -289,35 +285,6 @@ choiceOpt aa_ff _sf _lf _d get set = ChoiceOpt alts
   where
     alts = [(d, flags, set alt, (== alt) . get) | (alt, flags, d) <- aa_ff]
 
--- | create a Choice option out of an enumeration type.
---   As long flags, the Show output is used. As short flags, the first character
---   which does not conflict with a previous one is used.
-choiceOptFromEnum
-  :: (Bounded b, Enum b, Show b, Eq b)
-  => MkOptDescr (a -> b) (b -> a -> a) a
-choiceOptFromEnum _sf _lf d get =
-  choiceOpt
-    [ (x, (sf, [map toLower $ show x]), d')
-    | (x, sf) <- sflags'
-    , let d' = d ++ show x
-    ]
-    _sf
-    _lf
-    d
-    get
-  where
-    sflags' = foldl f [] [firstOne ..]
-    f prev x =
-      let prevflags = concatMap snd prev
-       in prev
-            ++ take
-              1
-              [ (x, [toLower sf])
-              | sf <- show x
-              , isAlpha sf
-              , toLower sf `notElem` prevflags
-              ]
-    firstOne = minBound `asTypeOf` get undefined
 
 getCurrentChoice :: OptDescr a -> a -> [String]
 getCurrentChoice (ChoiceOpt alts) a =
@@ -328,9 +295,6 @@ liftOption :: (b -> a) -> (a -> (b -> b)) -> OptionField a -> OptionField b
 liftOption get' set' opt =
   opt{optionDescr = liftOptDescr get' set' `map` optionDescr opt}
 
--- | @since 3.4.0.0
-liftOptionL :: ALens' b a -> OptionField a -> OptionField b
-liftOptionL l = liftOption (^# l) (l #~)
 
 liftOptDescr :: (b -> a) -> (a -> (b -> b)) -> OptDescr a -> OptDescr b
 liftOptDescr get' set' (ChoiceOpt opts) =

@@ -51,17 +51,12 @@ module Distribution.Types.LocalBuildInfo
       )
 
     -- * Convenience accessors
-  , localComponentId
   , localUnitId
-  , localCompatPackageKey
   , localPackage
   , buildDir
   , buildDirPBD
   , setupFlagsBuildDir
-  , distPrefLBI
   , packageRoot
-  , progPrefix
-  , progSuffix
 
     -- * Build targets of the 'LocalBuildInfo'.
   , componentNameCLBIs
@@ -77,33 +72,16 @@ module Distribution.Types.LocalBuildInfo
   -- details.
 
   , componentNameTargets'
-  , unitIdTarget'
   , allTargetsInBuildOrder'
-  , withAllTargetsInBuildOrder'
   , neededTargetsInBuildOrder'
-  , withNeededTargetsInBuildOrder'
-  , testCoverage
   , buildWays
 
-    -- * Functions you SHOULD NOT USE (yet), but are defined here to
-
-  -- prevent someone from accidentally defining them
-
-  , componentNameTargets
-  , unitIdTarget
-  , allTargetsInBuildOrder
-  , withAllTargetsInBuildOrder
-  , neededTargetsInBuildOrder
-  , withNeededTargetsInBuildOrder
   ) where
 
-import Data.Binary (Binary)
 import Data.List (intercalate)
 import Data.Map (Map)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
-import Distribution.Types.ComponentId
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.ComponentRequestedSpec
 import Distribution.Types.GivenComponent
@@ -147,7 +125,7 @@ data LocalBuildInfo = NewLocalBuildInfo
   -- ^ Information about a package configuration
   -- that can be modified by the user at configuration time.
   }
-  deriving (Generic, Read, Show)
+  deriving (Generic, Show)
 
 {-# COMPLETE LocalBuildInfo #-}
 
@@ -286,8 +264,6 @@ pattern LocalBuildInfo
         }
     }
 
-instance Binary LocalBuildInfo
-instance Structured LocalBuildInfo
 
 -------------------------------------------------------------------------------
 -- Accessor functions
@@ -303,8 +279,6 @@ buildDirPBD (LBC.PackageBuildDescr{configFlags = cfg}) =
 setupFlagsBuildDir :: CommonSetupFlags -> SymbolicPath Pkg (Dir Build)
 setupFlagsBuildDir cfg = fromFlag (setupDistPref cfg) </> makeRelativePathEx "build"
 
-distPrefLBI :: LocalBuildInfo -> SymbolicPath Pkg (Dir Dist)
-distPrefLBI = fromFlag . setupDistPref . configCommonFlags . LBC.configFlags . LBC.packageBuildDescr . localBuildDescr
 
 -- | The (relative or absolute) path to the package root, based on
 --
@@ -318,24 +292,10 @@ packageRoot cfg =
   where
     mbWorkDir = flagToMaybe $ setupWorkingDir cfg
 
-progPrefix, progSuffix :: LocalBuildInfo -> PathTemplate
-progPrefix (LocalBuildInfo{configFlags = cfg}) =
-  fromFlag $ configProgPrefix cfg
-progSuffix (LocalBuildInfo{configFlags = cfg}) =
-  fromFlag $ configProgSuffix cfg
 
 -- TODO: Get rid of these functions, as much as possible.  They are
 -- a bit useful in some cases, but you should be very careful!
 
--- | Extract the 'ComponentId' from the public library component of a
--- 'LocalBuildInfo' if it exists, or make a fake component ID based
--- on the package ID.
-localComponentId :: LocalBuildInfo -> ComponentId
-localComponentId lbi =
-  case componentNameCLBIs lbi (CLibName LMainLibName) of
-    [LibComponentLocalBuildInfo{componentComponentId = cid}] ->
-      cid
-    _ -> mkComponentId (prettyShow (localPackage lbi))
 
 -- | Extract the 'PackageIdentifier' of a 'LocalBuildInfo'.
 -- This is a "safe" use of 'localPkgDescr'
@@ -352,15 +312,6 @@ localUnitId lbi =
       uid
     _ -> mkLegacyUnitId $ localPackage lbi
 
--- | Extract the compatibility package key from the public library component of a
--- 'LocalBuildInfo' if it exists, or make a fake package key based
--- on the package ID.
-localCompatPackageKey :: LocalBuildInfo -> String
-localCompatPackageKey lbi =
-  case componentNameCLBIs lbi (CLibName LMainLibName) of
-    [LibComponentLocalBuildInfo{componentCompatPackageKey = pk}] ->
-      pk
-    _ -> prettyShow (localPackage lbi)
 
 -- | Convenience function to generate a default 'TargetInfo' from a
 -- 'ComponentLocalBuildInfo'.  The idea is to call this once, and then
@@ -386,11 +337,6 @@ componentNameTargets' pkg_descr lbi@(LocalBuildInfo{componentNameMap = comps}) c
     Just clbis -> map (mkTargetInfo pkg_descr lbi) clbis
     Nothing -> []
 
-unitIdTarget' :: PackageDescription -> LocalBuildInfo -> UnitId -> Maybe TargetInfo
-unitIdTarget' pkg_descr lbi@(LocalBuildInfo{componentGraph = compsGraph}) uid =
-  case Graph.lookup uid compsGraph of
-    Just clbi -> Just (mkTargetInfo pkg_descr lbi clbi)
-    Nothing -> Nothing
 
 -- | Return all 'ComponentLocalBuildInfo's associated with 'ComponentName'.
 -- In the presence of Backpack there may be more than one!
@@ -408,13 +354,6 @@ allTargetsInBuildOrder' :: PackageDescription -> LocalBuildInfo -> [TargetInfo]
 allTargetsInBuildOrder' pkg_descr lbi@(LocalBuildInfo{componentGraph = compsGraph}) =
   map (mkTargetInfo pkg_descr lbi) (Graph.revTopSort compsGraph)
 
--- | Execute @f@ for every 'TargetInfo' in the package, respecting the
--- build dependency order.  (TODO: We should use Shake!)
--- Has a prime because it takes a 'PackageDescription' argument
--- which may disagree with 'localPkgDescr' in 'LocalBuildInfo'.
-withAllTargetsInBuildOrder' :: PackageDescription -> LocalBuildInfo -> (TargetInfo -> IO ()) -> IO ()
-withAllTargetsInBuildOrder' pkg_descr lbi f =
-  sequence_ [f target | target <- allTargetsInBuildOrder' pkg_descr lbi]
 
 -- | Return the list of all targets needed to build the @uids@, in
 -- the order they need to be built.
@@ -426,19 +365,6 @@ neededTargetsInBuildOrder' pkg_descr lbi@(LocalBuildInfo{componentGraph = compsG
     Nothing -> error $ "localBuildPlan: missing uids " ++ intercalate ", " (map prettyShow uids)
     Just clos -> map (mkTargetInfo pkg_descr lbi) (Graph.revTopSort (Graph.fromDistinctList clos))
 
--- | Execute @f@ for every 'TargetInfo' needed to build @uid@s, respecting
--- the build dependency order.
--- Has a prime because it takes a 'PackageDescription' argument
--- which may disagree with 'localPkgDescr' in 'LocalBuildInfo'.
-withNeededTargetsInBuildOrder' :: PackageDescription -> LocalBuildInfo -> [UnitId] -> (TargetInfo -> IO ()) -> IO ()
-withNeededTargetsInBuildOrder' pkg_descr lbi uids f =
-  sequence_ [f target | target <- neededTargetsInBuildOrder' pkg_descr lbi uids]
-
--- | Is coverage enabled for test suites? In practice, this requires library
--- and executable profiling to be enabled.
-testCoverage :: LocalBuildInfo -> Bool
-testCoverage (LocalBuildInfo{exeCoverage = exes, libCoverage = libs}) =
-  exes && libs
 
 -- | Returns a list of ways, in the order which they should be built, and the
 -- way we build executable and foreign library components.
@@ -482,26 +408,3 @@ buildWays lbi =
         (False, False) -> StaticWay
    in
     (wantedLibWays, wantedFLibWay, wantedExeWay)
-
--------------------------------------------------------------------------------
--- Stub functions to prevent someone from accidentally defining them
-
-{-# WARNING componentNameTargets, unitIdTarget, allTargetsInBuildOrder, withAllTargetsInBuildOrder, neededTargetsInBuildOrder, withNeededTargetsInBuildOrder "By using this function, you may be introducing a bug where you retrieve a 'Component' which does not have 'HookedBuildInfo' applied to it.  See the documentation for 'HookedBuildInfo' for an explanation of the issue.  If you have a 'PackageDescription' handy (NOT from the 'LocalBuildInfo'), try using the primed version of the function, which takes it as an extra argument." #-}
-componentNameTargets :: LocalBuildInfo -> ComponentName -> [TargetInfo]
-componentNameTargets lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  componentNameTargets' pkg lbi
-unitIdTarget :: LocalBuildInfo -> UnitId -> Maybe TargetInfo
-unitIdTarget lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  unitIdTarget' pkg lbi
-allTargetsInBuildOrder :: LocalBuildInfo -> [TargetInfo]
-allTargetsInBuildOrder lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  allTargetsInBuildOrder' pkg lbi
-withAllTargetsInBuildOrder :: LocalBuildInfo -> (TargetInfo -> IO ()) -> IO ()
-withAllTargetsInBuildOrder lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  withAllTargetsInBuildOrder' pkg lbi
-neededTargetsInBuildOrder :: LocalBuildInfo -> [UnitId] -> [TargetInfo]
-neededTargetsInBuildOrder lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  neededTargetsInBuildOrder' pkg lbi
-withNeededTargetsInBuildOrder :: LocalBuildInfo -> [UnitId] -> (TargetInfo -> IO ()) -> IO ()
-withNeededTargetsInBuildOrder lbi@(LocalBuildInfo{localPkgDescr = pkg}) =
-  withNeededTargetsInBuildOrder' pkg lbi

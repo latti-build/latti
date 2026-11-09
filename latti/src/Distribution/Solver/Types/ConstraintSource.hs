@@ -1,111 +1,28 @@
 {-# LANGUAGE DeriveGeneric #-}
 module Distribution.Solver.Types.ConstraintSource
     ( ConstraintSource(..)
-    , showConstraintSource
     ) where
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
-import Text.PrettyPrint ((<+>))
-import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath, docProjectConfigPath)
-import Distribution.Pretty (Pretty(pretty), prettyShow)
-import Text.PrettyPrint (text)
+import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath)
 
--- | Source of a 'PackageConstraint'.
---
--- latti builds only 'ConstraintSourceProjectConfig',
--- 'ConstraintSourceUserTarget', 'ConstraintSourceConfigFlagOrTarget' and
--- 'ConstraintSourceProfiledDynamic'. The others name cabal-install's
--- sources and are never built.
+-- | Source of a 'PackageConstraint'. cabal-install has more: its
+-- configuration files, the command line, @cabal freeze@, the repl and the
+-- Setup interface's Cabal bounds, none of which latti has.
 data ConstraintSource =
 
-  -- | Main config file, which is ~/.cabal/config by default.
-  ConstraintSourceMainConfig FilePath
-
   -- | Local cabal.project file
-  | ConstraintSourceProjectConfig ProjectConfigPath
-
-  -- | User config file, which is ./cabal.config by default.
-  | ConstraintSourceUserConfig FilePath
-
-  -- | Flag specified on the command line.
-  | ConstraintSourceCommandlineFlag
+    ConstraintSourceProjectConfig ProjectConfigPath
 
   -- | Target specified by the user, e.g., @cabal install package-0.1.0.0@
   -- implies @package==0.1.0.0@.
   | ConstraintSourceUserTarget
 
-  -- | Internal requirement to use installed versions of packages like ghc-prim.
-  | ConstraintSourceNonReinstallablePackage
-
-  -- | Internal constraint used by @cabal freeze@.
-  | ConstraintSourceFreeze
-
   -- | Constraint specified by a config file, a command line flag, or a user
   -- target, when a more specific source is not known.
   | ConstraintSourceConfigFlagOrTarget
 
-  -- | Constraint introduced by --enable-multi-repl, which requires features
-  -- from Cabal >= 3.11
-  | ConstraintSourceMultiRepl
-
-  -- | Constraint introduced by --with-repl, which requires features
-  -- from Cabal >= 3.15
-  | ConstraintSourceWithRepl
-
   -- | Constraint introduced by --enable-profiling-shared, which requires features
   -- from Cabal >= 3.13
   | ConstraintSourceProfiledDynamic
-
-  -- | The source of the constraint is not specified.
-  | ConstraintSourceUnknown
-
-  -- | latti: a package held at its version in latti.lock. Nothing builds
-  -- it: "Latti.Solve" holds locked packages itself, not through constraints.
-  | ConstraintSourceLock
-
-  -- | An internal constraint due to compatibility issues with the Setup.hs
-  -- command line interface requires a minimum lower bound on Cabal
-  | ConstraintSetupCabalMinVersion
-
-  -- | An internal constraint due to compatibility issues with the Setup.hs
-  -- command line interface requires a maximum upper bound on Cabal
-  | ConstraintSetupCabalMaxVersion
   deriving (Show, Eq, Generic)
-
-instance Binary ConstraintSource
-instance NFData ConstraintSource
-instance Structured ConstraintSource
-
--- | Description of a 'ConstraintSource'.
-showConstraintSource :: ConstraintSource -> String
-showConstraintSource = prettyShow
-
-instance Pretty ConstraintSource where
-  pretty constraintSource = case constraintSource of
-    (ConstraintSourceMainConfig path) ->
-      text "main config" <+> text path
-    (ConstraintSourceProjectConfig path) ->
-      text "project config" <+> docProjectConfigPath path
-    (ConstraintSourceUserConfig path)-> text "user config " <+> text path
-    ConstraintSourceCommandlineFlag -> text "command line flag"
-    ConstraintSourceUserTarget -> text "user target"
-    ConstraintSourceNonReinstallablePackage ->
-      text "non-reinstallable package"
-    ConstraintSourceFreeze -> text "cabal freeze"
-    ConstraintSourceConfigFlagOrTarget ->
-      text "config file, command line flag, or user target"
-    ConstraintSourceMultiRepl ->
-      text "--enable-multi-repl"
-    ConstraintSourceWithRepl ->
-      text "--with-repl"
-    ConstraintSourceProfiledDynamic ->
-      text "--enable-profiling-shared"
-    ConstraintSourceUnknown -> text "unknown source"
-    ConstraintSourceLock -> text "latti.lock"
-    ConstraintSetupCabalMinVersion ->
-      text "minimum version of Cabal used by Setup.hs"
-    ConstraintSetupCabalMaxVersion ->
-      text "maximum version of Cabal used by Setup.hs"

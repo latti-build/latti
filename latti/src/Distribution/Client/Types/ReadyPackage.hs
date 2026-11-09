@@ -4,32 +4,17 @@
 
 module Distribution.Client.Types.ReadyPackage (
     GenericReadyPackage (..),
-    ReadyPackage,
 ) where
 
 import Distribution.Utils.Graph (IsNode (..))
-import Distribution.Package (HasMungedPackageId, HasUnitId, Package, PackageInstalled)
+import Distribution.Package (HasUnitId, Package)
 
-import Data.Binary (Binary)
-import Distribution.Client.Types.ConfiguredPackage (ConfiguredPackage)
-import Distribution.Client.Types.PackageLocation (PackageLocation)
-import Distribution.Solver.Types.PackageFixedDeps
 import GHC.Generics (Generic)
 
--- | Like 'ConfiguredPackage', but with all dependencies guaranteed to be
--- installed already, hence itself ready to be installed.
-newtype GenericReadyPackage srcpkg = ReadyPackage srcpkg -- see 'ConfiguredPackage'.
-    deriving
-        ( Binary
-        , Eq
-        , Generic
-        , HasMungedPackageId
-        , HasUnitId
-        , Package
-        , PackageFixedDeps
-        , PackageInstalled
-        , Show
-        )
+-- | A configured package with all dependencies guaranteed to be installed
+-- already, hence itself ready to be installed.
+newtype GenericReadyPackage srcpkg = ReadyPackage srcpkg
+    deriving (Eq, Generic, HasUnitId, Package, Show)
 
 -- Can't newtype derive this
 instance IsNode srcpkg => IsNode (GenericReadyPackage srcpkg) where
@@ -37,4 +22,3 @@ instance IsNode srcpkg => IsNode (GenericReadyPackage srcpkg) where
     nodeKey (ReadyPackage spkg) = nodeKey spkg
     nodeNeighbors (ReadyPackage spkg) = nodeNeighbors spkg
 
-type ReadyPackage = GenericReadyPackage (ConfiguredPackage PackageLocation)

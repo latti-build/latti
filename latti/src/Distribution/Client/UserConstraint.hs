@@ -11,13 +11,11 @@ module Distribution.Client.UserConstraint (
     UserQualifier (..),
     UserConstraintScope (..),
     UserConstraint (..),
-    userConstraintPackageName,
     readUserConstraint,
     userToPackageConstraint,
 ) where
 
 import Distribution.Parsec (CabalParsing, Parsec (..), explicitEitherParsec)
-import Distribution.Pretty (Pretty (..))
 
 import Distribution.Package (
     PackageName,
@@ -31,10 +29,7 @@ import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PackageConstraint
 import Distribution.Solver.Types.PackagePath
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import qualified Distribution.Compat.CharParsing as P
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 -- | Version of 'Qualifier' that a user may specify in the
@@ -48,9 +43,6 @@ data UserQualifier
       UserQualExe PackageName PackageName
     deriving (Eq, Generic, Show)
 
-instance Binary UserQualifier
-instance NFData UserQualifier
-instance Structured UserQualifier
 
 -- | Version of 'ConstraintScope' that a user may specify in the
 -- @constraints:@ field.
@@ -63,9 +55,6 @@ data UserConstraintScope
       UserAnyQualifier PackageName
     deriving (Eq, Generic, Show)
 
-instance Binary UserConstraintScope
-instance NFData UserConstraintScope
-instance Structured UserConstraintScope
 
 fromUserQualifier :: UserQualifier -> Qualifier
 fromUserQualifier UserQualToplevel = QualToplevel
@@ -84,16 +73,6 @@ data UserConstraint
     = UserConstraint UserConstraintScope PackageProperty
     deriving (Eq, Generic, Show)
 
-instance Binary UserConstraint
-instance NFData UserConstraint
-instance Structured UserConstraint
-
-userConstraintPackageName :: UserConstraint -> PackageName
-userConstraintPackageName (UserConstraint scope _) = scopePN scope
-  where
-    scopePN (UserQualified _ pn) = pn
-    scopePN (UserAnyQualifier pn) = pn
-    scopePN (UserAnySetupQualifier pn) = pn
 
 userToPackageConstraint :: UserConstraint -> PackageConstraint
 userToPackageConstraint (UserConstraint scope prop) =
@@ -110,9 +89,6 @@ readUserConstraint str =
             ++ "constraint, which is either a version range, 'installed', "
             ++ "'source', 'test', 'bench', or flags. "
 
-instance Pretty UserConstraint where
-    pretty (UserConstraint scope prop) =
-        pretty $ PackageConstraint (fromUserConstraintScope scope) prop
 
 instance Parsec UserConstraint where
     parsec = do

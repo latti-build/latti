@@ -21,7 +21,7 @@
 --
 -- === Warning
 --
--- 'ConfiguredPackage', 'GenericReadyPackage' and 'GenericPlanPackage'
+-- 'GenericReadyPackage' and 'GenericPlanPackage'
 -- intentionally have no 'Distribution.Package.PackageInstalled' instance.
 --
 -- @PackageInstalled@ returns only library dependencies, but for a package that
@@ -32,27 +32,16 @@
 -- to get this wrong (and, for instance, call graph traversal functions from
 -- @Cabal@ rather than from @cabal-install@).
 module Distribution.Client.InstallPlan (
-    InstallPlan,
     GenericInstallPlan,
-    PlanPackage,
     GenericPlanPackage (..),
     foldPlanPackage,
     IsUnit,
 
     -- * Operations on 'InstallPlan's
     new,
-    toGraph,
     toList,
-    toMap,
-    keys,
-    keysSet,
-    planIndepGoals,
     depends,
-    fromSolverInstallPlan,
     fromSolverInstallPlanWithProgress,
-    configureInstallPlan,
-    remove,
-    installed,
     lookup,
     directDeps,
     revDirectDeps,
@@ -65,7 +54,6 @@ module Distribution.Client.InstallPlan (
     Processing,
     ready,
     completed,
-    failed,
 
     -- * Display
     showPlanGraph,
@@ -82,52 +70,31 @@ module Distribution.Client.InstallPlan (
 
 import Distribution.Pretty (Pretty (..), defaultStyle, prettyShow)
 
-import Distribution.Client.Types.ConfiguredId
-    ( ConfiguredId(confInstId), HasConfiguredId(..) )
-import Distribution.Client.Types.ConfiguredPackage
-    ( ConfiguredPackage(..) )
-import Distribution.Client.Types.PackageLocation
-    ( PackageLocation )
+import Distribution.Client.Types.ConfiguredId (HasConfiguredId(..))
 import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(..) )
-import qualified Distribution.PackageDescription as PD
-import qualified Distribution.Simple.Configure as Configure
-import qualified Distribution.Simple.Setup as Cabal
 
 import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
 import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
-import Distribution.InstalledPackageInfo (
-    InstalledPackageInfo,
- )
 import Distribution.Package (
-    HasMungedPackageId (..),
     HasUnitId (..),
     Package (..),
     UnitId,
  )
-import Distribution.Solver.Types.SolverPackage
 import Text.PrettyPrint
 
-import qualified Distribution.Solver.Types.ComponentDeps as CD
-import Distribution.Solver.Types.InstSolverPackage
-import Distribution.Solver.Types.Settings
 import Distribution.Solver.Types.SolverId
 
 import Distribution.Utils.LogProgress
-import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 
 import Control.Exception (assert)
 import Control.Monad (foldM)
-import Data.Binary (Binary (..))
 import qualified Data.Foldable as Foldable (all, toList)
 import Data.List (intercalate)
 import qualified Data.Map as Map
-import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, mapMaybe)
-import Data.Proxy (Proxy (..))
 import Data.Set (Set)
 import qualified Data.Set as Set
-import Data.Typeable (typeRep)
 import Distribution.Utils.Graph (Graph, IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import GHC.Generics (Generic)
@@ -226,13 +193,6 @@ instance
     nodeNeighbors (Configured spkg) = nodeNeighbors spkg
     nodeNeighbors (Installed spkg) = nodeNeighbors spkg
 
-instance (Binary ipkg, Binary srcpkg) => Binary (GenericPlanPackage ipkg srcpkg)
-instance (Structured ipkg, Structured srcpkg) => Structured (GenericPlanPackage ipkg srcpkg)
-
-type PlanPackage =
-    GenericPlanPackage
-        InstalledPackageInfo
-        (ConfiguredPackage PackageLocation)
 
 instance
     (Package ipkg, Package srcpkg) =>
@@ -242,13 +202,6 @@ instance
     packageId (Configured spkg) = packageId spkg
     packageId (Installed spkg) = packageId spkg
 
-instance
-    (HasMungedPackageId ipkg, HasMungedPackageId srcpkg) =>
-    HasMungedPackageId (GenericPlanPackage ipkg srcpkg)
-    where
-    mungedId (PreExisting ipkg) = mungedId ipkg
-    mungedId (Configured spkg) = mungedId spkg
-    mungedId (Installed spkg) = mungedId spkg
 
 instance
     (HasUnitId ipkg, HasUnitId srcpkg) =>
@@ -269,28 +222,20 @@ instance
 
 data GenericInstallPlan ipkg srcpkg = GenericInstallPlan
     { planGraph :: !(Graph (GenericPlanPackage ipkg srcpkg))
-    , planIndepGoals :: !IndependentGoals
     }
 
--- | 'GenericInstallPlan' specialised to most commonly used types.
-type InstallPlan =
-    GenericInstallPlan
-        InstalledPackageInfo
-        (ConfiguredPackage PackageLocation)
 
 -- | Smart constructor that deals with caching the 'Graph' representation.
 mkInstallPlan ::
     (IsUnit ipkg, IsUnit srcpkg) =>
     String ->
     Graph (GenericPlanPackage ipkg srcpkg) ->
-    IndependentGoals ->
     GenericInstallPlan ipkg srcpkg
-mkInstallPlan loc graph indepGoals =
+mkInstallPlan loc graph =
     assert
         (valid loc graph)
         GenericInstallPlan
             { planGraph = graph
-            , planIndepGoals = indepGoals
             }
 
 internalError :: String -> String -> a
@@ -300,36 +245,6 @@ internalError loc msg =
             ++ loc
             ++ if null msg then "" else ": " ++ msg
 
-instance (Structured ipkg, Structured srcpkg) => Structured (GenericInstallPlan ipkg srcpkg) where
-    structure p =
-        Nominal
-            (typeRep p)
-            0
-            "GenericInstallPlan"
-            [ structure (Proxy :: Proxy ipkg)
-            , structure (Proxy :: Proxy srcpkg)
-            ]
-
-instance
-    ( Binary ipkg
-    , Binary srcpkg
-    , IsNode ipkg
-    , IsNode srcpkg
-    , Key ipkg ~ UnitId
-    , Key srcpkg ~ UnitId
-    ) =>
-    Binary (GenericInstallPlan ipkg srcpkg)
-    where
-    put
-        GenericInstallPlan
-            { planGraph = graph
-            , planIndepGoals = indepGoals
-            } = put graph >> put indepGoals
-
-    get = do
-        graph <- get
-        indepGoals <- get
-        return $! mkInstallPlan "(instance Binary)" graph indepGoals
 
 data ShowPlanNode = ShowPlanNode
     { showPlanHerald :: Doc
@@ -378,73 +293,16 @@ showPlanPackageTag (Installed _) = "Installed"
 -- | Build an installation plan from a valid set of resolved packages.
 new ::
     (IsUnit ipkg, IsUnit srcpkg) =>
-    IndependentGoals ->
     Graph (GenericPlanPackage ipkg srcpkg) ->
     GenericInstallPlan ipkg srcpkg
-new indepGoals graph = mkInstallPlan "new" graph indepGoals
+new graph = mkInstallPlan "new" graph
 
-toGraph ::
-    GenericInstallPlan ipkg srcpkg ->
-    Graph (GenericPlanPackage ipkg srcpkg)
-toGraph = planGraph
 
 toList ::
     GenericInstallPlan ipkg srcpkg ->
     [GenericPlanPackage ipkg srcpkg]
 toList = Foldable.toList . planGraph
 
-toMap ::
-    GenericInstallPlan ipkg srcpkg ->
-    Map UnitId (GenericPlanPackage ipkg srcpkg)
-toMap = Graph.toMap . planGraph
-
-keys :: GenericInstallPlan ipkg srcpkg -> [UnitId]
-keys = Graph.keys . planGraph
-
-keysSet :: GenericInstallPlan ipkg srcpkg -> Set UnitId
-keysSet = Graph.keysSet . planGraph
-
--- | Remove packages from the install plan. This will result in an
--- error if there are remaining packages that depend on any matching
--- package. This is primarily useful for obtaining an install plan for
--- the dependencies of a package or set of packages without actually
--- installing the package itself, as when doing development.
-remove ::
-    (IsUnit ipkg, IsUnit srcpkg) =>
-    (GenericPlanPackage ipkg srcpkg -> Bool) ->
-    GenericInstallPlan ipkg srcpkg ->
-    GenericInstallPlan ipkg srcpkg
-remove shouldRemove plan =
-    mkInstallPlan "remove" newGraph (planIndepGoals plan)
-  where
-    newGraph =
-        Graph.fromDistinctList $
-            filter (not . shouldRemove) (toList plan)
-
--- | Change a number of packages in the 'Configured' state to the 'Installed'
--- state.
---
--- To preserve invariants, the package must have all of its dependencies
--- already installed too (that is 'PreExisting' or 'Installed').
-installed ::
-    (IsUnit ipkg, IsUnit srcpkg) =>
-    (srcpkg -> Bool) ->
-    GenericInstallPlan ipkg srcpkg ->
-    GenericInstallPlan ipkg srcpkg
-installed shouldBeInstalled installPlan =
-    foldl'
-        markInstalled
-        installPlan
-        [ pkg
-        | Configured pkg <- reverseTopologicalOrder installPlan
-        , shouldBeInstalled pkg
-        ]
-  where
-    markInstalled plan pkg =
-        assert (all isInstalled (directDeps plan (nodeKey pkg))) $
-            plan
-                { planGraph = Graph.insert (Installed pkg) (planGraph plan)
-                }
 
 -- | Lookup a package in the plan.
 lookup ::
@@ -523,41 +381,6 @@ reverseDependencyClosure plan =
 -- etc).  This similarly implies we can't return a 'ConfiguredId'
 -- because that's not enough information.
 
-fromSolverInstallPlan ::
-    (IsUnit ipkg, IsUnit srcpkg) =>
-    ( (SolverId -> [GenericPlanPackage ipkg srcpkg]) ->
-      SolverInstallPlan.SolverPlanPackage ->
-      [GenericPlanPackage ipkg srcpkg]
-    ) ->
-    SolverInstallPlan ->
-    GenericInstallPlan ipkg srcpkg
-fromSolverInstallPlan f plan =
-    mkInstallPlan
-        "fromSolverInstallPlan"
-        (Graph.fromDistinctList pkgs'')
-        (SolverInstallPlan.planIndepGoals plan)
-  where
-    (_, _, pkgs'') =
-        foldl'
-            f'
-            (Map.empty, Map.empty, [])
-            (SolverInstallPlan.reverseTopologicalOrder plan)
-
-    f' (pidMap, ipiMap, pkgs) pkg = (pidMap', ipiMap', pkgs' ++ pkgs)
-      where
-        pkgs' = f (mapDep pidMap ipiMap) pkg
-
-        (pidMap', ipiMap') =
-            case nodeKey pkg of
-                PreExistingId _ uid -> (pidMap, Map.insert uid pkgs' ipiMap)
-                PlannedId pid -> (Map.insert pid pkgs' pidMap, ipiMap)
-
-    mapDep _ ipiMap (PreExistingId _pid uid)
-        | Just pkgs <- Map.lookup uid ipiMap = pkgs
-        | otherwise = error ("fromSolverInstallPlan: PreExistingId " ++ prettyShow uid)
-    mapDep pidMap _ (PlannedId pid)
-        | Just pkgs <- Map.lookup pid pidMap = pkgs
-        | otherwise = error ("fromSolverInstallPlan: PlannedId " ++ prettyShow pid)
 
 -- This shouldn't happen, since mapDep should only be called
 -- on neighbor SolverId, which must have all been done already
@@ -581,7 +404,6 @@ fromSolverInstallPlanWithProgress f plan = do
         mkInstallPlan
             "fromSolverInstallPlanWithProgress"
             (Graph.fromDistinctList pkgs'')
-            (SolverInstallPlan.planIndepGoals plan)
   where
     f' (pidMap, ipiMap, pkgs) pkg = do
         pkgs' <- f (mapDep pidMap ipiMap) pkg
@@ -602,47 +424,6 @@ fromSolverInstallPlanWithProgress f plan = do
 -- on neighbor SolverId, which must have all been done already
 -- by the reverse top-sort (we assume the graph is not broken).
 
--- | Conversion of 'SolverInstallPlan' to 'InstallPlan'.
--- Similar to 'elaborateInstallPlan'
-configureInstallPlan :: Cabal.ConfigFlags -> SolverInstallPlan -> InstallPlan
-configureInstallPlan configFlags solverPlan =
-    flip fromSolverInstallPlan solverPlan $ \mapDep planpkg ->
-        [ case planpkg of
-            SolverInstallPlan.PreExisting pkg ->
-                PreExisting (instSolverPkgIPI pkg)
-            SolverInstallPlan.Configured pkg ->
-                Configured (configureSolverPackage mapDep pkg)
-        ]
-  where
-    configureSolverPackage ::
-        (SolverId -> [PlanPackage]) ->
-        SolverPackage PackageLocation ->
-        ConfiguredPackage PackageLocation
-    configureSolverPackage mapDep spkg =
-        ConfiguredPackage
-            { confPkgId =
-                Configure.computeComponentId
-                    ( Cabal.fromFlagOrDefault
-                        False
-                        (Cabal.configDeterministic configFlags)
-                    )
-                    Cabal.NoFlag
-                    Cabal.NoFlag
-                    (packageId spkg)
-                    (PD.CLibName PD.LMainLibName)
-                    ( Just
-                        ( map confInstId (CD.libraryDeps deps)
-                        , solverPkgFlags spkg
-                        )
-                    )
-            , confPkgSource = solverPkgSource spkg
-            , confPkgFlags = solverPkgFlags spkg
-            , confPkgStanzas = solverPkgStanzas spkg
-            , confPkgDeps = deps
-            -- NB: no support for executable dependencies
-            }
-      where
-        deps = fmap (concatMap (map configuredId . mapDep)) (solverPkgLibDeps spkg)
 
 -- ------------------------------------------------------------
 
@@ -761,36 +542,6 @@ completed plan (Processing processingSet completedSet failedSet) pkgid =
     asReadyPackage (Configured pkg) = ReadyPackage pkg
     asReadyPackage pkg = internalError "completed" $ "not in configured state: " ++ displayGenericPlanPackage pkg
 
-failed ::
-    (IsUnit ipkg, IsUnit srcpkg) =>
-    GenericInstallPlan ipkg srcpkg ->
-    Processing ->
-    UnitId ->
-    ([srcpkg], Processing)
-failed plan (Processing processingSet completedSet failedSet) pkgid =
-    assert (pkgid `Set.member` processingSet)
-        $ assert (all (`Set.notMember` processingSet) (drop 1 newlyFailedIds))
-        $ assert (all (`Set.notMember` completedSet) (drop 1 newlyFailedIds))
-        $
-        -- but note that some newlyFailed may already be in the failed set
-        -- since one package can depend on two packages that both fail and
-        -- so would be in the rev-dep closure for both.
-        assert
-            (processingInvariant plan processing')
-            ( map asConfiguredPackage (drop 1 newlyFailed)
-            , processing'
-            )
-  where
-    processingSet' = Set.delete pkgid processingSet
-    failedSet' = failedSet `Set.union` Set.fromList newlyFailedIds
-    newlyFailedIds = map nodeKey newlyFailed
-    newlyFailed =
-        fromMaybe (internalError "failed" "package not in graph") $
-            Graph.revClosure (planGraph plan) [pkgid]
-    processing' = Processing processingSet' completedSet failedSet'
-
-    asConfiguredPackage (Configured pkg) = pkg
-    asConfiguredPackage pkg = internalError "failed" $ "not in configured state: " ++ displayGenericPlanPackage pkg
 
 processingInvariant ::
     (IsUnit ipkg, IsUnit srcpkg) =>
@@ -957,12 +708,6 @@ problems graph =
         ++ [ PackageCycle cycleGroup
            | cycleGroup <- Graph.cycles graph
            ]
-        {-
-          ++ [ PackageInconsistency name inconsistencies
-             | (name, inconsistencies) <-
-               dependencyInconsistencies indepGoals graph ]
-             --TODO: consider re-enabling this one, see SolverInstallPlan
-        -}
         ++ [ PackageStateInvalid pkg pkg'
            | pkg <- Foldable.toList graph
            , Just pkg' <-

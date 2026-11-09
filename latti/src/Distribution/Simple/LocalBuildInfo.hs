@@ -22,19 +22,14 @@
 -- subsequent build actions.
 module Distribution.Simple.LocalBuildInfo
   ( LocalBuildInfo (..)
-  , localComponentId
   , localUnitId
-  , localCompatPackageKey
 
     -- * Convenience accessors
   , buildDir
   , packageRoot
-  , progPrefix
-  , progSuffix
   , interpretSymbolicPathLBI
   , mbWorkDirLBI
   , toolVerbosity
-  , absoluteWorkingDirLBI
   , buildWays
 
     -- * Buildable package components
@@ -54,25 +49,15 @@ module Distribution.Simple.LocalBuildInfo
   , pkgBuildableComponents
   , lookupComponent
   , getComponent
-  , allComponentsInBuildOrder
   , depLibraryPaths
   , allLibModules
-  , withAllComponentsInBuildOrder
-  , withLibLBI
-  , withExeLBI
-  , withBenchLBI
-  , withTestLBI
-  , enabledTestLBIs
-  , enabledBenchLBIs
 
     -- * Installation directories
   , module Distribution.Simple.InstallDirs
   , absoluteInstallDirs
-  , prefixRelativeInstallDirs
   , absoluteInstallCommandDirs
   , absoluteComponentInstallDirs
   , prefixRelativeComponentInstallDirs
-  , substPathTemplate
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
@@ -88,7 +73,6 @@ import Distribution.Types.TargetInfo
 import Distribution.Types.UnitId
 import Distribution.Types.UnqualComponentName
 
-import qualified Distribution.Utils.Graph as Graph
 import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.ModuleName
 import Distribution.Package
@@ -162,92 +146,6 @@ mbWorkDirLBI =
 toolVerbosity :: LocalBuildInfo -> VerbosityLevel
 toolVerbosity = fromFlag . setupVerbosity . configCommonFlags . configFlags
 
--- | Absolute path to the current working directory.
-absoluteWorkingDirLBI :: LocalBuildInfo -> IO (AbsolutePath (Dir Pkg))
-absoluteWorkingDirLBI lbi = absoluteWorkingDir (mbWorkDirLBI lbi)
-
--- | Perform the action on each enabled 'library' in the package
--- description with the 'ComponentLocalBuildInfo'.
-withLibLBI
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> (Library -> ComponentLocalBuildInfo -> IO ())
-  -> IO ()
-withLibLBI pkg lbi f =
-  withAllTargetsInBuildOrder' pkg lbi $ \target ->
-    case targetComponent target of
-      CLib lib -> f lib (targetCLBI target)
-      _ -> return ()
-
--- | Perform the action on each enabled 'Executable' in the package
--- description.  Extended version of 'withExe' that also gives corresponding
--- build info.
-withExeLBI
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> (Executable -> ComponentLocalBuildInfo -> IO ())
-  -> IO ()
-withExeLBI pkg lbi f =
-  withAllTargetsInBuildOrder' pkg lbi $ \target ->
-    case targetComponent target of
-      CExe exe -> f exe (targetCLBI target)
-      _ -> return ()
-
--- | Perform the action on each enabled 'Benchmark' in the package
--- description.
-withBenchLBI
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> (Benchmark -> ComponentLocalBuildInfo -> IO ())
-  -> IO ()
-withBenchLBI pkg lbi f =
-  sequence_ [f bench clbi | (bench, clbi) <- enabledBenchLBIs pkg lbi]
-
-withTestLBI
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> (TestSuite -> ComponentLocalBuildInfo -> IO ())
-  -> IO ()
-withTestLBI pkg lbi f =
-  sequence_ [f test clbi | (test, clbi) <- enabledTestLBIs pkg lbi]
-
-enabledTestLBIs
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> [(TestSuite, ComponentLocalBuildInfo)]
-enabledTestLBIs pkg lbi =
-  [ (test, targetCLBI target)
-  | target <- allTargetsInBuildOrder' pkg lbi
-  , CTest test <- [targetComponent target]
-  ]
-
-enabledBenchLBIs
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> [(Benchmark, ComponentLocalBuildInfo)]
-enabledBenchLBIs pkg lbi =
-  [ (bench, targetCLBI target)
-  | target <- allTargetsInBuildOrder' pkg lbi
-  , CBench bench <- [targetComponent target]
-  ]
-
--- | Perform the action on each buildable 'Library' or 'Executable' (Component)
--- in the PackageDescription, subject to the build order specified by the
--- 'compBuildOrder' field of the given 'LocalBuildInfo'
-withAllComponentsInBuildOrder
-  :: PackageDescription
-  -> LocalBuildInfo
-  -> (Component -> ComponentLocalBuildInfo -> IO ())
-  -> IO ()
-withAllComponentsInBuildOrder pkg lbi f =
-  withAllTargetsInBuildOrder' pkg lbi $ \target ->
-    f (targetComponent target) (targetCLBI target)
-
-allComponentsInBuildOrder
-  :: LocalBuildInfo
-  -> [ComponentLocalBuildInfo]
-allComponentsInBuildOrder (LocalBuildInfo{componentGraph = compGraph}) =
-  Graph.topSort compGraph
 
 -- -----------------------------------------------------------------------------
 -- A random function that has no business in this module
@@ -429,16 +327,6 @@ absoluteInstallCommandDirs pkg lbi uid copydest =
     -- packages we'll just pick a nondescriptive foo-0.1
     dirs' = absoluteInstallDirs pkg lbi copydest
 
--- | Backwards compatibility function which computes the InstallDirs
--- assuming that @$libname@ points to the public library (or some fake
--- package identifier if there is no public library.)  IF AT ALL
--- POSSIBLE, please use 'prefixRelativeComponentInstallDirs' instead.
-prefixRelativeInstallDirs
-  :: PackageId
-  -> LocalBuildInfo
-  -> InstallDirs (Maybe FilePath)
-prefixRelativeInstallDirs pkg_descr lbi =
-  prefixRelativeComponentInstallDirs pkg_descr lbi (localUnitId lbi)
 
 -- | See 'InstallDirs.prefixRelativeInstallDirs'
 prefixRelativeComponentInstallDirs
@@ -457,22 +345,3 @@ prefixRelativeComponentInstallDirs
       plat
       installDirs
 
-substPathTemplate
-  :: PackageId
-  -> LocalBuildInfo
-  -> UnitId
-  -> PathTemplate
-  -> FilePath
-substPathTemplate
-  pkgid
-  (LocalBuildInfo{compiler = comp, hostPlatform = plat})
-  uid =
-    fromPathTemplate
-      . InstallDirs.substPathTemplate env
-    where
-      env =
-        initialPathTemplateEnv
-          pkgid
-          uid
-          (compilerInfo comp)
-          plat

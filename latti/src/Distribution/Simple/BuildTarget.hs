@@ -26,7 +26,6 @@ module Distribution.Simple.BuildTarget
   , BuildTarget (..)
   , showBuildTarget
   , QualLevel (..)
-  , buildTargetComponentName
 
     -- * Parsing user build targets
   , UserBuildTarget
@@ -45,7 +44,6 @@ import Data.Bifunctor (second)
 import Control.Applicative (Alternative((<|>), empty))
 import Control.Arrow (first)
 import Control.Monad (ap, MonadPlus(..))
-import Data.Binary (Binary)
 import Data.Char (isAlphaNum, isSpace)
 import Data.Either (partitionEithers)
 import Data.Foldable (for_)
@@ -145,12 +143,6 @@ data BuildTarget
 -- | @since 3.18
 deriving instance Ord BuildTarget
 
-instance Binary BuildTarget
-
-buildTargetComponentName :: BuildTarget -> ComponentName
-buildTargetComponentName (BuildTargetComponent cn) = cn
-buildTargetComponentName (BuildTargetModule cn _) = cn
-buildTargetComponentName (BuildTargetFile cn _) = cn
 
 -- | Read a list of user-supplied build target strings and resolve them to
 -- 'BuildTarget's according to a 'PackageDescription'. If there are problems

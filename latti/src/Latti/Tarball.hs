@@ -1,22 +1,42 @@
--- |
--- Module      :  Distribution.Client.GZipUtils
--- Copyright   :  (c) Dmitry Astapov 2010
--- License     :  BSD-like
---
--- Stability   :  provisional
--- Portability :  portable
---
--- Provides a convenience functions for working with files that may or may not
--- be zipped.
-module Distribution.Client.GZipUtils (
-    maybeDecompress,
+-- | Unpacking a source tarball. cabal-install's
+-- @Distribution.Client.Tar.extractTarGzFile@ and
+-- @Distribution.Client.GZipUtils.maybeDecompress@.
+module Latti.Tarball (
+    extractTarGzFile,
 ) where
 
+import qualified Codec.Archive.Tar as Tar
+import qualified Codec.Archive.Tar.Check as Tar
 import Codec.Compression.Zlib.Internal
-import Control.Exception (throw)
+import Control.Applicative (Alternative (..))
+import Control.Exception (SomeException (..), throw)
 import Control.Monad.ST.Lazy (ST, runST)
 import qualified Data.ByteString as Strict
-import Data.ByteString.Lazy.Internal as BS (ByteString (Chunk, Empty))
+import qualified Data.ByteString.Lazy as BS
+import Data.ByteString.Lazy.Internal (ByteString (Chunk, Empty))
+
+-- | Unpack a @.tar.gz@ into a directory, refusing an entry outside the
+-- expected subdirectory (a tarbomb) or an insecure one.
+extractTarGzFile ::
+    -- | Destination directory
+    FilePath ->
+    -- | Expected subdir (to check for tarbombs)
+    FilePath ->
+    -- | Tarball
+    FilePath ->
+    IO ()
+extractTarGzFile dir expected tar =
+    Tar.unpackAndCheck
+        ( \x ->
+            SomeException
+                <$> Tar.checkEntryTarbomb expected x
+                    <|> SomeException
+                <$> Tar.checkEntrySecurity x
+        )
+        dir
+        . Tar.read
+        . maybeDecompress
+        =<< BS.readFile tar
 
 -- | Attempts to decompress the `bytes' under the assumption that
 -- "data format" error at the very beginning of the stream means

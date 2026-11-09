@@ -7,7 +7,6 @@ module Distribution.Backpack.LinkedComponent
   , lc_insts
   , lc_uid
   , lc_cid
-  , lc_pkgid
   , toLinkedComponent
   , toLinkedComponents
   , dispLinkedComponent
@@ -81,9 +80,6 @@ data LinkedComponent = LinkedComponent
 lc_cid :: LinkedComponent -> ComponentId
 lc_cid = ann_id . lc_ann_id
 
--- | Corresponds to 'cc_pkgid'.
-lc_pkgid :: LinkedComponent -> PackageId
-lc_pkgid = ann_pid . lc_ann_id
 
 -- | The 'OpenUnitId' of this component in the "default" instantiation.
 -- See also 'lc_insts'.  'LinkedComponent's cannot be instantiated
@@ -112,8 +108,6 @@ dispLinkedComponent lc =
         ]
       $+$ dispOpenModuleSubst (modShapeProvides (lc_shape lc))
 
-instance Package LinkedComponent where
-  packageId = lc_pkgid
 
 toLinkedComponent
   :: Logger

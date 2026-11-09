@@ -17,10 +17,7 @@ import Data.Ord (comparing)
 import Distribution.Parsec
 import Distribution.Parsec.Source
 import Distribution.Simple.Utils (fromUTF8BS)
-import Distribution.Solver.Types.ProjectConfigPath
 import Distribution.Version (Version)
-import GHC.Generics (Generic)
-import Text.PrettyPrint (render)
 
 -- Error when parsing a .cabal file
 
@@ -60,49 +57,6 @@ instance Exception CabalFileParseError where
 renderCabalFileParseError :: CabalFileParseError -> String
 renderCabalFileParseError (CabalFileParseError _filePath _contents errors _ warnings) =
     renderParseErrorCabalFile errors warnings
-
--- Error when parsing a project file
-
--- | Errors reported upon failing to parse a @cabal.project@ file.
-data ProjectConfigParseError
-    = ProjectConfigParseError
-        -- | errors
-        (NonEmpty (PErrorWithSource ProjectFileSource))
-        -- | warnings
-        [PWarningWithSource ProjectFileSource]
-
--- | Manual instance which skips file contents
-instance Show ProjectConfigParseError where
-    showsPrec d (ProjectConfigParseError es ws) =
-        showParen (d > 10) $
-            showString "ProjectConfigParseError"
-                . showChar ' '
-                . showsPrec 11 es
-                . showChar ' '
-                . showsPrec 11 ws
-
-instance Exception ProjectConfigParseError where
-    displayException = renderProjectConfigParseError
-
-renderProjectConfigParseError :: ProjectConfigParseError -> String
-renderProjectConfigParseError (ProjectConfigParseError errors warnings) =
-    renderParseError displayProjectFileSource errors warnings
-  where
-    displayProjectFileSource (ProjectFileSource (path, contents)) =
-        renderParseErrorFile "project" (currentProjectConfigPath path) (if isTopLevelConfigPath path then Nothing else Just $ render (docProjectImportedBy path)) contents
-
-newtype ProjectFileSource = ProjectFileSource (ProjectConfigPath, BS8.ByteString)
-    deriving (Generic, Show)
-
-instance Eq ProjectFileSource where
-    (ProjectFileSource (path1, _)) == (ProjectFileSource (path2, _)) = path1 == path2
-
-instance Ord ProjectFileSource where
-    (ProjectFileSource (path1, _)) `compare` (ProjectFileSource (path2, _)) = path1 `compare` path2
-
-renderProjectFileSource :: ProjectFileSource -> String
-renderProjectFileSource (ProjectFileSource (path, _contents)) =
-    currentProjectConfigPath path
 
 renderParseErrorCabalFile :: NonEmpty (PErrorWithSource CabalFileSource) -> [PWarningWithSource CabalFileSource] -> String
 renderParseErrorCabalFile errors warnings =
@@ -153,9 +107,6 @@ renderCabalFileSourceMsgs :: CabalFileSource -> ([PError], [PWarning]) -> String
 renderCabalFileSourceMsgs (PCabalFile (fpath, contents)) (errors, warnings) =
     renderParseErrorFile "cabal" fpath Nothing contents (errors, warnings)
 
-renderInstalledPackageInfoSourceMsgs :: InstalledPackageInfoSource -> ([PError], [PWarning]) -> String
-renderInstalledPackageInfoSourceMsgs PInstalledPackageInfo (errors, warnings) =
-    renderParseErrorNoFile "installed package info" errors warnings
 
 renderParseErrorNoFile :: String -> [PError] -> [PWarning] -> String
 renderParseErrorNoFile herald errors warnings =

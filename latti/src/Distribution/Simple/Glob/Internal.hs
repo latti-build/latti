@@ -14,15 +14,8 @@
 -- Please import "Distribution.Simple.Glob" instead.
 module Distribution.Simple.Glob.Internal where
 
-import Control.Applicative (Alternative(some, (<|>)))
-import Control.Monad (void)
-import Data.Binary (Binary)
-import Data.Foldable (toList)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
-import qualified Distribution.Compat.CharParsing as P
-import Distribution.Parsec
 import Distribution.Pretty
 import qualified Text.PrettyPrint as Disp
 
@@ -44,8 +37,6 @@ data Glob
     GlobDirTrailing
   deriving (Eq, Show, Generic)
 
-instance Binary Glob
-instance Structured Glob
 
 -- | A single directory or file component of a globbed path
 type GlobPieces = [GlobPiece]
@@ -60,8 +51,6 @@ data GlobPiece
     Union [GlobPieces]
   deriving (Eq, Show, Generic)
 
-instance Binary GlobPiece
-instance Structured GlobPiece
 
 --------------------------------------------------------------------------------
 -- Parsing & pretty-printing
@@ -77,43 +66,6 @@ instance Pretty Glob where
   pretty (GlobFile glob) = dispGlobPieces glob
   pretty GlobDirTrailing = Disp.empty
 
-instance Parsec Glob where
-  parsec = parsecPath
-    where
-      dirSep :: CabalParsing m => m ()
-      dirSep =
-        void (P.char '/')
-          <|> P.try
-            ( do
-                _ <- P.char '\\'
-                -- check this isn't an escape code
-                P.notFollowedBy (P.satisfy isGlobEscapedChar)
-            )
-
-      parsecPath :: CabalParsing m => m Glob
-      parsecPath =
-        P.choice
-          [ do
-              P.try (P.string "**" *> dirSep)
-              GlobDirRecursive <$> parsecGlob
-          , do
-              glob <- parsecGlob
-              dirSep *> (GlobDir glob <$> parsecPath <|> pure (GlobDir glob GlobDirTrailing)) <|> pure (GlobFile glob)
-          ]
-
-      parsecGlob :: CabalParsing m => m GlobPieces
-      parsecGlob = some parsecPiece
-        where
-          parsecPiece = P.choice [literal, wildcard, union]
-
-          wildcard = WildCard <$ P.char '*'
-          union = Union . toList <$> P.between (P.char '{') (P.char '}') (P.sepByNonEmpty parsecGlob (P.char ','))
-          literal = Literal <$> some litchar
-
-          litchar = normal <|> escape
-
-          normal = P.satisfy (\c -> not (isGlobEscapedChar c) && c /= '/' && c /= '\\')
-          escape = P.try $ P.char '\\' >> P.satisfy isGlobEscapedChar
 
 dispGlobPieces :: GlobPieces -> Disp.Doc
 dispGlobPieces = Disp.hcat . map dispPiece

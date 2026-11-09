@@ -8,7 +8,6 @@ module Distribution.Client.DistDirLayout (
     -- * 'DistDirLayout'
     DistDirLayout (..),
     defaultDistDirLayout,
-    distProjectFileMain,
 
     -- * 'ProjectRoot'
     ProjectRoot (..),
@@ -17,7 +16,6 @@ module Distribution.Client.DistDirLayout (
     -- * 'CabalDirLayout'
     CabalDirLayout (..),
     mkCabalDirLayout,
-    defaultCabalDirLayout,
 ) where
 
 import Distribution.Pretty (prettyShow)
@@ -179,9 +177,6 @@ defaultDistDirLayout projectRoot mdistDirectory haddockOutputDir =
     distHaddockOutputDir :: Maybe FilePath
     distHaddockOutputDir = haddockOutputDir
 
-defaultCabalDirLayout :: IO CabalDirLayout
-defaultCabalDirLayout =
-    mkCabalDirLayout Nothing
 
 mkCabalDirLayout ::
     -- | Log directory
@@ -192,7 +187,3 @@ mkCabalDirLayout mlogDir = do
         maybe defaultLogsDir pure mlogDir
     pure $ CabalDirLayout{..}
 
--- | Given the 'DistDirLayout''s distProjectFile function, returns the
--- main project file (i.e. cabal.project).
-distProjectFileMain :: (String -> FilePath) -> FilePath
-distProjectFileMain f = f ""

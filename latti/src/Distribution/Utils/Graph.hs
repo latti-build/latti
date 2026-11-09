@@ -64,7 +64,6 @@ module Distribution.Utils.Graph
   , revNeighbors
   , closure
   , revClosure
-  , topSort
   , revTopSort
 
     -- * Conversions
@@ -77,9 +76,6 @@ module Distribution.Utils.Graph
   , toList
   , keys
 
-    -- ** Sets
-  , keysSet
-
     -- ** Graphs
   , toGraph
 
@@ -89,24 +85,17 @@ module Distribution.Utils.Graph
 
 import Prelude hiding (lookup)
 
-import Control.DeepSeq (NFData (..))
 import Data.Array ((!))
-import Data.Bifunctor (first)
-import Data.Binary (Binary (..))
 import Data.Either (partitionEithers)
 import Data.Graph (SCC (..))
 import Data.Map.Strict (Map)
-import Data.Proxy (Proxy (..))
-import Data.Typeable (typeRep)
 import Distribution.Types.InstalledPackageInfo (InstalledPackageInfo (..))
 import Distribution.Types.UnitId (UnitId)
-import Distribution.Utils.Structured (Structure (..), Structured (..))
 
 import qualified Data.Array as Array
 import qualified Data.Foldable as Foldable
 import qualified Data.Graph as G
 import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
 import qualified Data.Tree as Tree
 
 -- | A graph of nodes @a@.  The nodes are expected to have instance
@@ -131,15 +120,6 @@ data Graph a = Graph
 instance Show a => Show (Graph a) where
   show = show . toList
 
-instance (IsNode a, Read a, Show (Key a)) => Read (Graph a) where
-  readsPrec d s = map (first fromDistinctList) (readsPrec d s)
-
-instance (IsNode a, Binary a, Show (Key a)) => Binary (Graph a) where
-  put x = put (toList x)
-  get = fmap fromDistinctList get
-
-instance Structured a => Structured (Graph a) where
-  structure p = Nominal (typeRep p) 0 "Graph" [structure (Proxy :: Proxy a)]
 
 instance (Eq (Key a), Eq a) => Eq (Graph a) where
   g1 == g2 = graphMap g1 == graphMap g2
@@ -160,16 +140,6 @@ instance Foldable.Foldable Graph where
   sum = Foldable.sum . graphMap
   toList = Foldable.toList . graphMap
 
-instance (NFData a, NFData (Key a)) => NFData (Graph a) where
-  rnf
-    Graph
-      { graphMap = m
-      , graphForward = gf
-      , graphAdjoint = ga
-      , graphVertexToNode = vtn
-      , graphKeyToVertex = ktv
-      , graphBroken = b
-      } = gf `seq` ga `seq` vtn `seq` ktv `seq` b `seq` rnf m
 
 -- TODO: Data instance?
 
@@ -199,8 +169,6 @@ instance IsNode InstalledPackageInfo where
 data Node k a = N a k [k]
   deriving (Show, Eq)
 
-instance Functor (Node k) where
-  fmap f (N a k ks) = N (f a) k ks
 
 instance Ord k => IsNode (Node k a) where
   type Key (Node k a) = k
@@ -307,10 +275,6 @@ flattenForest = concatMap Tree.flatten
 decodeVertexForest :: Graph a -> Tree.Forest G.Vertex -> [a]
 decodeVertexForest g = map (graphVertexToNode g) . flattenForest
 
--- | Topologically sort the nodes of a graph.
--- Requires amortized construction of graph.
-topSort :: Graph a -> [a]
-topSort g = map (graphVertexToNode g) $ G.topSort (graphForward g)
 
 -- | Reverse topologically sort the nodes of a graph.
 -- Requires amortized construction of graph.
@@ -380,9 +344,6 @@ toList g = Map.elems (toMap g)
 keys :: Graph a -> [Key a]
 keys g = Map.keys (toMap g)
 
--- | /O(V)/. Convert a graph into a set of keys.
-keysSet :: Graph a -> Set.Set (Key a)
-keysSet g = Map.keysSet (toMap g)
 
 -- | /O(1)/. Convert a graph into a map from keys to nodes.
 -- The resulting map @m@ is guaranteed to have the property that

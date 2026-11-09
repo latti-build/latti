@@ -20,8 +20,6 @@ import qualified Data.ByteString.Char8 as BS
 import qualified Data.ByteString.Lazy.Char8 as LBS
 
 import Control.Exception (evaluate)
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 import System.IO (IOMode (..), withBinaryFile)
 
@@ -42,13 +40,6 @@ import System.IO (IOMode (..), withBinaryFile)
 newtype HashValue = HashValue BS.ByteString
     deriving (Eq, Generic, Show)
 
--- Cannot do any sensible validation here. Although we use SHA256
--- for stuff we hash ourselves, we can also get hashes from TUF
--- and that can in principle use different hash functions in future.
---
--- Therefore, we simply derive this structurally.
-instance Binary HashValue
-instance Structured HashValue
 
 -- | A hash from its raw bytes, as a lock file records it.
 hashValueFromBytes :: BS.ByteString -> HashValue

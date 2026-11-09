@@ -21,8 +21,6 @@ module Distribution.Simple.Glob
     -- * Matching on globs
   , GlobResult (..)
   , globMatches
-  , fileGlobMatches
-  , matchGlob
   , matchGlobPieces
   , matchDirFileGlob
   , matchDirFileGlobWithDie
@@ -33,8 +31,6 @@ module Distribution.Simple.Glob
   , GlobSyntaxError (..)
   , explainGlobSyntaxError
 
-    -- * Utility
-  , isRecursiveInRoot
   )
 where
 
@@ -56,7 +52,7 @@ import Distribution.Simple.Utils
   , getDirectoryContentsRecursive
   )
 import Distribution.Utils.Path
-import Latti.Logger (Logger, logDebug, logWarn, nullLogger)
+import Latti.Logger (Logger, logDebug, logWarn)
 
 import Data.List (stripPrefix)
 import System.Directory
@@ -68,22 +64,6 @@ import System.FilePath hiding ((<.>), (</>))
 
 --------------------------------------------------------------------------------
 
--- | Match a 'Glob' against the file system, starting from a
--- given root directory. The results are all relative to the given root.
---
--- @since 3.12.0.0
-matchGlob :: FilePath -> Glob -> IO [FilePath]
-matchGlob root glob =
-  -- For this function, which is the general globbing one (doesn't care about
-  -- cabal spec, used e.g. for monitoring), we consider all matches.
-  mapMaybe
-    ( \case
-        GlobMatch a -> Just a
-        GlobWarnMultiDot a -> Just a
-        GlobMatchesDirectory a -> Just a
-        GlobMissingDirectory{} -> Nothing
-    )
-    <$> runDirFileGlob (nullLogger) Nothing root glob
 
 -- | Match a globbing pattern against a file path component
 matchGlobPieces :: GlobPieces -> String -> Bool
@@ -461,10 +441,6 @@ runDirFileGlob logger mspec rawRoot pat = do
           Right (b, a') -> case unfoldr' f a' of
             (bs, r) -> (b : bs, r)
 
--- | Is the root of this relative glob path a directory-recursive wildcard, e.g. @**/*.txt@ ?
-isRecursiveInRoot :: Glob -> Bool
-isRecursiveInRoot (GlobDirRecursive _) = True
-isRecursiveInRoot _ = False
 
 -- | Check how the string matches the glob under this cabal version
 checkNameMatches :: CabalSpecVersion -> GlobPieces -> String -> Maybe (GlobResult ())
@@ -495,20 +471,3 @@ checkNameMatches spec glob candidate
                 _ -> return (GlobMatch ())
   | otherwise = empty
 
--- | How/does the glob match the given filepath, according to the cabal version?
--- Since this is pure, we don't make a distinction between matching on
--- directories or files (i.e. this function won't return 'GlobMatchesDirectory')
-fileGlobMatches :: CabalSpecVersion -> Glob -> FilePath -> Maybe (GlobResult ())
-fileGlobMatches version g path = go g (splitDirectories path)
-  where
-    go GlobDirTrailing [] = Just (GlobMatch ())
-    go (GlobFile glob) [file] = checkNameMatches version glob file
-    go (GlobDirRecursive glob) dirs
-      | [] <- reverse dirs =
-          Nothing -- @dir/**/x.txt@ should not match @dir/hello@
-      | file : _ <- reverse dirs =
-          checkNameMatches version glob file
-    go (GlobDir glob globPath) (dir : dirs) = do
-      _ <- checkNameMatches version glob dir -- we only care if dir segment matches
-      go globPath dirs
-    go _ _ = Nothing

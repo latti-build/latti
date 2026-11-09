@@ -1,18 +1,6 @@
-{-# LANGUAGE DataKinds #-}
-{-# LANGUAGE FlexibleContexts #-}
-{-# LANGUAGE RankNTypes #-}
-
-----------------------------------------------------------------------------
-
-----------------------------------------------------------------------------
-
--- |
--- Module      :  Distribution.Simple.Program.ResponseFile
--- Copyright   :  (c) Sergey Vinokurov 2017
--- License     :  BSD3-style
---
--- Created     :  23 July 2017
-module Distribution.Simple.Program.ResponseFile (withResponseFile, escapeResponseFileArg) where
+-- | Response files: arguments passed to a program in a file, as @\@file@.
+-- Cabal's @Distribution.Simple.Program.ResponseFile@.
+module Latti.ResponseFile (withResponseFile, escapeResponseFileArg) where
 
 import System.IO (TextEncoding, hClose, hPutStr, hSetEncoding)
 

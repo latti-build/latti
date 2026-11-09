@@ -17,7 +17,6 @@
 -- See: @Distribution.Simple.Setup@
 module Distribution.Simple.Setup.Global
   ( GlobalFlags (..)
-  , emptyGlobalFlags
   , defaultGlobalFlags
   , globalCommand
   ) where
@@ -106,8 +105,6 @@ globalCommand =
         ]
     }
 
-emptyGlobalFlags :: GlobalFlags
-emptyGlobalFlags = mempty
 
 deriving via (Generically GlobalFlags) instance Monoid GlobalFlags
 

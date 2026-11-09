@@ -27,7 +27,6 @@ module Distribution.Simple.Setup.Test
       , testTargets
       , ..
       )
-  , emptyTestFlags
   , defaultTestFlags
   , testCommand
   , TestShowDetails (..)
@@ -35,11 +34,8 @@ module Distribution.Simple.Setup.Test
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import Data.Char (isAlpha)
-import Distribution.Utils.Structured (Structured)
-import GHC.Generics (Generic, Generically (..))
+import GHC.Generics (Generic)
 
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.Parsec
@@ -63,9 +59,6 @@ import qualified Text.PrettyPrint as Disp
 data TestShowDetails = Never | Failures | Always | Streaming | Direct
   deriving (Eq, Ord, Enum, Bounded, Generic, Show)
 
-instance Binary TestShowDetails
-instance NFData TestShowDetails
-instance Structured TestShowDetails
 
 knownTestShowDetails :: [TestShowDetails]
 knownTestShowDetails = [minBound .. maxBound]
@@ -84,13 +77,6 @@ instance Parsec TestShowDetails where
         | x <- knownTestShowDetails
         ]
 
--- TODO: do we need this instance?
-instance Monoid TestShowDetails where
-  mempty = Never
-  mappend = (<>)
-
-instance Semigroup TestShowDetails where
-  a <> b = max a b
 
 data TestFlags = TestFlags
   { testCommonFlags :: !CommonSetupFlags
@@ -129,8 +115,6 @@ pattern TestCommonFlags
         }
     )
 
-instance Binary TestFlags
-instance Structured TestFlags
 
 defaultTestFlags :: TestFlags
 defaultTestFlags =
@@ -278,9 +262,4 @@ testOptions' showOrParseArgs =
         )
     ]
 
-emptyTestFlags :: TestFlags
-emptyTestFlags = mempty
 
-deriving via (Generically TestFlags) instance Monoid TestFlags
-
-deriving via (Generically TestFlags) instance Semigroup TestFlags

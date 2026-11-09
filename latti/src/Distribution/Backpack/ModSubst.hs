@@ -11,13 +11,10 @@ module Distribution.Backpack.ModSubst
 
 import Prelude hiding (mod)
 import Data.Map (Map)
-import Data.Set (Set)
 
 import Distribution.Backpack
-import Distribution.ModuleName
 
 import qualified Data.Map as Map
-import qualified Data.Set as Set
 
 -- | Applying module substitutions to semantic objects.
 class ModSubst a where
@@ -37,11 +34,6 @@ instance ModSubst OpenUnitId where
   modSubst subst (IndefFullUnitId cid insts) = IndefFullUnitId cid (modSubst subst insts)
   modSubst _subst uid = uid
 
-instance ModSubst (Set ModuleName) where
-  modSubst subst reqs =
-    Set.union
-      (Set.difference reqs (Map.keysSet subst))
-      (openModuleSubstFreeHoles subst)
 
 -- Substitutions are functorial.  NB: this means that
 -- there is an @instance 'ModSubst' 'OpenModuleSubst'@!
@@ -49,5 +41,3 @@ instance ModSubst a => ModSubst (Map k a) where
   modSubst subst = fmap (modSubst subst)
 instance ModSubst a => ModSubst [a] where
   modSubst subst = fmap (modSubst subst)
-instance ModSubst a => ModSubst (k, a) where
-  modSubst subst (x, y) = (x, modSubst subst y)

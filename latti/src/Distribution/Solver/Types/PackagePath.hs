@@ -1,42 +1,11 @@
 module Distribution.Solver.Types.PackagePath
-    ( PackagePath(..)
-    , Namespace(..)
-    , Qualifier(..)
-    , dispQualifier
-    , Qualified(..)
-    , QPN
-    , dispQPN
-    , showQPN
+    ( Qualifier(..)
     ) where
 
 import Distribution.Package (PackageName)
-import Distribution.Pretty (pretty, flatStyle)
-import qualified Text.PrettyPrint as Disp
 
--- | A package path consists of a namespace and a package path inside that
--- namespace.
-data PackagePath = PackagePath Namespace Qualifier
-  deriving (Eq, Ord, Show)
-
--- | Top-level namespace
---
--- Package choices in different namespaces are considered completely independent
--- by the solver.
-data Namespace =
-    -- | The default namespace
-    DefaultNamespace
-
-    -- | A namespace for a specific build target
-  | Independent PackageName
-  deriving (Eq, Ord, Show)
-
--- | Pretty-prints a namespace. The result is either empty or
--- ends in a period, so it can be prepended onto a qualifier.
-dispNamespace :: Namespace -> Disp.Doc
-dispNamespace DefaultNamespace = Disp.empty
-dispNamespace (Independent i) = pretty i <> Disp.text "."
-
--- | Qualifier of a package within a namespace (see 'PackagePath')
+-- | Qualifier of a package within a namespace, as a constraint's scope
+-- names it.
 data Qualifier =
     -- | Top-level dependency in this namespace
     QualToplevel
@@ -68,33 +37,3 @@ data Qualifier =
   | QualExe PackageName PackageName
   deriving (Eq, Ord, Show)
 
--- | Pretty-prints a qualifier. The result is either empty or
--- ends in a period, so it can be prepended onto a package name.
---
--- NOTE: the base qualifier is for a dependency _on_ base; the qualifier is
--- there to make sure different dependencies on base are all independent.
--- So we want to print something like @"A.base"@, where the @"A."@ part
--- is the qualifier and @"base"@ is the actual dependency (which, for the
--- 'Base' qualifier, will always be @base@).
-dispQualifier :: Qualifier -> Disp.Doc
-dispQualifier QualToplevel = Disp.empty
-dispQualifier (QualSetup pn)  = pretty pn <> Disp.text ":setup."
-dispQualifier (QualExe pn pn2) = pretty pn <> Disp.text ":" <>
-                                 pretty pn2 <> Disp.text ":exe."
-dispQualifier (QualBase pn)  = pretty pn <> Disp.text "."
-
--- | A qualified entity. Pairs a package path with the entity.
-data Qualified a = Q PackagePath a
-  deriving (Eq, Ord, Show)
-
--- | Qualified package name.
-type QPN = Qualified PackageName
-
--- | Pretty-prints a qualified package name.
-dispQPN :: QPN -> Disp.Doc
-dispQPN (Q (PackagePath ns qual) pn) =
-  dispNamespace ns <> dispQualifier qual <> pretty pn
-
--- | String representation of a qualified package name.
-showQPN :: QPN -> String
-showQPN = Disp.renderStyle flatStyle . dispQPN

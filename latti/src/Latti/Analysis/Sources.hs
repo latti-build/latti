@@ -34,7 +34,6 @@ import Distribution.ModuleName (ModuleName)
 import Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Build (AutogenFile (..), addExtraOtherModules, addSrcDir, benchmarkExeV10asExe, builtinAutogenFiles, generateCode, testSuiteExeV10AsExe)
-import Distribution.Simple.CCompiler (cSourceExtensions)
 import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.GHC.Build.Utils (exeMainModuleName, isHaskell)
 import Distribution.Simple.Glob (matchDirFileGlob)
@@ -357,6 +356,13 @@ inventory logger fromTarball lbi target0 = do
       where
         mainModName = exeMainModuleName bnfo
         otherModNames = otherModules bnfo
+
+-- | The extensions of a C-like source file (C, C++, Objective-C and
+-- Objective-C++), headers excluded: a module whose source has one of these
+-- needs no preprocessor. Cabal's @Distribution.Simple.CCompiler@.
+cSourceExtensions :: [String]
+cSourceExtensions =
+    ["c", "i", "ii", "m", "mi", "mm", "M", "mii", "cc", "cp", "cxx", "cpp", "CPP", "c++", "C"]
 
 -- | Whether @hsc2hs@ writes a C file for this source: it does exactly
 -- when the source has a @#def@ directive (hsc2hs 0.68's

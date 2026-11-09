@@ -8,7 +8,6 @@ module Distribution.Utils.IOData
     IOData (..)
   , IODataMode (..)
   , KnownIODataMode (..)
-  , withIOData
   , null
   , hPutContents
   ) where
@@ -29,19 +28,12 @@ data IOData
   | -- | Raw binary which gets read/written in binary mode.
     IODataBinary LBS.ByteString
 
--- | Applies a function polymorphic over 'IODataMode' to an 'IOData' value.
-withIOData :: IOData -> (forall mode. IODataMode mode -> mode -> r) -> r
-withIOData (IODataText str) k = k IODataModeText str
-withIOData (IODataBinary lbs) k = k IODataModeBinary lbs
 
 -- | Test whether 'IOData' is empty
 null :: IOData -> Bool
 null (IODataText s) = Prelude.null s
 null (IODataBinary b) = LBS.null b
 
-instance NFData IOData where
-  rnf (IODataText s) = rnf s
-  rnf (IODataBinary lbs) = rnf lbs
 
 -- | @since 2.2
 class NFData mode => KnownIODataMode mode where

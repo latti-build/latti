@@ -12,7 +12,6 @@ module Distribution.Utils.UnionFind
   , fresh
   , find
   , union
-  , equivalent
   ) where
 
 import Control.Monad
@@ -97,6 +96,3 @@ union refpoint1 refpoint2 = do
             writeSTRef wref2 (weight1 + weight2)
       _ -> error "UnionFind.union: repr invariant broken"
 
--- | Test if two points are in the same equivalence class.
-equivalent :: Point s a -> Point s a -> ST s Bool
-equivalent point1 point2 = liftM2 (==) (repr point1) (repr point2)

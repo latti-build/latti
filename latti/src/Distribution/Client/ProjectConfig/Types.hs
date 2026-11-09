@@ -30,9 +30,6 @@ import Distribution.Client.UserConstraint (
     UserConstraint,
  )
 
-import Distribution.Client.IndexUtils.ActiveRepos (
-    ActiveRepos,
- )
 import Distribution.Client.IndexUtils.IndexState (
     TotalIndexState,
  )
@@ -74,13 +71,10 @@ import Distribution.Utils.NubList (
     NubList,
  )
 
-import Control.DeepSeq (NFData (..))
-import Data.Binary (Binary)
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Distribution.Solver.Types.ProjectConfigPath (ProjectConfigPath)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (
     Generic,
     Generically (..),
@@ -162,7 +156,6 @@ data ProjectConfigShared = ProjectConfigShared
       projectConfigRemoteRepos :: NubList RemoteRepo
     -- ^ Available Hackage servers.
     , projectConfigLocalNoIndexRepos :: NubList LocalRepo
-    , projectConfigActiveRepos :: Flag ActiveRepos
     , projectConfigIndexState :: Flag TotalIndexState
     , -- solver configuration: what PubGrub reads ("Latti.Solve"). The
       -- modular solver's settings have no field here.
@@ -259,36 +252,12 @@ data PackageConfig = PackageConfig
     }
     deriving (Eq, Generic, Show)
 
-instance Binary ProjectConfig
-instance Binary ProjectConfigBuildOnly
-instance Binary ProjectConfigShared
-instance Binary ProjectConfigProvenance
-instance Binary PackageConfig
-
-instance Structured ProjectConfig
-instance Structured ProjectConfigBuildOnly
-instance Structured ProjectConfigShared
-instance Structured ProjectConfigProvenance
-instance Structured PackageConfig
-
-instance NFData ProjectConfig
-instance NFData ProjectConfigBuildOnly
-instance NFData ProjectConfigShared
-
-instance NFData ProjectConfigProvenance where
-    rnf Implicit = ()
-    rnf (Explicit path) = rnf path
-
-instance NFData PackageConfig
 
 -- | Newtype wrapper for 'Map' that provides a 'Monoid' instance that takes
 -- the last value rather than the first value for overlapping keys.
 newtype MapLast k v = MapLast {getMapLast :: Map k v}
-    deriving (Binary, Eq, Functor, Generic, Show)
+    deriving (Eq, Generic, Show)
 
-instance (Structured k, Structured v) => Structured (MapLast k v)
-
-instance (NFData k, NFData v) => NFData (MapLast k v)
 
 instance Ord k => Monoid (MapLast k v) where
     mempty = MapLast Map.empty
@@ -302,11 +271,8 @@ instance Ord k => Semigroup (MapLast k v) where
 -- | Newtype wrapper for 'Map' that provides a 'Monoid' instance that
 -- 'mappend's values of overlapping keys rather than taking the first.
 newtype MapMappend k v = MapMappend {getMapMappend :: Map k v}
-    deriving (Binary, Eq, Functor, Generic, Show)
+    deriving (Eq, Generic, Show)
 
-instance (Structured k, Structured v) => Structured (MapMappend k v)
-
-instance (NFData k, NFData v) => NFData (MapMappend k v)
 
 instance (Ord k, Semigroup v) => Monoid (MapMappend k v) where
     mempty = MapMappend Map.empty
@@ -351,13 +317,9 @@ data SolverSettings = SolverSettings
     , solverSettingAllowOlder :: AllowOlder
     , solverSettingAllowNewer :: AllowNewer
     , solverSettingIndexState :: Maybe TotalIndexState
-    , solverSettingActiveRepos :: Maybe ActiveRepos
     }
     deriving (Eq, Generic, Show)
 
-instance Binary SolverSettings
-instance NFData SolverSettings
-instance Structured SolverSettings
 
 -- | Resolved configuration for things that affect how we build and not the
 -- value of the things we build. The idea is that this is easier to use than

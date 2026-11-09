@@ -34,7 +34,6 @@ module Distribution.Simple.Setup.Config
   , emptyConfigFlags
   , defaultConfigFlags
   , configureCommand
-  , configPrograms
   , readPackageDb
   , readPackageDbList
   , showPackageDb
@@ -45,9 +44,7 @@ module Distribution.Simple.Setup.Config
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Data.Binary (Binary)
 import Data.Function (on)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
 
 import Data.Semigroup (Last (..))
@@ -236,7 +233,7 @@ data ConfigFlags = ConfigFlags
   -- `build-tool-depends` will be ignored. This allows a Cabal package with
   -- build-tool-dependencies to be built even if the tool is not found.
   }
-  deriving (Generic, Read, Show)
+  deriving (Generic, Show)
 
 pattern ConfigCommonFlags
   :: Flag VerbosityLevel
@@ -262,14 +259,6 @@ pattern ConfigCommonFlags
         }
     )
 
-instance Binary ConfigFlags
-instance Structured ConfigFlags
-
--- | More convenient version of 'configPrograms'. Results in an
--- 'error' if internal invariant is violated.
-configPrograms :: ConfigFlags -> ProgramDb
-configPrograms =
-  maybe (error "FIXME: remove configPrograms") getLast . configPrograms_
 
 instance Eq ConfigFlags where
   (==) a b =

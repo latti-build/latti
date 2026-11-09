@@ -9,8 +9,6 @@ module Distribution.Types.ComponentLocalBuildInfo
   , maybeComponentExposedModules
   ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 import Distribution.ModuleName
 
@@ -110,10 +108,8 @@ data ComponentLocalBuildInfo
       , componentExeDeps :: [UnitId]
       , componentInternalDeps :: [UnitId]
       }
-  deriving (Generic, Read, Show)
+  deriving (Generic, Show)
 
-instance Binary ComponentLocalBuildInfo
-instance Structured ComponentLocalBuildInfo
 
 instance IsNode ComponentLocalBuildInfo where
   type Key ComponentLocalBuildInfo = UnitId

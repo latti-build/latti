@@ -19,30 +19,24 @@ module Distribution.Simple.Program.Run
   ( ProgramInvocation (..)
   , IOEncoding (..)
   , emptyProgramInvocation
-  , simpleProgramInvocation
   , programInvocation
   , programInvocationCwd
-  , multiStageProgramInvocation
   , runProgramInvocation
   , getProgramInvocationOutput
   , getProgramInvocationLBS
   , getProgramInvocationOutputAndErrors
   , getProgramInvocationLBSAndErrors
   , getEffectiveEnvironment
-  , getFullEnvironment
   , getEnvironment
   ) where
 
 import Latti.Process (Stdio (..))
 import Control.Monad (when)
-import Data.List (unfoldr)
-import Data.List.NonEmpty (NonEmpty((:|)))
 import System.Exit (ExitCode(ExitSuccess))
 
 import Distribution.Simple.Errors
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
-import Distribution.Utils.Generic
 import Distribution.Utils.Path
 import Latti.Logger (Logger)
 
@@ -93,15 +87,6 @@ emptyProgramInvocation =
     , progInvokeWhen = pure True
     }
 
-simpleProgramInvocation
-  :: FilePath
-  -> [String]
-  -> ProgramInvocation
-simpleProgramInvocation path args =
-  emptyProgramInvocation
-    { progInvokePath = path
-    , progInvokeArgs = args
-    }
 
 programInvocation
   :: ConfiguredProgram
@@ -269,82 +254,4 @@ getEnvironment = fmap upcaseVars System.getEnvironment
 getEnvironment = System.getEnvironment
 #endif
 
--- | Like 'getEffectiveEnvironment', but when no overrides are specified,
--- returns the full environment instead of 'Nothing'.
-getFullEnvironment
-  :: [(String, Maybe String)]
-  -> IO [(String, String)]
-getFullEnvironment overrides = do
-  menv <- getEffectiveEnvironment overrides
-  maybe getEnvironment return menv
 
--- | Like the unix xargs program. Useful for when we've got very long command
--- lines that might overflow an OS limit on command line length and so you
--- need to invoke a command multiple times to get all the args in.
---
--- It takes four template invocations corresponding to the simple, initial,
--- middle and last invocations. If the number of args given is small enough
--- that we can get away with just a single invocation then the simple one is
--- used:
---
--- > $ simple args
---
--- If the number of args given means that we need to use multiple invocations
--- then the templates for the initial, middle and last invocations are used:
---
--- > $ initial args_0
--- > $ middle  args_1
--- > $ middle  args_2
--- >   ...
--- > $ final   args_n
-multiStageProgramInvocation
-  :: ProgramInvocation
-  -> (ProgramInvocation, ProgramInvocation, ProgramInvocation)
-  -> [String]
-  -> [ProgramInvocation]
-multiStageProgramInvocation simple (initial, middle, final) args =
-  let argSize inv =
-        length (progInvokePath inv)
-          + foldl' (\s a -> length a + 1 + s) 1 (progInvokeArgs inv)
-      fixedArgSize = maximum (map argSize [simple, initial, middle, final])
-      chunkSize = maxCommandLineSize - fixedArgSize
-   in case splitChunks chunkSize args of
-        [] -> [simple]
-        [c] -> [simple `appendArgs` c]
-        (c : c2 : cs)
-          | (xs, x) <- unsnocNE (c2 :| cs) ->
-              [initial `appendArgs` c]
-                ++ [middle `appendArgs` c' | c' <- xs]
-                ++ [final `appendArgs` x]
-  where
-    appendArgs :: ProgramInvocation -> [String] -> ProgramInvocation
-    inv `appendArgs` as = inv{progInvokeArgs = progInvokeArgs inv ++ as}
-
-    splitChunks :: Int -> [[a]] -> [[[a]]]
-    splitChunks len = unfoldr $ \s ->
-      if null s
-        then Nothing
-        else Just (chunk len s)
-
-    chunk :: Int -> [[a]] -> ([[a]], [[a]])
-    chunk len (s : _) | length s >= len = error toolong
-    chunk len ss = chunk' [] len ss
-
-    chunk' :: [[a]] -> Int -> [[a]] -> ([[a]], [[a]])
-    chunk' acc len (s : ss)
-      | len' < len = chunk' (s : acc) (len - len' - 1) ss
-      where
-        len' = length s
-    chunk' acc _ ss = (reverse acc, ss)
-
-    toolong =
-      "multiStageProgramInvocation: a single program arg is larger "
-        ++ "than the maximum command line length!"
-
--- FIXME: discover this at configure time or runtime on unix
--- The value is 32k on Windows and posix specifies a minimum of 4k
--- but all sensible unixes use more than 4k.
--- we could use getSysVar ArgumentLimit but that's in the unix lib
---
-maxCommandLineSize :: Int
-maxCommandLineSize = 30 * 1024

@@ -4,8 +4,6 @@ module Distribution.Solver.Types.SourcePackage
     , SourcePackage(..)
     ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Package
@@ -27,8 +25,6 @@ data SourcePackage loc = SourcePackage
   }
   deriving (Eq, Show, Generic)
 
-instance Binary loc => Binary (SourcePackage loc)
-instance Structured loc => Structured (SourcePackage loc)
 
 instance Package (SourcePackage a) where packageId = srcpkgPackageId
 

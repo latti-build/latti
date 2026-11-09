@@ -18,15 +18,11 @@
 -- @${pkgroot}@-relative ('relocatableRecord') into the unit's own db by
 -- the register phase (DESIGN.md §9, §17).
 module Distribution.Simple.Register
-  ( registerPackage
-  , HcPkg.RegisterOptions (..)
-  , HcPkg.defaultRegisterOptions
-  , unitInstalledPackageInfo
+  ( unitInstalledPackageInfo
   , relocatableRecord
   , generalInstalledPackageInfo
   ) where
 
-import Latti.Process (Stdio (..))
 import Data.List (partition)
 
 import Distribution.Types.ComponentLocalBuildInfo
@@ -35,7 +31,6 @@ import Distribution.Types.LocalBuildInfo
 import Distribution.Simple.BuildPaths
 import Distribution.Simple.LocalBuildInfo
 
-import qualified Distribution.Simple.GHC as GHC
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
@@ -43,34 +38,13 @@ import Distribution.License (licenseFromSPDX, licenseToSPDX)
 import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.Simple.Compiler
-import Distribution.Simple.Errors
-import Distribution.Simple.Program
-import qualified Distribution.Simple.Program.HcPkg as HcPkg
 import Distribution.Simple.Utils
 import Distribution.System
 import Distribution.Utils.Path
-import Latti.Logger (Logger)
 import Distribution.Version
 import System.FilePath (isAbsolute, makeRelative)
 import qualified System.FilePath as FilePath
 
-registerPackage
-  :: Logger
-  -> Stdio
-  -> Compiler
-  -> ProgramDb
-  -> Maybe (SymbolicPath CWD (Dir from))
-  -> PackageDBStackS from
-  -> InstalledPackageInfo
-  -> HcPkg.RegisterOptions
-  -> IO ()
-registerPackage logger stdio comp progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
-  case compilerFlavor comp of
-    GHC -> GHC.registerPackage logger stdio progdb mbWorkDir packageDbs installedPkgInfo registerOptions
-    _
-      | HcPkg.registerMultiInstance registerOptions ->
-          dieWithException RegisMultiplePkgNotSupported
-    _ -> dieWithException RegisteringNotImplemented
 
 -- -----------------------------------------------------------------------------
 -- Making the InstalledPackageInfo

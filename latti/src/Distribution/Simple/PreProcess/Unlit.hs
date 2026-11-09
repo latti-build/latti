@@ -12,7 +12,7 @@
 --
 -- Remove the \"literal\" markups from a Haskell source file, including
 -- \"@>@\", \"@\\begin{code}@\", \"@\\end{code}@\", and \"@#@\"
-module Distribution.Simple.PreProcess.Unlit (unlit, plain) where
+module Distribution.Simple.PreProcess.Unlit (unlit) where
 
 import Data.List (mapAccumL)
 import Data.Char (isDigit, isSpace)
@@ -34,9 +34,6 @@ data Classified
     Error String
   | Comment String
 
--- | No unliteration.
-plain :: String -> String -> String
-plain _ hs = hs
 
 classify :: String -> Classified
 classify ('>' : s) = BirdTrack s

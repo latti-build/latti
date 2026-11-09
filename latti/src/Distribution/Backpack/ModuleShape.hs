@@ -9,16 +9,13 @@ module Distribution.Backpack.ModuleShape
   ) where
 
 import Prelude hiding (mod)
-import Data.Binary (Binary)
 import Data.Set (Set)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.InstalledPackageInfo as IPI
 import Distribution.ModuleName
 
 import Distribution.Backpack
-import Distribution.Backpack.ModSubst
 
 import qualified Data.Map as Map
 import qualified Data.Set as Set
@@ -35,12 +32,6 @@ data ModuleShape = ModuleShape
   }
   deriving (Eq, Show, Generic)
 
-instance Binary ModuleShape
-instance Structured ModuleShape
-
-instance ModSubst ModuleShape where
-  modSubst subst (ModuleShape provs reqs) =
-    ModuleShape (modSubst subst provs) (modSubst subst reqs)
 
 -- | The default module shape, with no provisions and no requirements.
 emptyModuleShape :: ModuleShape

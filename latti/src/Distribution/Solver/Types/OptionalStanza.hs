@@ -23,14 +23,10 @@ module Distribution.Solver.Types.OptionalStanza (
     optStanzaKeysFilteredByValue,
 ) where
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary(put, get))
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Data.Bits                                 (testBit, (.|.), (.&.))
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (..))
-import Distribution.Utils.Structured (Structured (..), nominalStructure)
 
 -------------------------------------------------------------------------------
 -- OptionalStanza
@@ -58,9 +54,6 @@ enableStanzas optionalStanzas = ComponentRequestedSpec
     , benchmarksRequested = optStanzaSetMember BenchStanzas optionalStanzas
     }
 
-instance Binary OptionalStanza
-instance NFData OptionalStanza
-instance Structured OptionalStanza
 
 -------------------------------------------------------------------------------
 -- OptionalStanzaSet
@@ -69,12 +62,6 @@ instance Structured OptionalStanza
 newtype OptionalStanzaSet = OptionalStanzaSet Word
   deriving (Eq, Ord, Show)
 
-instance Binary OptionalStanzaSet where
-    put (OptionalStanzaSet w) = put w
-    get = fmap (OptionalStanzaSet . (.&. 0x03)) get
-
-instance Structured OptionalStanzaSet where
-    structure = nominalStructure
 
 optStanzaSetFromList :: [OptionalStanza] -> OptionalStanzaSet
 optStanzaSetFromList = foldl' (flip optStanzaSetInsert) mempty
@@ -121,8 +108,6 @@ instance Monoid OptionalStanzaSet where
 data OptionalStanzaMap a = OptionalStanzaMap a a
   deriving (Eq, Ord, Show, Generic)
 
-instance Binary a => Binary (OptionalStanzaMap a)
-instance Structured a => Structured (OptionalStanzaMap a)
 
 optStanzaTabulate :: (OptionalStanza -> a) -> OptionalStanzaMap a
 optStanzaTabulate f = OptionalStanzaMap (f TestStanzas) (f BenchStanzas)

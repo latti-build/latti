@@ -20,10 +20,8 @@ module Distribution.Simple.Setup.Common
   ( CommonSetupFlags (..)
   , defaultCommonSetupFlags
   , withCommonSetupOptions
-  , commonSetupTempFileOptions
   , CopyDest (..)
   , configureCCompiler
-  , configureLinker
   , programDbOption
   , programDbOptions
   , programDbPaths
@@ -43,11 +41,9 @@ module Distribution.Simple.Setup.Common
   , flagToMaybe
   , flagToList
   , maybeToFlag
-  , BooleanFlag (..)
   , boolOpt
   , boolOpt'
   , trueArg
-  , falseArg
   , reqArgFlag
   , reqSymbolicPathArgFlag
   , optionVerbosity
@@ -55,10 +51,8 @@ module Distribution.Simple.Setup.Common
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..), flagToVerbosity, showForCabal)
-import Data.Binary (Binary)
 import Data.Char (isSpace)
 import Data.List (sort)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic, Generically (..))
 
 import Distribution.ReadE
@@ -97,10 +91,8 @@ data CommonSetupFlags = CommonSetupFlags
   -- temporary files (including multi unit repl response files) to stay, even
   -- after the @cabal repl@ command exits.
   }
-  deriving (Eq, Show, Read, Generic)
+  deriving (Eq, Show, Generic)
 
-instance Binary CommonSetupFlags
-instance Structured CommonSetupFlags
 
 deriving via (Generically CommonSetupFlags) instance Semigroup CommonSetupFlags
 
@@ -117,13 +109,6 @@ defaultCommonSetupFlags =
     , setupKeepTempFiles = NoFlag
     }
 
--- | Get `TempFileOptions` that respect the `setupKeepTempFiles` flag.
-commonSetupTempFileOptions :: CommonSetupFlags -> TempFileOptions
-commonSetupTempFileOptions options =
-  TempFileOptions
-    { optKeepTempFiles =
-        fromFlagOrDefault False (setupKeepTempFiles options)
-    }
 
 commonSetupOptions :: ShowOrParseArgs -> [OptionField CommonSetupFlags]
 commonSetupOptions showOrParseArgs =
@@ -344,9 +329,8 @@ boolOpt'
   -> MkOptDescr (a -> Flag Bool) (Flag Bool -> a -> a) a
 boolOpt' = Command.boolOpt' flagToMaybe Flag
 
-trueArg, falseArg :: MkOptDescr (a -> Flag Bool) (Flag Bool -> a -> a) a
+trueArg :: MkOptDescr (a -> Flag Bool) (Flag Bool -> a -> a) a
 trueArg sfT lfT = boolOpt' (sfT, lfT) ([], []) sfT lfT
-falseArg sfF lfF = boolOpt' ([], []) (sfF, lfF) sfF lfF
 
 reqArgFlag
   :: ArgPlaceHolder
@@ -454,8 +438,6 @@ configureCCompiler
   -> IO (FilePath, [String])
 configureCCompiler logger progdb = configureProg logger progdb gccProgram
 
-configureLinker :: Logger -> ProgramDb -> IO (FilePath, [String])
-configureLinker logger progdb = configureProg logger progdb ldProgram
 
 configureProg
   :: Logger

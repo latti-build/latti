@@ -259,7 +259,7 @@ instance IsNode ConcreteUnit where
 -- graph is the same; only the nodes change.
 concretise :: DistDirLayout -> BuildEnvironment -> ElaboratedInstallPlan -> ConcreteInstallPlan
 concretise layout env plan =
-    InstallPlan.new (InstallPlan.planIndepGoals plan) $
+    InstallPlan.new $
         Graph.fromDistinctList
             [ concretePlanPackage node
             | node <- InstallPlan.toList plan

@@ -12,7 +12,6 @@ module Distribution.Backpack.ModuleScope
   , unWithSource
   , getSource
   , ModuleWithSource
-  , emptyModuleScope
   ) where
 
 import Data.Map (Map)
@@ -27,7 +26,6 @@ import Distribution.Types.PackageName
 import Distribution.Backpack
 import Distribution.Backpack.ModSubst
 
-import qualified Data.Map as Map
 import Text.PrettyPrint hiding ((<>))
 
 -----------------------------------------------------------------------
@@ -68,9 +66,6 @@ data ModuleScope = ModuleScope
   , modScopeRequires :: ModuleRequires
   }
 
--- | An empty 'ModuleScope'.
-emptyModuleScope :: ModuleScope
-emptyModuleScope = ModuleScope Map.empty Map.empty
 
 -- | Every 'Module' in scope at a 'ModuleName' is annotated with
 -- the 'PackageName' it comes from.

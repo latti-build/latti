@@ -162,8 +162,6 @@ rc_munged_id rc =
 instance Package ReadyComponent where
   packageId = rc_pkgid
 
-instance HasUnitId ReadyComponent where
-  installedUnitId = rc_uid
 
 instance IsNode ReadyComponent where
   type Key ReadyComponent = UnitId

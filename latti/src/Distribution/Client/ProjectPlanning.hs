@@ -43,7 +43,6 @@ module Distribution.Client.ProjectPlanning (
     ElaboratedConfiguredPackage (..),
     ElaboratedPlanPackage,
     ElaboratedSharedConfig (..),
-    ElaboratedReadyPackage,
     CabalFileText,
 
     -- * Reading the project configuration
@@ -61,15 +60,10 @@ module Distribution.Client.ProjectPlanning (
     ComponentTarget (..),
     SubComponentTarget (..),
     showComponentTarget,
-    nubComponentTargets,
 
     -- * Selecting a plan subset
     pruneInstallPlanToTargets,
     TargetAction (..),
-
-    -- * Utils required for building
-    pkgHasEphemeralBuildTargets,
-    elabBuildTargetWholeComponents,
 
     -- * The unit hash
     packageHashInputs,
@@ -148,7 +142,6 @@ import Distribution.Solver.Types.InstSolverPackage
 import Distribution.Solver.Types.LabeledPackageConstraint
 import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PkgConfigDb
-import Distribution.Solver.Types.Settings
 import Distribution.Solver.Types.SolverId
 import Distribution.Solver.Types.SolverPackage
 import Distribution.Solver.Types.SourcePackage
@@ -209,7 +202,7 @@ import Data.Either (partitionEithers)
 import Data.Foldable (Foldable (..), for_)
 import Data.Function (on)
 import Data.Functor (void)
-import Data.List (deleteBy, find, groupBy, sortBy)
+import Data.List (find, sortBy)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
@@ -312,7 +305,6 @@ rebuildInstallPlan ::
         , ElaboratedSharedConfig
         , BuildEnvironment
         , IndexUtils.TotalIndexState
-        , IndexUtils.ActiveRepos
         )
 rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
     -- The plan is computed every run: with the lock holding the solver's
@@ -320,14 +312,14 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
     -- The toolchain, found by running programs, is the one thing kept
     -- between runs, under a fingerprint of the installation.
     toolchain <- probeToolchain logger distDirLayout projectConfig
-    (solverPlan, namespaces, totalIndexState, activeRepos) <-
+    (solverPlan, namespaces, totalIndexState) <-
         phaseRunSolver toolchain
     (elaboratedPlan, elaboratedShared) <-
         phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
     -- The build environment is where this plan is executed, not part of
     -- it.
     env <- phaseBuildEnvironment toolchain elaboratedShared elaboratedPlan
-    return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
+    return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState)
       where
         -- The build environment: the configured programs, the package
         -- dbs and their installed packages, the scratch directory and
@@ -377,16 +369,15 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
         --
         phaseRunSolver ::
             Toolchain ->
-            IO (SolverInstallPlan, Namespaces, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
+            IO (SolverInstallPlan, Namespaces, IndexUtils.TotalIndexState)
         phaseRunSolver
             Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
                 do
-                        (sourcePkgDb, tis, ar) <-
+                        (sourcePkgDb, tis) <-
                             getSourcePackages
                                 logger
                                 withRepoCtx
                                 (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
-                                (solverSettingActiveRepos solverSettings)
                         -- The derived index stores the bounds each release's
                         -- author wrote, which allow-newer and allow-older
                         -- rewrite (removeBounds); it is not consulted for a
@@ -486,7 +477,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                         case checkCustomSetup plan of
                             [] -> return ()
                             problems -> dieWithException . PhaseRunSolverErr $ unlines problems
-                        return (plan, namespaces, tis, ar)
+                        return (plan, namespaces, tis)
               where
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
@@ -592,11 +583,10 @@ getSourcePackages ::
     Logger ->
     (forall a. (RepoContext -> IO a) -> IO a) ->
     Maybe IndexUtils.TotalIndexState ->
-    Maybe IndexUtils.ActiveRepos ->
-    IO (SourcePackageDb, IndexUtils.TotalIndexState, IndexUtils.ActiveRepos)
-getSourcePackages logger withRepoCtx idxState activeRepos =
+    IO (SourcePackageDb, IndexUtils.TotalIndexState)
+getSourcePackages logger withRepoCtx idxState =
     withRepoCtx $ \repoctx ->
-        IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState activeRepos
+        IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState
 
 -- | The location of each package the solver plan configures, for looking up
 -- its source hash.
@@ -2150,7 +2140,6 @@ getComponentId (InstallPlan.Installed elab) = elabComponentId elab
 instantiateInstallPlan :: ElaboratedInstallPlan -> ElaboratedInstallPlan
 instantiateInstallPlan plan =
     InstallPlan.new
-        (IndependentGoals False)
         (Graph.fromDistinctList (Map.elems ready_map))
   where
     pkgs = InstallPlan.toList plan
@@ -2338,7 +2327,7 @@ data AvailableTarget k = AvailableTarget
     , availableTargetStatus :: AvailableTargetStatus k
     , availableTargetLocalToProject :: Bool
     }
-    deriving (Eq, Functor, Show)
+    deriving (Eq, Show)
 
 -- | The status of a an 'AvailableTarget' component. This tells us whether
 -- it's actually possible to select this component to be built, and if not
@@ -2354,7 +2343,7 @@ data AvailableTargetStatus k
       TargetNotLocal
     | -- | The target can or should be built
       TargetBuildable k TargetRequested
-    deriving (Eq, Functor, Ord, Show)
+    deriving (Eq, Ord, Show)
 
 -- | This tells us whether a target ought to be built by default, or only if
 -- specifically requested. The policy is that components like libraries and
@@ -2543,68 +2532,10 @@ availableSourceTargets elab =
                             -- TODO: what about sub-libs and foreign libs?
                             _ -> False
 
--- | Merge component targets that overlap each other. Specially when we have
--- multiple targets for the same component and one of them refers to the whole
--- component (rather than a module or file within) then all the other targets
--- for that component are subsumed.
---
--- We also allow for information associated with each component target, and
--- whenever we targets subsume each other we aggregate their associated info.
-nubComponentTargets :: [(ComponentTarget, a)] -> [(ComponentTarget, NonEmpty a)]
-nubComponentTargets =
-    concatMap (wholeComponentOverrides . map snd)
-        . groupBy ((==) `on` fst)
-        . sortBy (compare `on` fst)
-        . map ((\t@(ComponentTarget cname _, _) -> (cname, t)) . compatSubComponentTargets)
-  where
-    -- If we're building the whole component then that the only target all we
-    -- need, otherwise we can have several targets within the component.
-    wholeComponentOverrides ::
-        [(ComponentTarget, a)] ->
-        [(ComponentTarget, NonEmpty a)]
-    wholeComponentOverrides ts =
-        case [ta | ta@(ComponentTarget _ WholeComponent, _) <- ts] of
-            ((t, x) : _) ->
-                let
-                    -- Delete tuple (t, x) from original list to avoid duplicates.
-                    -- Use 'deleteBy', to avoid additional Class constraint on 'nubComponentTargets'.
-                    ts' = deleteBy (\(t1, _) (t2, _) -> t1 == t2) (t, x) ts
-                 in
-                    [(t, x :| map snd ts')]
-            [] -> [(t, x :| []) | (t, x) <- ts]
-
-    -- Not all Cabal Setup.hs versions support sub-component targets, so switch
-    -- them over to the whole component
-    compatSubComponentTargets :: (ComponentTarget, a) -> (ComponentTarget, a)
-    compatSubComponentTargets target@(ComponentTarget cname _subtarget, x)
-        | not setupHsSupportsSubComponentTargets =
-            (ComponentTarget cname WholeComponent, x)
-        | otherwise = target
-
-    -- Actually the reality is that no current version of Cabal's Setup.hs
-    -- build command actually support building specific files or modules.
-    setupHsSupportsSubComponentTargets = False
 
 -- TODO: when that changes, adjust this test, e.g.
 -- \| pkgSetupScriptCliVersion >= Version [x,y] []
 
-pkgHasEphemeralBuildTargets :: ElaboratedConfiguredPackage -> Bool
-pkgHasEphemeralBuildTargets elab =
-    (not . null) (elabTestTargets elab)
-        || (not . null) (elabBenchTargets elab)
-        || (not . null)
-            [ () | ComponentTarget _ subtarget <- elabBuildTargets elab, subtarget /= WholeComponent
-            ]
-
--- | The components that we'll build all of, meaning that after they're built
--- we can skip building them again (unlike with building just some modules or
--- other files within a component).
-elabBuildTargetWholeComponents ::
-    ElaboratedConfiguredPackage ->
-    Set ComponentName
-elabBuildTargetWholeComponents elab =
-    Set.fromList
-        [cname | ComponentTarget cname WholeComponent <- elabBuildTargets elab]
 
 ------------------------------------------------------------------------------
 
@@ -2632,7 +2563,7 @@ pruneInstallPlanToTargets ::
     ElaboratedInstallPlan ->
     ElaboratedInstallPlan
 pruneInstallPlanToTargets targetActionType perPkgTargetsMap elaboratedPlan =
-    InstallPlan.new (InstallPlan.planIndepGoals elaboratedPlan)
+    InstallPlan.new
         . Graph.fromDistinctList
         -- We have to do the pruning in two passes
         . pruneInstallPlanPass2
@@ -2651,11 +2582,6 @@ pruneInstallPlanToTargets targetActionType perPkgTargetsMap elaboratedPlan =
 -- coincide with the real thing.
 data PrunedPackage = PrunedPackage ElaboratedConfiguredPackage [UnitId]
 
-instance Package PrunedPackage where
-    packageId (PrunedPackage elab _) = packageId elab
-
-instance HasUnitId PrunedPackage where
-    installedUnitId = Graph.nodeKey
 
 instance Graph.IsNode PrunedPackage where
     type Key PrunedPackage = UnitId

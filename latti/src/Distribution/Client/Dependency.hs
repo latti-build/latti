@@ -97,7 +97,6 @@ import Distribution.Solver.Types.PackageConstraint
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 import Distribution.Solver.Types.Progress
 import Distribution.Solver.Types.ResolverPackage
-import Distribution.Solver.Types.Settings
 import Distribution.Solver.Types.SolverId
 import Distribution.Solver.Types.SolverPackage (
     SolverPackage (SolverPackage),
@@ -315,12 +314,11 @@ basicInstallPolicy
 validateSolverResult ::
     Platform ->
     CompilerInfo ->
-    IndependentGoals ->
     [ResolverPackage PackageLocation] ->
     Progress String String SolverInstallPlan
-validateSolverResult platform comp indepGoals pkgs =
+validateSolverResult platform comp pkgs =
     case planPackagesProblems platform comp pkgs of
-        [] -> case SolverInstallPlan.new indepGoals graph of
+        [] -> case SolverInstallPlan.new graph of
             Right plan -> return plan
             Left problems -> fail (formatPlanProblems problems)
         problems -> fail (formatPkgProblems problems)
@@ -416,7 +414,7 @@ showPackageProblem (InvalidDep dep pkgid) =
         ++ prettyShow pkgid
         ++ " which does not satisfy the dependency."
 
--- | A 'ConfiguredPackage' is valid if the flag assignment is total and if
+-- | A solver package is valid if the flag assignment is total and if
 -- in the configuration given by the flag assignment, all the package
 -- dependencies are satisfied by the specified packages.
 configuredPackageProblems ::

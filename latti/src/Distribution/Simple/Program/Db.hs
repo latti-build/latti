@@ -43,16 +43,13 @@ module Distribution.Simple.Program.Db
   , userSpecifiedArgs
   , lookupProgram
   , lookupProgramByName
-  , updateProgram
   , configuredPrograms
 
     -- ** Query and manipulate the program db
   , configureProgram
   , configureUnconfiguredProgram
   , configureAllKnownPrograms
-  , unconfigureProgram
   , lookupProgramVersion
-  , reconfigurePrograms
   , requireProgram
   , requireProgramVersion
   , needProgram
@@ -69,16 +66,11 @@ import Data.Functor ((<&>))
 import Control.Monad (foldM, unless)
 import Data.Binary (Binary(get, put))
 import Data.List (nub)
-import Data.Maybe (catMaybes)
-import Data.Proxy (Proxy(..))
-import Data.Typeable (typeRep)
-import Distribution.Utils.Structured (Structured)
 
 import Distribution.Simple.Program.Builtin
 import Distribution.Simple.Program.Find
 import Distribution.Simple.Program.Types
 import Distribution.Simple.Utils
-import Distribution.Utils.Structured (Structure (..), Structured (..))
 import Latti.Logger (Logger)
 import Distribution.Version
 
@@ -140,13 +132,6 @@ updateConfiguredProgs update progdb =
 instance Show ProgramDb where
   show = show . Map.toAscList . configuredProgs
 
--- | Note that this instance does not preserve the known 'Program's.
--- See 'restoreProgramDb' for details.
-instance Read ProgramDb where
-  readsPrec p s =
-    [ (emptyProgramDb{configuredProgs = Map.fromList s'}, r)
-    | (s', r) <- readsPrec p s
-    ]
 
 -- | Note that this instance does not preserve the known 'Program's.
 -- See 'restoreProgramDb' for details.
@@ -167,16 +152,6 @@ instance Binary ProgramDb where
         , configuredProgs = progs
         }
 
-instance Structured ProgramDb where
-  structure p =
-    Nominal
-      (typeRep p)
-      0
-      "ProgramDb"
-      [ structure (Proxy :: Proxy ProgramSearchPath)
-      , structure (Proxy :: Proxy [(String, Maybe String)])
-      , structure (Proxy :: Proxy ConfiguredProgs)
-      ]
 
 -- | The 'Read'\/'Show' and 'Binary' instances do not preserve all the
 -- unconfigured 'Programs' because 'Program' is not in 'Read'\/'Show' because
@@ -362,14 +337,6 @@ lookupProgram = lookupProgramByName . programName
 lookupProgramByName :: String -> ProgramDb -> Maybe ConfiguredProgram
 lookupProgramByName name = Map.lookup name . configuredProgs
 
--- | Update a configured program in the database.
-updateProgram
-  :: ConfiguredProgram
-  -> ProgramDb
-  -> ProgramDb
-updateProgram prog =
-  updateConfiguredProgs $
-    Map.insert (programId prog) prog
 
 -- | List all configured programs.
 configuredPrograms :: ProgramDb -> [ConfiguredProgram]
@@ -460,12 +427,6 @@ configurePrograms
 configurePrograms logger progs progdb =
   foldM (flip (configureProgram logger)) progdb progs
 
--- | Unconfigure a program.  This is basically a hack and you shouldn't
--- use it, but it can be handy for making sure a 'requireProgram'
--- actually reconfigures.
-unconfigureProgram :: String -> ProgramDb -> ProgramDb
-unconfigureProgram progname =
-  updateConfiguredProgs $ Map.delete progname
 
 -- | Try to configure all the known programs that have not yet been configured.
 configureAllKnownPrograms
@@ -482,22 +443,6 @@ configureAllKnownPrograms logger progdb =
       unconfiguredProgs progdb
         `Map.difference` configuredProgs progdb
 
--- | reconfigure a bunch of programs given new user-specified args. It takes
--- the same inputs as 'userSpecifyPath' and 'userSpecifyArgs' and for all progs
--- with a new path it calls 'configureProgram'.
-reconfigurePrograms
-  :: Logger
-  -> [(String, FilePath)]
-  -> [(String, [ProgArg])]
-  -> ProgramDb
-  -> IO ProgramDb
-reconfigurePrograms logger paths argss progdb = do
-  configurePrograms logger progs
-    . userSpecifyPaths paths
-    . userSpecifyArgss argss
-    $ progdb
-  where
-    progs = catMaybes [lookupKnownProgram name progdb | (name, _) <- paths]
 
 -- | Check that a program is configured and available to be run.
 --

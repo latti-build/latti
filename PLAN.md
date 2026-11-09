@@ -275,7 +275,7 @@ are not serialised: nothing locks `.latti/`.
   A test in `cabal test` renders each and checks the arguments. Nothing
   sets them yet. Response-file quoting: a unit file is a response file,
   so arguments go through the response-file escaping of
-  `Distribution.Simple.Program.ResponseFile` (`escapeResponseFileArg`), with a test for a path with
+  `Latti.ResponseFile` (`escapeResponseFileArg`), with a test for a path with
   a space, which every Windows home directory with a full name has.
 
 - [ ] **3. One function from a unit to its components' actions.** Factor

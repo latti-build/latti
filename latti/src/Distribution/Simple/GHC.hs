@@ -26,37 +26,23 @@
 -- 'getInstalledPackages' involves calling the @ghc-pkg@ program to find out
 -- what packages are installed.
 module Distribution.Simple.GHC
-  ( getGhcInfo
-  , configure
-  , configureCompiler
+  (    configureCompiler
   , compilerProgramDb
   , getInstalledPackages
   , getInstalledPackagesMonitorFiles
-  , getPackageDBContents
   , hcPkgInfo
-  , registerPackage
   , Internal.componentGhcOptions
   , getGhcAppDir
-  , getLibDir
   , compilerBuildWay
   , getGlobalPackageDB
 
-    -- * Constructing and deconstructing GHC environment files
-  , Internal.GhcEnvironmentFileEntry (..)
-  , Internal.simpleGhcEnvironmentFile
-  , Internal.renderGhcEnvironmentFile
-  , Internal.writeGhcEnvironmentFile
   , Internal.ghcPlatformAndVersionString
-  , readGhcEnvironmentFile
-  , parseGhcEnvironmentFile
-  , ParseErrorExc (..)
 
     -- * Version-specific implementation quirks
   , getImplInfo
   , GhcImplInfo (..)
   ) where
 
-import Latti.Process (Stdio (..))
 import Control.Monad (unless, when)
 import Data.Char (isDigit, isSpace)
 import Data.Maybe (fromMaybe)
@@ -70,10 +56,8 @@ import Distribution.Simple.BuildPaths
 import Distribution.Simple.Compiler
 import Distribution.Simple.Errors
 import Distribution.Simple.GHC.Build.Utils
-import Distribution.Simple.GHC.EnvironmentParser
 import Distribution.Simple.GHC.ImplInfo
 import qualified Distribution.Simple.GHC.Internal as Internal
-import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.Program
@@ -102,20 +86,6 @@ import System.Directory
 -- -----------------------------------------------------------------------------
 -- Configuring
 
--- | Configure GHC, and then auxiliary programs such as @ghc-pkg@, @haddock@
--- as well as toolchain programs such as @ar@, @ld.
-configure
-  :: Logger
-  -> Maybe FilePath
-  -- ^ user-specified @ghc@ path (optional)
-  -> Maybe FilePath
-  -- ^ user-specified @ghc-pkg@ path (optional)
-  -> ProgramDb
-  -> IO (Compiler, Maybe Platform, ProgramDb)
-configure logger hcPath hcPkgPath conf0 = do
-  (comp, compPlatform, progdb1) <- configureCompiler logger hcPath conf0
-  compProgDb <- compilerProgramDb logger comp progdb1 hcPkgPath
-  return (comp, compPlatform, compProgDb)
 
 -- | Configure GHC.
 configureCompiler
@@ -420,22 +390,6 @@ guessRunghcFromGhcPath
   -> IO (Maybe (FilePath, [FilePath]))
 guessRunghcFromGhcPath = guessToolFromGhcPath runghcProgram
 
-getGhcInfo :: Logger -> ConfiguredProgram -> IO [(String, String)]
-getGhcInfo logger ghcProg = Internal.getGhcInfo logger implInfo ghcProg
-  where
-    version = fromMaybe (error "GHC.getGhcInfo: no ghc version") $ programVersion ghcProg
-    implInfo = ghcVersionImplInfo version
-
--- | Given a single package DB, return all installed packages.
-getPackageDBContents
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir from))
-  -> PackageDBX (SymbolicPath from (Dir PkgDB))
-  -> ProgramDb
-  -> IO InstalledPackageIndex
-getPackageDBContents logger mbWorkDir packagedb progdb = do
-  pkgss <- getInstalledPackages' logger mbWorkDir [packagedb] progdb
-  toPackageIndex logger pkgss progdb
 
 -- | Given a package DB stack, return all installed packages.
 getInstalledPackages
@@ -485,14 +439,6 @@ toPackageIndex logger pkgss progdb = do
 getGhcAppDir :: IO FilePath
 getGhcAppDir = getAppUserDataDirectory "ghc"
 
-getLibDir :: Logger -> LocalBuildInfo -> IO FilePath
-getLibDir logger lbi =
-  dropWhileEndLE isSpace
-    `fmap` getDbProgramOutput
-      logger
-      ghcProgram
-      (withPrograms lbi)
-      ["--print-libdir"]
 
 getLibDir' :: Logger -> ConfiguredProgram -> IO FilePath
 getLibDir' logger ghcProg =
@@ -590,22 +536,4 @@ hcPkgInfo :: ProgramDb -> HcPkg.ConfiguredProgram
 hcPkgInfo progdb =
   fromMaybe (error "GHC.hcPkgInfo: no ghc program") $ lookupProgram ghcPkgProgram progdb
 
-registerPackage
-  :: Logger
-  -> Stdio
-  -> ProgramDb
-  -> Maybe (SymbolicPath CWD (Dir from))
-  -> PackageDBStackS from
-  -> InstalledPackageInfo
-  -> HcPkg.RegisterOptions
-  -> IO ()
-registerPackage logger stdio progdb mbWorkDir packageDbs installedPkgInfo registerOptions =
-  HcPkg.register
-    (hcPkgInfo progdb)
-    logger
-    stdio
-    mbWorkDir
-    packageDbs
-    installedPkgInfo
-    registerOptions
 

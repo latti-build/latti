@@ -53,9 +53,7 @@ module Distribution.Simple.PackageIndex
     -- * Updates
   , merge
   , insert
-  , deleteUnitId
   , deleteSourcePackageId
-  , deletePackageName
   --  deleteDependency,
 
     -- * Queries
@@ -64,48 +62,28 @@ module Distribution.Simple.PackageIndex
   , lookupUnitId
   , lookupComponentId
   , lookupSourcePackageId
-  , lookupPackageId
   , lookupPackageName
   , lookupInternalPackageName
-  , lookupDependency
-  , lookupInternalDependency
-
-    -- ** Case-insensitive searches
-  , searchByName
-  , SearchResult (..)
-  , searchByNameSubstring
-  , searchWithPredicate
 
     -- ** Bulk queries
   , allPackages
-  , allPackagesByName
-  , allPackagesBySourcePackageId
-  , allPackagesBySourcePackageIdAndLibName
 
     -- ** Special queries
   , brokenPackages
   , dependencyClosure
-  , reverseDependencyClosure
   , topologicalOrder
-  , reverseTopologicalOrder
   , dependencyInconsistencies
-  , dependencyCycles
   , dependencyGraph
-  , moduleNameIndex
 
-    -- ** Filters on lookup results
-  , eligibleDependencies
-  , matchingDependencies
   ) where
 
 import qualified Data.Map.Strict as Map
 import Prelude hiding (lookup)
 import Data.Binary (Binary)
-import Data.Foldable (find, toList)
+import Data.Foldable (toList)
 import Data.List (sort, sortBy)
 import Data.Map (Map)
 import Data.Maybe (fromMaybe, isNothing, mapMaybe)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Backpack
@@ -123,7 +101,6 @@ import qualified Data.Array as Array
 import qualified Data.Graph as Graph
 import Data.List as List (deleteBy, deleteFirstsBy, groupBy)
 import qualified Data.List.NonEmpty as NE
-import qualified Data.Tree as Tree
 
 
 -- | The collection of information about packages from one or more 'PackageDB's.
@@ -149,10 +126,9 @@ data PackageIndex a = PackageIndex
     -- preserved. See #1463 for discussion.
     packageIdIndex :: !(Map (PackageName, LibraryName) (Map Version [a]))
   }
-  deriving (Eq, Generic, Show, Read)
+  deriving (Eq, Generic, Show)
 
 instance Binary a => Binary (PackageIndex a)
-instance Structured a => Structured (PackageIndex a)
 
 -- | The default package index which contains 'InstalledPackageInfo'.  Normally
 -- use this.
@@ -300,29 +276,6 @@ insert pkg (PackageIndex pids pnames) =
     insertPackageInstance pkgs =
       pkg : deleteBy (equating installedUnitId) pkg pkgs
 
--- | Removes a single installed package from the index.
-deleteUnitId
-  :: UnitId
-  -> InstalledPackageIndex
-  -> InstalledPackageIndex
-deleteUnitId ipkgid original@(PackageIndex pids pnames) =
-  case Map.updateLookupWithKey (\_ _ -> Nothing) ipkgid pids of
-    (Nothing, _) -> original
-    (Just spkgid, pids') ->
-      mkPackageIndex
-        pids'
-        (deletePkgName spkgid pnames)
-  where
-    deletePkgName spkgid =
-      Map.update (deletePkgVersion spkgid) (packageName spkgid, IPI.sourceLibName spkgid)
-
-    deletePkgVersion spkgid =
-      (\m -> if Map.null m then Nothing else Just m)
-        . Map.update deletePkgInstance (packageVersion spkgid)
-
-    deletePkgInstance =
-      (\xs -> if null xs then Nothing else Just xs)
-        . List.deleteBy (\_ pkg -> installedUnitId pkg == ipkgid) undefined
 
 -- | Removes all packages with this source 'PackageId' from the index.
 deleteSourcePackageId
@@ -347,24 +300,6 @@ deleteSourcePackageId pkgid original@(PackageIndex pids pnames) =
       (\m -> if Map.null m then Nothing else Just m)
         . Map.delete (packageVersion pkgid)
 
--- | Removes all packages with this (case-sensitive) name from the index.
---
--- NB: Does NOT delete internal libraries from this package.
-deletePackageName
-  :: PackageName
-  -> InstalledPackageIndex
-  -> InstalledPackageIndex
-deletePackageName name original@(PackageIndex pids pnames) =
-  case Map.lookup (name, LMainLibName) pnames of
-    Nothing -> original
-    Just pvers ->
-      mkPackageIndex
-        ( foldl'
-            (flip (Map.delete . installedUnitId))
-            pids
-            (concat (Map.elems pvers))
-        )
-        (Map.delete (name, LMainLibName) pnames)
 
 {-
 -- | Removes all packages satisfying this dependency from the index.
@@ -384,46 +319,6 @@ deleteDependency (Dependency name versionRange) =
 allPackages :: PackageIndex a -> [a]
 allPackages = Map.elems . unitIdIndex
 
--- | Get all the packages from the index.
---
--- They are grouped by package name (case-sensitively).
---
--- (Doesn't include private libraries.)
-allPackagesByName :: PackageIndex a -> [(PackageName, [a])]
-allPackagesByName index =
-  [ (pkgname, concat (Map.elems pvers))
-  | ((pkgname, LMainLibName), pvers) <- Map.toList (packageIdIndex index)
-  ]
-
--- | Get all the packages from the index.
---
--- They are grouped by source package id (package name and version).
---
--- (Doesn't include private libraries)
-allPackagesBySourcePackageId
-  :: HasUnitId a
-  => PackageIndex a
-  -> [(PackageId, [a])]
-allPackagesBySourcePackageId index =
-  [ (packageId ipkg, ipkgs)
-  | ((_, LMainLibName), pvers) <- Map.toList (packageIdIndex index)
-  , ipkgs@(ipkg : _) <- Map.elems pvers
-  ]
-
--- | Get all the packages from the index.
---
--- They are grouped by source package id and library name.
---
--- This DOES include internal libraries.
-allPackagesBySourcePackageIdAndLibName
-  :: HasUnitId a
-  => PackageIndex a
-  -> [((PackageId, LibraryName), [a])]
-allPackagesBySourcePackageIdAndLibName index =
-  [ ((packageId ipkg, ln), ipkgs)
-  | ((_, ln), pvers) <- Map.toList (packageIdIndex index)
-  , ipkgs@(ipkg : _) <- Map.elems pvers
-  ]
 
 --
 
@@ -462,13 +357,6 @@ lookupSourcePackageId index pkgid =
     Nothing -> []
     Just pvers -> fromMaybe [] (Map.lookup (packageVersion pkgid) pvers) -- in preference order
 
--- | Convenient alias of 'lookupSourcePackageId', but assuming only
--- one package per package ID.
-lookupPackageId :: PackageIndex a -> PackageId -> Maybe a
-lookupPackageId index pkgid = case lookupSourcePackageId index pkgid of
-  [] -> Nothing
-  [pkg] -> Just pkg
-  _ -> error "Distribution.Simple.PackageIndex: multiple matches found"
 
 -- | Does a lookup by source package name.
 lookupPackageName
@@ -490,76 +378,6 @@ lookupInternalPackageName
 lookupInternalPackageName index name library =
   maybe [] Map.toList (Map.lookup (name, library) (packageIdIndex index))
 
--- | Does a lookup by source package name and a range of versions.
---
--- We get back any number of versions of the specified package name, all
--- satisfying the version range constraint.
---
--- This does NOT work for internal dependencies, DO NOT use this
--- function on those; use 'lookupInternalDependency' instead.
---
--- INVARIANT: List of eligible 'IPI.InstalledPackageInfo' is non-empty.
-lookupDependency
-  :: InstalledPackageIndex
-  -> PackageName
-  -> VersionRange
-  -> [(Version, [IPI.InstalledPackageInfo])]
-lookupDependency index pn vr =
-  -- Yes, a little bit of a misnomer here!
-  lookupInternalDependency index pn vr LMainLibName
-
--- | Does a lookup by source package name and a range of versions.
---
--- We get back any number of versions of the specified package name, all
--- satisfying the version range constraint.
---
--- INVARIANT: List of eligible 'IPI.InstalledPackageInfo' is non-empty.
-lookupInternalDependency
-  :: InstalledPackageIndex
-  -> PackageName
-  -> VersionRange
-  -> LibraryName
-  -> [(Version, [IPI.InstalledPackageInfo])]
-lookupInternalDependency index name versionRange libn =
-  matchingDependencies versionRange $
-    lookupInternalPackageName index name libn
-
--- | Filter a set of installed packages to ones eligible as dependencies.
---
--- When we select for dependencies, we ONLY want to pick up indefinite
--- packages, or packages with no instantiations.  We'll do mix-in linking to
--- improve any such package into an instantiated one later.
---
--- INVARIANT: List of eligible 'IPI.InstalledPackageInfo' is non-empty.
-eligibleDependencies
-  :: [(Version, [IPI.InstalledPackageInfo])]
-  -> [(Version, [IPI.InstalledPackageInfo])]
-eligibleDependencies versions =
-  [ (ver, pkgs')
-  | (ver, pkgs) <- versions
-  , let pkgs' = filter eligible pkgs
-  , -- Enforce the invariant
-  not (null pkgs')
-  ]
-  where
-    eligible pkg = IPI.indefinite pkg || null (IPI.instantiatedWith pkg)
-
--- | Get eligible dependencies from a list of versions.
---
--- This can be used to filter the output of 'lookupPackageName' or
--- 'lookupInternalPackageName'.
---
--- INVARIANT: List of eligible 'IPI.InstalledPackageInfo' is non-empty.
-matchingDependencies
-  :: VersionRange
-  -> [(Version, [IPI.InstalledPackageInfo])]
-  -> [(Version, [IPI.InstalledPackageInfo])]
-matchingDependencies versionRange versions =
-  let eligibleVersions = eligibleDependencies versions
-   in [ (ver, pkgs)
-      | (ver, pkgs) <- eligibleVersions
-      , ver `withinRange` versionRange
-      ]
 
 --
 
@@ -567,51 +385,6 @@ matchingDependencies versionRange versions =
 
 --
 
--- | Does a case-insensitive search by package name.
---
--- If there is only one package that compares case-insensitively to this name
--- then the search is unambiguous and we get back all versions of that package.
--- If several match case-insensitively but one matches exactly then it is also
--- unambiguous.
---
--- If however several match case-insensitively and none match exactly then we
--- have an ambiguous result, and we get back all the versions of all the
--- packages. The list of ambiguous results is split by exact package name. So
--- it is a non-empty list of non-empty lists.
-searchByName :: PackageIndex a -> String -> SearchResult [a]
-searchByName index name =
-  -- Don't match internal packages
-  case [ pkgs | pkgs@((pname, LMainLibName), _) <- Map.toList (packageIdIndex index), lowercase (unPackageName pname) == lname
-       ] of
-    [] -> None
-    [(_, pvers)] -> Unambiguous (concat (Map.elems pvers))
-    pkgss -> case find ((mkPackageName name ==) . fst . fst) pkgss of
-      Just (_, pvers) -> Unambiguous (concat (Map.elems pvers))
-      Nothing -> Ambiguous (map (concat . Map.elems . snd) pkgss)
-  where
-    lname = lowercase name
-
-data SearchResult a = None | Unambiguous a | Ambiguous [a]
-
--- | Does a case-insensitive substring search by package name.
---
--- That is, all packages that contain the given string in their name.
-searchByNameSubstring :: PackageIndex a -> String -> [a]
-searchByNameSubstring index searchterm =
-  searchWithPredicate index (\n -> lsearchterm `isInfixOf` lowercase n)
-  where
-    lsearchterm = lowercase searchterm
-
--- | @since 3.4.0.0
-searchWithPredicate :: PackageIndex a -> (String -> Bool) -> [a]
-searchWithPredicate index predicate =
-  [ pkg
-  | -- Don't match internal packages
-  ((pname, LMainLibName), pvers) <- Map.toList (packageIdIndex index)
-  , predicate (unPackageName pname)
-  , pkgs <- Map.elems pvers
-  , pkg <- pkgs
-  ]
 
 --
 
@@ -622,20 +395,6 @@ searchWithPredicate index predicate =
 -- None of the stuff below depends on the internal representation of the index.
 --
 
--- | Find if there are any cycles in the dependency graph. If there are no
--- cycles the result is @[]@.
---
--- This actually computes the strongly connected components. So it gives us a
--- list of groups of packages where within each group they all depend on each
--- other, directly or indirectly.
-dependencyCycles :: PackageInstalled a => PackageIndex a -> [[a]]
-dependencyCycles index =
-  [vs | Graph.CyclicSCC vs <- Graph.stronglyConnComp adjacencyList]
-  where
-    adjacencyList =
-      [ (pkg, installedUnitId pkg, installedDepends pkg)
-      | pkg <- allPackages index
-      ]
 
 -- | All packages that have immediate dependencies that are not in the index.
 --
@@ -680,23 +439,6 @@ dependencyClosure index pkgids0 = case closure mempty [] pkgids0 of
             completed' = insert pkg completed
             pkgids' = installedDepends pkg ++ pkgids
 
--- | Takes the transitive closure of the packages reverse dependencies.
---
--- * The given 'PackageId's must be in the index.
-reverseDependencyClosure
-  :: PackageInstalled a
-  => PackageIndex a
-  -> [UnitId]
-  -> [a]
-reverseDependencyClosure index =
-  map vertexToPkg
-    . concatMap Tree.flatten
-    . Graph.dfs reverseDepGraph
-    . map (fromMaybe noSuchPkgId . pkgIdToVertex)
-  where
-    (depGraph, vertexToPkg, pkgIdToVertex) = dependencyGraph index
-    reverseDepGraph = Graph.transposeG depGraph
-    noSuchPkgId = error "reverseDependencyClosure: package is not in the graph"
 
 topologicalOrder :: PackageInstalled a => PackageIndex a -> [a]
 topologicalOrder index =
@@ -706,14 +448,6 @@ topologicalOrder index =
   where
     (graph, toPkgId, _) = dependencyGraph index
 
-reverseTopologicalOrder :: PackageInstalled a => PackageIndex a -> [a]
-reverseTopologicalOrder index =
-  map toPkgId
-    . Graph.topSort
-    . Graph.transposeG
-    $ graph
-  where
-    (graph, toPkgId, _) = dependencyGraph index
 
 -- | Builds a graph of the package dependencies.
 --
@@ -790,21 +524,6 @@ dependencyInconsistencies index = do
             )
       return (dep_key, Map.singleton dep_ipid [pkg])
 
--- | A rough approximation of GHC's module finder, takes a
--- 'InstalledPackageIndex' and turns it into a map from module names to their
--- source packages.  It's used to initialize the @build-deps@ field in @cabal
--- init@.
-moduleNameIndex :: InstalledPackageIndex -> Map ModuleName [IPI.InstalledPackageInfo]
-moduleNameIndex index =
-  Map.fromListWith (++) $ do
-    pkg <- allPackages index
-    IPI.ExposedModule m reexport <- IPI.exposedModules pkg
-    case reexport of
-      Nothing -> return (m, [pkg])
-      Just (OpenModuleVar _) -> []
-      Just (OpenModule _ m')
-        | m == m' -> []
-        | otherwise -> return (m', [pkg])
 
 -- The heuristic is this: we want to prefer the original package
 -- which originally exported a module.  However, if a reexport

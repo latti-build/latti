@@ -16,21 +16,15 @@ module Distribution.Simple.Program.GHC
   , GhcDynLinkMode (..)
   , GhcObjectMode (..)
   , GhcProfAuto (..)
-  , ghcInvocation
   , renderGhcOptions
   , ghcArgs
   , splitRTSArgs
   , splitRTSArgsBy
-  , runGHC
-  , runGHCWithResponseFile
-  , runReplProgram
-  , packageDbArgsDb
   , normaliseGhcArgs
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Cmd (Arg, inputArg, outputArg, pathArg, renderArg, textArg)
-import Latti.Process (Stdio (..))
 import Data.List (intercalate, isPrefixOf)
 import Data.Map (Map)
 import Data.Maybe (maybeToList)
@@ -46,26 +40,19 @@ import Distribution.Pretty
 import Distribution.Simple.Compiler
 import Distribution.Simple.Flag
 import Distribution.Simple.GHC.ImplInfo
-import Distribution.Simple.Program.ResponseFile
-import Distribution.Simple.Program.Run
-import Distribution.Simple.Program.Types
-import Distribution.Simple.Utils (TempFileOptions)
 import Distribution.System
 import Distribution.Types.ComponentId
 import Distribution.Types.ParStrat
 import Distribution.Utils.NubList
 import Distribution.Utils.Path
-import Latti.Logger (Logger, logDebug)
 import Distribution.Version
 
-import GHC.IO.Encoding (TextEncoding)
 import Language.Haskell.Extension
 
 import Data.List (stripPrefix)
 import qualified Data.Map as Map
 import Data.Monoid (All (..), Any (..), Endo (..))
 import qualified Data.Set as Set
-import qualified System.Process as Process
 
 normaliseGhcArgs :: Maybe Version -> PackageDescription -> [String] -> [String]
 normaliseGhcArgs (Just ghcVersion) PackageDescription{..} givenArgs
@@ -676,97 +663,6 @@ data GhcProfAuto
     GhcProfLate
   deriving (Show, Eq)
 
-runGHC
-  :: Logger
-  -> Stdio
-  -> ConfiguredProgram
-  -> Compiler
-  -> Platform
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> GhcOptions
-  -> IO ()
-runGHC logger stdio ghcProg comp platform mbWorkDir opts =
-  runProgramInvocation logger stdio (ghcInvocation ghcProg comp platform mbWorkDir opts)
-
-runGHCWithResponseFile
-  :: FilePath
-  -> Maybe TextEncoding
-  -> TempFileOptions
-  -> Logger
-  -> Stdio
-  -> ConfiguredProgram
-  -> Compiler
-  -> Platform
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> GhcOptions
-  -> IO ()
-runGHCWithResponseFile fileNameTemplate encoding tempFileOptions logger stdio ghcProg comp platform maybeWorkDir opts = do
-  let invocation = ghcInvocation ghcProg comp platform maybeWorkDir opts
-
-      compilerSupportsResponseFiles =
-        case compilerCompatVersion GHC comp of
-          -- GHC 9.4 is the first version which supports response files.
-          Just version -> version >= mkVersion [9, 4]
-          Nothing -> False
-
-      args = progInvokeArgs invocation
-
-  if not compilerSupportsResponseFiles
-    then runProgramInvocation logger stdio invocation
-    else do
-      let (rtsArgs, otherArgs) = splitRTSArgs args
-
-      withResponseFile
-        logger
-        tempFileOptions
-        fileNameTemplate
-        encoding
-        otherArgs
-        $ \responseFile -> do
-          let newInvocation =
-                invocation{progInvokeArgs = ('@' : responseFile) : rtsArgs}
-
-          logDebug logger $
-            "GHC response file arguments: "
-              <> case otherArgs of
-                [] -> ""
-                arg : args' -> Process.showCommandForUser arg args'
-
-          runProgramInvocation logger stdio newInvocation
-
--- Start the repl.  Either use `ghc`, or the program specified by the --with-repl flag.
-runReplProgram
-  :: Maybe FilePath
-  -- ^ --with-repl argument
-  -> TempFileOptions
-  -> Logger
-  -> Stdio
-  -> ConfiguredProgram
-  -> Compiler
-  -> Platform
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> GhcOptions
-  -> IO ()
-runReplProgram withReplProg tempFileOptions logger stdio ghcProg comp platform mbWorkDir ghcOpts =
-  let replProg = case withReplProg of
-        Just path -> ghcProg{programLocation = FoundOnSystem path}
-        Nothing -> ghcProg
-   in runGHCWithResponseFile "ghci.rsp" Nothing tempFileOptions logger stdio replProg comp platform mbWorkDir ghcOpts
-
--- | The invocation of GHC with these options: the configured program,
--- the rendered options, the working directory. A pure function of the
--- options; Cabal also puts the directories of the component's build-tool
--- dependencies on GHC's @PATH@ here, for Template Haskell splices that
--- run them, which latti does not (DESIGN.md §17).
-ghcInvocation
-  :: ConfiguredProgram
-  -> Compiler
-  -> Platform
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> GhcOptions
-  -> ProgramInvocation
-ghcInvocation ghcProg comp platform mbWorkDir opts =
-  programInvocationCwd mbWorkDir ghcProg (renderGhcOptions comp platform opts)
 
 -- TODO: use the -working-dir GHC flag instead of setting the process
 -- working directory, as this improves error messages.
@@ -1049,24 +945,6 @@ packageDbArgs = \case
     isSpecific (SpecificPackageDB _) = True
     isSpecific _ = False
 
-packageDbArgsDb :: PackageDBStackCWD -> [String]
--- special cases to make arguments prettier in common scenarios
-packageDbArgsDb = \case
-  (GlobalPackageDB : UserPackageDB : dbs)
-    | all isSpecific dbs -> concatMap single dbs
-  (GlobalPackageDB : dbs)
-    | all isSpecific dbs ->
-        "-no-user-package-db"
-          : concatMap single dbs
-  dbs ->
-    "-clear-package-db"
-      : concatMap single dbs
-  where
-    single (SpecificPackageDB db) = ["-package-db", db]
-    single GlobalPackageDB = ["-global-package-db"]
-    single UserPackageDB = ["-user-package-db"]
-    isSpecific (SpecificPackageDB _) = True
-    isSpecific _ = False
 
 -- | Split a list of command-line arguments into RTS arguments and non-RTS
 -- arguments.

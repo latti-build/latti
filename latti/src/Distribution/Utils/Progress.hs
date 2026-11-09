@@ -11,9 +11,7 @@ module Distribution.Utils.Progress
   , foldProgress
   ) where
 
-import Control.Applicative (Alternative(empty, (<|>)))
 
-import qualified Data.Monoid as Mon
 
 -- | A type to represent the unfolding of an expensive long running
 -- calculation that may fail (or maybe not expensive, but complicated!)
@@ -63,6 +61,3 @@ instance Applicative (Progress step fail) where
   pure a = Done a
   p <*> x = foldProgress Step Fail (`fmap` x) p
 
-instance Monoid fail => Alternative (Progress step fail) where
-  empty = Fail Mon.mempty
-  p <|> q = foldProgress Step (const q) Done p

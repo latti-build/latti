@@ -26,16 +26,9 @@ module Distribution.Client.SolverInstallPlan (
     -- * Operations on 'SolverInstallPlan's
     new,
     toList,
-    toMap,
-    remove,
     showPlanIndex,
-    showInstallPlan,
 
     -- * Checking validity of plans
-    valid,
-    closed,
-    consistent,
-    acyclic,
 
     -- ** Details on invalid plans
     SolverPlanProblem (..),
@@ -43,9 +36,6 @@ module Distribution.Client.SolverInstallPlan (
     problems,
 
     -- ** Querying the install plan
-    dependencyClosure,
-    reverseDependencyClosure,
-    topologicalOrder,
     reverseTopologicalOrder,
 ) where
 
@@ -70,22 +60,19 @@ import Distribution.Version (
  )
 
 import Distribution.Solver.Types.ResolverPackage
-import Distribution.Solver.Types.Settings
 import Distribution.Solver.Types.SolverId
 import Distribution.Solver.Types.SolverPackage
 
 import Data.Array ((!))
-import Data.Binary (Binary)
 import qualified Data.Foldable as Foldable
 import qualified Data.Graph as OldGraph
 import Data.List (intercalate)
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Set (Set)
 import Distribution.Utils.Graph (Graph, IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 type SolverPlanPackage = ResolverPackage PackageLocation
@@ -94,18 +81,13 @@ type SolverPlanIndex = Graph SolverPlanPackage
 
 data SolverInstallPlan = SolverInstallPlan
     { planIndex :: !SolverPlanIndex
-    , planIndepGoals :: !IndependentGoals
     }
     deriving Generic
 
-instance Binary SolverInstallPlan
-instance Structured SolverInstallPlan
 
 showPlanIndex :: [SolverPlanPackage] -> String
 showPlanIndex = intercalate "\n" . map showPlanPackage
 
-showInstallPlan :: SolverInstallPlan -> String
-showInstallPlan = showPlanIndex . toList
 
 showPlanPackage :: SolverPlanPackage -> String
 showPlanPackage (PreExisting ipkg) =
@@ -134,37 +116,16 @@ showPlanPackage (Configured spkg) =
 
 -- | Build an installation plan from a valid set of resolved packages.
 new ::
-    IndependentGoals ->
     SolverPlanIndex ->
     Either [SolverPlanProblem] SolverInstallPlan
-new indepGoals index =
-    case problems indepGoals index of
-        [] -> Right (SolverInstallPlan index indepGoals)
+new index =
+    case problems index of
+        [] -> Right (SolverInstallPlan index)
         probs -> Left probs
 
 toList :: SolverInstallPlan -> [SolverPlanPackage]
 toList = Foldable.toList . planIndex
 
-toMap :: SolverInstallPlan -> Map SolverId SolverPlanPackage
-toMap = Graph.toMap . planIndex
-
--- | Remove packages from the install plan. This will result in an
--- error if there are remaining packages that depend on any matching
--- package. This is primarily useful for obtaining an install plan for
--- the dependencies of a package or set of packages without actually
--- installing the package itself, as when doing development.
-remove ::
-    (SolverPlanPackage -> Bool) ->
-    SolverInstallPlan ->
-    Either
-        [SolverPlanProblem]
-        SolverInstallPlan
-remove shouldRemove plan =
-    new (planIndepGoals plan) newIndex
-  where
-    newIndex =
-        Graph.fromDistinctList $
-            filter (not . shouldRemove) (toList plan)
 
 -- ------------------------------------------------------------
 
@@ -172,17 +133,6 @@ remove shouldRemove plan =
 
 -- ------------------------------------------------------------
 
--- | A valid installation plan is a set of packages that is 'acyclic',
--- 'closed' and 'consistent'. Also, every 'ConfiguredPackage' in the
--- plan has to have a valid configuration (see 'configuredPackageValid').
---
--- * if the result is @False@ use 'problems' to get a detailed list.
-valid ::
-    IndependentGoals ->
-    SolverPlanIndex ->
-    Bool
-valid indepGoals index =
-    null $ problems indepGoals index
 
 data SolverPlanProblem
     = PackageMissingDeps
@@ -231,10 +181,9 @@ showPlanProblem (PackageStateInvalid pkg pkg') =
 -- error messages. This is mainly intended for debugging purposes.
 -- Use 'showPlanProblem' for a human readable explanation.
 problems ::
-    IndependentGoals ->
     SolverPlanIndex ->
     [SolverPlanProblem]
-problems indepGoals index =
+problems index =
     [ PackageMissingDeps
         pkg
         ( mapMaybe
@@ -248,7 +197,7 @@ problems indepGoals index =
            ]
         ++ [ PackageInconsistency name inconsistencies
            | (name, inconsistencies) <-
-                dependencyInconsistencies indepGoals index
+                dependencyInconsistencies index
            ]
         ++ [ PackageStateInvalid pkg pkg'
            | pkg <- Foldable.toList index
@@ -267,10 +216,9 @@ problems indepGoals index =
 -- cycle. Such cycles may or may not be an issue; either way, we don't check
 -- for them here.
 dependencyInconsistencies ::
-    IndependentGoals ->
     SolverPlanIndex ->
     [(PackageName, [(PackageIdentifier, Version)])]
-dependencyInconsistencies indepGoals index =
+dependencyInconsistencies index =
     concatMap dependencyInconsistencies' subplans
   where
     subplans :: [SolverPlanIndex]
@@ -278,7 +226,7 @@ dependencyInconsistencies indepGoals index =
         -- Not Graph.closure!!
         map
             (nonSetupClosure index)
-            (rootSets indepGoals index)
+            (rootSets index)
 
 -- NB: When we check for inconsistencies, packages from the setup
 -- scripts don't count as part of the closure (this way, we
@@ -309,19 +257,10 @@ nonSetupClosure index pkgids0 = closure Graph.empty pkgids0
 -- | Compute the root sets of a plan
 --
 -- A root set is a set of packages whose dependency closure must be consistent.
--- This is the set of all top-level library roots (taken together normally, or
--- as singletons sets if we are considering them as independent goals), along
+-- This is the set of all top-level library roots, taken together, along
 -- with all setup dependencies of all packages.
-rootSets :: IndependentGoals -> SolverPlanIndex -> [[SolverId]]
-rootSets (IndependentGoals indepGoals) index =
-    if indepGoals
-        then map (: []) libRoots
-        else
-            [libRoots]
-                ++ setupRoots index
-  where
-    libRoots :: [SolverId]
-    libRoots = libraryRoots index
+rootSets :: SolverPlanIndex -> [[SolverId]]
+rootSets index = libraryRoots index : setupRoots index
 
 -- | Compute the library roots of a plan
 --
@@ -394,39 +333,6 @@ dependencyInconsistencies' index =
                 && pid2 `notElem` CD.nonSetupDeps (resolverPackageLibDeps p1)
     reallyIsInconsistent _ = True
 
--- | The graph of packages (nodes) and dependencies (edges) must be acyclic.
---
--- * if the result is @False@ use 'PackageIndex.dependencyCycles' to find out
---   which packages are involved in dependency cycles.
-acyclic :: SolverPlanIndex -> Bool
-acyclic = null . Graph.cycles
-
--- | An installation plan is closed if for every package in the set, all of
--- its dependencies are also in the set. That is, the set is closed under the
--- dependency relation.
---
--- * if the result is @False@ use 'PackageIndex.brokenPackages' to find out
---   which packages depend on packages not in the index.
-closed :: SolverPlanIndex -> Bool
-closed = null . Graph.broken
-
--- | An installation plan is consistent if all dependencies that target a
--- single package name, target the same version.
---
--- This is slightly subtle. It is not the same as requiring that there be at
--- most one version of any package in the set. It only requires that of
--- packages which have more than one other package depending on them. We could
--- actually make the condition even more precise and say that different
--- versions are OK so long as they are not both in the transitive closure of
--- any other package (or equivalently that their inverse closures do not
--- intersect). The point is we do not want to have any packages depending
--- directly or indirectly on two different versions of the same package. The
--- current definition is just a safe approximation of that.
---
--- * if the result is @False@ use 'PackageIndex.dependencyInconsistencies' to
---   find out which packages are.
-consistent :: SolverPlanIndex -> Bool
-consistent = null . dependencyInconsistencies (IndependentGoals False)
 
 -- | The states of packages have that depend on each other must respect
 -- this relation. That is for very case where package @a@ depends on
@@ -440,23 +346,6 @@ stateDependencyRelation (Configured _) PreExisting{} = True
 stateDependencyRelation (Configured _) (Configured _) = True
 stateDependencyRelation _ _ = False
 
--- | Compute the dependency closure of a package in a install plan
-dependencyClosure ::
-    SolverInstallPlan ->
-    [SolverId] ->
-    [SolverPlanPackage]
-dependencyClosure plan = fromMaybe [] . Graph.closure (planIndex plan)
-
-reverseDependencyClosure ::
-    SolverInstallPlan ->
-    [SolverId] ->
-    [SolverPlanPackage]
-reverseDependencyClosure plan = fromMaybe [] . Graph.revClosure (planIndex plan)
-
-topologicalOrder ::
-    SolverInstallPlan ->
-    [SolverPlanPackage]
-topologicalOrder plan = Graph.topSort (planIndex plan)
 
 reverseTopologicalOrder ::
     SolverInstallPlan ->

@@ -20,20 +20,12 @@ module Distribution.Solver.Types.ComponentDeps (
   , ComponentDep
   , ComponentDeps -- opaque
     -- ** Constructing ComponentDeps
-  , empty
   , fromList
-  , singleton
-  , insert
   , zip
   , filterDeps
-  , mapDeps
-  , fromLibraryDeps
-  , fromSetupDeps
-  , fromInstalled
     -- ** Deconstructing ComponentDeps
   , toList
   , nonSetupDeps
-  , libraryDeps
   , setupDeps
   , select
   , components
@@ -41,10 +33,8 @@ module Distribution.Solver.Types.ComponentDeps (
 
 import Distribution.Types.UnqualComponentName
 import Prelude hiding (zip)
-import Data.Binary (Binary)
 import Data.Map (Map)
 import Data.Set (Set)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import qualified Data.Map as Map
@@ -70,8 +60,6 @@ data Component =
   | ComponentSetup
   deriving (Show, Eq, Ord, Generic)
 
-instance Binary Component
-instance Structured Component
 
 instance Pretty Component where
     pretty ComponentLib        = PP.text "lib"
@@ -104,11 +92,6 @@ instance Semigroup a => Semigroup (ComponentDeps a) where
 instance Foldable ComponentDeps where
   foldMap f = foldMap f . unComponentDeps
 
-instance Traversable ComponentDeps where
-  traverse f = fmap ComponentDeps . traverse f . unComponentDeps
-
-instance Binary a => Binary (ComponentDeps a)
-instance Structured a => Structured (ComponentDeps a)
 
 componentNameToComponent :: CN.ComponentName -> Component
 componentNameToComponent (CN.CLibName  LN.LMainLibName)   = ComponentLib
@@ -122,20 +105,10 @@ componentNameToComponent (CN.CBenchName               s)  = ComponentBench  s
   Construction
 -------------------------------------------------------------------------------}
 
-empty :: ComponentDeps a
-empty = ComponentDeps Map.empty
 
 fromList :: Monoid a => [ComponentDep a] -> ComponentDeps a
 fromList = ComponentDeps . Map.fromListWith mappend
 
-singleton :: Component -> a -> ComponentDeps a
-singleton comp = ComponentDeps . Map.singleton comp
-
-insert :: Monoid a => Component -> a -> ComponentDeps a -> ComponentDeps a
-insert comp a = ComponentDeps . Map.alter aux comp . unComponentDeps
-  where
-    aux Nothing   = Just a
-    aux (Just a') = Just $ a `mappend` a'
 
 -- | Zip two 'ComponentDeps' together by 'Component', using 'mempty'
 -- as the neutral element when a 'Component' is present only in one.
@@ -154,23 +127,6 @@ zip (ComponentDeps d1) (ComponentDeps d2) =
 filterDeps :: (Component -> a -> Bool) -> ComponentDeps a -> ComponentDeps a
 filterDeps p = ComponentDeps . Map.filterWithKey p . unComponentDeps
 
--- | Keep only selected components (and their associated deps info).
-mapDeps :: (Component -> a -> b) -> ComponentDeps a -> ComponentDeps b
-mapDeps p = ComponentDeps . Map.mapWithKey p . unComponentDeps
-
--- | ComponentDeps containing library dependencies only
-fromLibraryDeps :: a -> ComponentDeps a
-fromLibraryDeps = singleton ComponentLib
-
--- | ComponentDeps containing setup dependencies only.
-fromSetupDeps :: a -> ComponentDeps a
-fromSetupDeps = singleton ComponentSetup
-
--- | ComponentDeps for installed packages.
---
--- We assume that installed packages only record their library dependencies.
-fromInstalled :: a -> ComponentDeps a
-fromInstalled = fromLibraryDeps
 
 {-------------------------------------------------------------------------------
   Deconstruction
@@ -186,13 +142,6 @@ toList = Map.toList . unComponentDeps
 nonSetupDeps :: Monoid a => ComponentDeps a -> a
 nonSetupDeps = select (/= ComponentSetup)
 
--- | Library dependencies proper only.  (Includes dependencies
--- of internal libraries.)
-libraryDeps :: Monoid a => ComponentDeps a -> a
-libraryDeps = select (\case
-  ComponentSubLib _ -> True
-  ComponentLib -> True
-  _ -> False)
 
 -- | List components
 components :: ComponentDeps a -> Set Component

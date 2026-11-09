@@ -6,51 +6,30 @@ module Distribution.Client.Types.Repo (
     -- * Remote repository
     RemoteRepo (..),
     emptyRemoteRepo,
-    remoteRepoKeyThresholdLens,
-    remoteRepoRootKeysLens,
-    remoteRepoURILens,
 
     -- * Local repository (no-index)
     LocalRepo (..),
-    emptyLocalRepo,
     localRepoCacheKey,
 
     -- * Repository
     Repo (..),
     repoName,
     isRepoRemote,
-    maybeRepoRemote,
 
-    -- * Windows
-    asPosixPath,
-    normaliseFileNoIndexURI,
 ) where
 
-import Distribution.Parsec (Parsec (..))
-import Distribution.Pretty (Pretty (..))
 
-import Network.URI (URI (..), URIAuth (..), nullURI, parseAbsoluteURI, uriToString)
+import Network.URI (URI (..), nullURI)
 
 import Distribution.Simple.Utils (toUTF8BS)
-import Distribution.System (OS (Windows))
 
 import Distribution.Client.HashValue (hashValue, showHashValue, truncateHash)
-import Distribution.Utils.Lens
-import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 
 import qualified Data.ByteString.Lazy.Char8 as LBS
-import qualified Distribution.Compat.CharParsing as P
-import qualified Text.PrettyPrint as Disp
 
 import Distribution.Client.Types.RepoName
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary (..))
-import Data.Char (isAlphaNum)
-import Data.Typeable (typeRep)
 import GHC.Generics (Generic)
-import qualified System.FilePath.Posix as Posix
-import qualified System.FilePath.Windows as Windows
 
 -------------------------------------------------------------------------------
 -- Remote repository
@@ -66,66 +45,11 @@ data RemoteRepo = RemoteRepo
     }
     deriving (Eq, Generic, Ord, Show)
 
-instance Binary RemoteRepo
-instance NFData RemoteRepo
-instance Structured RemoteRepo
-
--- Orphans: 'RemoteRepo' derives 'Binary' and 'Structured' along with the
--- project configuration types, and network-uri provides neither instance
--- for 'URI'.
-instance Binary URI where
-    put (URI a b c d e) = do put a; put b; put c; put d; put e
-    get = do
-        !a <- get
-        !b <- get
-        !c <- get
-        !d <- get
-        !e <- get
-        return (URI a b c d e)
-
-instance Structured URI where
-    structure p = Nominal (typeRep p) 0 "URI" []
-
-instance Binary URIAuth where
-    put (URIAuth a b c) = do put a; put b; put c
-    get = do !a <- get; !b <- get; !c <- get; return (URIAuth a b c)
-
-instance Pretty RemoteRepo where
-    pretty r =
-        pretty (remoteRepoName r)
-            <> Disp.colon
-            <> Disp.text (uriToString id (remoteRepoURI r) [])
-
--- | Note: serialised format represents 'RemoteRepo' only partially.
-instance Parsec RemoteRepo where
-    parsec = do
-        name <- parsec
-        _ <- P.char ':'
-        uriStr <- P.munch1 (\c -> isAlphaNum c || c `elem` ("+-=._/*()@'$:;&!?~" :: String))
-        uri <- maybe (fail $ "Cannot parse URI:" ++ uriStr) return (parseAbsoluteURI uriStr)
-        return
-            RemoteRepo
-                { remoteRepoName = name
-                , remoteRepoURI = uri
-                , remoteRepoRootKeys = []
-                , remoteRepoKeyThreshold = 0
-                }
 
 -- | Construct a partial 'RemoteRepo' value to fold the field parser list over.
 emptyRemoteRepo :: RepoName -> RemoteRepo
 emptyRemoteRepo name = RemoteRepo name nullURI [] 0
 
-remoteRepoURILens :: Lens' RemoteRepo URI
-remoteRepoURILens f s = fmap (\x -> s{remoteRepoURI = x}) (f (remoteRepoURI s))
-{-# INLINE remoteRepoURILens #-}
-
-remoteRepoRootKeysLens :: Lens' RemoteRepo [String]
-remoteRepoRootKeysLens f s = fmap (\x -> s{remoteRepoRootKeys = x}) (f (remoteRepoRootKeys s))
-{-# INLINE remoteRepoRootKeysLens #-}
-
-remoteRepoKeyThresholdLens :: Lens' RemoteRepo Int
-remoteRepoKeyThresholdLens f s = fmap (\x -> s{remoteRepoKeyThreshold = x}) (f (remoteRepoKeyThreshold s))
-{-# INLINE remoteRepoKeyThresholdLens #-}
 
 -------------------------------------------------------------------------------
 -- Local repository
@@ -141,24 +65,6 @@ data LocalRepo = LocalRepo
     }
     deriving (Eq, Generic, Ord, Show)
 
-instance Binary LocalRepo
-instance NFData LocalRepo
-instance Structured LocalRepo
-
--- | Note: doesn't parse 'localRepoSharedCache' field.
-instance Parsec LocalRepo where
-    parsec = do
-        n <- parsec
-        _ <- P.char ':'
-        p <- P.munch1 (const True) -- restrict what can be a path?
-        return (LocalRepo n p False)
-
-instance Pretty LocalRepo where
-    pretty (LocalRepo n p _) = pretty n <> Disp.colon <> Disp.text p
-
--- | Construct a partial 'LocalRepo' value to fold the field parser list over.
-emptyLocalRepo :: RepoName -> LocalRepo
-emptyLocalRepo name = LocalRepo name "" False
 
 -- | Calculate a cache key for local-repo.
 --
@@ -204,19 +110,12 @@ data Repo
         }
     deriving (Eq, Generic, Ord, Show)
 
-instance Binary Repo
-instance NFData Repo
-instance Structured Repo
 
 -- | Check if this is a remote repo
 isRepoRemote :: Repo -> Bool
 isRepoRemote RepoLocalNoIndex{} = False
 isRepoRemote RepoSecure{} = True
 
--- | Extract @RemoteRepo@ from @Repo@ if remote.
-maybeRepoRemote :: Repo -> Maybe RemoteRepo
-maybeRepoRemote (RepoLocalNoIndex _ _localDir) = Nothing
-maybeRepoRemote (RepoSecure r _localDir) = Just r
 
 repoName :: Repo -> RepoName
 repoName (RepoLocalNoIndex r _) = localRepoName r
@@ -228,36 +127,4 @@ repoName (RepoSecure r _) = remoteRepoName r
 
 -------------------------------------------------------------------------------
 
--- | When on Windows, we need to convert the paths in URIs to be POSIX-style.
---
--- >>> import Network.URI
--- >>> normaliseFileNoIndexURI Windows (URI "file+noindex:" (Just nullURIAuth) "C:\\dev\\foo" "" "")
--- file+noindex:C:/dev/foo
---
--- Other formats of file paths are not understood by @network-uri@:
---
--- >>> import Network.URI
--- >>> uriPath <$> parseURI "file+noindex://C:/foo.txt"
--- Just "/foo.txt"
--- >>> parseURI "file+noindex://C:\foo.txt"
--- Nothing
--- >>> uriPath <$> parseURI "file+noindex:///C:/foo.txt"
--- Just "/C:/foo.txt"
--- >>> uriPath <$> parseURI "file+noindex:C:/foo.txt"
--- Just "C:/foo.txt"
---
--- Out of the ones above, only the last one can be used from anywhere in the
--- system.
-normaliseFileNoIndexURI :: OS -> URI -> URI
-normaliseFileNoIndexURI os uri@(URI scheme _auth path query fragment)
-    | "file+noindex:" <- scheme
-    , Windows <- os =
-        URI scheme Nothing (asPosixPath path) query fragment
-    | otherwise = uri
 
--- | Convert a path to POSIX-style.
-asPosixPath :: FilePath -> FilePath
-asPosixPath p =
-    -- We don't use 'isPathSeparator' because @Windows.isPathSeparator
-    -- Posix.pathSeparator == True@.
-    [if x == Windows.pathSeparator then Posix.pathSeparator else x | x <- p]

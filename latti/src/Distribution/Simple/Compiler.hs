@@ -26,10 +26,8 @@ module Distribution.Simple.Compiler
       module Distribution.Compiler
   , Compiler (..)
   , showCompilerId
-  , showCompilerIdWithAbi
   , compilerFlavor
   , compilerVersion
-  , compilerCompatFlavor
   , compilerCompatVersion
   , compilerInfo
 
@@ -42,9 +40,6 @@ module Distribution.Simple.Compiler
   , PackageDBStackX
   , PackageDBS
   , PackageDBStackS
-  , registrationPackageDB
-  , absolutePackageDBPaths
-  , absolutePackageDBPath
   , interpretPackageDB
   , interpretPackageDBStack
   , coercePackageDB
@@ -61,9 +56,7 @@ module Distribution.Simple.Compiler
 
     -- * Support for language extensions
   , CompilerFlag
-  , languageToFlags
   , unsupportedLanguages
-  , extensionsToFlags
   , unsupportedExtensions
   , parmakeSupported
   , reexportedModulesSupported
@@ -72,11 +65,9 @@ module Distribution.Simple.Compiler
   , packageKeySupported
   , unitIdSupported
   , coverageSupported
-  , profilingSupported
   , profilingDynamicSupported
   , profilingDynamicSupportedOrUnknown
   , profilingVanillaSupported
-  , profilingVanillaSupportedOrUnknown
   , dynamicSupported
   , bytecodeArtifactsSupported
   , backpackSupported
@@ -85,8 +76,6 @@ module Distribution.Simple.Compiler
   , libraryDynDirSupported
   , libraryVisibilitySupported
   , jsemSupported
-  , jsemVersion
-  , reexportedAsSupported
 
     -- * Support for profiling detail levels
   , ProfDetailLevel (..)
@@ -95,18 +84,10 @@ module Distribution.Simple.Compiler
   , showProfDetailLevel
   ) where
 
-import Distribution.Compat.CharParsing
-import Control.Applicative (Alternative((<|>)))
-import Control.DeepSeq (NFData)
-import Control.Monad (join)
 import Data.Binary (Binary)
-import Data.List (nub)
 import Data.Map (Map)
-import Data.Maybe (isNothing, listToMaybe, mapMaybe)
-import Distribution.Utils.Structured (Structured)
+import Data.Maybe (isNothing, listToMaybe)
 import GHC.Generics (Generic)
-import Text.Read (readMaybe)
-import Distribution.Parsec
 import Distribution.Pretty
 
 import Distribution.Compiler
@@ -118,9 +99,7 @@ import Distribution.Version
 
 import Language.Haskell.Extension
 
-import Data.Bool (bool)
 import qualified Data.Map as Map (lookup)
-import System.Directory (canonicalizePath)
 
 data Compiler = Compiler
   { compilerId :: CompilerId
@@ -144,21 +123,13 @@ data Compiler = Compiler
   , compilerProperties :: Map String String
   -- ^ A key-value map for properties not covered by the above fields.
   }
-  deriving (Eq, Generic, Show, Read)
+  deriving (Eq, Generic, Show)
 
 instance Binary Compiler
-instance NFData Compiler
-instance Structured Compiler
 
 showCompilerId :: Compiler -> String
 showCompilerId = prettyShow . compilerId
 
-showCompilerIdWithAbi :: Compiler -> String
-showCompilerIdWithAbi comp =
-  prettyShow (compilerId comp)
-    ++ case compilerAbiTag comp of
-      NoAbiTag -> []
-      AbiTag xs -> '-' : xs
 
 compilerFlavor :: Compiler -> CompilerFlavor
 compilerFlavor = (\(CompilerId f _) -> f) . compilerId
@@ -166,16 +137,6 @@ compilerFlavor = (\(CompilerId f _) -> f) . compilerId
 compilerVersion :: Compiler -> Version
 compilerVersion = (\(CompilerId _ v) -> v) . compilerId
 
--- | Is this compiler compatible with the compiler flavour we're interested in?
---
--- For example this checks if the compiler is actually GHC or is another
--- compiler that claims to be compatible with some version of GHC, e.g. GHCJS.
---
--- > if compilerCompatFlavor GHC compiler then ... else ...
-compilerCompatFlavor :: CompilerFlavor -> Compiler -> Bool
-compilerCompatFlavor flavor comp =
-  flavor == compilerFlavor comp
-    || flavor `elem` [flavor' | CompilerId flavor' _ <- compilerCompat comp]
 
 -- | Is this compiler compatible with the compiler flavour we're interested in,
 -- and if so what version does it claim to be compatible with.
@@ -221,11 +182,9 @@ data PackageDBX fp
   | UserPackageDB
   | -- | NB: the path might be relative or it might be absolute
     SpecificPackageDB fp
-  deriving (Eq, Generic, Ord, Show, Read, Functor, Foldable, Traversable)
+  deriving (Eq, Generic, Ord, Show, Functor, Foldable, Traversable)
 
 instance Binary fp => Binary (PackageDBX fp)
-instance NFData fp => NFData (PackageDBX fp)
-instance Structured fp => Structured (PackageDBX fp)
 
 -- | Parse a PackageDB stack entry
 --
@@ -262,32 +221,6 @@ type PackageDBStackS from = PackageDBStackX (SymbolicPath from (Dir PkgDB))
 type PackageDBCWD = PackageDBX FilePath
 type PackageDBStackCWD = PackageDBStackX FilePath
 
--- | Return the package that we should register into. This is the package db at
--- the top of the stack.
-registrationPackageDB :: PackageDBStackX from -> PackageDBX from
-registrationPackageDB dbs = case safeLast dbs of
-  Nothing -> error "internal error: empty package db set"
-  Just p -> p
-
--- | Make package paths absolute
-absolutePackageDBPaths
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -> PackageDBStack
-  -> IO PackageDBStack
-absolutePackageDBPaths mbWorkDir = traverse $ absolutePackageDBPath mbWorkDir
-
-absolutePackageDBPath
-  :: Maybe (SymbolicPath CWD (Dir Pkg))
-  -> PackageDB
-  -> IO PackageDB
-absolutePackageDBPath _ GlobalPackageDB = return GlobalPackageDB
-absolutePackageDBPath _ UserPackageDB = return UserPackageDB
-absolutePackageDBPath mbWorkDir (SpecificPackageDB db) = do
-  let db' =
-        case symbolicPathRelative_maybe db of
-          Nothing -> getSymbolicPath db
-          Just rel_path -> interpretSymbolicPath mbWorkDir rel_path
-  SpecificPackageDB . makeSymbolicPath <$> canonicalizePath db'
 
 interpretPackageDB :: Maybe (SymbolicPath CWD (Dir Pkg)) -> PackageDB -> PackageDBCWD
 interpretPackageDB _ GlobalPackageDB = GlobalPackageDB
@@ -322,20 +255,8 @@ data OptimisationLevel
   = NoOptimisation
   | NormalOptimisation
   | MaximumOptimisation
-  deriving (Bounded, Enum, Eq, Generic, Read, Show)
+  deriving (Bounded, Enum, Eq, Generic, Show)
 
-instance Binary OptimisationLevel
-instance NFData OptimisationLevel
-instance Structured OptimisationLevel
-
-instance Parsec OptimisationLevel where
-  parsec = parsecOptimisationLevel
-
-parsecOptimisationLevel :: CabalParsing m => m OptimisationLevel
-parsecOptimisationLevel = boolParser <|> intParser
-  where
-    boolParser = bool NoOptimisation NormalOptimisation <$> parsec
-    intParser = intToOptimisationLevel <$> integral
 
 flagToOptimisationLevel :: Maybe String -> OptimisationLevel
 flagToOptimisationLevel Nothing = NormalOptimisation
@@ -372,17 +293,8 @@ data DebugInfoLevel
   | MinimalDebugInfo
   | NormalDebugInfo
   | MaximalDebugInfo
-  deriving (Bounded, Enum, Eq, Generic, Read, Show)
+  deriving (Bounded, Enum, Eq, Generic, Show)
 
-instance Binary DebugInfoLevel
-instance NFData DebugInfoLevel
-instance Structured DebugInfoLevel
-
-instance Parsec DebugInfoLevel where
-  parsec = parsecDebugInfoLevel
-
-parsecDebugInfoLevel :: CabalParsing m => m DebugInfoLevel
-parsecDebugInfoLevel = flagToDebugInfoLevel . pure <$> parsecToken
 
 flagToDebugInfoLevel :: Maybe String -> DebugInfoLevel
 flagToDebugInfoLevel Nothing = NormalDebugInfo
@@ -409,11 +321,6 @@ unsupportedLanguages comp langs =
   [ lang | lang <- langs, isNothing (languageToFlag comp lang)
   ]
 
-languageToFlags :: Compiler -> Maybe Language -> [CompilerFlag]
-languageToFlags comp =
-  filter (not . null)
-    . mapMaybe (languageToFlag comp)
-    . maybe [Haskell98] (\x -> [x])
 
 languageToFlag :: Compiler -> Language -> Maybe CompilerFlag
 languageToFlag comp ext = lookup ext (compilerLanguages comp)
@@ -426,17 +333,6 @@ unsupportedExtensions comp exts =
 
 type CompilerFlag = String
 
--- | For the given compiler, return the flags for the supported extensions.
-extensionsToFlags :: Compiler -> [Extension] -> [CompilerFlag]
-extensionsToFlags comp =
-  nub
-    . filter (not . null)
-    . mapMaybe (extensionToFlag comp)
-
--- | Looks up the flag for a given extension, for a given compiler.
--- Ignores the subtlety of extensions which lack associated flags.
-extensionToFlag :: Compiler -> Extension -> Maybe CompilerFlag
-extensionToFlag comp ext = join (extensionToFlag' comp ext)
 
 -- | Looks up the flag for a given extension, for a given compiler.
 -- However, the extension may be valid for the compiler but not have a flag.
@@ -488,22 +384,6 @@ jsemSupported comp = case compilerFlavor comp of
   where
     v = compilerVersion comp
 
--- | What semaphore protocol version does this compiler use?
---
--- Returns @Nothing@ for compilers that don't report a "Semaphore version"
--- field in @ghc --info@ (i.e. GHC 9.8–9.14, which use v1).
-jsemVersion :: Compiler -> Maybe Int
-jsemVersion comp = case compilerFlavor comp of
-  GHC -> Map.lookup "Semaphore version" (compilerProperties comp) >>= readMaybe
-  _ -> Nothing
-
--- | Does the compiler support the -reexported-modules "A as B" syntax
-reexportedAsSupported :: Compiler -> Bool
-reexportedAsSupported comp = case compilerFlavor comp of
-  GHC -> v >= mkVersion [9, 12]
-  _ -> False
-  where
-    v = compilerVersion comp
 
 -- | Does this compiler support a package database entry with:
 -- "dynamic-library-dirs"?
@@ -531,13 +411,6 @@ coverageSupported comp =
     GHCJS -> True
     _ -> False
 
--- | Does this compiler support profiling?
-profilingSupported :: Compiler -> Bool
-profilingSupported comp =
-  case compilerFlavor comp of
-    GHC -> True
-    GHCJS -> True
-    _ -> False
 
 -- | Returns Just if we can certainly determine whether a way is supported
 -- if we don't know, return Nothing
@@ -555,10 +428,6 @@ waySupported way comp =
         else Nothing
     _ -> Nothing
 
--- | Either profiling is definitely supported or we don't know (so assume
--- it is)
-profilingVanillaSupportedOrUnknown :: Compiler -> Bool
-profilingVanillaSupportedOrUnknown comp = profilingVanillaSupported comp `elem` [Just True, Nothing]
 
 -- | Is the compiler distributed with profiling libraries
 profilingVanillaSupported :: Compiler -> Maybe Bool
@@ -634,17 +503,8 @@ data ProfDetailLevel
   | ProfDetailAllFunctions
   | ProfDetailTopLate
   | ProfDetailOther String
-  deriving (Eq, Generic, Read, Show)
+  deriving (Eq, Generic, Show)
 
-instance Binary ProfDetailLevel
-instance NFData ProfDetailLevel
-instance Structured ProfDetailLevel
-
-instance Parsec ProfDetailLevel where
-  parsec = parsecProfDetailLevel
-
-parsecProfDetailLevel :: CabalParsing m => m ProfDetailLevel
-parsecProfDetailLevel = flagToProfDetailLevel <$> parsecToken
 
 flagToProfDetailLevel :: String -> ProfDetailLevel
 flagToProfDetailLevel "" = ProfDetailDefault

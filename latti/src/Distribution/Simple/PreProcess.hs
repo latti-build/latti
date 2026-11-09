@@ -26,9 +26,7 @@ module Distribution.Simple.PreProcess
   , ppSuffixes
   , Suffix (..)
   , builtinHaskellSuffixes
-  , builtinHaskellBootSuffixes
   , preprocessorInvocation
-  , unlitFile
   , platformDefines
   )
 where
@@ -44,7 +42,6 @@ import Distribution.Simple.Errors
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess.Types
-import Distribution.Simple.PreProcess.Unlit
 import Distribution.Simple.Program
 import Distribution.Simple.Utils
 import Distribution.System
@@ -74,11 +71,6 @@ knownSuffixHandlers =
 ppSuffixes :: [PPSuffixHandler] -> [Suffix]
 ppSuffixes = map fst
 
--- | Unlit a literate Haskell file into another.
-unlitFile :: FilePath -> FilePath -> IO ()
-unlitFile inFile outFile =
-  withUTF8FileContents inFile $ \contents ->
-    either (writeUTF8File outFile) dieWithException (unlit inFile contents)
 
 -- | The invocation of a preprocessor on one source. The input is a source
 -- directory and the file under it; the output is the build directory and

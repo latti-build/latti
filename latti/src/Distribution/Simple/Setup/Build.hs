@@ -27,7 +27,6 @@ module Distribution.Simple.Setup.Build
       , buildTargets
       , ..
       )
-  , emptyBuildFlags
   , defaultBuildFlags
   , buildCommand
   , DumpBuildInfo (..)
@@ -35,9 +34,7 @@ module Distribution.Simple.Setup.Build
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
-import GHC.Generics (Generic, Generically (..))
+import GHC.Generics (Generic)
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.Flag
@@ -60,7 +57,7 @@ data BuildFlags = BuildFlags
   , buildNumJobs :: Flag (Maybe Int)
   , buildUseSemaphore :: Flag String
   }
-  deriving (Read, Show, Generic)
+  deriving (Show, Generic)
 
 pattern BuildCommonFlags
   :: Flag VerbosityLevel
@@ -86,8 +83,6 @@ pattern BuildCommonFlags
         }
     )
 
-instance Binary BuildFlags
-instance Structured BuildFlags
 
 defaultBuildFlags :: BuildFlags
 defaultBuildFlags =
@@ -175,9 +170,4 @@ buildOptions progDb showOrParseArgs =
       buildProgramArgs
       (\v flags -> flags{buildProgramArgs = v})
 
-emptyBuildFlags :: BuildFlags
-emptyBuildFlags = mempty
 
-deriving via (Generically BuildFlags) instance Monoid BuildFlags
-
-deriving via (Generically BuildFlags) instance Semigroup BuildFlags

@@ -3,10 +3,8 @@
 module Distribution.Solver.Types.Progress
     ( Progress(..)
     , foldProgress
-    , step
     ) where
 
-import Control.Applicative (Alternative(empty, (<|>)))
 
 -- | A type to represent the unfolding of an expensive long running
 -- calculation that may fail. We may get intermediate steps before the final
@@ -17,8 +15,6 @@ data Progress step fail done = Step step (Progress step fail done)
                              | Done done
   deriving (Functor)
 
-step :: step -> Progress step fail ()
-step s = Step s (Done ())
 
 -- | Consume a 'Progress' calculation. Much like 'foldr' for lists but with two
 -- base cases, one for a final result and one for failure.
@@ -45,6 +41,3 @@ instance Applicative (Progress step fail) where
   pure a  = Done a
   p <*> x = foldProgress Step Fail (`fmap` x) p
 
-instance Monoid fail => Alternative (Progress step fail) where
-  empty   = Fail mempty
-  p <|> q = foldProgress Step (const q) Done p

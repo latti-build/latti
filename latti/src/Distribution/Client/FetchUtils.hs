@@ -25,10 +25,6 @@ module Distribution.Client.FetchUtils (
     fetchRepoTarball,
     verifyFetchedTarballs,
 
-    -- ** fetching packages asynchronously
-    asyncFetchPackages,
-    waitAsyncFetchPackage,
-    AsyncFetchMap,
 ) where
 
 import Distribution.Pretty (prettyShow)
@@ -54,10 +50,7 @@ import Distribution.Package (
     packageVersion,
  )
 
-import Control.Concurrent.Async
-import Control.Concurrent.MVar
 import qualified Control.Exception.Safe as Safe
-import qualified Data.Map as Map
 import System.Directory (
     createDirectoryIfMissing,
     doesFileExist,
@@ -68,10 +61,8 @@ import System.FilePath (
     (</>),
  )
 
-import Control.Exception (SomeException, throwIO)
+import Control.Exception (SomeException)
 import Control.Monad (forM)
-import Data.Foldable (for_)
-import Data.Map.Strict (Map)
 import qualified Hackage.Security.Client as Sec
 import qualified Hackage.Security.Util.Checked as Sec
 import qualified Hackage.Security.Util.Path as Sec
@@ -209,78 +200,6 @@ fetchRepoTarball logger' repoCtxt repo pkgid = do
 
 -- ------------------------------------------------------------
 
-type AsyncFetchMap =
-    Map
-        PackageLocation
-        (MVar (Either SomeException FetchedSource))
-
--- | Fork off an async action to download the given packages (by location).
---
--- The downloads are initiated in order, so you can arrange for packages that
--- will likely be needed sooner to be earlier in the list.
---
--- The body action is passed a map from those packages (identified by their
--- location) to a completion var for that package. So the body action should
--- lookup the location and use 'waitAsyncFetchPackage' to get the result.
---
--- Synchronous exceptions raised by the download actions are delivered
--- via 'waitAsyncFetchPackage'.
-asyncFetchPackages ::
-    Logger ->
-    RepoContext ->
-    [PackageLocation] ->
-    (AsyncFetchMap -> IO a) ->
-    IO a
-asyncFetchPackages logger repoCtxt pkglocs body = do
-    -- TODO: [nice to have] use parallel downloads?
-
-    asyncDownloadVars <-
-        sequenceA
-            [ do
-                v <- newEmptyMVar
-                return (pkgloc, v)
-            | pkgloc <- pkglocs
-            ]
-
-    let fetchPackages :: IO ()
-        fetchPackages =
-            for_ asyncDownloadVars $ \(pkgloc, var) -> do
-                -- Suppress marking here, because 'withAsync' means
-                -- that we get nondeterministic interleaving.
-                -- It is essential that we don't catch async exceptions here,
-                -- specifically 'AsyncCancelled' thrown at us from 'concurrently'.
-                result <-
-                    Safe.try $
-                        fetchPackage (logger) repoCtxt pkgloc
-                putMVar var result
-
-    (_, res) <-
-        concurrently
-            fetchPackages
-            (body $ Map.fromList asyncDownloadVars)
-    pure res
-
--- | Expect to find a download in progress in the given 'AsyncFetchMap'
--- and wait on it to finish.
---
--- If the download failed with an exception then this will be thrown.
---
--- Note: This function is supposed to be idempotent, as our install plans
--- can now use the same tarball for many builds, e.g. different
--- components and/or qualified goals, and these all go through the
--- download phase so we end up using 'waitAsyncFetchPackage' twice on
--- the same package. C.f. #4461.
-waitAsyncFetchPackage ::
-    Logger ->
-    AsyncFetchMap ->
-    PackageLocation ->
-    IO FetchedSource
-waitAsyncFetchPackage logger downloadMap srcloc =
-    case Map.lookup srcloc downloadMap of
-        Just hnd -> do
-            logDebug logger $ "Waiting for download of " ++ show srcloc
-            either throwIO return =<< readMVar hnd
-        Nothing -> fail "waitAsyncFetchPackage: package not being downloaded"
 
 -- ------------------------------------------------------------
 

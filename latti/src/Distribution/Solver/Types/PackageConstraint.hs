@@ -9,29 +9,19 @@ module Distribution.Solver.Types.PackageConstraint (
     ConstraintScope(..),
     scopeToplevel,
     scopeToPackageName,
-    constraintScopeMatches,
     PackageProperty(..),
     PackageConstraint(..),
-    showPackageConstraint,
-    packageConstraintToDependency
   ) where
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
-import Text.PrettyPrint ((<+>))
 
 import Distribution.Package                        (PackageName, UnitId)
-import Distribution.PackageDescription             (FlagAssignment, dispFlagAssignment)
-import Distribution.Pretty                         (flatStyle, Pretty(pretty))
-import Distribution.Types.PackageVersionConstraint (PackageVersionConstraint (..))
-import Distribution.Version                        (VersionRange, simplifyVersionRange)
+import Distribution.PackageDescription (FlagAssignment)
+import Distribution.Version (VersionRange)
 
 import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PackagePath
 
-import qualified Text.PrettyPrint as Disp
 
 
 -- | Determines to what packages and in what contexts a
@@ -69,24 +59,6 @@ scopeToPackageName (ScopeQualified _ pn) = pn
 scopeToPackageName (ScopeAnySetupQualifier pn) = pn
 scopeToPackageName (ScopeAnyQualifier pn) = pn
 
-constraintScopeMatches :: ConstraintScope -> QPN -> Bool
-constraintScopeMatches (ScopeTarget pn) (Q (PackagePath ns q) pn') =
-  let namespaceMatches DefaultNamespace = True
-      namespaceMatches (Independent namespacePn) = pn == namespacePn
-  in namespaceMatches ns && q == QualToplevel && pn == pn'
-constraintScopeMatches (ScopeQualified q pn) (Q (PackagePath _ q') pn') =
-    q == q' && pn == pn'
-constraintScopeMatches (ScopeAnySetupQualifier pn) (Q pp pn') =
-  let setup (PackagePath _ (QualSetup _)) = True
-      setup _                             = False
-  in setup pp && pn == pn'
-constraintScopeMatches (ScopeAnyQualifier pn) (Q _ pn') = pn == pn'
-
-instance Pretty ConstraintScope where
-  pretty (ScopeTarget pn) = pretty pn <> Disp.text "." <> pretty pn
-  pretty (ScopeQualified q pn) = dispQualifier q <> pretty pn
-  pretty (ScopeAnySetupQualifier pn) = Disp.text "setup." <> pretty pn
-  pretty (ScopeAnyQualifier pn) = Disp.text "any." <> pretty pn
 
 -- | A package property is a logical predicate on packages.
 data PackageProperty
@@ -98,52 +70,10 @@ data PackageProperty
    | PackagePropertyStanzas   [OptionalStanza]
   deriving (Eq, Show, Generic)
 
-instance Binary PackageProperty
-instance NFData PackageProperty
-instance Structured PackageProperty
-
-instance Pretty PackageProperty where
-  pretty (PackagePropertyVersion verrange) = pretty verrange
-  pretty PackagePropertyInstalled          = Disp.text "installed"
-  pretty (PackagePropertyInstalledSpecificUnitId unitId) = Disp.text "installed(" <> pretty unitId <> Disp.text ")"
-  pretty PackagePropertySource             = Disp.text "source"
-  pretty (PackagePropertyFlags flags)      = dispFlagAssignment flags
-  pretty (PackagePropertyStanzas stanzas)  =
-    Disp.hsep $ map (Disp.text . showStanza) stanzas
 
 -- | A package constraint consists of a scope plus a property
 -- that must hold for all packages within that scope.
 data PackageConstraint = PackageConstraint ConstraintScope PackageProperty
   deriving (Eq, Show)
 
-instance Pretty PackageConstraint where
-  pretty (PackageConstraint scope prop) =
-    pretty scope <+> pretty prop
 
--- | Alternative textual representation of a package constraint
--- for debugging purposes (slightly more verbose than that
--- produced by 'dispPackageConstraint').
---
-showPackageConstraint :: PackageConstraint -> String
-showPackageConstraint pc@(PackageConstraint scope prop) =
-  Disp.renderStyle flatStyle . postprocess $ pretty pc2
-  where
-    pc2 = case prop of
-      PackagePropertyVersion vr ->
-        PackageConstraint scope $ PackagePropertyVersion (simplifyVersionRange vr)
-      _ -> pc
-    postprocess = case prop of
-      PackagePropertyFlags _ -> (Disp.text "flags" <+>)
-      PackagePropertyStanzas _ -> (Disp.text "stanzas" <+>)
-      _ -> id
-
--- | Lossily convert a 'PackageConstraint' to a 'Dependency'.
-packageConstraintToDependency :: PackageConstraint -> Maybe PackageVersionConstraint
-packageConstraintToDependency (PackageConstraint scope prop) = toDep prop
-  where
-    toDep (PackagePropertyVersion vr) = Just $ PackageVersionConstraint (scopeToPackageName scope) vr
-    toDep PackagePropertyInstalled  = Nothing
-    toDep (PackagePropertyInstalledSpecificUnitId {}) = Nothing
-    toDep PackagePropertySource       = Nothing
-    toDep (PackagePropertyFlags _)    = Nothing
-    toDep (PackagePropertyStanzas _)  = Nothing

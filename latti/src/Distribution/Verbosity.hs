@@ -8,26 +8,19 @@ module Distribution.Verbosity
   ( VerbosityLevel (..)
   , flagToVerbosity
   , showForCabal
-  , showForGHC
   ) where
 
 import Control.Applicative ((<|>))
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import Data.List (elemIndex)
 import GHC.Generics (Generic)
 
 import qualified Distribution.Compat.CharParsing as P
 import Distribution.ReadE
 import Distribution.Utils.Generic (isAsciiAlpha)
-import Distribution.Utils.Structured (Structured)
 
 data VerbosityLevel = Silent | Normal | Verbose | Deafening
-  deriving (Generic, Show, Read, Eq, Ord, Enum, Bounded)
+  deriving (Generic, Show, Eq, Ord, Enum, Bounded)
 
-instance Binary VerbosityLevel
-instance NFData VerbosityLevel
-instance Structured VerbosityLevel
 
 -- | The level as a @Setup@ command line gives it: a number from 0 to 3, or
 -- its name. cabal's @+flag@ syntax is not accepted; latti never sends it.
@@ -58,10 +51,3 @@ showForCabal lvl =
   maybe (error "unknown verbosity") show $
     elemIndex lvl [Silent, Normal, Verbose, Deafening]
 
--- | The level as @ghc -v@ takes it.
-showForGHC :: VerbosityLevel -> String
-showForGHC v =
-  maybe (error "unknown verbosity") show $
-    elemIndex v [Silent, Normal, __, Verbose, Deafening]
-  where
-    __ = Silent -- this will be always ignored by elemIndex

@@ -21,10 +21,9 @@ import Data.Char (intToDigit, ord)
 
 import Data.ByteString.Builder (Builder)
 import qualified Data.ByteString.Builder as BB
-import Data.Int (Int16, Int32, Int64, Int8)
+import Data.Int (Int64)
 import Data.List (intersperse)
 import Data.String (IsString (..))
-import Data.Word
 
 -- TODO: We may want to replace 'String' with 'Text' or 'ByteString'
 
@@ -36,7 +35,7 @@ data Value
     | Number !Double
     | Bool !Bool
     | Null
-    deriving (Eq, Read, Show)
+    deriving (Eq, Show)
 
 -- | A key\/value pair for an 'Object'
 type Pair = (String, Value)
@@ -62,8 +61,6 @@ class ToJSON a where
     -- | Convert a Haskell value to a JSON-friendly intermediate type.
     toJSON :: a -> Value
 
-instance ToJSON () where
-    toJSON () = Array []
 
 instance ToJSON Value where
     toJSON = id
@@ -78,39 +75,9 @@ instance ToJSON a => ToJSON (Maybe a) where
     toJSON Nothing = Null
     toJSON (Just a) = toJSON a
 
-instance (ToJSON a, ToJSON b) => ToJSON (a, b) where
-    toJSON (a, b) = Array [toJSON a, toJSON b]
-
-instance (ToJSON a, ToJSON b, ToJSON c) => ToJSON (a, b, c) where
-    toJSON (a, b, c) = Array [toJSON a, toJSON b, toJSON c]
-
-instance (ToJSON a, ToJSON b, ToJSON c, ToJSON d) => ToJSON (a, b, c, d) where
-    toJSON (a, b, c, d) = Array [toJSON a, toJSON b, toJSON c, toJSON d]
-
-instance ToJSON Float where
-    toJSON = Number . realToFrac
-
-instance ToJSON Double where
-    toJSON = Number
 
 instance ToJSON Int where toJSON = Number . realToFrac
-instance ToJSON Int8 where toJSON = Number . realToFrac
-instance ToJSON Int16 where toJSON = Number . realToFrac
-instance ToJSON Int32 where toJSON = Number . realToFrac
 
-instance ToJSON Word where toJSON = Number . realToFrac
-instance ToJSON Word8 where toJSON = Number . realToFrac
-instance ToJSON Word16 where toJSON = Number . realToFrac
-instance ToJSON Word32 where toJSON = Number . realToFrac
-
--- | Possibly lossy due to conversion to 'Double'
-instance ToJSON Int64 where toJSON = Number . realToFrac
-
--- | Possibly lossy due to conversion to 'Double'
-instance ToJSON Word64 where toJSON = Number . realToFrac
-
--- | Possibly lossy due to conversion to 'Double'
-instance ToJSON Integer where toJSON = Number . fromInteger
 
 ------------------------------------------------------------------------------
 -- 'BB.Builder'-based encoding

@@ -5,8 +5,6 @@ module Distribution.Types.TargetInfo
   ( TargetInfo (..)
   ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Types.Component
@@ -31,8 +29,6 @@ data TargetInfo = TargetInfo
   }
   deriving (Generic, Show)
 
-instance Binary TargetInfo
-instance Structured TargetInfo
 
 instance IsNode TargetInfo where
   type Key TargetInfo = UnitId

@@ -14,14 +14,10 @@ module Distribution.ReadE
   ( -- * ReadE
     ReadE (..)
   , succeedReadE
-  , failReadE
 
     -- * Projections
   , parsecToReadE
-  , parsecToReadEErr
 
-    -- * Parse Errors
-  , unexpectMsgString
   ) where
 
 import qualified Data.Bifunctor as Bi (first)
@@ -43,8 +39,6 @@ instance Functor ReadE where
 succeedReadE :: (String -> a) -> ReadE a
 succeedReadE f = ReadE (Right . f)
 
-failReadE :: ErrorMsg -> ReadE a
-failReadE = ReadE . const . Left
 
 runParsecFromString :: ParsecParser a -> String -> Either Parsec.ParseError a
 runParsecFromString p txt =
@@ -54,15 +48,4 @@ parsecToReadE :: (String -> ErrorMsg) -> ParsecParser a -> ReadE a
 parsecToReadE err p = ReadE $ \txt ->
   const (err txt) `Bi.first` runParsecFromString p txt
 
-parsecToReadEErr :: (Parsec.ParseError -> ErrorMsg) -> ParsecParser a -> ReadE a
-parsecToReadEErr err p =
-  ReadE $
-    Bi.first err . runParsecFromString p
 
--- Show only unexpected error messages
-unexpectMsgString :: Parsec.ParseError -> String
-unexpectMsgString =
-  unlines
-    . map Parsec.messageString
-    . filter (\case Parsec.UnExpect _ -> True; _ -> False)
-    . Parsec.errorMessages

@@ -7,10 +7,8 @@ module Distribution.Client.Types.PackageLocation (
 
 import Distribution.Types.PackageId (PackageId)
 
-import Data.Binary (Binary)
 import Distribution.Client.Types.Repo
 import Distribution.Pretty
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 -- | Where a package's source comes from. This identifies the source and
@@ -31,8 +29,6 @@ instance Pretty PackageLocation where
     pretty (LocalUnpackedPackage fp) = showFilePath fp
     pretty (RepoTarballPackage repo pid) = pretty pid <> showToken "@" <> pretty (repoName repo)
 
-instance Binary PackageLocation
-instance Structured PackageLocation
 
 -- | A package's source on disk, as the builder needs it: a directory to
 -- build in place, or a tarball to unpack first.

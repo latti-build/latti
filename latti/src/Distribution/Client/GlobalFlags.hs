@@ -1,6 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RankNTypes #-}
@@ -8,10 +6,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Distribution.Client.GlobalFlags (
-    GlobalFlags (..),
-    defaultGlobalFlags,
     RepoContext (..),
-    withRepoContext,
     withRepoContext',
 ) where
 
@@ -24,21 +19,7 @@ import Distribution.Client.HttpUtils (
 import Distribution.Client.Types.Repo
     ( LocalRepo(..), RemoteRepo(..), Repo(..), localRepoCacheKey )
 import Distribution.Client.Types.RepoName ( unRepoName )
-import Distribution.Simple.Setup (
-    Flag,
-    flagToMaybe,
-    fromFlag,
-    pattern Flag,
- )
 
-import Distribution.Utils.NubList (
-    NubList,
-    fromNubList,
- )
-
-import Distribution.Client.IndexUtils.ActiveRepos (
-    ActiveRepos,
- )
 
 import Control.Concurrent (
     MVar,
@@ -63,64 +44,12 @@ import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import qualified Distribution.Client.Security.DNS as Sec.DNS
 import qualified Distribution.Client.Security.HTTP as Sec.HTTP
-import GHC.Generics (
-    Generic,
-    Generically (..),
- )
 import qualified Hackage.Security.Client as Sec
 import qualified Hackage.Security.Client.Repository.Cache as Sec
 import qualified Hackage.Security.Client.Repository.Local as Sec.Local
 import qualified Hackage.Security.Client.Repository.Remote as Sec.Remote
 import qualified Hackage.Security.Util.Path as Sec
 import qualified Hackage.Security.Util.Pretty as Sec
-
--- ------------------------------------------------------------
-
--- * Global flags
-
--- ------------------------------------------------------------
-
--- | Flags that apply at the top level, not to any sub-command.
-data GlobalFlags = GlobalFlags
-    { globalVersion :: Flag Bool
-    , globalFullVersion :: Flag Bool
-    , globalNumericVersion :: Flag Bool
-    , globalConfigFile :: Flag FilePath
-    , globalConstraintsFile :: Flag FilePath
-    , globalRemoteRepos :: NubList RemoteRepo
-    -- ^ Available Hackage servers.
-    , globalCacheDir :: Flag FilePath
-    , globalLocalNoIndexRepos :: NubList LocalRepo
-    , globalActiveRepos :: Flag ActiveRepos
-    , globalLogsDir :: Flag FilePath
-    , globalIgnoreExpiry :: Flag Bool
-    -- ^ Ignore security expiry dates
-    , globalHttpTransport :: Flag String
-    , globalStoreDir :: Flag FilePath
-    , globalProgPathExtra :: NubList FilePath
-    -- ^ Extra program path used for packagedb lookups in a global context (i.e. for http transports)
-    }
-    deriving (Generic, Show)
-    deriving (Monoid, Semigroup) via Generically GlobalFlags
-
-defaultGlobalFlags :: GlobalFlags
-defaultGlobalFlags =
-    GlobalFlags
-        { globalVersion = Flag False
-        , globalFullVersion = Flag False
-        , globalNumericVersion = Flag False
-        , globalConfigFile = mempty
-        , globalConstraintsFile = mempty
-        , globalRemoteRepos = mempty
-        , globalCacheDir = mempty
-        , globalLocalNoIndexRepos = mempty
-        , globalActiveRepos = mempty
-        , globalLogsDir = mempty
-        , globalIgnoreExpiry = Flag False
-        , globalHttpTransport = mempty
-        , globalStoreDir = mempty
-        , globalProgPathExtra = mempty
-        }
 
 -- ------------------------------------------------------------
 
@@ -158,16 +87,6 @@ data RepoContext = RepoContext
 -- | Wrapper around 'Repository', hiding the type argument
 data SecureRepo = forall down. SecureRepo (Sec.Repository down)
 
-withRepoContext :: Logger -> GlobalFlags -> (RepoContext -> IO a) -> IO a
-withRepoContext logger globalFlags =
-    withRepoContext'
-        logger
-        (fromNubList (globalRemoteRepos globalFlags))
-        (fromNubList (globalLocalNoIndexRepos globalFlags))
-        (fromFlag (globalCacheDir globalFlags))
-        (flagToMaybe (globalHttpTransport globalFlags))
-        (flagToMaybe (globalIgnoreExpiry globalFlags))
-        (fromNubList (globalProgPathExtra globalFlags))
 
 withRepoContext' ::
     Logger ->

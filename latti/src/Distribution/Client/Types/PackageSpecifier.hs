@@ -5,18 +5,15 @@ module Distribution.Client.Types.PackageSpecifier (
     PackageSpecifier (..),
     pkgSpecifierTarget,
     pkgSpecifierConstraints,
-    mkNamedPackage,
 ) where
 
-import Distribution.Package (Package (..), PackageIdentifier (..), packageName, packageVersion)
+import Distribution.Package (Package (..), packageName, packageVersion)
 import Distribution.Types.PackageName (PackageName)
-import Distribution.Version (nullVersion, thisVersion)
+import Distribution.Version (thisVersion)
 
-import Data.Binary (Binary)
 import Distribution.Solver.Types.ConstraintSource
 import Distribution.Solver.Types.LabeledPackageConstraint
 import Distribution.Solver.Types.PackageConstraint
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 -- | A fully or partially resolved reference to a package.
@@ -28,10 +25,8 @@ data PackageSpecifier pkg
       NamedPackage PackageName [PackageProperty]
     | -- | A fully specified source package.
       SpecificSourcePackage pkg
-    deriving (Eq, Functor, Generic, Show)
+    deriving (Eq, Generic, Show)
 
-instance Binary pkg => Binary (PackageSpecifier pkg)
-instance Structured pkg => Structured (PackageSpecifier pkg)
 
 pkgSpecifierTarget :: Package pkg => PackageSpecifier pkg -> PackageName
 pkgSpecifierTarget (NamedPackage name _) = name
@@ -55,8 +50,3 @@ pkgSpecifierConstraints (SpecificSourcePackage pkg) =
             (ScopeTarget $ packageName pkg)
             (PackagePropertyVersion $ thisVersion (packageVersion pkg))
 
-mkNamedPackage :: PackageIdentifier -> PackageSpecifier pkg
-mkNamedPackage pkgId =
-    NamedPackage
-        (pkgName pkgId)
-        [PackagePropertyVersion (thisVersion $ pkgVersion pkgId) | pkgVersion pkgId /= nullVersion]

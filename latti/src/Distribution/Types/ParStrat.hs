@@ -1,6 +1,5 @@
 module Distribution.Types.ParStrat where
 
-import Control.DeepSeq (NFData(..))
 
 -- | How to control parallelism, e.g. a fixed number of jobs or by using a system semaphore.
 data ParStratX sem
@@ -12,20 +11,8 @@ data ParStratX sem
     Serial
   deriving (Show)
 
-instance NFData sem => NFData (ParStratX sem) where
-  rnf (NumJobs m) = rnf m
-  rnf (UseSem s) = rnf s
-  rnf Serial = ()
 
 -- | Used by Cabal to indicate that we want to use this specific semaphore (created by cabal-install)
 type ParStrat = ParStratX String
 
--- | Used by cabal-install to say we want to create a semaphore with N slots.
-type ParStratInstall = ParStratX Int
 
--- | Determine if the parallelism strategy enables parallel builds.
-isParallelBuild :: ParStratX n -> Bool
-isParallelBuild Serial = False
-isParallelBuild (NumJobs (Just 1)) = False
-isParallelBuild (NumJobs _) = True
-isParallelBuild UseSem{} = True

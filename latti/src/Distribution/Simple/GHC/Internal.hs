@@ -23,9 +23,7 @@ module Distribution.Simple.GHC.Internal
   , sourcesGhcOptions
   , mkGHCiLibName
   , mkGHCiProfLibName
-  , filterGhciFlags
   , ghcLookupProperty
-  , getHaskellObjects
   , mkGhcOptPackages
   , substTopDir
   , checkPackageDbEnvVar
@@ -41,13 +39,6 @@ module Distribution.Simple.GHC.Internal
   , ghcOsString
   , ghcPlatformAndVersionString
 
-    -- * Constructing GHC environment files
-  , GhcEnvironmentFileEntry (..)
-  , writeGhcEnvironmentFile
-  , simpleGhcEnvironmentFile
-  , ghcEnvironmentFileName
-  , renderGhcEnvironmentFile
-  , renderGhcEnvironmentFileEntry
   ) where
 
 import Latti.Process (detached)
@@ -59,13 +50,11 @@ import Data.Map (Map)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 
 import Data.Bool (bool)
-import qualified Data.ByteString.Lazy.Char8 as BS
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 import Distribution.Backpack
 import GHC.Stack (callStack)
 import Distribution.Lex
-import qualified Distribution.ModuleName as ModuleName
 import Distribution.Parsec (simpleParsec)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.BuildPaths
@@ -83,7 +72,6 @@ import Distribution.Types.BuildInfo
 import Distribution.Types.ComponentLocalBuildInfo
 import Distribution.Types.GivenComponent
 import qualified Distribution.Types.InstalledPackageInfo as IPI
-import Distribution.Types.Library
 import Distribution.Types.ModuleRenaming
 import Distribution.Types.PackageName
 import Distribution.Types.UnitId
@@ -92,12 +80,10 @@ import Distribution.Utils.NubList (NubListR, toNubListR)
 import Distribution.Utils.Path
 import Latti.Logger (Logger)
 import Language.Haskell.Extension
-import System.Directory (listDirectory)
 import System.Environment (getEnv)
 import System.Exit (ExitCode)
 import System.FilePath
   ( takeDirectory
-  , takeExtension
   , takeFileName
   )
 import System.IO (hClose, hPutStrLn, stderr)
@@ -610,18 +596,6 @@ toGhcOptimisation NoOptimisation = mempty -- TODO perhaps override?
 toGhcOptimisation NormalOptimisation = toFlag GhcNormalOptimisation
 toGhcOptimisation MaximumOptimisation = toFlag GhcMaximumOptimisation
 
--- | Strip out flags that are not supported in ghci
-filterGhciFlags :: [String] -> [String]
-filterGhciFlags = filter supported
-  where
-    supported ('-' : 'O' : _) = False
-    supported "-debug" = False
-    supported "-threaded" = False
-    supported "-ticky" = False
-    supported "-eventlog" = False
-    supported "-prof" = False
-    supported "-unreg" = False
-    supported _ = True
 
 mkGHCiLibName :: UnitId -> String
 mkGHCiLibName lib = getHSLibraryName lib <.> "o"
@@ -635,40 +609,6 @@ ghcLookupProperty prop comp =
     Just "YES" -> True
     _ -> False
 
--- when using -split-objs, we need to search for object files in the
--- Module_split directory for each module.
-getHaskellObjects
-  :: GhcImplInfo
-  -> Library
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -> SymbolicPath Pkg (Dir Artifacts)
-  -> String
-  -> Bool
-  -> IO [SymbolicPath Pkg File]
-getHaskellObjects _implInfo lib lbi clbi pref wanted_obj_ext allow_split_objs
-  | splitObjs lbi && allow_split_objs = do
-      let splitSuffix = "_" ++ wanted_obj_ext ++ "_split"
-          dirs =
-            [ pref </> makeRelativePathEx (ModuleName.toFilePath x ++ splitSuffix)
-            | x <- allLibModules lib clbi
-            ]
-      objss <- traverse (listDirectory . i) dirs
-      let objs =
-            [ dir </> makeRelativePathEx obj
-            | (objs', dir) <- zip objss dirs
-            , obj <- objs'
-            , let obj_ext = takeExtension obj
-            , '.' : wanted_obj_ext == obj_ext
-            ]
-      return objs
-  | otherwise =
-      return
-        [ pref </> makeRelativePathEx (ModuleName.toFilePath x <.> wanted_obj_ext)
-        | x <- allLibModules lib clbi
-        ]
-  where
-    i = interpretSymbolicPathLBI lbi
 
 -- | Create the required packaged arguments, but filtering out package arguments which
 -- aren't yet built, but promised. This filtering is used when compiling C/Cxx/Asm files,
@@ -764,81 +704,3 @@ ghcOsString other = prettyShow other
 ghcPlatformAndVersionString :: Platform -> Version -> String
 ghcPlatformAndVersionString (Platform arch os) version =
   intercalate "-" [ghcArchString arch, ghcOsString os, prettyShow version]
-
--- -----------------------------------------------------------------------------
--- Constructing GHC environment files
-
--- | The kinds of entries we can stick in a @.ghc.environment@ file.
-data GhcEnvironmentFileEntry fp
-  = -- | @-- a comment@
-    GhcEnvFileComment String
-  | -- | @package-id foo-1.0-4fe301a...@
-    GhcEnvFilePackageId UnitId
-  | -- | @global-package-db@,
-    --   @user-package-db@ or
-    --   @package-db blah/package.conf.d/@
-    GhcEnvFilePackageDb (PackageDBX fp)
-  | -- | @clear-package-db@
-    GhcEnvFileClearPackageDbStack
-  deriving (Eq, Ord, Show)
-
--- | Make entries for a GHC environment file based on a 'PackageDBStack' and
--- a bunch of package (unit) ids.
---
--- If you need to do anything more complicated then either use this as a basis
--- and add more entries, or just make all the entries directly.
-simpleGhcEnvironmentFile
-  :: PackageDBStackX fp
-  -> [UnitId]
-  -> [GhcEnvironmentFileEntry fp]
-simpleGhcEnvironmentFile packageDBs pkgids =
-  GhcEnvFileClearPackageDbStack
-    : map GhcEnvFilePackageDb packageDBs
-    ++ map GhcEnvFilePackageId pkgids
-
--- | Write a @.ghc.environment-$arch-$os-$ver@ file in the given directory.
---
--- The 'Platform' and GHC 'Version' are needed as part of the file name.
---
--- Returns the name of the file written.
-writeGhcEnvironmentFile
-  :: FilePath
-  -- ^ directory in which to put it
-  -> Platform
-  -- ^ the GHC target platform
-  -> Version
-  -- ^ the GHC version
-  -> [GhcEnvironmentFileEntry FilePath]
-  -- ^ the content
-  -> IO FilePath
-writeGhcEnvironmentFile directory platform ghcversion entries = do
-  writeFileAtomic envfile . BS.pack . renderGhcEnvironmentFile $ entries
-  return envfile
-  where
-    envfile = directory </> ghcEnvironmentFileName platform ghcversion
-
--- | The @.ghc.environment-$arch-$os-$ver@ file name
-ghcEnvironmentFileName :: Platform -> Version -> FilePath
-ghcEnvironmentFileName platform ghcversion =
-  ".ghc.environment." ++ ghcPlatformAndVersionString platform ghcversion
-
--- | Render a bunch of GHC environment file entries
-renderGhcEnvironmentFile :: [GhcEnvironmentFileEntry FilePath] -> String
-renderGhcEnvironmentFile =
-  unlines . map renderGhcEnvironmentFileEntry
-
--- | Render an individual GHC environment file entry
-renderGhcEnvironmentFileEntry :: GhcEnvironmentFileEntry FilePath -> String
-renderGhcEnvironmentFileEntry entry = case entry of
-  GhcEnvFileComment comment -> format comment
-    where
-      format = intercalate "\n" . map ("--" <++>) . lines
-      pref <++> "" = pref
-      pref <++> str = pref ++ " " ++ str
-  GhcEnvFilePackageId pkgid -> "package-id " ++ prettyShow pkgid
-  GhcEnvFilePackageDb pkgdb ->
-    case pkgdb of
-      GlobalPackageDB -> "global-package-db"
-      UserPackageDB -> "user-package-db"
-      SpecificPackageDB dbfile -> "package-db " ++ dbfile
-  GhcEnvFileClearPackageDbStack -> "clear-package-db"

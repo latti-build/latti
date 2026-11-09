@@ -16,9 +16,7 @@ module Distribution.Client.ProjectPlanning.Types (
     SolvedPackage (..),
     PackageConfiguration (..),
     normalisePackageConfiguration,
-    normaliseConfiguredPackage,
     ElaboratedConfiguredPackage (..),
-    onConfiguration,
     UnitTargets (..),
     noTargets,
     onTargets,
@@ -37,13 +35,9 @@ module Distribution.Client.ProjectPlanning.Types (
     elabPkgDescription,
     elabEnabledSpec,
     elabStanzasRequested,
-    elabPackageDbs,
     elabBuildOptions,
     elabProgramArgs,
     elabProgramPathExtra,
-    elabBuildHaddocks,
-    elabHaddockForHackage,
-    elabTestWrapper,
     elabSetupScriptStyle,
     elabSetupScriptCliVersion,
     elabBuildTargets,
@@ -55,7 +49,6 @@ module Distribution.Client.ProjectPlanning.Types (
     elabExeDependencies,
     elabOrderExeDependencies,
     elabSetupDependencies,
-    elabPkgConfigDependencies,
     elabRequiresRegistration,
     elabPlanPackageName,
     elabConfiguredName,
@@ -66,7 +59,6 @@ module Distribution.Client.ProjectPlanning.Types (
     pkgOrderDependencies,
     ElaboratedPlanPackage,
     ElaboratedSharedConfig (..),
-    ElaboratedReadyPackage,
     CabalFileText,
     NotPerComponentReason (..),
     NotPerComponentBuildType (..),
@@ -76,15 +68,8 @@ module Distribution.Client.ProjectPlanning.Types (
     ComponentTarget (..),
     showComponentTarget,
     showTestComponentTarget,
-    showBenchComponentTarget,
     SubComponentTarget (..),
-    isSubLibComponentTarget,
-    isForeignLibComponentTarget,
-    isExeComponentTarget,
-    isTestComponentTarget,
-    isBenchComponentTarget,
     componentOptionalStanza,
-    componentTargetName,
 
     -- * Setup script
     SetupScriptStyle (..),
@@ -107,8 +92,6 @@ import Distribution.Client.Types.ConfiguredId
       HasConfiguredId(..) )
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation(..) )
-import Distribution.Client.Types.ReadyPackage
-    ( GenericReadyPackage )
 
 import Distribution.Backpack
 import Distribution.Backpack.ModuleShape
@@ -140,13 +123,11 @@ import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.PkgconfigVersion
 import Distribution.Version
 
-import Data.Binary (Binary)
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (fold)
 import qualified Data.List.NonEmpty as NE
 import Data.Map.Strict (Map)
 import qualified Data.Monoid as Mon
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 import Text.PrettyPrint (hsep, parens, text)
 
@@ -210,8 +191,6 @@ data ElaboratedSharedConfig = ElaboratedSharedConfig
     }
     deriving (Eq, Generic, Show)
 
-instance Binary ElaboratedSharedConfig
-instance Structured ElaboratedSharedConfig
 
 -- | What the solver decided about one package: which version, from where,
 -- with which flags and which optional stanzas. Nothing here depends on the
@@ -248,8 +227,6 @@ data SolvedPackage = SolvedPackage
     }
     deriving (Eq, Generic, Show)
 
-instance Binary SolvedPackage
-instance Structured SolvedPackage
 
 -- | The project configuration applied to one solved package: the finalised
 -- description, the build options, the program settings and the Setup
@@ -350,8 +327,6 @@ data PackageConfiguration = PackageConfiguration
     }
     deriving (Eq, Generic, Show)
 
-instance Binary PackageConfiguration
-instance Structured PackageConfiguration
 
 -- | A node of the elaborated install plan: one unit to build. It is
 -- constructed once, after its identity is known, from the layers that come
@@ -406,8 +381,6 @@ data UnitTargets = UnitTargets
     }
     deriving (Eq, Generic, Show)
 
-instance Binary UnitTargets
-instance Structured UnitTargets
 
 -- | Nothing asked of the unit, and no optional stanza enabled.
 noTargets :: UnitTargets
@@ -419,12 +392,6 @@ noTargets =
         , targetsStanzasEnabled = mempty
         }
 
--- | Apply a function to the configuration layer of a node.
-onConfiguration ::
-    (PackageConfiguration -> PackageConfiguration) ->
-    ElaboratedConfiguredPackage ->
-    ElaboratedConfiguredPackage
-onConfiguration f elab = elab{elabConfiguration = f (elabConfiguration elab)}
 
 -- | Apply a function to the targets layer of a node.
 onTargets ::
@@ -472,8 +439,6 @@ elabEnabledSpec = cfgEnabledSpec . elabConfiguration
 elabStanzasRequested :: ElaboratedConfiguredPackage -> OptionalStanzaMap (Maybe Bool)
 elabStanzasRequested = cfgStanzasRequested . elabConfiguration
 
-elabPackageDbs :: ElaboratedConfiguredPackage -> [Maybe PackageDBCWD]
-elabPackageDbs = cfgPackageDbs . elabConfiguration
 
 elabBuildOptions :: ElaboratedConfiguredPackage -> LBC.BuildOptions
 elabBuildOptions = cfgBuildOptions . elabConfiguration
@@ -484,14 +449,6 @@ elabProgramArgs = cfgProgramArgs . elabConfiguration
 elabProgramPathExtra :: ElaboratedConfiguredPackage -> [FilePath]
 elabProgramPathExtra = cfgProgramPathExtra . elabConfiguration
 
-elabBuildHaddocks :: ElaboratedConfiguredPackage -> Bool
-elabBuildHaddocks = cfgBuildHaddocks . elabConfiguration
-
-elabHaddockForHackage :: ElaboratedConfiguredPackage -> HaddockTarget
-elabHaddockForHackage = cfgHaddockForHackage . elabConfiguration
-
-elabTestWrapper :: ElaboratedConfiguredPackage -> Maybe FilePath
-elabTestWrapper = cfgTestWrapper . elabConfiguration
 
 elabSetupScriptStyle :: ElaboratedConfiguredPackage -> SetupScriptStyle
 elabSetupScriptStyle = cfgSetupScriptStyle . elabConfiguration
@@ -517,8 +474,6 @@ elabStanzasEnabled = targetsStanzasEnabled . elabTargets
 normalisePackageConfiguration :: PackageConfiguration -> PackageConfiguration
 normalisePackageConfiguration cfg = cfg{cfgProgramArgs = cfgProgramArgsNormalised cfg}
 
-normaliseConfiguredPackage :: ElaboratedConfiguredPackage -> ElaboratedConfiguredPackage
-normaliseConfiguredPackage = onConfiguration normalisePackageConfiguration
 
 -- | The package/component contains/is a library and so must be registered
 elabRequiresRegistration :: ElaboratedConfiguredPackage -> Bool
@@ -589,16 +544,12 @@ instance IsNode ElaboratedConfiguredPackage where
     nodeKey = elabUnitId
     nodeNeighbors = elabOrderDependencies
 
-instance Binary ElaboratedConfiguredPackage
-instance Structured ElaboratedConfiguredPackage
 
 data ElaboratedPackageOrComponent
     = ElabPackage ElaboratedPackage
     | ElabComponent ElaboratedComponent
     deriving (Eq, Generic, Show)
 
-instance Binary ElaboratedPackageOrComponent
-instance Structured ElaboratedPackageOrComponent
 
 elabComponentName :: ElaboratedConfiguredPackage -> Maybe ComponentName
 elabComponentName elab =
@@ -684,11 +635,6 @@ elabSetupDependencies elab =
         -- they are, need to do this differently
         ElabComponent _ -> []
 
-elabPkgConfigDependencies :: ElaboratedConfiguredPackage -> [(PkgconfigName, Maybe PkgconfigVersion)]
-elabPkgConfigDependencies ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage pkg} =
-    pkgPkgConfigDependencies pkg
-elabPkgConfigDependencies ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent comp} =
-    compPkgConfigDependencies comp
 
 -- | Some extra metadata associated with an
 -- 'ElaboratedConfiguredPackage' which indicates that the "package"
@@ -731,8 +677,6 @@ data ElaboratedComponent = ElaboratedComponent
     }
     deriving (Eq, Generic, Show)
 
-instance Binary ElaboratedComponent
-instance Structured ElaboratedComponent
 
 -- | See 'elabOrderDependencies'.
 compOrderDependencies :: ElaboratedComponent -> [UnitId]
@@ -764,8 +708,6 @@ data ElaboratedPackage = ElaboratedPackage
     }
     deriving (Eq, Generic, Show)
 
-instance Binary ElaboratedPackage
-instance Structured ElaboratedPackage
 
 -- | Why did we fall-back to a per-package build, instead of using
 -- a per-component build?
@@ -787,11 +729,6 @@ data NotPerComponentBuildType
     | CuzHooksBuildType
     deriving (Eq, Generic, Show)
 
-instance Binary NotPerComponentBuildType
-instance Structured NotPerComponentBuildType
-
-instance Binary NotPerComponentReason
-instance Structured NotPerComponentReason
 
 -- | Display the reason we had to fall-back to a per-package build instead
 -- of a per-component build.
@@ -813,10 +750,8 @@ pkgOrderDependencies pkg =
         `Mon.mappend` fmap (map (newSimpleUnitId . confInstId)) (pkgExeDependencies pkg)
 
 
-
 type CabalFileText = LBS.ByteString
 
-type ElaboratedReadyPackage = GenericReadyPackage ElaboratedConfiguredPackage
 
 ---------------------------
 -- Build targets
@@ -836,20 +771,12 @@ data SubComponentTarget
       FileTarget FilePath
     deriving (Eq, Generic, Ord, Show)
 
-instance Binary SubComponentTarget
-instance Structured SubComponentTarget
 
 -- | Specific targets within a package or component to act on, e.g. to build
 -- or test.
 data ComponentTarget = ComponentTarget ComponentName SubComponentTarget
     deriving (Eq, Generic, Ord, Show)
 
-instance Binary ComponentTarget
-instance Structured ComponentTarget
-
--- | Extract the component name from a 'ComponentTarget'.
-componentTargetName :: ComponentTarget -> ComponentName
-componentTargetName (ComponentTarget cname _) = cname
 
 -- | Unambiguously render a 'ComponentTarget', e.g., to pass
 -- to a Cabal Setup script.
@@ -868,29 +795,6 @@ showTestComponentTarget :: PackageId -> ComponentTarget -> Maybe String
 showTestComponentTarget _ (ComponentTarget (CTestName n) _) = Just $ prettyShow n
 showTestComponentTarget _ _ = Nothing
 
-isTestComponentTarget :: ComponentTarget -> Bool
-isTestComponentTarget (ComponentTarget (CTestName _) _) = True
-isTestComponentTarget _ = False
-
-showBenchComponentTarget :: PackageId -> ComponentTarget -> Maybe String
-showBenchComponentTarget _ (ComponentTarget (CBenchName n) _) = Just $ prettyShow n
-showBenchComponentTarget _ _ = Nothing
-
-isBenchComponentTarget :: ComponentTarget -> Bool
-isBenchComponentTarget (ComponentTarget (CBenchName _) _) = True
-isBenchComponentTarget _ = False
-
-isForeignLibComponentTarget :: ComponentTarget -> Bool
-isForeignLibComponentTarget (ComponentTarget (CFLibName _) _) = True
-isForeignLibComponentTarget _ = False
-
-isExeComponentTarget :: ComponentTarget -> Bool
-isExeComponentTarget (ComponentTarget (CExeName _) _) = True
-isExeComponentTarget _ = False
-
-isSubLibComponentTarget :: ComponentTarget -> Bool
-isSubLibComponentTarget (ComponentTarget (CLibName (LSubLibName _)) _) = True
-isSubLibComponentTarget _ = False
 
 componentOptionalStanza :: CD.Component -> Maybe OptionalStanza
 componentOptionalStanza (CD.ComponentTest _) = Just TestStanzas
@@ -913,5 +817,3 @@ data SetupScriptStyle
     | SetupNonCustomInternalLib
     deriving (Eq, Generic, Show)
 
-instance Binary SetupScriptStyle
-instance Structured SetupScriptStyle

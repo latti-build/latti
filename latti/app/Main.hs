@@ -30,7 +30,7 @@ import Distribution.Client.ProjectConfig (
     projectConfigWithSolverRepoContext,
  )
 import Distribution.Client.ProjectPlanning (rebuildProjectConfig)
-import Distribution.Client.Version (cabalInstallVersion)
+import Latti.Version (lattiVersion)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Flag (pattern Flag)
 
@@ -217,7 +217,7 @@ main = do
         [] -> hPutStr stderr usage >> exitFailure
         (cmdName : rest)
             | cmdName `elem` ["-h", "--help", "help"] -> putStr usage
-            | cmdName == "--version" -> putStrLn ("latti " ++ prettyShow cabalInstallVersion)
+            | cmdName == "--version" -> putStrLn ("latti " ++ prettyShow lattiVersion)
             | otherwise -> case [c | (n, c, _) <- commands, n == cmdName] of
                 [cmd] -> runCmd cmd rest
                 _ -> failWith ("unknown command '" ++ cmdName ++ "'. Commands: " ++ intercalate ", " [n | (n, _, _) <- commands])
@@ -243,7 +243,7 @@ runCmd cmd args = do
     unless (null errs) $ failWithAll (map (filter (/= '\n')) errs)
     flags <- either failWith pure (foldl (>>=) (Right defaultFlags) updates)
     when (flagHelp flags) $ putStr usage >> exitSuccess
-    when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow cabalInstallVersion) >> exitSuccess
+    when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow lattiVersion) >> exitSuccess
 
     logger <- case flagMessageFormat flags of
         Human -> terminalLogger stderr (threshold flags)

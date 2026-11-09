@@ -63,30 +63,30 @@ library
         Latti.Process
         Latti.ProjectFile
         Latti.Provider
+        Latti.ResponseFile
         Latti.Run
         Latti.Solve
+        Latti.Tarball
         Latti.Targets
         Latti.Toolchain
         Latti.Update
+        Latti.Version
 
         Distribution.Client.Dependency
         Distribution.Client.DistDirLayout
         Distribution.Client.Errors
         Distribution.Client.Errors.Parser
         Distribution.Client.FetchUtils
-        Distribution.Client.GZipUtils
         Distribution.Client.GlobalFlags
         Distribution.Client.HashValue
         Distribution.Client.HttpUtils
         Distribution.Client.InLibrary
         Distribution.Client.IndexUtils
-        Distribution.Client.IndexUtils.ActiveRepos
         Distribution.Client.IndexUtils.IndexState
         Distribution.Client.IndexUtils.Timestamp
         Distribution.Client.InstallPlan
         Distribution.Client.PackageHash
         Distribution.Client.ProjectBuilding.SetupFlags
-        Distribution.Client.ProjectBuilding.Types
         Distribution.Client.ProjectBuilding.UnpackedPackage
         Distribution.Client.ProjectConfig
         Distribution.Client.ProjectConfig.Types
@@ -98,12 +98,8 @@ library
         Distribution.Client.Security.HTTP
         Distribution.Client.SetupCompat
         Distribution.Client.SolverInstallPlan
-        Distribution.Client.Tar
         Distribution.Client.Types.AllowNewer
-        Distribution.Client.Types.BuildResults
         Distribution.Client.Types.ConfiguredId
-        Distribution.Client.Types.ConfiguredPackage
-        Distribution.Client.Types.Credentials
         Distribution.Client.Types.PackageLocation
         Distribution.Client.Types.PackageSpecifier
         Distribution.Client.Types.ReadyPackage
@@ -112,9 +108,7 @@ library
         Distribution.Client.Types.SourcePackageDb
         Distribution.Client.UserConstraint
         Distribution.Client.Utils
-        Distribution.Client.Utils.Assertion
         Distribution.Client.Utils.Json
-        Distribution.Client.Version
 
         Distribution.Solver.Types.ComponentDeps
         Distribution.Solver.Types.ConstraintSource
@@ -122,14 +116,12 @@ library
         Distribution.Solver.Types.LabeledPackageConstraint
         Distribution.Solver.Types.OptionalStanza
         Distribution.Solver.Types.PackageConstraint
-        Distribution.Solver.Types.PackageFixedDeps
         Distribution.Solver.Types.PackageIndex
         Distribution.Solver.Types.PackagePath
         Distribution.Solver.Types.PkgConfigDb
         Distribution.Solver.Types.Progress
         Distribution.Solver.Types.ProjectConfigPath
         Distribution.Solver.Types.ResolverPackage
-        Distribution.Solver.Types.Settings
         Distribution.Solver.Types.SolverId
         Distribution.Solver.Types.SolverPackage
         Distribution.Solver.Types.SourcePackage
@@ -137,7 +129,6 @@ library
         Distribution.Backpack.ComponentsGraph
         Distribution.Backpack.Configure
         Distribution.Backpack.ConfiguredComponent
-        Distribution.Backpack.DescribeUnitId
         Distribution.Backpack.FullUnitId
         Distribution.Backpack.Id
         Distribution.Backpack.LinkedComponent
@@ -161,13 +152,11 @@ library
         Distribution.Simple.BuildPaths
         Distribution.Simple.BuildTarget
         Distribution.Simple.BuildWay
-        Distribution.Simple.CCompiler
         Distribution.Simple.Command
         Distribution.Simple.Compiler
         Distribution.Simple.Configure
         Distribution.Simple.ConfigureScript
         Distribution.Simple.Errors
-        Distribution.Simple.FileMonitor.Types
         Distribution.Simple.Flag
         Distribution.Simple.GHC
         Distribution.Simple.GHC.Build.ExtraSources
@@ -175,7 +164,6 @@ library
         Distribution.Simple.GHC.Build.Modules
         Distribution.Simple.GHC.Build.Steps
         Distribution.Simple.GHC.Build.Utils
-        Distribution.Simple.GHC.EnvironmentParser
         Distribution.Simple.GHC.ImplInfo
         Distribution.Simple.GHC.Internal
         Distribution.Simple.Glob
@@ -195,33 +183,19 @@ library
         Distribution.Simple.Program.Find
         Distribution.Simple.Program.GHC
         Distribution.Simple.Program.HcPkg
-        Distribution.Simple.Program.Hpc
         Distribution.Simple.Program.Internal
-        Distribution.Simple.Program.Ld
-        Distribution.Simple.Program.ResponseFile
         Distribution.Simple.Program.Run
-        Distribution.Simple.Program.Script
-        Distribution.Simple.Program.Strip
         Distribution.Simple.Program.Types
         Distribution.Simple.Register
         Distribution.Simple.Setup
-        Distribution.Simple.Setup.Benchmark
         Distribution.Simple.Setup.Build
         Distribution.Simple.Setup.Common
         Distribution.Simple.Setup.Config
-        Distribution.Simple.Setup.Copy
         Distribution.Simple.Setup.Global
         Distribution.Simple.Setup.Haddock
-        Distribution.Simple.Setup.Install
         Distribution.Simple.Setup.Register
-        Distribution.Simple.Setup.Repl
         Distribution.Simple.Setup.Test
-        Distribution.Simple.SetupHooks.Errors
-        Distribution.Simple.SetupHooks.Internal
-        Distribution.Simple.SetupHooks.Rule
-        Distribution.Simple.Test.Log
         Distribution.Simple.Utils
-        Distribution.TestSuite
         Distribution.Types.AnnotatedId
         Distribution.Types.ComponentInclude
         Distribution.Types.ComponentLocalBuildInfo
@@ -233,8 +207,6 @@ library
         Distribution.Types.TargetInfo
         Distribution.Utils.Graph
         Distribution.Utils.IOData
-        Distribution.Utils.Json
-        Distribution.Utils.Lens
         Distribution.Utils.LogProgress
         Distribution.Utils.MapAccum
         Distribution.Utils.ModTime
@@ -269,8 +241,6 @@ library
       , network-uri >= 2.6.2.0 && < 2.7
       , pretty     >= 1.1      && < 1.2
       , process    >= 1.6.15.0 && < 1.7
-      , random     >= 1.2      && < 1.4
-      , stm        >= 2.0      && < 2.6
       , template-haskell >= 2.19 && < 2.24
       , text       >= 1.2.3.0  && < 2.2
       , transformers >= 0.5.6  && < 0.7

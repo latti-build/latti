@@ -27,8 +27,6 @@ data ConfiguredPromisedComponent = ConfiguredPromisedComponent
   , pr_cid :: AnnotatedId ComponentId
   }
 
-instance Package ConfiguredPromisedComponent where
-  packageId = packageId . pr_cid
 
 -- | Stripped down version of 'LinkedComponent' for things
 -- we don't need to know how to build.
@@ -65,13 +63,9 @@ ipiToPreExistingComponent ipi =
     , pc_shape = shapeInstalledPackage ipi
     }
 
-instance HasMungedPackageId PreExistingComponent where
-  mungedId = pc_munged_id
 
 instance Package PreExistingComponent where
   packageId pec = PackageIdentifier (pc_pkgname pec) v
     where
       MungedPackageId _ v = pc_munged_id pec
 
-instance HasUnitId PreExistingComponent where
-  installedUnitId = pc_uid

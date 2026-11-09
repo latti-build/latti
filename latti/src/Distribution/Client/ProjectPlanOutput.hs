@@ -19,7 +19,7 @@ import Latti.ConcretePlan
 import Distribution.Client.Types.ConfiguredId (confInstId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
-import Distribution.Client.Version (cabalInstallVersion)
+import Latti.Version (lattiVersion)
 
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import qualified Distribution.Client.Utils.Json as J
@@ -82,7 +82,7 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
     -- TODO: [nice to have] include all of the sharedPackageConfig and all of
     --      the parts of the elaboratedInstallPlan
     J.object
-        [ "cabal-version" J..= jdisplay cabalInstallVersion
+        [ "cabal-version" J..= jdisplay lattiVersion
         , "cabal-lib-version" J..= jdisplay cabalVersion
         , "compiler-id"
             J..= (J.String . showCompilerId . pkgConfigCompiler)

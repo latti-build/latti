@@ -3,8 +3,6 @@ module Distribution.Solver.Types.InstSolverPackage
     ( InstSolverPackage(..)
     ) where
 
-import Data.Binary (Binary)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 import Distribution.Package ( Package(..), HasMungedPackageId(..), HasUnitId(..) )
@@ -24,8 +22,6 @@ data InstSolverPackage = InstSolverPackage {
     }
   deriving (Eq, Show, Generic)
 
-instance Binary InstSolverPackage
-instance Structured InstSolverPackage
 
 instance Package InstSolverPackage where
     packageId i =

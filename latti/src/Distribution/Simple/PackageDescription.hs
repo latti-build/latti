@@ -12,8 +12,7 @@
 -- This defines parsers for the @.cabal@ format
 module Distribution.Simple.PackageDescription
   ( -- * Read and Parse files
-    readGenericPackageDescription
-  , readHookedBuildInfo
+    readHookedBuildInfo
 
     -- * Utility Parsing function
   , parseString
@@ -31,7 +30,6 @@ import Data.List (groupBy)
 import Distribution.Fields.ParseResult
 import Distribution.PackageDescription
 import Distribution.PackageDescription.Flat (parseHookedBuildInfo)
-import Distribution.PackageDescription.Parsec (parseGenericPackageDescription)
 import Distribution.Parsec.Error (showPErrorWithSource)
 import Distribution.Parsec.Source
 import Distribution.Parsec.Warning
@@ -47,13 +45,6 @@ import Latti.Logger (Logger, logWarn)
 import System.Directory (doesFileExist)
 import Text.Printf (printf)
 
-readGenericPackageDescription
-  :: Logger
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> SymbolicPath Pkg File
-  -> IO GenericPackageDescription
-readGenericPackageDescription =
-  readAndParseFile parseGenericPackageDescription
 
 readHookedBuildInfo
   :: Logger

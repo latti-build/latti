@@ -24,7 +24,7 @@ module Latti.Invocation (
 import Latti.Logger (Logger)
 import Latti.Process (Stdio)
 
-import Distribution.Simple.Program.ResponseFile (withResponseFile)
+import Latti.ResponseFile (withResponseFile)
 import Distribution.Simple.Program.Run (programInvocationCwd, runProgramInvocation)
 import Distribution.Simple.Program.Types (ConfiguredProgram)
 import Distribution.Simple.Utils (defaultTempFileOptions)

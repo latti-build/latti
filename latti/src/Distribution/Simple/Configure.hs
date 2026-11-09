@@ -27,10 +27,7 @@ module Distribution.Simple.Configure
   , computeCompatPackageKey
   , getInstalledPackages
   , getInstalledPackagesMonitorFiles
-  , getInstalledPackagesById
-  , getPackageDBContents
   , configCompiler
-  , configCompilerEx
   , configCompilerProgDb
   , computeEffectiveProfiling
   , adjustBuildOptions
@@ -43,19 +40,15 @@ module Distribution.Simple.Configure
   , platformDefines
   ) where
 
-import Control.Exception (Exception)
 import Control.Monad
 import Data.List (isPrefixOf, partition)
 import Data.Maybe (fromMaybe, mapMaybe)
 
 import Distribution.Backpack.Id
 import Distribution.Compiler
-import Distribution.InstalledPackageInfo (InstalledPackageInfo)
-import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.Simple.Compiler
-import Distribution.Simple.LocalBuildInfo
-import Distribution.Simple.PackageIndex (InstalledPackageIndex, lookupUnitId)
+import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import Distribution.Simple.PreProcess
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
@@ -312,25 +305,6 @@ getInstalledPackages logger comp mbWorkDir packageDBs progdb = do
     packageDBExists UserPackageDB = pure True
     packageDBExists GlobalPackageDB = pure True
 
--- | Like 'getInstalledPackages', but for a single package DB.
---
--- NB: Why isn't this always a fall through to 'getInstalledPackages'?
--- That is because 'getInstalledPackages' performs some sanity checks
--- on the package database stack in question.  However, when sandboxes
--- are involved these sanity checks are not desirable.
-getPackageDBContents
-  :: Logger
-  -> Compiler
-  -> Maybe (SymbolicPath CWD (Dir Pkg))
-  -> PackageDB
-  -> ProgramDb
-  -> IO InstalledPackageIndex
-getPackageDBContents logger comp mbWorkDir packageDB progdb = do
-  logDebug logger "Reading installed packages..."
-  case compilerFlavor comp of
-    GHC -> GHC.getPackageDBContents logger mbWorkDir packageDB progdb
-    -- For other compilers, try to fall back on 'getInstalledPackages'.
-    _ -> getInstalledPackages logger comp mbWorkDir [packageDB] progdb
 
 -- | A set of files (or directories) that can be monitored to detect when
 -- there might have been a change in the installed packages.
@@ -358,28 +332,6 @@ getInstalledPackagesMonitorFiles logger comp mbWorkDir packageDBs progdb platfor
           ++ prettyShow other
       return []
 
--- | Looks up the 'InstalledPackageInfo' of the given 'UnitId's from the
--- 'PackageDBStack' in the 'LocalBuildInfo'.
-getInstalledPackagesById
-  :: Exception exception
-  => Logger
-  -> LocalBuildInfo
-  -> (UnitId -> exception)
-  -- ^ Construct an exception that is thrown if a
-  -- unit-id is not found in the installed packages,
-  -- from the unit-id that is missing.
-  -> [UnitId]
-  -- ^ The unit ids to lookup in the installed packages
-  -> IO [InstalledPackageInfo]
-getInstalledPackagesById logger lbi@LocalBuildInfo{compiler = comp, withPackageDB = pkgDb, withPrograms = progDb} mkException unitids = do
-  let mbWorkDir = mbWorkDirLBI lbi
-  ipindex <- getInstalledPackages logger comp mbWorkDir pkgDb progDb
-  mapM
-    ( \uid -> case lookupUnitId ipindex uid of
-        Nothing -> dieWithException (mkException uid)
-        Just ipkg -> return ipkg
-    )
-    unitids
 
 -- | The user interface specifies the package dbs to use with a combination of
 -- @--global@, @--user@ and @--package-db=global|user|clear|$file@.
@@ -528,23 +480,6 @@ ccLdOptionsBuildInfo cflags ldflags ldflags_static =
 -- -----------------------------------------------------------------------------
 -- Determining the compiler details
 
--- | Configure the compiler and associated programs such as @hc-pkg@, @haddock@
--- and toolchain program such as @ar@, @ld@.
-configCompilerEx
-  :: Maybe CompilerFlavor
-  -> Maybe FilePath
-  -- ^ user-specified @hc@ path (optional)
-  -> Maybe FilePath
-  -- ^ user-specified @hc-pkg@ path (optional)
-  -> ProgramDb
-  -> Logger
-  -> IO (Compiler, Platform, ProgramDb)
-configCompilerEx Nothing _ _ _ _logger = dieWithException UnknownCompilerException
-configCompilerEx (Just hcFlavor) hcPath hcPkg progdb logger = do
-  (comp, maybePlatform, programDb) <- case hcFlavor of
-    GHC -> GHC.configure logger hcPath hcPkg progdb
-    _ -> dieWithException UnknownCompilerException
-  return (comp, fromMaybe buildPlatform maybePlatform, programDb)
 
 -- | Configure the compiler ONLY.
 configCompiler

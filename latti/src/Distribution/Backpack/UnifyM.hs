@@ -25,11 +25,8 @@ module Distribution.Backpack.UnifyM
   , UnitIdU' (..)
   , convertUnitId
   , convertUnitIdU
-  , ModuleSubstU
-  , convertModuleSubstU
   , convertModuleSubst
   , ModuleScopeU
-  , emptyModuleScopeU
   , convertModuleScopeU
   , ModuleWithSourceU
   , convertInclude
@@ -356,16 +353,11 @@ convertModule = convertModule' emptyMuEnv
 -----------------------------------------------------------------------
 -- Substitutions
 
--- | The mutable counterpart of an 'OpenModuleSubst'.
-type ModuleSubstU s = Map ModuleName (ModuleU s)
 
 -- | Conversion of 'OpenModuleSubst' to 'ModuleSubstU'
 convertModuleSubst :: Map ModuleName OpenModule -> UnifyM s (Map ModuleName (ModuleU s))
 convertModuleSubst = traverse convertModule
 
--- | Conversion of 'ModuleSubstU' to 'OpenModuleSubst'
-convertModuleSubstU :: ModuleSubstU s -> UnifyM s OpenModuleSubst
-convertModuleSubstU = traverse convertModuleU
 
 -----------------------------------------------------------------------
 -- Conversion from the unifiable data types
@@ -434,9 +426,6 @@ convertUnitIdU = convertUnitIdU' emptyMooEnv
 convertModuleU :: ModuleU s -> UnifyM s OpenModule
 convertModuleU = convertModuleU' emptyMooEnv
 
--- | An empty 'ModuleScopeU'.
-emptyModuleScopeU :: ModuleScopeU s
-emptyModuleScopeU = (Map.empty, Map.empty)
 
 -- | The mutable counterpart of 'ModuleScope'.
 type ModuleScopeU s = (ModuleProvidesU s, ModuleRequiresU s)

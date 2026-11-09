@@ -21,15 +21,8 @@ module Distribution.Client.IndexUtils (
     getInstalledPackages,
     indexBaseName,
     Configure.getInstalledPackagesMonitorFiles,
-    getSourcePackages,
-    getSourcePackagesMonitorFiles,
     TotalIndexState,
     getSourcePackagesAtIndexState,
-    ActiveRepos,
-    filterSkippedActiveRepos,
-    applyStrategy,
-    addIndex,
-    deprecationAwareStrategy,
     Index (..),
     RepoIndexState (..),
     PackageEntry (..),
@@ -56,7 +49,6 @@ import Distribution.Pretty (prettyShow)
 
 import qualified Codec.Archive.Tar as Tar
 import qualified Codec.Archive.Tar.Index as Tar
-import Distribution.Client.IndexUtils.ActiveRepos
 import Distribution.Client.IndexUtils.IndexState
 import Distribution.Client.IndexUtils.Timestamp
 import Distribution.Client.Types.PackageLocation
@@ -136,7 +128,6 @@ import qualified Data.Map as Map
 import qualified Data.Set as Set
 import Data.Time (diffUTCTime, getCurrentTime)
 import Data.Time.Clock.POSIX (posixDayLength)
-import Distribution.Utils.Generic (fstOf3)
 import Distribution.Utils.ModTime (getModTime)
 import Distribution.Utils.Structured (Structured (..), nominalStructure, structuredDecodeFileOrFail, structuredEncodeFile)
 import System.Directory (doesFileExist, getModificationTime, listDirectory)
@@ -157,7 +148,7 @@ import Control.Monad (unless, when)
 import Data.Binary (Binary (..), Word32)
 import Data.Foldable (for_)
 import Data.Map.Strict (Map)
-import Data.Maybe (catMaybes, fromMaybe, isNothing)
+import Data.Maybe (catMaybes, isNothing)
 import Data.Traversable (for)
 import Data.Word (Word8)
 import Distribution.Client.Errors
@@ -233,16 +224,6 @@ filterCache (IndexStateTime ts0) cache0 = (cache, IndexStateInfo{..})
     isiMaxTime = maximumTimestamp (map cacheEntryTimestamp ents)
     ents = filter ((<= ts0) . cacheEntryTimestamp) (cacheEntries cache0)
 
--- | Read a repository index from disk, from the local files specified by
--- a list of 'Repo's.
---
--- All the 'SourcePackage's are marked as having come from the appropriate
--- 'Repo'.
---
--- This is a higher level wrapper used internally in cabal-install.
-getSourcePackages :: Logger -> RepoContext -> IO SourcePackageDb
-getSourcePackages logger repoCtxt =
-    fstOf3 <$> getSourcePackagesAtIndexState logger repoCtxt Nothing Nothing
 
 -- | Variant of 'getSourcePackages' which allows getting the source
 -- packages at a particular 'IndexState'.
@@ -256,9 +237,8 @@ getSourcePackagesAtIndexState ::
     Logger ->
     RepoContext ->
     Maybe TotalIndexState ->
-    Maybe ActiveRepos ->
-    IO (SourcePackageDb, TotalIndexState, ActiveRepos)
-getSourcePackagesAtIndexState logger repoCtxt _ _
+    IO (SourcePackageDb, TotalIndexState)
+getSourcePackagesAtIndexState logger repoCtxt _
     | null (repoContextRepos repoCtxt) = do
         -- In the test suite, we routinely don't have any remote package
         -- servers, so don't bleat about it
@@ -272,9 +252,8 @@ getSourcePackagesAtIndexState logger repoCtxt _ _
                 , packageBlocks = mempty
                 }
             , headTotalIndexState
-            , ActiveRepos []
             )
-getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
+getSourcePackagesAtIndexState logger repoCtxt mb_idxState = do
     let describeState IndexStateHead = "most recent state"
         describeState (IndexStateTime time) = "historical state as of " ++ prettyShow time
 
@@ -354,40 +333,25 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
                 , rdBlocks = blocks
                 }
 
-    let activeRepos :: ActiveRepos
-        activeRepos = fromMaybe defaultActiveRepos mb_activeRepos
-
-    pkgss' <- case organizeByRepos activeRepos rdRepoName pkgss of
-        Right x -> return x
-        Left err -> logWarn logger err >> return (map (,CombineStrategyMerge) pkgss)
-
-    let activeRepos' :: ActiveRepos
-        activeRepos' =
-            ActiveRepos
-                [ ActiveRepo (rdRepoName rd) strategy
-                | (rd, strategy) <- pkgss'
-                ]
-
     let totalIndexState :: TotalIndexState
         totalIndexState =
             makeTotalIndexState IndexStateHead $
                 Map.fromList
                     [ (n, IndexStateTime ts)
-                    | (RepoData n ts _idx _prefs _blocks, _strategy) <- pkgss'
+                    | RepoData n ts _idx _prefs _blocks <- pkgss
                     , -- e.g. file+noindex have nullTimestamp as their timestamp
                     ts /= NoTimestamp
                     ]
 
     let pkgs :: PackageIndex (SourcePackage PackageLocation)
-        pkgs = foldl' (\acc (rd, s) -> addIndex acc (rdIndex rd, rdPreferences rd, s)) mempty pkgss'
+        pkgs = foldl' (\acc rd -> PackageIndex.merge acc (rdIndex rd)) mempty pkgss
 
-    -- Note: preferences combined without using CombineStrategy
     let prefs :: Map PackageName VersionRange
         prefs =
             Map.fromListWith
                 intersectVersionRanges
                 [ (name, range)
-                | (RepoData _n _ts _idx prefs' _blocks, _strategy) <- pkgss'
+                | RepoData _n _ts _idx prefs' _blocks <- pkgss
                 , Dependency name range _ <- prefs'
                 ]
 
@@ -398,10 +362,9 @@ getSourcePackagesAtIndexState logger repoCtxt mb_idxState mb_activeRepos = do
         ( SourcePackageDb
             { packageIndex = pkgs
             , packagePreferences = prefs
-            , packageBlocks = Map.fromList [(rdRepoName rd, rdBlocks rd) | (rd, _strategy) <- pkgss']
+            , packageBlocks = Map.fromList [(rdRepoName rd, rdBlocks rd) | rd <- pkgss]
             }
         , totalIndexState
-        , activeRepos'
         )
 
 -- auxiliary data used in getSourcePackagesAtIndexState
@@ -412,58 +375,6 @@ data RepoData = RepoData
     , rdPreferences :: [Dependency]
     , rdBlocks :: Map PackageId BlockNo
     }
-
--- | Fold one package index into an accumulator according to a 'CombineStrategy'.
---
--- This is the per-repository step used by 'getSourcePackagesAtIndexState' when
--- building the combined 'PackageIndex' from multiple repositories.
-applyStrategy ::
-    Package pkg =>
-    PackageIndex pkg ->
-    (PackageIndex pkg, CombineStrategy) ->
-    PackageIndex pkg
-applyStrategy acc (_, CombineStrategySkip) = acc
-applyStrategy acc (idx, CombineStrategyMerge) = PackageIndex.merge acc idx
-applyStrategy acc (idx, CombineStrategyOverride) = PackageIndex.override acc idx
-
--- | Fold one package index and its preferred-versions into an accumulator
--- according to a 'CombineStrategy'.
---
--- Like 'applyStrategy', but for 'CombineStrategyOverride' consults the
--- repo's @preferred-versions@ via 'deprecationAwareStrategy': if all
--- versions of a package are deprecated in the override repo, merge
--- semantics are used for that package instead of override semantics.
-addIndex ::
-    Package pkg =>
-    PackageIndex pkg ->
-    (PackageIndex pkg, [Dependency], CombineStrategy) ->
-    PackageIndex pkg
-addIndex acc (idx, prefs, CombineStrategyOverride) =
-    PackageIndex.overrideOrMerge (deprecationAwareStrategy idx prefsByPkg) acc idx
-  where
-    prefsByPkg =
-        Map.fromListWith
-            intersectVersionRanges
-            [(name, range) | Dependency name range _ <- prefs]
-addIndex acc (idx, _, s) = applyStrategy acc (idx, s)
-
--- | Per-package override-or-merge decision for a 'CombineStrategyOverride' repo.
---
--- Returns 'PackageIndex.Merge' when every version of the package in the
--- override index is deprecated (i.e. excluded by the repo's
--- @preferred-versions@), so that versions from earlier repos remain visible.
--- Returns 'PackageIndex.Override' otherwise.
-deprecationAwareStrategy ::
-    Package pkg =>
-    PackageIndex pkg ->
-    Map PackageName VersionRange ->
-    PackageName ->
-    PackageIndex.OverrideOrMerge
-deprecationAwareStrategy idx prefsByPkg pkgname
-    | Just pkgPrefs <- Map.lookup pkgname prefsByPkg
-    , null $ PackageIndex.lookupDependency idx pkgname pkgPrefs =
-        PackageIndex.Merge
-    | otherwise = PackageIndex.Override
 
 -- | Read a repository index from disk, from the local file specified by
 -- the 'Repo'.
@@ -542,16 +453,6 @@ getIndexFileAge repo = do
     t1 <- getCurrentTime
     return $ realToFrac (t1 `diffUTCTime` t0) / realToFrac posixDayLength
 
--- | A set of files (or directories) that can be monitored to detect when
--- there might have been a change in the source packages.
-getSourcePackagesMonitorFiles :: [Repo] -> [FilePath]
-getSourcePackagesMonitorFiles repos =
-    concat
-        [ [ indexBaseName repo <.> "cache"
-          , indexBaseName repo <.> "timestamp"
-          ]
-        | repo <- repos
-        ]
 
 -- | It is not necessary to call this, as the cache will be updated when the
 -- index is read normally. However you can do the work earlier if you like.
@@ -585,8 +486,6 @@ localNoIndex _ = False
 data PackageEntry
     = NormalPackage PackageId GenericPackageDescription ByteString BlockNo
 
-instance Package PackageEntry where
-    packageId (NormalPackage pkgid _ _ _) = pkgid
 
 ------------------------------------------------------------------------
 -- Filename and parsers for 'preferred-versions' file.
@@ -623,7 +522,7 @@ data PreferredVersionsParseError = PreferredVersionsParseError
     , preferredVersionsOriginalDependency :: String
     -- ^ Original input that produced the parser error.
     }
-    deriving (Eq, Generic, Ord, Read, Show)
+    deriving (Eq, Generic, Ord, Show)
 
 -- | Parse `preferred-versions` file, collecting parse errors that can be shown
 -- in error messages.
@@ -1174,8 +1073,6 @@ data Cache = Cache
     }
     deriving (Generic, Show)
 
-instance NFData Cache where
-    rnf = rnf . cacheEntries
 
 -- | Cache format for 'file+noindex' repositories
 newtype NoIndexCache = NoIndexCache
@@ -1183,8 +1080,6 @@ newtype NoIndexCache = NoIndexCache
     }
     deriving (Generic, Show)
 
-instance NFData NoIndexCache where
-    rnf = rnf . noIndexCacheEntries
 
 -- | Tar files are block structured with 512 byte blocks. Every header and file
 -- content starts on a block boundary.
@@ -1204,9 +1099,6 @@ instance NFData IndexCacheEntry where
     rnf (CachePackageId pkgid _ _) = rnf pkgid
     rnf (CachePreference dep _ _) = rnf dep
 
-instance NFData NoIndexCacheEntry where
-    rnf (CacheGPD gpd bs) = rnf gpd `seq` rnf bs
-    rnf (NoIndexCachePreference dep) = rnf dep
 
 cacheEntryTimestamp :: IndexCacheEntry -> Timestamp
 cacheEntryTimestamp (CachePreference _ _ ts) = ts

@@ -36,6 +36,13 @@ module Latti.Build (
     buildGraph,
     checkGraph,
     UnitStatus (..),
+
+    -- * Build outcomes
+    BuildOutcomes,
+    BuildOutcome,
+    BuildResult (..),
+    BuildFailure (..),
+    BuildFailureReason (..),
 ) where
 
 import Latti.Analysis (Source (..), UnitBuild (..))
@@ -48,27 +55,25 @@ import Latti.Export
 import Latti.Invocation (EnvValue, resolveEnvironment)
 import Latti.Logger (Logger, logDebug, logWarn)
 import Latti.Process (Stdio, detached, runProcess, terminal, withBuildLog)
+import Latti.ResponseFile (withResponseFile)
+import Latti.Tarball (extractTarGzFile)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Distribution.Client.FetchUtils (checkFetched, fetchPackage)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectBuilding.Types (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, BuildResult (..))
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
 import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride)
-import qualified Distribution.Client.Tar as Tar
-import Distribution.Client.Types.BuildResults (DocsResult (..), TestsResult (..))
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
 import Distribution.Client.Utils (ProgressPhase (..), progressMessage)
-import Distribution.Package (UnitId, installedUnitId, packageId, packageName)
+import Distribution.Package (PackageId, UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.Program.ResponseFile (withResponseFile)
 import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions, die', ordNub, removeFileForcibly, toUTF8LBS, writeFileAtomic)
 import Distribution.Utils.Path (getSymbolicPath)
 
 import Control.Concurrent.MVar
-import Control.Exception (throwIO)
+import Control.Exception (SomeException, throwIO)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
@@ -136,7 +141,7 @@ unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball
         cabalFile = parentdir </> prettyShow pkgid </> prettyShow (packageName pkgid) <.> "cabal"
     createDirectoryIfMissing True parentdir
     logDebug logger ("Extracting " ++ tarball ++ " to " ++ parentdir ++ "...")
-    Tar.extractTarGzFile parentdir (prettyShow pkgid) tarball
+    extractTarGzFile parentdir (prettyShow pkgid) tarball
     exists <- doesFileExist cabalFile
     unless exists $
         die' (tarball ++ " does not contain " ++ cabalFile)
@@ -525,7 +530,7 @@ unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
             stopped = [BuildStopped | (_, Stopped) <- failures]
          in case own ++ helpers ++ dependents ++ stopped of
                 reason : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
-                [] -> Right BuildResult{buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = logFile}
+                [] -> Right BuildResult{buildResultLogFile = logFile}
 
     -- The failure of a helper edge, followed from the producer an edge
     -- waited on to the one that failed on its own.
@@ -601,3 +606,41 @@ showReason root reason = case reason of
     InputMissing p -> rel p ++ " does not exist"
   where
     rel = relativePath root
+
+------------------------------------------------------------------------------
+-- Build outcomes: what building the plan's units came to, the outcome of
+-- each, for the failure report ("Latti.Orchestration").
+
+-- | A summary of the outcome for building a whole set of packages.
+type BuildOutcomes = Map UnitId BuildOutcome
+
+-- | A summary of the outcome for building a single package: either success
+-- or failure.
+type BuildOutcome = Either BuildFailure BuildResult
+
+-- | Information arising from successfully building a single package.
+data BuildResult = BuildResult
+    { buildResultLogFile :: Maybe FilePath
+    }
+    deriving Show
+
+-- | Information arising from the failure to build a single package.
+data BuildFailure = BuildFailure
+    { buildFailureLogFile :: Maybe FilePath
+    , buildFailureReason :: BuildFailureReason
+    }
+    deriving Show
+
+
+-- | Detail on the reason that a package failed to build.
+data BuildFailureReason
+    = DependentFailed PackageId
+    | -- | Not built: another unit's failure stopped the build, without
+      -- @--keep-going@.
+      BuildStopped
+    | GracefulFailure String
+    | ConfigureFailed SomeException
+    | BuildFailed SomeException
+    | TestsFailed SomeException
+    | InstallFailed SomeException
+    deriving Show

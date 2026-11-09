@@ -26,7 +26,6 @@ import Data.Either (partitionEithers)
 import Data.List (intercalate)
 import Data.Maybe (catMaybes)
 import Data.Word (Word8)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 import System.Exit (ExitCode(ExitSuccess))
 
@@ -61,7 +60,6 @@ newtype PkgConfigDb = PkgConfigDb (M.Map PkgconfigName (Maybe PkgconfigVersion))
      deriving (Show, Generic)
 
 instance Binary PkgConfigDb
-instance Structured PkgConfigDb
 
 -- | Query pkg-config for the list of installed packages, together
 -- with their versions. Return a `PkgConfigDb` encapsulating this

@@ -21,7 +21,6 @@ module Distribution.Client.ProjectBuilding.SetupFlags (
     setupHsBuildArgs,
     setupHsTestFlags,
     setupHsTestArgs,
-    setupHsCopyFlags,
     setupHsRegisterFlags,
 ) where
 
@@ -272,15 +271,6 @@ setupHsTestArgs :: ElaboratedConfiguredPackage -> [String]
 setupHsTestArgs elab =
     mapMaybe (showTestComponentTarget (packageId elab)) (elabTestTargets elab)
 
-setupHsCopyFlags ::
-    Cabal.CommonSetupFlags ->
-    FilePath ->
-    Cabal.CopyFlags
-setupHsCopyFlags common destdir =
-    Cabal.CopyFlags
-        { copyCommonFlags = common
-        , copyDest = toFlag (InstallDirs.CopyTo destdir)
-        }
 
 setupHsRegisterFlags ::
     ElaboratedConfiguredPackage ->

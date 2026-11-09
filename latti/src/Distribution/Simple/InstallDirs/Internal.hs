@@ -5,10 +5,7 @@ module Distribution.Simple.InstallDirs.Internal
   , PathTemplateVariable (..)
   ) where
 
-import Control.DeepSeq (NFData)
-import Data.Binary (Binary)
 import Data.List (isPrefixOf)
-import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
 data PathComponent
@@ -16,9 +13,6 @@ data PathComponent
   | Variable PathTemplateVariable
   deriving (Eq, Ord, Generic)
 
-instance Binary PathComponent
-instance NFData PathComponent
-instance Structured PathComponent
 
 data PathTemplateVariable
   = -- | The @$prefix@ path variable
@@ -72,9 +66,6 @@ data PathTemplateVariable
     BenchmarkNameVar
   deriving (Eq, Ord, Generic)
 
-instance Binary PathTemplateVariable
-instance NFData PathTemplateVariable
-instance Structured PathTemplateVariable
 
 instance Show PathTemplateVariable where
   show PrefixVar = "prefix"

@@ -27,14 +27,12 @@ module Distribution.Simple.Setup.Register
       , registerTargets
       , ..
       )
-  , emptyRegisterFlags
   , defaultRegisterFlags
   , registerCommand
-  , unregisterCommand
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import GHC.Generics (Generic, Generically (..))
+import GHC.Generics (Generic)
 
 import Distribution.Simple.Command hiding (boolOpt, boolOpt')
 import Distribution.Simple.Compiler
@@ -160,54 +158,4 @@ registerCommand =
           ]
     }
 
-unregisterCommand :: CommandUI RegisterFlags
-unregisterCommand =
-  CommandUI
-    { commandName = "unregister"
-    , commandSynopsis =
-        "Unregister this package with the compiler."
-    , commandDescription = Nothing
-    , commandNotes = Nothing
-    , commandUsage = \pname ->
-        "Usage: " ++ pname ++ " unregister [FLAGS]\n"
-    , commandDefaultFlags = defaultRegisterFlags
-    , commandOptions = \showOrParseArgs ->
-        withCommonSetupOptions
-          registerCommonFlags
-          (\c f -> f{registerCommonFlags = c})
-          showOrParseArgs
-          [ option
-              ""
-              ["user"]
-              ""
-              regPackageDB
-              (\v flags -> flags{regPackageDB = v})
-              ( choiceOpt
-                  [
-                    ( Flag UserPackageDB
-                    , ([], ["user"])
-                    , "unregister this package in the user's local package database"
-                    )
-                  ,
-                    ( Flag GlobalPackageDB
-                    , ([], ["global"])
-                    , "(default) unregister this package in the  system-wide package database"
-                    )
-                  ]
-              )
-          , option
-              ""
-              ["gen-script"]
-              "Instead of performing the unregister command, generate a script to unregister later"
-              regGenScript
-              (\v flags -> flags{regGenScript = v})
-              trueArg
-          ]
-    }
 
-emptyRegisterFlags :: RegisterFlags
-emptyRegisterFlags = mempty
-
-deriving via (Generically RegisterFlags) instance Monoid RegisterFlags
-
-deriving via (Generically RegisterFlags) instance Semigroup RegisterFlags
