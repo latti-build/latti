@@ -131,7 +131,8 @@ render = B.concat . map tokenText . toList
 `render` concatenates rather than going through a `Builder`: most tokens
 are a few bytes, and a builder's per-chunk cost would dominate.
 
-Every token's text is a slice of the input, so parsing copies nothing.
+Every token's text is a slice of the input, except a brace at the start of a
+line, which is a one-byte literal; parsing copies nothing else.
 Indentation and end-of-file are tokens to the parser, but they consume no
 bytes of their own beyond whitespace, so here they are not tokens at all:
 indentation is a `Space` that follows a `Newline`, and the file ends where
@@ -244,7 +245,7 @@ data FieldItem tok = FieldItem
 data Value tok
   = LayoutValue [tok]                      -- Line and trivia tokens, any number of lines
   | BracedValue [tok] (Braced tok [tok])   -- trivia before '{'; '{', Line and trivia tokens, '}'
-  | InlineValue [tok]                      -- non-layout context: Space tokens and at most one Line
+  | InlineValue [tok]                      -- non-layout context: at most one Line, and the trivia before it
 
 data Braced tok a = Braced
   { bracedOpen   :: tok                    -- OpenBrace
@@ -841,7 +842,9 @@ The test plan follows the repository's rule: test a set by enumerating it.
   - insert and delete a value line in every field, the same way;
   - delete every item, one at a time, and require `checkedRender` to succeed.
 
-  That is a few million further parses, which is minutes, not hours. Any
+  That is tens of millions of further parses: the run over the index of
+  2026-10-12 checks 16,894,013 edits and takes about an hour and three
+  quarters (README, "Cursors and paths"). Any
   failure of the direct check is a style-inference bug.
 - **Golden tests:** the examples of §11, plus one per placement rule, each
   pinning the shape of a document: which node holds which token.
@@ -1006,7 +1009,7 @@ data Pred
   = At Int                     -- [i]: the i-th of the step's items, zero-based, in document order
   | AtLast                     -- [last()]
   | Has Path                   -- [path]: the path, from the item, yields something
-  | Args [ByteString]          -- [args = …]: a section whose projected arguments are exactly these
+  | Args [ByteString]          -- [args(…)]: a section whose projected arguments are exactly these
   | Where (Item Token -> Bool) -- the escape hatch; prints as [?]
 
 select     :: Path -> Document Token -> [Cursor]
@@ -1193,7 +1196,7 @@ the focus lands.
 | `toml_edit`, Go `modfile`, `buildozer` | lookup by key path | not applicable: names repeat, so a path is positions or a walk |
 | `zippers`, `Control.Zipper` | generic zippers over lenses | not used: no dependencies, and two container kinds make a hand-written one about a hundred lines |
 
-### Not in this proposal
+### Not built
 
 - **A string syntax for paths.** `showPath` prints; nothing parses. A
   parser is a small addition if a command-line surface wants

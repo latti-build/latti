@@ -86,7 +86,8 @@ SectionArg ann ::=  SecArgName  ann ByteString   -- identifier or dotted number 
                  |  SecArgOther ann ByteString   -- operators, parentheses, etc.
 
 Name ann       ::=  Name ann ByteString
-                    -- Invariant: the ByteString is lower-case ASCII.
+                    -- Invariant: the ByteString has been lower-cased by mkName (below);
+                    -- it need not be ASCII.
 ```
 
 The type parameter `ann` is an annotation; `readFields` instantiates it to `Position` (a
@@ -94,8 +95,11 @@ The type parameter `ann` is an annotation; `readFields` instantiates it to `Posi
 
 Key points a reimplementation must reproduce:
 
-* **Field names are normalised to lower case** on construction (`mkName` maps ASCII
-  upper-case to lower-case). Section names are also `Name`s and so are likewise lower-cased.
+* **Field names are normalised to lower case** on construction: `mkName` lower-cases each
+  byte read as a Latin-1 character (`Data.ByteString.Char8.map toLower`). Besides `A`–`Z`
+  that changes the bytes 0xC0–0xDE other than 0xD7, each by 0x20, so a UTF-8 name is altered
+  byte-wise: `É` (0xC3 0x89) becomes 0xE3 0x89. Section names are also `Name`s and so are
+  likewise lower-cased.
 * A `Field`'s value is a *list of lines*; the parser stores each physical line separately and
   does **not** join them, strip further whitespace, or interpret escapes.
 * A quoted-string section argument (`SecArgStr`) has its surrounding quotes removed by the
@@ -285,13 +289,18 @@ The lexer (and one post-parse pass) accumulate non-fatal warnings:
 |-------------------------------|---------------|
 | `LexWarningBOM`               | a UTF-8 BOM appears at the start of the file |
 | `LexWarningNBSP`              | a non-breaking space (`0xC2 0xA0`) is used as whitespace |
-| `LexWarningTab`               | a tab is used in leading whitespace |
+| `LexWarningTab`               | a tab is in the indentation of a line that holds a token, in section context or in a layout field value (not on a blank line, before a comment, or inside a braced value) |
 | `LexBraces`                   | brace syntax (`{`/`}`) is used to delimit a field/section |
 | `LexInconsistentIndentation` | (post-parse) sibling fields/sections in one block start at different columns |
 
-Warnings are reported in source order. Multiple occurrences of one warning type are coalesced
-into a single warning listing all positions. `LexBraces` is recorded but **not** surfaced as a
-user-visible warning (it is dropped when converting to public warnings).
+`readFields'` returns one `LexWarning` per occurrence: the lexer's in source order, then the
+indentation check's. Nothing is reported for the whitespace after the last token of the file:
+the reference lexes it only as the end-of-file lookahead, whose warnings the parser never reads,
+so `a: 1\n\t` gives no tab warning.
+
+Coalescing happens a layer up. `toPWarnings` (package-description layer) groups the warnings
+by type, in order of type, into one warning per type listing all positions, and drops
+`LexBraces`, which is therefore never shown to a user.
 
 ---
 
@@ -304,6 +313,7 @@ In the productions below the terminals are tokens:
 * `arg`   = a section argument: `TokSym`, `TokStr`, or `TokOther`;
 * `line`  = a single `TokFieldLine`;
 * `content` = zero or more `TokFieldLine`;
+* `line'` = a single `TokFieldLine`, lexed in braces mode;
 * `'{'`, `'}'`, `':'` = the corresponding tokens.
 
 ### Conceptual grammar
@@ -319,7 +329,7 @@ SecElemLayout  ::= FieldLayout | FieldBraces | SectionLayout | SectionBraces
 SecElemBraces  ::= FieldInline | FieldBraces |                 SectionBraces
 FieldLayout    ::= name ':' line? ('\n' line)*
 FieldBraces    ::= name ':' '\n'? '{' content '}'
-FieldInline    ::= name ':' content
+FieldInline    ::= name ':' line'?
 SectionLayout  ::= name arg* SecElems
 SectionBraces  ::= name arg* '\n'? '{' SecElems '}'
 ```
@@ -345,7 +355,7 @@ FieldLayoutOrBraces   ::= '\n'? '{' content '}'
                         | line? ('\n' line)*
 
 FieldInlineOrBraces   ::= '\n'? '{' content '}'
-                        | content
+                        | line'?
 
 SectionLayoutOrBraces ::= '\n'? '{' SecElems '\n'? '}'
                         | SecElems
@@ -359,6 +369,12 @@ use braces or inline form.
 
 `content` in a field context is a run of `TokFieldLine` lexed in braces mode; `line` is a single
 `TokFieldLine` lexed in layout mode (see [lexer modes](#lexer-modes)).
+
+An inline field takes at most one line (`line'?`; the reference reads it with `option []`).
+Because the braces-mode lexer skips newlines, blank lines and comment lines, that line may
+start on a later line: in `library { a:` followed by ` x }`, `a` has the value line `x ` at
+row 2. The grammar comment in `Cabal-syntax`'s `Parser.hs` writes `content` for both
+alternatives of `FieldInlineOrBraces`; the parser it documents takes at most one line.
 
 ### The `{` disambiguation rule
 
@@ -421,9 +437,8 @@ Source: `Cabal-syntax/src/Distribution/Fields/Lexer.x` (an Alex specification) a
 * **`lexToken`** runs one step of `alexScan`, advances the position by the matched byte length,
   updates the input, and dispatches the matched action (skipping `AlexSkip` matches such as
   whitespace/comments). `AlexEOF`/`AlexError` produce `EOF`/`LexicalError`.
-* **`checkPosition`** is a vestigial no-op (`checkPosition _ _ _ _ = return ()`). It was the hook
-  for an optional, never-enabled debug cross-check of byte-vs-character positions; the debug code
-  has been removed, leaving the no-op so the call site in `lexToken` is unchanged.
+* **`checkPosition`** is a no-op unless `Cabal-syntax` is built with `CABAL_PARSEC_DEBUG`, in
+  which case it traces tokens whose byte and character positions disagree.
 * **Entry points for the parser.** `mkLexState` builds the initial state (position `1:1`, start
   code `0`, no warnings); `lexToken` produces the next token; `setStartCode`/`getStartCode` and
   the exported mode constants `bol_section`, `in_section`, `in_field_layout`, `in_field_braces`
@@ -634,8 +649,6 @@ own line is handled the same way (`spacetab* "}"` → `CloseBrace`, no `Indent`)
   as-is, including any backslash escapes.
 * **Tabs** are accepted as leading whitespace but warned about (`LexWarningTab`); a source `TODO`
   notes that disallowing tabs as leading space is desirable.
-* **`checkPosition` is a no-op** in the current code (its debug body was removed); it performs no
-  validation.
 * **Dead remnant:** `describeToken` contains a commented-out `SemiColon` case; there is no
   semicolon token in the grammar.
 * **Grammar-comment nuance:** the *conceptual* grammar's `SectionBraces` omits the `'\n'?` before
@@ -658,7 +671,7 @@ list. It is summarised here only for orientation:
 Condition  ::= CondOr
 CondOr     ::= CondAnd ('||' CondAnd)*
 CondAnd    ::= Cond    ('&&' Cond)*
-Cond       ::= 'true' | 'false'                       -- case-insensitive
+Cond       ::= 'true' | 'True' | 'false' | 'False'
              | '(' CondOr ')'
              | '!' Cond
              | 'os'   '(' OsName ')'
