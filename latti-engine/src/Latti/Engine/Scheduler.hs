@@ -14,9 +14,11 @@
 -- fetches those too. Everything else is applicative, and fetched at once.
 --
 -- Failure is a value. An action that throws, or does not write an output,
--- fails; its dependents do not run and are reported as skipped for it;
--- everything else goes on. Nothing is recorded for a failed action, so it
--- runs again next time.
+-- fails; its dependents do not run and are reported as skipped for it.
+-- With 'configKeepGoing' everything else goes on. Without it, the first
+-- failure stops the build: actions already running finish, and every
+-- action that would start after it is reported 'Stopped' instead. Nothing
+-- is recorded for a failed or stopped action, so it runs next time.
 module Latti.Engine.Scheduler (
     -- * Building
     Config (..),
@@ -51,6 +53,8 @@ import Latti.Engine.Trace
 data Config k = Config
     { configJobs :: Int
     -- ^ How many actions may run at once.
+    , configKeepGoing :: Bool
+    -- ^ Whether actions that do not depend on a failure still run after it.
     , configEvent :: Event k -> IO ()
     -- ^ Told of every action's fate as it is decided, from the thread
     -- that decided it.
@@ -82,6 +86,9 @@ data Failure k
       UnknownKey k
     | -- | The build was interrupted while it ran.
       Interrupted
+    | -- | Not run: an earlier failure stopped the build, and
+      -- 'configKeepGoing' was off.
+      Stopped
     deriving (Show)
 
 -- | What happened to every key the build visited.
@@ -101,6 +108,9 @@ data Env k a = Env
     , envTraces :: TVar (Traces k)
     , envFiles :: FileDigests
     , envJobs :: QSem
+    , envStopped :: TVar Bool
+    -- ^ Set by the first failure unless 'configKeepGoing'; no action
+    -- starts once it is.
     }
 
 -- | Bring the targets up to date. Returns what happened to every key it
@@ -114,6 +124,7 @@ build config rules g Database{databaseTraces, databaseFiles} targets = do
             <*> newTVarIO databaseTraces
             <*> newFileDigests databaseFiles
             <*> newQSem (max 1 (configJobs config))
+            <*> newTVarIO False
     _ <- forConcurrently targets (fetchKey env [])
     outcomes <- readTVarIO (envOutcomes env)
     traces <- readTVarIO (envTraces env)
@@ -126,6 +137,7 @@ fetchPath env stack path = case producer (envGraph env) path of
     Just k ->
         fetchKey env stack k >>= \case
             Left (Cycle c) -> return (Left (Cycle c))
+            Left Stopped -> return (Left Stopped)
             Left _ -> return (Left (Upstream k))
             Right outs -> case Map.lookup (normalise path) outs of
                 Just d -> return (Right d)
@@ -163,7 +175,7 @@ fetchKey env@Env{envSlots} stack k
 -- | The task of one key: inputs, verdict, run. Its outcome is recorded and
 -- reported here, the one place that knows it.
 runTask :: forall k a. Ord k => Env k a -> [k] -> k -> IO (Either (Failure k) Outputs)
-runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, envFiles, envJobs} stack k =
+runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, envFiles, envJobs, envStopped} stack k =
     case lookupAction envGraph k of
         Nothing -> finish (Left (UnknownKey k))
         Just a -> do
@@ -194,11 +206,20 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                             report Fresh
                             return (Right outs)
                         Rebuild reason -> do
-                            configEvent envConfig (Started k reason)
-                            ran <- bracket_ (waitQSem envJobs) (signalQSem envJobs) (trySync (ruleRun rules a))
+                            -- Whether the build has stopped is asked once
+                            -- the job is held: a failure may land while
+                            -- this action waits for one.
+                            ran <- bracket_ (waitQSem envJobs) (signalQSem envJobs) $ do
+                                stopped <- readTVarIO envStopped
+                                if stopped
+                                    then return Nothing
+                                    else do
+                                        configEvent envConfig (Started k reason)
+                                        Just <$> trySync (ruleRun rules a)
                             case ran of
-                                Left e -> finish (Left (ActionFailed e))
-                                Right () -> do
+                                Nothing -> finish (Left Stopped)
+                                Just (Left e) -> finish (Left (ActionFailed e))
+                                Just (Right ()) -> do
                                     discovered <- map normalise <$> ruleDiscovered rules a
                                     recorded <- recordRun envFiles inputs (map normalise (ruleOutputs rules a)) discovered
                                     case recorded of
@@ -215,8 +236,14 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
         f : _ -> Just f
         [] -> Nothing
 
+    -- A failure stops the build before it is reported, so that whoever
+    -- hears of it sees the build stopped.
     finish :: Either (Failure k) Outputs -> IO (Either (Failure k) Outputs)
     finish r = do
+        case r of
+            Left Stopped -> return ()
+            Left _ | not (configKeepGoing envConfig) -> atomically (writeTVar envStopped True)
+            _ -> return ()
         report (either Failed (const Rebuilt) r)
         return r
 

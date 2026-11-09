@@ -48,6 +48,9 @@ instance Exception BuildFailure
 -- | Detail on the reason that a package failed to build.
 data BuildFailureReason
     = DependentFailed PackageId
+    | -- | Not built: another unit's failure stopped the build, without
+      -- @--keep-going@.
+      BuildStopped
     | GracefulFailure String
     | DownloadFailed SomeException
     | UnpackFailed SomeException

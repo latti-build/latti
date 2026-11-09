@@ -7,11 +7,14 @@
 -- reruns exactly the dependents; early cutoff stops at an action whose
 -- output did not change; an edge file adds inputs; two demands of one key
 -- share one run; a failure skips its dependents and nothing else, and is
--- not recorded; a discovered input reruns its action; a deleted output is
+-- not recorded; without keep-going, a failure stops actions that have not
+-- started, and with it they run; a discovered input reruns its action; a
+-- deleted output is
 -- rebuilt; an order-only input is awaited but not traced; and the dry run
 -- says what the build would do. Then the graph's refusals.
 module Main (main) where
 
+import Control.Concurrent.MVar
 import Control.Exception (throwIO, try)
 import Control.Monad (unless)
 import Data.Char (toUpper)
@@ -51,12 +54,16 @@ data Op
       ConcatWith FilePath
     | -- | Throw.
       Fail
+    | -- | Wait until @bad@ has failed, then concat: an action already
+      -- running when a failure stops the build.
+      Gate
 
 -- | A log of what ran, in order, and how often.
-data Runs = Runs {runOrder :: IORef [String], runCounts :: IORef (Map String Int)}
+-- The gate is opened when @bad@ is reported failed.
+data Runs = Runs {runOrder :: IORef [String], runCounts :: IORef (Map String Int), runGate :: MVar ()}
 
 rules :: Runs -> Rules String Toy
-rules Runs{runOrder, runCounts} =
+rules Runs{runOrder, runCounts, runGate} =
     Rules
         { ruleKey = toyKey
         , ruleInputs = toyInputs
@@ -83,6 +90,9 @@ rules Runs{runOrder, runCounts} =
             Upper -> writeFile out . map toUpper . concat =<< mapM readFile' (take 1 (toyInputs t))
             ConcatWith extra -> writeFile out . concat =<< mapM readFile' (toyInputs t ++ added ++ [extra])
             Fail -> throwIO (userError ("action " ++ toyKey t ++ " fails on purpose"))
+            Gate -> do
+                readMVar runGate
+                writeFile out . concat =<< mapM readFile' (toyInputs t)
 
 -- | The graph: sources a, b, c, list and hidden; actions on them.
 --
@@ -91,6 +101,7 @@ rules Runs{runOrder, runCounts} =
 -- > th   = a ++ hidden (discovered)  ord = a, after cat
 -- > sem  = b;  s1 = sem.txt;  s2 = sem.txt
 -- > bad fails;  after-bad = bad.txt
+-- > gate = c, once bad failed;  after-gate = gate.txt
 toys :: FilePath -> [Toy]
 toys dir =
     [ plain "cat" [f "a.txt", f "b.txt"] (f "cat.txt") Concat
@@ -106,6 +117,8 @@ toys dir =
     , plain "bad" [f "a.txt"] (f "bad.txt") Fail
     , plain "after-bad" [f "bad.txt"] (f "after-bad.txt") Concat
     , plain "no-source" [f "missing.txt"] (f "no-source.txt") Concat
+    , plain "gate" [f "c.txt"] (f "gate.txt") Gate
+    , plain "after-gate" [f "gate.txt"] (f "after-gate.txt") Concat
     ]
   where
     f = (dir </>)
@@ -129,11 +142,19 @@ data World = World
 -- | Build the targets with the database on disk, as latti would: load, build,
 -- save. Returns the outcomes and the keys that ran, in order.
 buildWorld :: World -> [String] -> IO (Result String, [String])
-buildWorld World{wDir, wRules, wGraph, wRuns, wEvents} targets = do
+buildWorld = buildWorldWith True
+
+buildWorldWith :: Bool -> World -> [String] -> IO (Result String, [String])
+buildWorldWith keepGoing World{wDir, wRules, wGraph, wRuns, wEvents} targets = do
     writeIORef (runOrder wRuns) []
     writeIORef wEvents []
     db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> "db")
-    let config = Config{configJobs = 4, configEvent = \e -> atomicModifyIORef' wEvents (\es -> (e : es, ()))}
+    let event e = do
+            atomicModifyIORef' wEvents (\es -> (e : es, ()))
+            case e of
+                Finished "bad" (Failed _) -> () <$ tryPutMVar (runGate wRuns) ()
+                _ -> return ()
+        config = Config{configJobs = 4, configKeepGoing = keepGoing, configEvent = event}
     (result, db') <- build config wRules wGraph db targets
     saveDatabase (wDir </> "db") db'
     ran <- reverse <$> readIORef (runOrder wRuns)
@@ -172,7 +193,7 @@ main = do
     _ <- try (removeDirectoryRecursive dir) :: IO (Either IOError ())
     createDirectory dir
     mapM_ (\(name, text) -> writeFile (dir </> name) text) sources
-    runs <- Runs <$> newIORef [] <*> newIORef Map.empty
+    runs <- Runs <$> newIORef [] <*> newIORef Map.empty <*> newEmptyMVar
     events <- newIORef []
     let r = rules runs
     g <- either (\e -> fail ("graph: " ++ show e)) return (graph r (toys dir))
@@ -210,6 +231,7 @@ cases =
     , discoveredInput
     , edgeFileAddsInputs
     , failureSkipsDependents
+    , failureStopsTheBuild
     , deletedOutput
     , missingSource
     , dryRun
@@ -339,6 +361,26 @@ failureSkipsDependents w = do
         , ("bad ran again", n2 == n1 + 1 && maybe False (\case Failed _ -> True; _ -> False) (Map.lookup "bad" result2))
         ]
 
+-- | Without keep-going, bad's failure stops after-gate, which could only
+-- start after it: gate waits for the failure. gate, if it started first,
+-- finishes. With keep-going, after-gate runs, and bad still fails.
+failureStopsTheBuild :: World -> IO Bool
+failureStopsTheBuild w = do
+    (result1, ran1) <- buildWorldWith False w ["bad", "after-gate"]
+    (result2, ran2) <- buildWorldWith True w ["bad", "after-gate"]
+    let failedWith result k p = case Map.lookup k result of
+            Just (Failed f) -> p f
+            _ -> False
+        isStopped = \case Stopped -> True; _ -> False
+    checkAll
+        "keep-going"
+        [ ("stopped: after-gate stopped", failedWith result1 "after-gate" isStopped)
+        , ("stopped: after-gate did not run, ran " ++ show ran1, "after-gate" `notElem` ran1)
+        , ("stopped: gate finished or never started", if "gate" `elem` ran1 then outcomeIs result1 "gate" isRebuilt else failedWith result1 "gate" isStopped)
+        , ("keep going: after-gate rebuilt, ran " ++ show ran2, outcomeIs result2 "after-gate" isRebuilt && "after-gate" `elem` ran2)
+        , ("keep going: bad failed", failedWith result2 "bad" (\case ActionFailed _ -> True; _ -> False))
+        ]
+
 -- | up.txt is deleted: up reruns for the missing output, both stays fresh.
 deletedOutput :: World -> IO Bool
 deletedOutput w@World{wDir} = do
@@ -380,7 +422,7 @@ dryRun w = do
 -- | The graph refuses two producers of one path and a static cycle.
 graphRefusals :: IO Bool
 graphRefusals = do
-    let r = rules (Runs undefined undefined)
+    let r = rules (Runs undefined undefined undefined)
         toy k ins out = Toy k ins [] [out] Nothing Concat
         twoWriters = graph r [toy "x" ["a"] "out", toy "y" ["b"] "out"]
         cycle3 = graph r [toy "x" ["y.o"] "x.o", toy "y" ["z.o"] "y.o", toy "z" ["x.o"] "z.o"]

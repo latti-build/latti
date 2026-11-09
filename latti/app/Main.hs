@@ -119,7 +119,7 @@ options =
         ""
         ["keep-going"]
         (NoArg (\f -> Right f{flagKeepGoing = True}))
-        "Keep building other packages after one fails."
+        "Keep building what does not depend on a failure, instead of stopping at the first one."
     , Option
         ""
         ["offline"]

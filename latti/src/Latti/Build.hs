@@ -495,6 +495,7 @@ buildGraph logger settings env db g = do
     let config =
             Config
                 { configJobs = buildSettingNumJobs settings
+                , configKeepGoing = buildSettingKeepGoing settings
                 , configEvent = \case
                     Started k reason -> logDebug logger (describe k ++ ": " ++ showReason (graphRoot g) reason)
                     Finished k (Failed failure) -> logDebug logger (describe k ++ " failed: " ++ show failure)
@@ -511,7 +512,8 @@ buildGraph logger settings env db g = do
 -- fails with the first of its edges that failed on its own, or of the
 -- helper edges they waited on, which no other unit's report would name;
 -- one whose edges only waited on another unit's failure did not build
--- because of that dependency.
+-- because of that dependency, and one whose edges were stopped by a
+-- failure elsewhere was not built.
 unitOutcomes :: Runtime -> Graph FilePath -> Result EdgeKey -> BuildOutcomes
 unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
     Map.fromList
@@ -530,7 +532,8 @@ unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
                 , Just (dep, _) <- [Map.lookup k (rtUnitOf rt)]
                 , installedUnitId dep /= installedUnitId unit
                 ]
-         in case own ++ helpers ++ dependents of
+            stopped = [BuildStopped | (_, Stopped) <- failures]
+         in case own ++ helpers ++ dependents ++ stopped of
                 reason : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
                 [] -> Right BuildResult{buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = logFile}
 
@@ -552,6 +555,7 @@ unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
         UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ k))
         Interrupted -> Just (GracefulFailure "interrupted")
         Upstream _ -> Nothing
+        Stopped -> Nothing
 
     -- The phase the report names, from the kind of edge.
     phase Edge{edgeRule, edgeDescription} ex
