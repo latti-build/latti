@@ -351,8 +351,9 @@ pinCases =
         "pin: other bytes"
         (Left "pkg-1.0: the .cabal file in the index does not match the hash in latti.lock")
         (against (SourceHackage (HackagePin 0 emptyHash emptyHash)))
-    , -- A local package that left the project, taken from the index in its
-      -- place at the same version: the lock pinned nothing of it.
+    , -- A workspace package given by path that left the project, taken from
+      -- the index in its place at the same version: the lock pinned nothing
+      -- of it.
       check "pin: a path package that left the project" (Right ()) (against (SourcePath "../pkg"))
     , check
         "pin: a git package"

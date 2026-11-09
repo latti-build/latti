@@ -12,9 +12,9 @@ plan from the lock has the solver's unit ids. The buildable projects but
 same plan before a build and after it, and a build with the project's
 files and the unpacked dependencies under `.latti/src` made read-only
 succeeds (on Windows a read-only directory stops nothing, so that check
-is weaker there). Each project ends by deleting
-its `.latti` and running `latti lock --locked`, which must not solve.
-`with-split` then gains a dependency (`splitmix`) and a tighter bound on
+is weaker there). Each buildable project also deletes its `.latti` and
+runs `latti lock --locked`, which must not solve. After that, `with-split`
+gains a dependency (`splitmix`) and a tighter bound on
 `split`, which the lock does not fit: `build --locked` must refuse without
 solving, and `latti lock` must solve around the lock, adding `splitmix`
 without moving `split`, then moving `split` without moving `splitmix`.
@@ -42,7 +42,7 @@ unit's build included, starts empty each time. It is not part of `cabal test`.
 | `with-split` | a library with a generated `Paths_with_split` among its modules, an executable and a test suite depending on `split` from Hackage: a dependency's build, the project's build, and running a test; `latti run` on the executable, with no program, on the test suite, with an exit status passed through, and after a source change, standard output holding only the program's |
 | `backpack` | a signature, an implementation and an executable that instantiates the signature: mix-in linking and `instantiateInstallPlan`; then a hand-set index state in the lock, between two index entries (accepted and kept as written) and past the newest one (refused) |
 | `configure` | `build-type: Configure`, in-library: the configure action runs the package's `configure` script for the library unit and the executable unit, and the `.buildinfo` it writes reaches both; after a source edit the build skips configure and still merges the `.buildinfo` of the last run |
-| `discovered` | what the build learns only by running (DESIGN.md §11): a header a module includes through CPP, reported by `ghc -M`; a file a Template Haskell splice declares with `addDependentFile`, read from the interface dump; a header a C source includes, from the C compiler's dependency file. Each edit rebuilds the library and relinks the executable, whose own sources did not change, through the db's stamp; an edit to a file nothing reads leaves the build up to date. The export tracks the two headers, not the splice's file |
+| `discovered` | what the build learns only by running (DESIGN.md §11): a header a module includes through CPP, reported by the module graph (the dependency plugin, or `ghc -M` where the plugin cannot run); a file a Template Haskell splice declares with `addDependentFile`, read from the interface dump; a header a C source includes, from the C compiler's dependency file. Each edit rebuilds the library and relinks the executable, whose own sources did not change, through the db's stamp; an edit to a file nothing reads leaves the build up to date. The export tracks the two headers, not the splice's file |
 | `custom` | `build-type: Custom` with `setup-depends: base, Cabal`: the external Setup executable, compiled against a Cabal built as a dependency |
 | `hooks` | `build-type: Hooks` with `setup-depends: base, Cabal-hooks`: `SetupHooks.hs` beside the generated Setup, which is compiled against the setup dependencies plus the Cabal that `Cabal-hooks` brings into the setup closure, both built as dependencies |
 | `custom-no-setup` | `build-type: Custom` without a `custom-setup` stanza, in a `cabal-version: >=1.10` file (from 1.24 on, the parser already refuses one): planning refuses it, naming the package and the fix |

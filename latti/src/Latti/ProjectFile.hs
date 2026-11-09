@@ -67,9 +67,10 @@ data ProjectFile = ProjectFile
 
 -- | One entry of @packages:@.
 data PackageEntry
-    = -- | A local package: a directory holding a @.cabal@ file, or a @.cabal@
-      -- file itself. Relative to the project file's directory unless absolute.
-      -- Returned exactly as written; nothing is resolved or checked on disk.
+    = -- | A package by path: a directory holding a @.cabal@ file, or a
+      -- @.cabal@ file itself. Relative to the project file's directory
+      -- unless absolute. Returned exactly as written; nothing is resolved or
+      -- checked on disk.
       LocalPackage FilePath
     | -- | @hackage:NAME@ or @hackage:NAME\@VERSION@: a package by name from the
       -- index, with an optional exact version.
@@ -194,7 +195,7 @@ packagesField ls =
 packageEntry :: Int -> String -> Either ProjectFileError PackageEntry
 packageEntry row entry
     -- cabal-install reads a quoted entry as a Haskell string literal, so that a
-    -- path may contain spaces. Lattice does not, yet; taking the quotes as part
+    -- path may contain spaces. Lattice does not: taking the quotes as part
     -- of a path would point somewhere else without saying so.
     | take 1 entry == "\"" = failWith "quoted entries are not supported yet"
     | Just scheme <- urlScheme entry =

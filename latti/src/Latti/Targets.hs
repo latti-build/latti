@@ -1,11 +1,11 @@
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | Command-line targets for @latti build@, @latti test@ and @latti run@:
--- their syntax, and their resolution against the project packages of an
--- elaborated plan.
+-- | Command-line targets for @latti build@, @latti test@, @latti plan@ and
+-- @latti run@: their syntax, and their resolution against the workspace
+-- packages of an elaborated plan.
 --
--- The project packages are the local ones and the ones listed by name in
--- @packages:@ (@hackage:NAME@). Both are targets (@DESIGN.md@ §4); a
+-- The workspace packages are those given by path and those listed by name
+-- in @packages:@ (@hackage:NAME@). Both are targets (@DESIGN.md@ §4); a
 -- package by name is built like any dependency, and only its libraries
 -- and executables are available, since dependencies' test suites and
 -- benchmarks are never built.
@@ -13,7 +13,7 @@
 -- This replaces cabal-install's @TargetSelector@ and the target-resolution
 -- half of @ProjectOrchestration@. The syntax is deliberately small:
 --
--- > PKG              every component of the project package PKG
+-- > PKG              every component of the workspace package PKG
 -- > PKG:lib          the main library of PKG
 -- > PKG:NAME         the component of PKG called NAME, whatever its kind
 -- > PKG:KIND:NAME    the component of kind KIND called NAME
@@ -23,8 +23,8 @@
 -- main library. The keyword wins in @PKG:lib@: a component that is literally
 -- called @lib@ has to be written @PKG:KIND:lib@.
 --
--- There are no directory, file or module targets, and only project packages
--- can be targets.
+-- There are no directory, file or module targets, and only workspace
+-- packages can be targets.
 module Latti.Targets (
     Target (..),
     parseTarget,
@@ -145,25 +145,25 @@ renderTarget (TargetComponent pn c) = renderComponent pn c
 
 type Avail = AvailableTarget (UnitId, ComponentName)
 
--- | One component of a local package, with every instance of it in the plan
--- (normally exactly one).
+-- | One component of a workspace package, with every instance of it in the
+-- plan (normally exactly one).
 data Component = Component
     { componentPackage :: PackageName
     , componentName :: ComponentName
     , componentInstances :: [Avail]
     }
 
--- | The components of the project's packages, and the names of the
--- packages in the plan that are not project packages.
+-- | The components of the workspace packages, and the names of the
+-- packages in the plan that are not workspace packages.
 data PlanIndex = PlanIndex
     { localComponents :: Map PackageName [Component]
-    -- ^ Every project package, including those without any component.
+    -- ^ Every workspace package, including those without any component.
     , nonLocalPackages :: Set PackageName
     }
 
--- | Index the plan with 'availableTargets'. A package is local when its
--- elaborated configuration says so ('elabLocalToProject'); this is decided by
--- the planner, not here. The packages named in @packages:@ are passed in.
+-- | Index the plan with 'availableTargets'. Which packages were given by
+-- path the planner decides ('elabLocalToProject'), not this module; the
+-- packages named in @packages:@ are passed in.
 indexPlan :: Set PackageName -> ElaboratedInstallPlan -> PlanIndex
 indexPlan named plan =
     PlanIndex
@@ -286,9 +286,9 @@ selectBuildTargets named plan targets = do
     emptyTarget (Just t) = "target '" ++ renderTarget t ++ "' selects no buildable component."
 
 -- | Selection for @test@: the test suites among what the targets refer to.
--- With no targets, every test suite of every project package. Explicitly named
--- components that are not test suites are dropped with a note. The selection
--- may be empty; the caller reports that.
+-- With no targets, every test suite of every workspace package. Explicitly
+-- named components that are not test suites are dropped with a note. The
+-- selection may be empty; the caller reports that.
 selectTestTargets :: Set PackageName -> ElaboratedInstallPlan -> [Target] -> Either [String] TargetSelection
 selectTestTargets named plan targets = do
     groups <- resolveAll (indexPlan named plan) targets
@@ -390,7 +390,7 @@ pickAll wanted resolved =
 ------------------------------------------------------------------------------
 -- What @latti run@ runs
 
--- | An executable or test suite of a project package, with its unit in the
+-- | An executable or test suite of a workspace package, with its unit in the
 -- plan: something @latti run@ can run.
 data Runnable = Runnable
     { runnablePackage :: PackageName
@@ -402,7 +402,7 @@ data Runnable = Runnable
 renderRunnable :: Runnable -> String
 renderRunnable r = renderComponent (runnablePackage r) (runnableComponent r)
 
--- | The buildable executables of the project packages, the components a bare
+-- | The buildable executables of the workspace packages, the components a bare
 -- name on @latti run@'s command line can mean.
 projectExecutables :: Set PackageName -> ElaboratedInstallPlan -> [Runnable]
 projectExecutables named plan =
@@ -467,7 +467,7 @@ runnableSelection r = mkSelection [([(runnableUnit r, runnableComponent r)], [])
 
 -- | Selection for @latti run@ with a command that is not a project
 -- executable (DESIGN.md §13): the libraries and executables of every
--- project package, and the libraries the test suites and benchmarks
+-- workspace package, and the libraries the test suites and benchmarks
 -- depend on, since the environment exposes them, but not the test suites
 -- and benchmarks themselves. Unlike 'selectBuildTargets' it may be empty.
 selectEnvironmentTargets :: Set PackageName -> ElaboratedInstallPlan -> Either [String] TargetSelection

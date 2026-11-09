@@ -39,8 +39,9 @@ data Rule = Rule
 
 -- | The rules of a dependency file in Make's syntax, as GCC, Clang and
 -- @ghc -M@ write it: a line continued by a backslash at its end; a space
--- in a path escaped by a backslash and a dollar doubled; a comment from
--- @#@ to the end of the line; the targets ending at the first word that
+-- or @#@ in a path escaped by a backslash and a dollar doubled; a line
+-- whose first non-blank character is @#@ a comment (a @#@ later in a line
+-- is not); the targets ending at the first word that
 -- ends in a colon, or a colon of its own, so that a drive letter
 -- (@C:/x@) is not taken for the separator.
 parseMakefile :: String -> [Rule]

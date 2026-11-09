@@ -4,7 +4,8 @@
 --
 -- Deliberately small, and written from scratch with "System.Console.GetOpt":
 -- cabal-install's command-line machinery is not carried over. Every command
--- takes the same options, and options may appear anywhere after the command.
+-- takes the same options. They may appear anywhere after the command,
+-- except in @run@, where they end at the program.
 module Main (main) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
@@ -98,7 +99,7 @@ options =
         "j"
         ["jobs"]
         (OptArg setJobs "N")
-        "Build up to N packages in parallel. -j alone uses one job per CPU; the default is 1."
+        "Run up to N build actions in parallel. -j alone runs one per CPU; the default is 1."
     , Option
         "w"
         ["with-compiler"]
@@ -170,11 +171,11 @@ data Cmd = CmdBuild | CmdTest | CmdRun | CmdPlan | CmdLock | CmdUpdate
 
 commands :: [(String, Cmd, String)]
 commands =
-    [ ("build", CmdBuild, "Build targets; with none, every component of every project package")
+    [ ("build", CmdBuild, "Build targets; with none, every component of every workspace package")
     , ("test", CmdTest, "Build and run test suites; with no targets, all of the project's")
     , ("run", CmdRun, "Build what a command needs, then run it in the project's environment")
     , ("plan", CmdPlan, "Write what build would run for the targets, as JSON or as a ninja build")
-    , ("lock", CmdLock, "Write latti.lock for the project, solving only if there is none")
+    , ("lock", CmdLock, "Write latti.lock for the project, solving only if there is none or it does not fit")
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
 
@@ -189,7 +190,7 @@ usage =
             ++ ["  " ++ pad 8 name ++ desc | (name, _, desc) <- commands]
             ++ [ ""
                , "Targets:"
-               , "  PKG              every component of the project package PKG"
+               , "  PKG              every component of the workspace package PKG"
                , "  PKG:lib          the main library of PKG"
                , "  PKG:NAME         the component of PKG called NAME"
                , "  PKG:KIND:NAME    with KIND one of lib, flib, exe, test, bench"
@@ -319,8 +320,8 @@ toolVerbosity flags
     | flagVerbose flags >= 2 = Deafening
     | otherwise = Normal
 
--- | The command-line layer of the configuration. It goes on top of the
--- project file, which goes on top of 'defaultProjectConfig'.
+-- | The command-line layer of the configuration. With
+-- 'defaultProjectConfig' under it, it goes on top of the project file.
 flagsToConfig :: Flags -> ProjectConfig
 flagsToConfig flags =
     mempty

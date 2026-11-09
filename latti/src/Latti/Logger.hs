@@ -77,8 +77,8 @@ data PlanReport = PlanReport
     , planOptimisation :: String
     -- ^ The optimisation level, @0@, @1@ or @2@.
     , planVerbose :: Bool
-    -- ^ Whether the units carry their stanzas; when not, the terminal says
-    -- how to ask for them.
+    -- ^ Whether the units carry their stanzas and steps (@-v@); when not,
+    -- the terminal says how to ask for them.
     , planUnits :: [PlanUnit]
     }
     deriving (Eq, Show)
@@ -98,7 +98,7 @@ data PlanUnit = PlanUnit
     -- ^ Why it is built: @first run@, @file X changed@, ...
     , unitSteps :: [String]
     -- ^ What building it consists of, by step name, in order
-    -- ("Latti.Analysis"): @unpack@, @configure@, @build@, @copy@,
+    -- ('Latti.Analysis.unitSteps'): @unpack@, @configure@, @build@,
     -- @register@, @test@, ...
     }
     deriving (Eq, Show)

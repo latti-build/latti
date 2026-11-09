@@ -18,8 +18,9 @@
 -- left empty, and nothing reads it: GHC takes ABI hashes from interface
 -- files.
 --
--- A unit's 'LocalBuildInfo' is what the inherited build phases ('Build',
--- 'Register', 'Install', 'Test') consume. cabal-install obtains it by
+-- A unit's 'LocalBuildInfo' is what its actions, its registration and its
+-- test runs are computed from ("Latti.Export",
+-- "Latti.Analysis.Component"). cabal-install obtains it by
 -- flattening the plan node into @Setup configure@ flags and having Cabal
 -- parse them back, re-deriving the dependencies, the component graph and
 -- the install directories against an index read from @ghc-pkg@. Here it

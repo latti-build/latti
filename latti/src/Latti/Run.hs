@@ -6,7 +6,7 @@
 -- The first word of the command decides what it is, in order:
 --
 -- 1. a word with a path separator is a program, run as it is;
--- 2. a word that names an executable of a project package, or a target
+-- 2. a word that names an executable of a workspace package, or a target
 --    (@PKG:exe:NAME@, @PKG:test:NAME@) that names an executable or a test
 --    suite, is that component;
 -- 3. any other word is a program looked up on the PATH, after the
@@ -16,14 +16,13 @@
 -- directory runs, or else the only executable of the project.
 --
 -- What is built follows from that: a component and its closure, or, for
--- any other program, the libraries and executables of every project
+-- any other program, the libraries and executables of every workspace
 -- package and the libraries its test suites and benchmarks depend on. The
 -- program then runs with three things set: the PATH, with the built
 -- executables first; @GHC_ENVIRONMENT@, a GHC package environment that
 -- exposes the project's libraries and the direct dependencies of its
--- components; and
--- a @<pkg>_datadir@ variable for every package built in place, pointing at
--- its sources, so that data files are read live.
+-- components; and a @<pkg>_datadir@ variable for every unit with data
+-- files, pointing at the copies in the unit's @data/@ directory.
 --
 -- latti spawns the program and waits for it, rather than replacing itself
 -- (DESIGN.md §13): Ctrl-C goes to the program alone, and latti exits with
@@ -106,7 +105,7 @@ import Latti.Targets
 
 -- | What the command line asks to run.
 data Program
-    = -- | An executable or test suite of a project package.
+    = -- | An executable or test suite of a workspace package.
       RunComponent Runnable
     | -- | A program named by a path, run as it is.
       RunPath FilePath
@@ -234,7 +233,7 @@ defaultRunnable named plan = do
     contains dir path = splitDirectories (normalise dir) `isPrefixOf` splitDirectories (normalise path)
 
 -- | The libraries the environment exposes (DESIGN.md §13): those of the
--- project packages among these units, public sublibraries included, and the
+-- workspace packages among these units, public sublibraries included, and the
 -- direct library dependencies of every project component among them, test
 -- suites and benchmarks included, so that a dependency added to a package
 -- can be imported in @latti run ghci@. Everything else stays registered but
@@ -258,10 +257,10 @@ visibleLibraries named units =
         pd = elabPkgDescription elab
 
 -- | Write the GHC package environment file that exposes these units, and
--- return its path. The file sees the environment's dbs (the global db and
--- the project's) and the own db of every unit of the built plan that
--- registers a library, and is named by the digest of its contents, so
--- that two runs with different environments do not race.
+-- return its path. The file sees the global db and the own db of every
+-- unit of the built plan that registers a library, and is named by the
+-- digest of its contents, so that two runs with different environments do
+-- not race.
 writeGhcEnvironment :: DistDirLayout -> BuildEnvironment -> ConcreteInstallPlan -> [UnitId] -> IO FilePath
 writeGhcEnvironment layout env built visible = do
     dbLines <- traverse dbLine (envPackageDBs env ++ registeredPackageDBs built)

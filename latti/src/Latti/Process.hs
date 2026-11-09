@@ -9,7 +9,9 @@
 -- latti has to say, the 'Stdio' says where the child's output lands. A
 -- process started during a build is 'detached': it never inherits stdin,
 -- and its stdout and stderr go to one handle, so a log keeps the order the
--- process wrote in. Only @latti run@ hands a process the terminal.
+-- process wrote in. A test run is the exception: it writes to the
+-- terminal ('terminal'), one at a time. Only @latti run@ also hands a
+-- process stdin.
 --
 -- The spawn site never closes a handle it was given. The caller that
 -- opened the handle closes it, which is what lets one build log receive
