@@ -200,6 +200,16 @@
   (major1) == 0 && (major2) <  1 || \
   (major1) == 0 && (major2) == 1 && (minor) <= 0)
 #endif /* MIN_VERSION_latti_parsing */
+/* package lipstick-0.1.0.0 */
+#ifndef VERSION_lipstick
+#define VERSION_lipstick "0.1.0.0"
+#endif /* VERSION_lipstick */
+#ifndef MIN_VERSION_lipstick
+#define MIN_VERSION_lipstick(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  1 || \
+  (major1) == 0 && (major2) == 1 && (minor) <= 0)
+#endif /* MIN_VERSION_lipstick */
 /* package mtl-2.3.1 */
 #ifndef VERSION_mtl
 #define VERSION_mtl "2.3.1"
@@ -403,10 +413,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-664f06270a65b583"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-8c827e1bbc9f0e63"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-664f06270a65b583"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-8c827e1bbc9f0e63"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

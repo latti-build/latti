@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -w #-}
 
 {-|
-Module      : Paths_latti
+Module      : Paths_ansi_terminal_types
 Description : Data file location, and package version and installation
               directories.
 
@@ -18,7 +18,7 @@ For further information about Cabal's options for its configuration step, and
 their default values, see the Cabal User Guide.
 -}
 
-module Paths_latti (
+module Paths_ansi_terminal_types (
     version,
     getBinDir, getLibDir, getDynLibDir, getDataDir, getLibexecDir,
     getDataFileName, getSysconfDir
@@ -36,7 +36,7 @@ catchIO = Exception.catch
 
 -- |The package version.
 version :: Version
-version = Version [0,1,0,0] []
+version = Version [1,1,3] []
 
 -- |If the argument is a filename, the result is the name of a corresponding
 -- file on the system on which the program is running, if the file were listed
@@ -49,52 +49,52 @@ getDataFileName name = do
 
 -- |The location of the directory specified by Cabal's @--bindir@ option (where
 -- executables that the user might invoke are installed). This can be overridden
--- at runtime using the environment variable latti_bindir.
+-- at runtime using the environment variable ansi_terminal_types_bindir.
 getBinDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--libdir@ option (where
 -- object libraries are installed). This can be overridden at runtime using the
--- environment variable latti_libdir.
+-- environment variable ansi_terminal_types_libdir.
 getLibDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--dynlibdir@ option
 -- (where dynamic libraries are installed). This can be overridden at runtime
--- using the environment variable latti_dynlibdir.
+-- using the environment variable ansi_terminal_types_dynlibdir.
 getDynLibDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--datadir@ option (where
 -- architecture-independent data files are installed). This can be overridden at
--- runtime using the environment variable latti_datadir.
+-- runtime using the environment variable ansi_terminal_types_datadir.
 getDataDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--libexedir@ option
 -- (where executables that are not expected to be invoked directly by the user
 -- are installed). This can be overridden at runtime using the environment
--- variable latti_libexedir.
+-- variable ansi_terminal_types_libexedir.
 getLibexecDir :: IO FilePath
 
 -- |The location of the directory specified by Cabal's @--sysconfdir@ option
 -- (where configuration files are installed). This can be overridden at runtime
--- using the environment variable latti_sysconfdir.
+-- using the environment variable ansi_terminal_types_sysconfdir.
 getSysconfDir :: IO FilePath
 
 
 
 
 bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
-bindir     = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/bin"
-libdir     = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/build"
-dynlibdir  = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/build"
-datadir    = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/data"
-libexecdir = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/libexec"
-sysconfdir = ".latti/build/latti-0.1.0.0-e-latti-2d8760ba7ec47b56/etc"
+bindir     = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/bin"
+libdir     = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/build"
+dynlibdir  = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/build"
+datadir    = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/data"
+libexecdir = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/libexec"
+sysconfdir = ".latti/build/ansi-terminal-types-1.1.3-884f4e46301f9f6f/etc"
 
-getBinDir     = catchIO (getEnv "latti_bindir")     (\_ -> return bindir)
-getLibDir     = catchIO (getEnv "latti_libdir")     (\_ -> return libdir)
-getDynLibDir  = catchIO (getEnv "latti_dynlibdir")  (\_ -> return dynlibdir)
-getDataDir    = catchIO (getEnv "latti_datadir")    (\_ -> return datadir)
-getLibexecDir = catchIO (getEnv "latti_libexecdir") (\_ -> return libexecdir)
-getSysconfDir = catchIO (getEnv "latti_sysconfdir") (\_ -> return sysconfdir)
+getBinDir     = catchIO (getEnv "ansi_terminal_types_bindir")     (\_ -> return bindir)
+getLibDir     = catchIO (getEnv "ansi_terminal_types_libdir")     (\_ -> return libdir)
+getDynLibDir  = catchIO (getEnv "ansi_terminal_types_dynlibdir")  (\_ -> return dynlibdir)
+getDataDir    = catchIO (getEnv "ansi_terminal_types_datadir")    (\_ -> return datadir)
+getLibexecDir = catchIO (getEnv "ansi_terminal_types_libexecdir") (\_ -> return libexecdir)
+getSysconfDir = catchIO (getEnv "ansi_terminal_types_sysconfdir") (\_ -> return sysconfdir)
 
 
 
