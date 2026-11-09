@@ -45,14 +45,15 @@ import System.Directory (doesFileExist, renameFile)
 import System.FilePath ((<.>))
 
 import Latti.Engine.Digest
+import Latti.Engine.Path (Path)
 
 -- | One run of an action.
 data Trace = Trace
-    { traceInputs :: Map FilePath Digest
+    { traceInputs :: Map Path Digest
     -- ^ The static inputs, the edge file and the inputs it added.
-    , traceDiscovered :: Map FilePath Digest
+    , traceDiscovered :: Map Path Digest
     -- ^ What the action reported it read, after running.
-    , traceOutputs :: Map FilePath Digest
+    , traceOutputs :: Map Path Digest
     }
     deriving (Eq, Show, Generic, Serialise)
 
@@ -98,7 +99,7 @@ emptyDatabase = Database emptyTraces Map.empty
 -- | Bumped when the encoding changes; a database of another version is
 -- dropped, which costs one rebuild.
 databaseFormat :: Word32
-databaseFormat = 1
+databaseFormat = 2
 
 -- | Read the database. A missing file is an empty database; a file that
 -- does not decode, or decodes to another format, is 'Left', and the caller

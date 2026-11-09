@@ -44,6 +44,8 @@ import GHC.Generics (Generic)
 import System.Directory (getFileSize, getModificationTime)
 import System.IO (IOMode (..), withBinaryFile)
 
+import Latti.Engine.Path (Path, toFilePath)
+
 -- | A SHA-256, 32 bytes.
 newtype Digest = Digest SBS.ShortByteString
     deriving stock (Eq, Ord)
@@ -96,7 +98,7 @@ data FileStamp = FileStamp
     deriving (Eq, Show, Generic, Serialise)
 
 -- | The cache as a value, for the database.
-type FileCache = Map FilePath (FileStamp, Digest)
+type FileCache = Map Path (FileStamp, Digest)
 
 -- | The cache in use by a build.
 newtype FileDigests = FileDigests (TVar FileCache)
@@ -117,35 +119,35 @@ stamp path = do
 
 -- | The digest of a file, from the cache when its stamp has not changed,
 -- or 'Nothing' when there is no such file.
-fileDigest :: FileDigests -> FilePath -> IO (Maybe Digest)
-fileDigest files@(FileDigests var) path = do
-    mstamp <- stamp path
+fileDigest :: FileDigests -> Path -> IO (Maybe Digest)
+fileDigest files@(FileDigests var) p = do
+    mstamp <- stamp (toFilePath p)
     case mstamp of
         Nothing -> return Nothing
         Just st -> do
             cache <- readTVarIO var
-            case Map.lookup path cache of
+            case Map.lookup p cache of
                 Just (st', d) | st' == st -> return (Just d)
-                _ -> hashAndRecord files path st
+                _ -> hashAndRecord files p st
 
 -- | The digest of a file an action has just written: hashed afresh, since
 -- the stamp alone cannot tell a write within the clock's resolution.
-fileDigestAfterWrite :: FileDigests -> FilePath -> IO (Maybe Digest)
-fileDigestAfterWrite files path = do
-    mstamp <- stamp path
+fileDigestAfterWrite :: FileDigests -> Path -> IO (Maybe Digest)
+fileDigestAfterWrite files p = do
+    mstamp <- stamp (toFilePath p)
     case mstamp of
         Nothing -> return Nothing
-        Just st -> hashAndRecord files path st
+        Just st -> hashAndRecord files p st
 
 -- | Hash a file and cache the digest under a stamp taken before the hash.
 -- A file that changes after the stamp then has a newer stamp than the
 -- cached one, and the next lookup hashes it again; a stamp taken after the
 -- hash would pair the new stamp with the old bytes' digest.
-hashAndRecord :: FileDigests -> FilePath -> FileStamp -> IO (Maybe Digest)
-hashAndRecord (FileDigests var) path st = do
-    r <- try (hashFile path)
+hashAndRecord :: FileDigests -> Path -> FileStamp -> IO (Maybe Digest)
+hashAndRecord (FileDigests var) p st = do
+    r <- try (hashFile (toFilePath p))
     case r of
         Left (_ :: IOException) -> return Nothing
         Right d -> do
-            atomically (modifyTVar' var (Map.insert path (st, d)))
+            atomically (modifyTVar' var (Map.insert p (st, d)))
             return (Just d)

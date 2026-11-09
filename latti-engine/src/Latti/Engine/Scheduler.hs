@@ -43,9 +43,9 @@ import Data.IORef
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (maybeToList)
-import System.FilePath (normalise)
 
 import Latti.Engine.Digest
+import Latti.Engine.Path
 import Latti.Engine.Rebuilder
 import Latti.Engine.Rules
 import Latti.Engine.Trace
@@ -75,9 +75,9 @@ data Failure k
     = -- | The action threw.
       ActionFailed SomeException
     | -- | It returned but did not write this output.
-      OutputNotWritten FilePath
+      OutputNotWritten Path
     | -- | A source file it reads does not exist.
-      MissingInput FilePath
+      MissingInput Path
     | -- | An input's producer failed, so it did not run.
       Upstream k
     | -- | A cycle through the edges a discovery file added.
@@ -94,7 +94,7 @@ data Failure k
 -- | What happened to every key the build visited.
 type Result k = Map k (Outcome k)
 
-type Outputs = Map FilePath Digest
+type Outputs = Map Path Digest
 
 -- | A key's state: claimed and running, or done.
 type Slot k = TVar (Maybe (Either (Failure k) Outputs))
@@ -131,20 +131,19 @@ build config rules g Database{databaseTraces, databaseFiles} targets = do
     files <- snapshotFileDigests (envFiles env)
     return (outcomes, Database traces files)
 
--- | The digest of a path, normalised: its producer's output, or the file
--- itself.
-fetchPath :: Ord k => Env k a -> [k] -> FilePath -> IO (Either (Failure k) Digest)
-fetchPath env stack path = case producerOfNormalised (envGraph env) path of
+-- | The digest of a path: its producer's output, or the file itself.
+fetchPath :: Ord k => Env k a -> [k] -> Path -> IO (Either (Failure k) Digest)
+fetchPath env stack p = case producerOf (envGraph env) p of
     Just k ->
         fetchKey env stack k >>= \case
             Left (Cycle c) -> return (Left (Cycle c))
             Left Stopped -> return (Left Stopped)
             Left _ -> return (Left (Upstream k))
-            Right outs -> case Map.lookup path outs of
+            Right outs -> case Map.lookup p outs of
                 Just d -> return (Right d)
                 -- Unreachable: a producer that returned wrote every output.
                 Nothing -> return (Left (Upstream k))
-    Nothing -> maybe (Left (MissingInput path)) Right <$> fileDigest (envFiles env) path
+    Nothing -> maybe (Left (MissingInput p)) Right <$> fileDigest (envFiles env) p
 
 -- | Claim the key or wait for its result. The claimant runs the task in
 -- its own thread and publishes the result; an exception on the way out
@@ -192,7 +191,7 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                     case r of
                         (_, Left f) -> return (Left f)
                         (_, Right d) -> do
-                            added <- map normalise <$> ruleReadEdges rules a
+                            added <- map fromFilePath <$> ruleReadEdges rules a
                             fetched <- forConcurrently added fetchNamed
                             return (Right ((file, Right d) : fetched))
             case edges >>= \added -> maybe (Right added) Left (firstFailure (statics ++ orders ++ added)) of
@@ -220,7 +219,7 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                                 Nothing -> finish (Left Stopped)
                                 Just (Left e) -> finish (Left (ActionFailed e))
                                 Just (Right ()) -> do
-                                    discovered <- map normalise <$> ruleDiscovered rules a
+                                    discovered <- map fromFilePath <$> ruleDiscovered rules a
                                     recorded <- recordRun envFiles inputs pathsOutputs discovered
                                     case recorded of
                                         Left missing -> finish (Left (OutputNotWritten missing))
@@ -228,10 +227,10 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                                             atomically (modifyTVar' envTraces (recordTrace k trace))
                                             finish (Right (traceOutputs trace))
   where
-    fetchNamed :: FilePath -> IO (FilePath, Either (Failure k) Digest)
+    fetchNamed :: Path -> IO (Path, Either (Failure k) Digest)
     fetchNamed p = (p,) <$> fetchPath env stack p
 
-    firstFailure :: [(FilePath, Either (Failure k) Digest)] -> Maybe (Failure k)
+    firstFailure :: [(Path, Either (Failure k) Digest)] -> Maybe (Failure k)
     firstFailure xs = case [f | (_, Left f) <- xs] of
         f : _ -> Just f
         [] -> Nothing
@@ -308,7 +307,7 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                         -- The edge file is current, so what it names is.
                         added <- case pathsDiscovery of
                             Nothing -> return []
-                            Just _ -> map normalise <$> ruleReadEdges rules a
+                            Just _ -> map fromFilePath <$> ruleReadEdges rules a
                         addedD <- forM added pathDigest
                         case lefts addedD of
                             s : _ -> return (s, Nothing)
@@ -323,10 +322,9 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                                     UpToDate outs -> (Current, Just outs)
                                     Rebuild reason -> (Stale reason, Nothing)
 
-        -- A normalised path's digest now, or the status that stops the
-        -- question.
-        pathDigest :: FilePath -> IO (Either (Status k) Digest)
-        pathDigest p = case producerOfNormalised g p of
+        -- A path's digest now, or the status that stops the question.
+        pathDigest :: Path -> IO (Either (Status k) Digest)
+        pathDigest p = case producerOf g p of
             Just k ->
                 statusOf k >>= \case
                     (Current, Just outs) | Just d <- Map.lookup p outs -> return (Right d)

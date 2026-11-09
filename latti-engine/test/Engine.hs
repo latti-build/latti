@@ -11,7 +11,8 @@
 -- started, and with it they run; a discovered input reruns its action; a
 -- deleted output is
 -- rebuilt; an order-only input is awaited but not traced; and the dry run
--- says what the build would do. Then the graph's refusals.
+-- says what the build would do. Then the graph's refusals, and the
+-- engine's path type.
 module Main (main) where
 
 import Control.Concurrent.MVar
@@ -207,7 +208,7 @@ main = do
     let r = rules runs
     g <- either (\e -> fail ("graph: " ++ show e)) return (graph r (toys dir))
     let world = World dir r g runs events
-    results <- sequence (map ($ world) cases ++ [graphRefusals])
+    results <- sequence (map ($ world) cases ++ [graphRefusals, pathsRoundTrip])
     removeDirectoryRecursive dir
     let failures = length (filter not results)
     unless (failures == 0) $ do
@@ -292,7 +293,7 @@ touchedSourceRefreshed w@World{wDir} = do
     let a = wDir </> "a.txt"
     setModificationTime a (UTCTime (fromGregorian 2001 1 1) 0)
     (statuses, (before, after)) <- checkWorldDatabase w good
-    let stampIn db = fst <$> Map.lookup a (databaseFiles db)
+    let stampIn db = fst <$> Map.lookup (fromFilePath a) (databaseFiles db)
     checkAll
         "touched source"
         [ ("every good key current", all (\k -> Map.lookup k statuses == Just Current) good)
@@ -310,14 +311,14 @@ editReachesDependents w@World{wDir} = do
     reasons <- reasonsOf w
     checkAll
         "edit b"
-        [ ("dry run: cat stale on b", Map.lookup "cat" statuses == Just (Stale (InputChanged (wDir </> "b.txt"))))
-        , ("dry run: dyn stale on b, through the edge file", Map.lookup "dyn" statuses == Just (Stale (InputChanged (wDir </> "b.txt"))))
+        [ ("dry run: cat stale on b", Map.lookup "cat" statuses == Just (Stale (InputChanged (fromFilePath (wDir </> "b.txt")))))
+        , ("dry run: dyn stale on b, through the edge file", Map.lookup "dyn" statuses == Just (Stale (InputChanged (fromFilePath (wDir </> "b.txt")))))
         , ("dry run: s1 downstream of sem", Map.lookup "s1" statuses == Just (Downstream "sem"))
         , ("dry run: both current", Map.lookup "both" statuses == Just Current)
         , ("ran exactly cat dyn sem s1 s2, ran " ++ show ran, Map.fromList (zip ran (repeat ())) == Map.fromList (zip ["cat", "dyn", "sem", "s1", "s2"] (repeat ())))
         , ("ord fresh", outcomeIs result "ord" isFresh)
         , ("th fresh", outcomeIs result "th" isFresh)
-        , ("reason for cat", Map.lookup "cat" reasons == Just (InputChanged (wDir </> "b.txt")))
+        , ("reason for cat", Map.lookup "cat" reasons == Just (InputChanged (fromFilePath (wDir </> "b.txt"))))
         ]
 
 -- | a changes case only: up reruns and writes the same bytes, so both does
@@ -344,7 +345,7 @@ discoveredInput w@World{wDir} = do
     checkAll
         "discovered input"
         [ ("only th ran", ran == ["th"])
-        , ("for the discovered file", Map.lookup "th" reasons == Just (DiscoveredChanged (wDir </> "hidden.txt")))
+        , ("for the discovered file", Map.lookup "th" reasons == Just (DiscoveredChanged (fromFilePath (wDir </> "hidden.txt"))))
         , ("th.txt updated", th == "HELLO (seen)")
         ]
 
@@ -416,7 +417,7 @@ deletedOutput w@World{wDir} = do
     checkAll
         "deleted output"
         [ ("only up ran, ran " ++ show ran, ran == ["up"])
-        , ("for the missing output", Map.lookup "up" reasons == Just (OutputMissing (wDir </> "up.txt")))
+        , ("for the missing output", Map.lookup "up" reasons == Just (OutputMissing (fromFilePath (wDir </> "up.txt"))))
         , ("up.txt is back", exists)
         , ("both fresh", outcomeIs result "both" isFresh)
         ]
@@ -428,8 +429,8 @@ missingSource w@World{wDir} = do
     (result, ran) <- buildWorld w ["no-source"]
     checkAll
         "missing source"
-        [ ("dry run says so", Map.lookup "no-source" statuses == Just (Stale (InputMissing (wDir </> "missing.txt"))))
-        , ("build fails with the path", maybe False (\case Failed (MissingInput p) -> p == wDir </> "missing.txt"; _ -> False) (Map.lookup "no-source" result))
+        [ ("dry run says so", Map.lookup "no-source" statuses == Just (Stale (InputMissing (fromFilePath (wDir </> "missing.txt")))))
+        , ("build fails with the path", maybe False (\case Failed (MissingInput p) -> p == fromFilePath (wDir </> "missing.txt"); _ -> False) (Map.lookup "no-source" result))
         , ("nothing ran", null ran)
         ]
 
@@ -457,7 +458,21 @@ graphRefusals = do
             _ -> Nothing
     checkAll
         "graph"
-        [ ("two writers", case twoWriters of Left (DuplicateProducer "out" "x" "y") -> True; _ -> False)
+        [ ("two writers", case twoWriters of Left (DuplicateProducer p "x" "y") | p == fromFilePath "out" -> True; _ -> False)
         , ("a cycle, closed", maybe False (\ks -> length ks == 4 && take 1 ks == drop 3 ks) cycleKeys)
         , ("a duplicate key", case viaOrderOnly of Left (DuplicateKey "x") -> True; _ -> False)
+        ]
+
+-- | Every character comes back from a 'Path' as it went in, the
+-- surrogates among them, and 'Path's sort as their 'FilePath's do. The
+-- separators and @.@ are left out: normalising changes those.
+pathsRoundTrip :: IO Bool
+pathsRoundTrip = do
+    let named = [("d" </> [c, 'x'], c) | c <- [minBound .. maxBound], c `notElem` "/\\.\0"]
+        roundTrips = [c | (p, c) <- named, toFilePath (fromFilePath p) /= p]
+        ordered = and (zipWith (\(p, _) (q, _) -> compare (fromFilePath p) (fromFilePath q) == compare p q) named (drop 1 named))
+    checkAll
+        "paths"
+        [ ("round trip, wrong for " ++ show (take 5 roundTrips), null roundTrips)
+        , ("order kept", ordered)
         ]

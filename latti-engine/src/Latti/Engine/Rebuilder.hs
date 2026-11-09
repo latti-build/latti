@@ -18,6 +18,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 
 import Latti.Engine.Digest
+import Latti.Engine.Path (Path)
 import Latti.Engine.Trace
 
 -- | Why an action has to run. The first difference found, for the report.
@@ -25,29 +26,29 @@ data Reason
     = -- | No trace at all.
       NeverBuilt
     | -- | Against the most recent trace: an input's digest differs.
-      InputChanged FilePath
-    | InputAdded FilePath
-    | InputRemoved FilePath
+      InputChanged Path
+    | InputAdded Path
+    | InputRemoved Path
     | -- | A trace matched the inputs, but a file the run discovered has
       -- changed or is gone.
-      DiscoveredChanged FilePath
+      DiscoveredChanged Path
     | -- | A trace matched, but an output is gone.
-      OutputMissing FilePath
+      OutputMissing Path
     | -- | A trace matched, but an output on disk is not what it wrote.
-      OutputChanged FilePath
+      OutputChanged Path
     | -- | Only the dry run says this: a source file an action reads does not
       -- exist, so the build would fail there.
-      InputMissing FilePath
+      InputMissing Path
     deriving (Eq, Show)
 
 data Verdict
     = -- | Up to date: the digests of its outputs, for its dependents.
-      UpToDate (Map FilePath Digest)
+      UpToDate (Map Path Digest)
     | Rebuild Reason
 
 -- | The two-step lookup of §11: the traces with these inputs, then among
 -- them one whose discovered files and outputs are still what it recorded.
-verify :: Ord k => FileDigests -> Traces k -> k -> Map FilePath Digest -> IO Verdict
+verify :: Ord k => FileDigests -> Traces k -> k -> Map Path Digest -> IO Verdict
 verify files traces k inputs = case tracesFor k traces of
     [] -> return (Rebuild NeverBuilt)
     all'@(latest : _) -> case filter ((== inputs) . traceInputs) all' of
@@ -79,7 +80,7 @@ verify files traces k inputs = case tracesFor k traces of
                     | d' == d -> go rest
                     | otherwise -> return (Left (changed path))
 
-inputsDiff :: Map FilePath Digest -> Map FilePath Digest -> Reason
+inputsDiff :: Map Path Digest -> Map Path Digest -> Reason
 inputsDiff old new = case (added, removed, changed) of
     (p : _, _, _) -> InputAdded p
     (_, p : _, _) -> InputRemoved p
@@ -93,7 +94,7 @@ inputsDiff old new = case (added, removed, changed) of
 -- | After an action ran: its trace, or the output it did not write. The
 -- outputs are hashed afresh; a discovered file that does not exist is left
 -- out, since the action read nothing from it.
-recordRun :: FileDigests -> Map FilePath Digest -> [FilePath] -> [FilePath] -> IO (Either FilePath Trace)
+recordRun :: FileDigests -> Map Path Digest -> [Path] -> [Path] -> IO (Either Path Trace)
 recordRun files inputs outputs discovered = do
     outs <- mapM (\p -> fmap (p,) <$> fileDigestAfterWrite files p) outputs
     case [p | (p, Nothing) <- zip outputs outs] of

@@ -24,7 +24,7 @@ module Latti.Engine.Rules (
     lookupAction,
     lookupNode,
     producer,
-    producerOfNormalised,
+    producerOf,
 ) where
 
 import Control.Monad (foldM)
@@ -33,7 +33,8 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe, maybeToList)
 import Data.Set (Set)
 import qualified Data.Set as Set
-import System.FilePath (normalise)
+
+import Latti.Engine.Path
 
 -- | How the engine handles one kind of action. @k@ is the stable key of
 -- DESIGN.md §8; @a@ the action.
@@ -62,20 +63,20 @@ data Rules k a = Rules
     }
 
 -- | The actions, by key, each with its paths, and the producer of every
--- output path. Every path is normalised once, here, so that the build and
--- the dry run, which look each one up several times, never normalise a
--- path the graph names.
+-- output path. Every path becomes a 'Path' once, here, so that the build
+-- and the dry run, which look each one up several times, never convert
+-- or normalise a path the graph names.
 data Graph k a = Graph
     { graphNodes :: Map k (a, Paths)
-    , graphProducers :: Map FilePath k
+    , graphProducers :: Map Path k
     }
 
--- | An action's paths, as its 'Rules' give them, normalised.
+-- | An action's paths, as its 'Rules' give them.
 data Paths = Paths
-    { pathsInputs :: [FilePath]
-    , pathsOrderOnly :: [FilePath]
-    , pathsOutputs :: [FilePath]
-    , pathsDiscovery :: Maybe FilePath
+    { pathsInputs :: [Path]
+    , pathsOrderOnly :: [Path]
+    , pathsOutputs :: [Path]
+    , pathsDiscovery :: Maybe Path
     }
 
 data GraphError k
@@ -83,7 +84,7 @@ data GraphError k
       DuplicateKey k
     | -- | Two actions writing one path, which no action graph can express
       -- (§9: one writer per output).
-      DuplicateProducer FilePath k k
+      DuplicateProducer Path k k
     | -- | A cycle through static inputs, order-only inputs or edge files.
       StaticCycle [k]
     deriving (Eq, Show)
@@ -105,10 +106,10 @@ graph rules actions = do
          in if Map.member k m then Left (DuplicateKey k) else Right (Map.insert k (a, pathsOf a) m)
     pathsOf a =
         Paths
-            { pathsInputs = map normalise (ruleInputs rules a)
-            , pathsOrderOnly = map normalise (ruleOrderOnly rules a)
-            , pathsOutputs = map normalise (ruleOutputs rules a)
-            , pathsDiscovery = normalise <$> ruleDiscovery rules a
+            { pathsInputs = map fromFilePath (ruleInputs rules a)
+            , pathsOrderOnly = map fromFilePath (ruleOrderOnly rules a)
+            , pathsOutputs = map fromFilePath (ruleOutputs rules a)
+            , pathsDiscovery = fromFilePath <$> ruleDiscovery rules a
             }
     addOutputs m (k, (_, paths)) = foldM (addOutput k) m (pathsOutputs paths)
     addOutput k m p = case Map.lookup p m of
@@ -128,12 +129,11 @@ lookupNode Graph{graphNodes} k = Map.lookup k graphNodes
 
 -- | The action that writes a path, if any; otherwise the path is a source.
 producer :: Ord k => Graph k a -> FilePath -> Maybe k
-producer g = producerOfNormalised g . normalise
+producer g = producerOf g . fromFilePath
 
--- | 'producer' of a path that is normalised already, such as one of an
--- action's 'Paths'.
-producerOfNormalised :: Ord k => Graph k a -> FilePath -> Maybe k
-producerOfNormalised Graph{graphProducers} path = Map.lookup path graphProducers
+-- | 'producer' of a 'Path'.
+producerOf :: Ord k => Graph k a -> Path -> Maybe k
+producerOf Graph{graphProducers} p = Map.lookup p graphProducers
 
 -- | A depth-first search over the static edges. The result is the cycle,
 -- closed: the first key appears at both ends.
@@ -156,5 +156,5 @@ staticCycle g@Graph{graphNodes} = go Set.empty (Map.keys graphNodes)
     dependencies k = case Map.lookup k graphNodes of
         Nothing -> []
         Just (_, Paths{pathsInputs, pathsOrderOnly, pathsDiscovery}) ->
-            mapMaybe (producerOfNormalised g) $
+            mapMaybe (producerOf g) $
                 pathsInputs ++ pathsOrderOnly ++ maybeToList pathsDiscovery

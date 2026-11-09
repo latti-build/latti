@@ -157,15 +157,19 @@ unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball
 --------------------------------------------------------------------------------
 -- The graph as actions
 
--- | An edge's key: its first output. Stable across runs, as DESIGN.md §8
--- wants of a key, since every path in the graph is a function of the
--- plan; and what Ninja keys an edge by.
-type EdgeKey = FilePath
+-- | An edge's key: its first output, as the engine's 'Path'. Stable
+-- across runs, as DESIGN.md §8 wants of a key, since every path in the
+-- graph is a function of the plan; and what Ninja keys an edge by.
+type EdgeKey = Path
 
 edgeKey :: Edge FilePath -> EdgeKey
-edgeKey Edge{edgeOutputs} = case edgeOutputs of
+edgeKey = fromFilePath . edgeOutput
+
+-- | An edge's first output.
+edgeOutput :: Edge FilePath -> FilePath
+edgeOutput Edge{edgeOutputs} = case edgeOutputs of
     out : _ -> out
-    [] -> error "edgeKey: an edge without an output"
+    [] -> error "edgeOutput: an edge without an output"
 
 -- | What running the edges needs that the edges do not say.
 data Runtime = Runtime
@@ -201,7 +205,7 @@ edgeRules rt =
         , ruleOrderOnly = edgeOrderOnly
         , ruleOutputs = \e -> edgeOutputs e ++ edgeImplicitOutputs e
         , ruleDiscovery = edgeDyndep
-        , ruleReadEdges = \e -> maybe (return []) (readDyndep (edgeKey e)) (edgeDyndep e)
+        , ruleReadEdges = \e -> maybe (return []) (readDyndep (edgeOutput e)) (edgeDyndep e)
         , ruleRun = runEdge rt
         , ruleDiscovered = discoveredInputs
         }
@@ -437,7 +441,7 @@ renderDyndep entries =
     escape = concatMap (\c -> case c of ' ' -> "$ "; '$' -> "$$"; ':' -> "$:"; _ -> [c])
 
 -- | The inputs a dyndep file adds to the edge with this output.
-readDyndep :: EdgeKey -> FilePath -> IO [FilePath]
+readDyndep :: FilePath -> FilePath -> IO [FilePath]
 readDyndep target file = do
     contents <- readFile' file
     return $
@@ -482,7 +486,7 @@ discoveredInputs :: Edge FilePath -> IO [FilePath]
 discoveredInputs e@Edge{edgeDiscovered, edgeOutputs, edgeImplicitOutputs} = do
     found <- concat <$> mapM discovered edgeDiscovered
     let own = Set.fromList (map normalise (edgeOutputs ++ edgeImplicitOutputs))
-    return (ordNub [f | f <- found, normalise f `Set.notMember` own, f /= edgeKey e])
+    return (ordNub [f | f <- found, normalise f `Set.notMember` own, f /= edgeOutput e])
   where
     discovered d = case d of
         Depfile file dir -> do
@@ -562,7 +566,7 @@ prepareGraph logger settings env g = do
     return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine) (targetsOf g)}
 
 -- | The targets: what building each unit means, and its test runs.
-targetsOf :: Graph FilePath -> [EdgeKey]
+targetsOf :: Graph FilePath -> [FilePath]
 targetsOf g = concat [unitGraphOutputs u ++ unitGraphTests u | u <- graphUnits g]
 
 -- | A test run is demanded every time it is asked for, as cabal runs tests
@@ -587,7 +591,7 @@ buildGraph live reasons Prepared{preparedGraph = g, preparedRuntime, preparedEng
                     Finished k (Failed failure) -> logDebug logger (describe k ++ " failed: " ++ show failure)
                     Finished _ _ -> return ()
                 }
-        describe k = maybe k edgeDescription (lookupAction engine k)
+        describe k = maybe (toFilePath k) edgeDescription (lookupAction engine k)
     (result, db') <- build config (edgeRules rt) engine db targets
     outcomes <- traverse (either (fmap Left . withLogTail) (pure . Right)) (unitOutcomes rt g result)
     return (outcomes, db')
@@ -647,10 +651,10 @@ unitOutcomes rt g result =
 
     direct e f = case f of
         ActionFailed ex -> Just (phase e ex)
-        OutputNotWritten p -> Just (GracefulFailure (edgeDescription e ++ " did not write " ++ p))
-        MissingInput p -> Just (GracefulFailure (edgeDescription e ++ " reads " ++ p ++ ", which does not exist"))
-        Cycle ks -> Just (GracefulFailure ("the action graph has a cycle through the edges a discovery added: " ++ unwords ks))
-        UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ k))
+        OutputNotWritten p -> Just (GracefulFailure (edgeDescription e ++ " did not write " ++ toFilePath p))
+        MissingInput p -> Just (GracefulFailure (edgeDescription e ++ " reads " ++ toFilePath p ++ ", which does not exist"))
+        Cycle ks -> Just (GracefulFailure ("the action graph has a cycle through the edges a discovery added: " ++ unwords (map toFilePath ks)))
+        UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ toFilePath k))
         Interrupted -> Just (GracefulFailure "interrupted")
         Upstream _ -> Nothing
         Stopped -> Nothing
@@ -728,7 +732,7 @@ showReason root reason = case reason of
     OutputChanged p -> rel p ++ " changed"
     InputMissing p -> rel p ++ " does not exist"
   where
-    rel = relativePath root
+    rel = relativePath root . toFilePath
 
 ------------------------------------------------------------------------------
 -- Build outcomes: what building the plan's units came to, the outcome of

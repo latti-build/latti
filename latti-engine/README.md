@@ -13,10 +13,11 @@ content-addressed store of §9, and the compile node splits per module.
 
 ## What it is
 
-Five modules, one step each.
+Six modules, one step each.
 
 | module | what it does |
 |---|---|
+| `Latti.Engine.Path` | The engine's path: a normalised `FilePath` as its UTF-8 in one byte array, so that the maps keyed by paths compare with `memcmp`. Paths enter as `FilePath` through `Rules` and become `Path` once, when the graph is made. |
 | `Latti.Engine.Rules` | What the engine asks of an action: key, inputs, order-only inputs, outputs, the edge file it reads first, how to run it, what it discovered it read. The graph: actions by key and the producer of every output path. Refuses duplicate keys, two writers of one path, static cycles. |
 | `Latti.Engine.Digest` | SHA-256 digests; the digests of files on disk through a cache keyed by modification time and size. |
 | `Latti.Engine.Trace` | A trace per run: input digests, discovered-input digests, output digests. Up to eight per key. The database, CBOR on disk, written to a temporary name and renamed. |
@@ -36,7 +37,7 @@ and comes with per-module compilation.
 - **Not Shake.** Shake keys its database by path and rule in a per-project
   `.shake` directory and its rules are closures; §9 keys the store by action
   digest and §8 wants the graph as a value. This is the part of Shake that
-  Lattice uses, about 850 lines with comments, over a graph it already has.
+  Lattice uses, about 950 lines with comments, over a graph it already has.
 - **Not an incremental query engine.** Nothing here memoises planning
   (DESIGN.md §8). The graph is recomputed every run and handed
   in whole.
