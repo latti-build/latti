@@ -420,8 +420,8 @@ sectionArgBytes (ItemSection s) = Just [bytes (argSectionArg t) | t <- sectionIt
       SecArgStr _ b -> b
       SecArgOther _ b -> b
 
--- | Sort into document order and drop duplicates: an 'Ancestor' or
--- 'Descendant' step can reach one item from two contexts.
+-- | Sort into document order and drop duplicates: a step on any axis but
+-- 'Child' and 'Self' can reach one item from two contexts.
 documentOrder :: [Cursor] -> [Cursor]
 documentOrder cs = dedupe (sortOn fst [(indexPath c, c) | c <- cs])
   where
@@ -473,8 +473,10 @@ showPred p = "[" ++ inside ++ "]"
 
 -- | A path as a traversal over the items it selects, for an edit that
 -- applies to every match in one pass. Defined only for paths whose axes,
--- in predicates too, are all 'Child': any other axis can reach one item from
--- two contexts, and a traversal that visits a focus twice is not lawful. As
+-- in predicates too, are all 'Child': in a step, another axis can reach one
+-- item from two contexts, and a traversal that visits a focus twice is not
+-- lawful; in a predicate, it would look outside the container being
+-- traversed. As
 -- with 'Latti.Fields.Optics.fieldsNamed', an update must keep the match.
 --
 -- > map focus (select p d) == L.toListOf t d    -- whenever traversal p == Just t
@@ -576,8 +578,8 @@ refocus k cs fr = maybe (Left (NoLayout "the inserted item was not found")) Righ
 
 -- | Delete the focus, by 'Latti.Fields.Edit.deleteItemAt'. The focus moves
 -- to the following sibling, else the preceding one, else the enclosing
--- section. When the deleted item was the document's last, no item is left
--- to focus, and the document comes back instead.
+-- section. When the deleted item was the only item at the top level, no
+-- item is left to focus, and the document comes back instead.
 delete :: Cursor -> Either (Document Token) Cursor
 delete c
   | m > 0 = maybe (Left (Document cs')) Right (focusNth (min k (m - 1)) cs' fr')

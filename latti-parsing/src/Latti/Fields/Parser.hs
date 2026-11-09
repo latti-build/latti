@@ -30,8 +30,7 @@ module Latti.Fields.Parser
   , ParseError (..)
 
     -- * Warnings
-    -- | The warnings 'readFields'' reports, defined alongside the lexer that
-    -- produces them.
+    -- | The warnings 'readFields'' reports.
   , LexWarning (..)
   , LexWarningType (..)
 
@@ -70,7 +69,7 @@ import Latti.Fields.Project (projectFields)
 -- SecElemBraces  ::= FieldInline | FieldBraces |                 SectionBraces
 -- FieldLayout    ::= name ':' line? ('\\n' line)*
 -- FieldBraces    ::= name ':' '\\n'? '{' content '}'
--- FieldInline    ::= name ':' content
+-- FieldInline    ::= name ':' line'?
 -- SectionLayout  ::= name arg* SecElems
 -- SectionBraces  ::= name arg* '\\n'? '{' SecElems '}'
 -- @
@@ -90,8 +89,13 @@ import Latti.Fields.Project (projectFields)
 -- SecElemBraces         ::= ':' FieldInlineOrBraces
 --                         | arg* '\\n'? '{' SecElems '\\n'? '}'
 -- FieldInlineOrBraces   ::= '\\n'? '{' content '}'
---                         | content
+--                         | line'?
 -- @
+--
+-- A @line@ is a field line lexed in layout mode, a @line'@ one lexed in
+-- braces mode, and @content@ a run of @line'@. Because the braces-mode lexer
+-- skips newlines and comment lines, the one @line'@ of an inline field may
+-- start on a later line.
 --
 -- Every @'\\n'? '{'@ above collapses to a single @'{'@ at the token level,
 -- because the lexer emits no indentation token for a line whose first non-space

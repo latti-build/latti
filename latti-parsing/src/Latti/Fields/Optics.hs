@@ -77,8 +77,9 @@ import Latti.Fields.Syntax
 
 -- | Something that holds a sequence of items: the document, or a section.
 --
--- The sequence comes last among a container's tokens, after the byte-order
--- mark or the section's header; edits rely on that.
+-- In a section the sequence follows the header (and the opening brace, in a
+-- braced body); in a document it is the whole document, byte-order mark
+-- included.
 class Traversable c => Container c where
   block :: forall f ann. Functor f => ([Child ann (Item ann)] -> f [Child ann (Item ann)]) -> c ann -> f (c ann)
 

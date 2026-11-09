@@ -68,7 +68,7 @@ showFields rann = showFields' rann (const id) 4
 -- | 'showFields' with user specified indentation.
 showFields'
   :: (ann -> CommentPosition)
-  -- ^ Convert an annotation to lined to precede the field or section.
+  -- ^ Convert an annotation to lines to precede the field or section.
   -> (ann -> [String] -> [String])
   -- ^ Post-process non-annotation produced lines.
   -> Int
@@ -212,7 +212,7 @@ prettySectionArgs _ = map $ \case
   P.SecArgStr _ bs -> showToken $ fromUTF8BS bs
   P.SecArgOther _ bs -> PP.text $ fromUTF8BS bs
 
--- | Simple variant of 'genericFromParsecField'
+-- | 'genericFromParsecFields' with 'prettyFieldLines' and 'prettySectionArgs'.
 fromParsecFields :: [P.Field ann] -> [PrettyField ann]
 fromParsecFields =
   runIdentity

@@ -11,9 +11,10 @@
 -- The parser records nothing on the side; both come from the tree. Positions
 -- come from counting bytes and newline tokens, with the column correction
 -- that the Alex lexer applies after a run of indentation holding
--- non-breaking spaces. Warnings come from the trivia tokens: the byte-order
--- mark, the indentation runs with tabs or non-breaking spaces, the blank
--- lines with non-breaking spaces, and the open braces.
+-- non-breaking spaces. Warnings come from the trivia tokens and the braces:
+-- the byte-order mark, the indentation runs with tabs or non-breaking
+-- spaces, the blank lines with non-breaking spaces, and the open braces;
+-- inconsistent indentation comes from the fields' positions.
 --
 -- What counts, and where it is reported, follows the Alex rules exactly
 -- (see "Latti.Fields.Lexer"); the differential test against @Cabal-syntax@

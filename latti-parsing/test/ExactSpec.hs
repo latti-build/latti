@@ -569,7 +569,7 @@ libraryBuildDepends :: Int -> Path
 libraryBuildDepends i = Path [Step Child (Named "library") [], Step Child (Named "build-depends") [At i]]
 
 -- | §15's worked example: add a line to the first field of the name in every
--- @library@ section, creating the field if there is none, one section at a
+-- @library@ section without arguments, creating the field if there is none, one section at a
 -- time.
 addLineByCursor :: Style -> B.ByteString -> B.ByteString -> Document Token -> Either EditError (Document Token)
 addLineByCursor s name line = go 0

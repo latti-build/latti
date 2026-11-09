@@ -105,16 +105,15 @@ fieldLineAnn (FieldLine ann _) = ann
 fieldLineBS :: FieldLine ann -> ByteString
 fieldLineBS (FieldLine _ bs) = bs
 
--- | A single section argument — the tokens between a section name and its body,
--- e.g. the @base >=4@ in @build-depends@ is not a section, but the @win32@ in
--- @if os(win32)@ and the library name in @library mylib@ are section arguments.
+-- | One token between a section's name and its body: each of @os@, @(@,
+-- @win32@ and @)@ in @if os(win32)@, or the name in @library mylib@.
 -- The three constructors record how the lexer classified the token.
 data SectionArg ann
   = -- | identifier, or something which looks like number. Also many dot numbers, i.e. "7.6.3"
     SecArgName !ann !ByteString
   | -- | quoted string
     SecArgStr !ann !ByteString
-  | -- | everything else, mm. operators (e.g. in if-section conditionals)
+  | -- | anything else: operators and parentheses, as in conditions
     SecArgOther !ann !ByteString
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
@@ -135,7 +134,8 @@ type FieldName = ByteString
 
 -- | A field or section name together with its annotation.
 --
--- /Invariant/: the 'FieldName' is lower-case ASCII. Construct values with
+-- /Invariant/: the 'FieldName' has no upper-case byte, reading each byte as
+-- a Latin-1 character. Construct values with
 -- 'mkName', which enforces this; do not use the 'Name' constructor with
 -- arbitrary-case input if you rely on the invariant.
 data Name ann = Name !ann !FieldName
@@ -143,8 +143,10 @@ data Name ann = Name !ann !FieldName
 
 deriving instance Ord ann => Ord (Name ann)
 
--- | Construct a 'Name', normalising the bytes to lower case (ASCII) so that
--- names compare case-insensitively.
+-- | Construct a 'Name', lower-casing each byte read as a Latin-1 character,
+-- as @Cabal-syntax@ does, so that names compare case-insensitively. Bytes
+-- 0xC0 to 0xDE other than 0xD7 change too, which can turn valid UTF-8 into
+-- invalid UTF-8.
 --
 -- >>> mkName () "Foo-Bar"
 -- Name () "foo-bar"

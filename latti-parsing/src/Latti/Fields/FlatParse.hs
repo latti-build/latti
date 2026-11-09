@@ -15,9 +15,8 @@
 -- Portability :  non-portable (GHC extensions)
 --
 -- A minimal, self-contained reimplementation of the part of the @flatparse@
--- package that "Latti.Fields.Lexer" and "Latti.Fields.Parser"
--- use — specifically the @FlatParse.Stateful@ parser and the two dozen
--- combinators those modules import from it.
+-- package that "Latti.Fields.Lexer" and "Latti.Fields.Grammar"
+-- use: the @FlatParse.Stateful@ parser and its basic combinators.
 --
 -- Why: the field layer this package replaces is part of @Cabal-syntax@, a GHC
 -- boot package, and boot packages can only depend on other boot packages. The
@@ -26,7 +25,7 @@
 -- @bytestring@.
 --
 -- This is a transcription of @flatparse-0.5.4.4@ (© 2021 András Kovács, MIT
--- licence), narrowed to what is used, and the semantics of everything below
+-- licence), narrowed to that parser, and the semantics of everything below
 -- are meant to be exactly those of the like-named @flatparse@ export. Notable
 -- points that callers rely on, and that are easy to get subtly wrong:
 --
@@ -389,8 +388,8 @@ word8 wanted = ParserST $ \_fp !_r eob s n st -> case eqAddr# eob s of
 -- Positions
 -------------------------------------------------------------------------------
 
--- | A byte offset, counted backwards from the /end/ of the input, so that a
--- 'Pos' does not depend on how much input is still to come.
+-- | A byte offset, counted backwards from the /end/ of the input: the number
+-- of bytes still to come.
 --
 -- The 'Ord' instance is therefore reversed with respect to the underlying
 -- 'Int': earlier positions compare as smaller.

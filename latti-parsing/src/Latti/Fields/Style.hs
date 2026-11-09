@@ -179,8 +179,8 @@ alignment fs = case sortOn (\(col, (n, _)) -> (negate n, col)) (Map.toList count
     counts = Map.fromListWith (\(a, p) (b, q) -> (a + b, p || q)) [(col, (1 :: Int, pad)) | Just (col, pad) <- map valueColumn fs]
 
 -- | The column a field's value starts at, if its first line is on the
--- name's line, and whether the colon is padded
--- (followed by more than one space). A tab before the value makes the
+-- name's line, and whether the colon is padded (more than one byte of
+-- whitespace after it, or any before it). A tab before the value makes the
 -- column ambiguous, and counts as unaligned.
 valueColumn :: FieldItem Token -> Maybe (Int, Bool)
 valueColumn f@(FieldItem ind name bc colon value) = case value of
