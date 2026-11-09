@@ -9,10 +9,6 @@ packages:
   latti-hackage
   latti-engine
   latti
-  -- The solver, from a sibling checkout until how latti depends on it is
-  -- settled (PLAN.md, "Decisions the plan forces"). Not to be pushed as is.
-  ../pubgrub-hs/pubgrub
-  ../pubgrub-hs/pubgrub-cabal
 
 -- zlib links -lz from the default search path instead of asking
 -- pkg-config, whose answer (library directory, C flags) differs between

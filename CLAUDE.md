@@ -135,7 +135,7 @@ root). `differential/` has its own `cabal.project`.
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`../pubgrub-hs`); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
+| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
 
 Each package has a README that explains what changed relative to the original
 and why. Read it before touching that package.
@@ -147,7 +147,7 @@ inputs. Paths are relative to the parent of this repository.
 
 | directory | what it is |
 |---|---|
-| `pubgrub-hs/` | The solver, `pubgrub` and `pubgrub-cabal`, which the root `cabal.project`, `latti.lock` and the bootstrap export take as path packages. Needed to build `latti`, until how latti depends on it is settled (`PLAN.md`, "Decisions the plan forces"). |
+| `pubgrub-hs/` | The solver, `pubgrub` and `pubgrub-cabal`. `latti` takes the released versions from Hackage; the checkout is for working on the solver itself. Not needed to build anything. |
 | `cabal/` | A checkout of `haskell/cabal`. Its `.cabal` and `.project` files are the corpus the differential tests take as an argument. Not needed to build anything. |
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
@@ -155,15 +155,13 @@ inputs. Paths are relative to the parent of this repository.
 
 ## Building and testing
 
-`Cabal-syntax` 3.18 comes from Hackage. The solver comes from a sibling
-checkout of `pubgrub-hs`, which the root project needs; `differential/`
-builds on its own. The differential tests also take the cabal
-repository's own files as a corpus, from another sibling checkout. That
-layout is fixed:
+`Cabal-syntax` 3.18 and the solver, `pubgrub` and `pubgrub-cabal`, come
+from Hackage; `differential/` builds on its own. The differential tests
+also take the cabal repository's own files as a corpus, from a sibling
+checkout. That layout is fixed:
 
 ```
 <parent>/latti        (this repository)
-<parent>/pubgrub-hs   (a checkout of tweag/pubgrub-hs)
 <parent>/cabal        (a checkout of haskell/cabal)
 ```
 

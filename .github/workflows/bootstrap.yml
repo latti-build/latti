@@ -10,19 +10,12 @@ name: bootstrap
 
 on:
   workflow_call:
-    secrets:
-      APP_PRIVATE_KEY:
-        required: true
 
 jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/pubgrub-hs
-        with:
-          client-id: ${{ vars.APP_CLIENT_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
       # The GHC installation the export was made with, from its binary
       # distribution, not the one ghcup picks for Ubuntu: the export names
       # its boot packages' unit ids, and bootstrap.sh refuses any other.

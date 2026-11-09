@@ -2,7 +2,7 @@
 lock-version: 2
 compiler: ghc-9.12.2
 platforms: x86_64-linux
-index-state: 2026-10-14T22:40:44Z
+index-state: 2026-11-09T05:08:26Z
 
 package Cabal-syntax
     version: 3.18.2.0
@@ -176,13 +176,6 @@ package bitvec
 package cabal-parsing-description
     version: 0.1.0.0
     source: path cabal-parsing-description
-
-package call-stack
-    version: 0.4.0
-    source: hackage
-    revision: 0
-    cabal-hash: sha256:ac44d2c00931dc20b01750da8c92ec443eb63a7231e8550188cb2ac2385f7feb
-    tarball-hash: sha256:430bcf8a3404f7e55319573c0b807b1356946f0c8f289bb3d9afb279c636b87b
 
 package cassava
     version: 0.5.4.1
@@ -479,11 +472,17 @@ package primitive
 
 package pubgrub
     version: 0.1.0.0
-    source: path ../pubgrub-hs/pubgrub
+    source: hackage
+    revision: 0
+    cabal-hash: sha256:4c86b865e7ccffa8480c4a95f42c09f7a974a320a8b2cacbfd0721eee411a4da
+    tarball-hash: sha256:158d78324657b1ff3b0be4e246aa24034f97e710d61bf3dba5fc4ad24d0e8a75
 
 package pubgrub-cabal
     version: 0.1.0.0
-    source: path ../pubgrub-hs/pubgrub-cabal
+    source: hackage
+    revision: 0
+    cabal-hash: sha256:f3df288f886a65fcf2b324e7fb8e75e518929df06e809f4dca182d052c15f9bd
+    tarball-hash: sha256:681123fee91d11758a86296884533f438d0d5431e08ad12807750990142dd3d1
 
 package random
     version: 1.3.1
@@ -572,34 +571,6 @@ package tasty
     tarball-hash: sha256:c76120141bd61c4418b3ed5efc5fe3094186d47cfe12d7be552320139f52c6c7
     flags: +unix
 
-package tasty-golden
-    version: 2.3.6
-    source: hackage
-    revision: 0
-    cabal-hash: sha256:bca7b66bdc0238d63e82164993f684fd7751c95b67a2533088f658840e3400fa
-    tarball-hash: sha256:8f377fa3a21700c10f8895e01ab9fe3db6aa162429f8ae58fc00f2d391d70abc
-
-package tasty-hunit
-    version: 0.10.2
-    source: hackage
-    revision: 0
-    cabal-hash: sha256:22bc1122e8256664d7cb1e44c6bcace95676c523179947bf2403db71af43dc6d
-    tarball-hash: sha256:5af01fa7c1ef98b324da062e36f79986a8b1b83ff0cf6fd53f95d976b41e03f6
-
-package tasty-quickcheck
-    version: 0.11.1
-    source: hackage
-    revision: 7
-    cabal-hash: sha256:5b0517d7743ad201371fdc4443d12c2e581bb71682adce35c91523680ab33072
-    tarball-hash: sha256:e3d4de7455ed342f8874d84686def897b8a316ce198461da18106d8a1f63246a
-
-package temporary
-    version: 1.3
-    source: hackage
-    revision: 0
-    cabal-hash: sha256:3a66c136f700dbf42f3c5000ca93e80b26dead51e54322c83272b236c1ec8ef1
-    tarball-hash: sha256:8c442993694b5ffca823ce864af95bd2841fb5264ee511c61cf48cc71d879890
-
 package text-iso8601
     version: 0.2.0.0
     source: hackage
@@ -649,20 +620,6 @@ package transformers-compat
     cabal-hash: sha256:246d2d55c4970592fb68d9d9282d1af719729af1a883c1c5b74fdd49d50866dc
     tarball-hash: sha256:f05c2145ee8d77ed773908d27a77c7f8be4d9419af90a757076b799c4a194da8
     flags: -five +five-three
-
-package typed-process
-    version: 0.2.13.0
-    source: hackage
-    revision: 0
-    cabal-hash: sha256:257e4f6d4579e4a3f9a72503397c252e20d722fbd6531a8ce66f947f4f7b72fc
-    tarball-hash: sha256:9400966013b541df2e54ac8d57c3a670fc28bde2be87767ce98f13bbe2aa43a0
-
-package unliftio-core
-    version: 0.2.1.0
-    source: hackage
-    revision: 4
-    cabal-hash: sha256:f6a2736f858b5390d9384dca43d3ea4d96e9ca17217791791ca4951ba6e8072a
-    tarball-hash: sha256:99384cba8d56d9d61b85e38a313a93ebcdb78be6566367f0930ef580597fe3e3
 
 package unordered-containers
     version: 0.2.21
