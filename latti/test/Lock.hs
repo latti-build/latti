@@ -1,26 +1,36 @@
--- | Tests for "Latti.Lock", and for the changes "Latti.Locking" reports.
+-- | Tests for "Latti.Lock", for the changes "Latti.Locking" reports, and for
+-- the pin check of "Latti.LockedPlan".
 --
 -- The rendering of a lock that uses every source kind is pinned line by
 -- line; reading it back must give the same lock. Then one case per error the
 -- reader reports, each with its full message, so a change to any message
--- shows up here. Last, the lines that report how a lock changed.
+-- shows up here. Then the lines that report how a lock changed. Last, the
+-- pin check of a package from the index, against each kind of lock entry.
 module Main (main) where
 
 import Control.Monad (unless)
 import Data.ByteString.Char8 qualified as B8
+import Data.ByteString.Lazy.Char8 qualified as LB8
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
+import Distribution.Client.Types.PackageLocation (PackageLocation (..))
+import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
+import Distribution.Client.Types.RepoName (RepoName (..))
 import Distribution.Parsec (Parsec, simpleParsec)
+import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.Types.Flag (FlagAssignment)
+import Distribution.Types.GenericPackageDescription (emptyGenericPackageDescription)
+import Distribution.Types.PackageId (PackageIdentifier)
 import Latti.Lock
+import Latti.LockedPlan (checkPin)
 import Latti.Locking (lockChanges)
 import Latti.Namespace (Namespace (..), parseNamespace)
 import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -322,6 +332,50 @@ changeCases =
 -------------------------------------------------------------------------------
 -- Helpers
 -------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------
+-- The pin check
+-------------------------------------------------------------------------------
+
+-- | A release of the index, @pkg-1.0@ at revision 0 with the bytes "abc" as
+-- its @.cabal@ file, checked against a lock whose one entry is @pkg-1.0@
+-- from the given source.
+pinCases :: [IO Bool]
+pinCases =
+    [ check "pin: the same revision and bytes" (Right ()) (against (SourceHackage (HackagePin 0 abcHash emptyHash)))
+    , check
+        "pin: another revision"
+        (Left "pkg-1.0: latti.lock pins revision 2, and the index has revision 0")
+        (against (SourceHackage (HackagePin 2 abcHash emptyHash)))
+    , check
+        "pin: other bytes"
+        (Left "pkg-1.0: the .cabal file in the index does not match the hash in latti.lock")
+        (against (SourceHackage (HackagePin 0 emptyHash emptyHash)))
+    , -- A local package that left the project, taken from the index in its
+      -- place at the same version: the lock pinned nothing of it.
+      check "pin: a path package that left the project" (Right ()) (against (SourcePath "../pkg"))
+    , check
+        "pin: a git package"
+        (Left "pkg-1.0 comes from Hackage, and latti.lock says otherwise")
+        (against (SourceGit "https://example.org/pkg.git" commit))
+    , check
+        "pin: a tarball package"
+        (Left "pkg-1.0 comes from Hackage, and latti.lock says otherwise")
+        (against (SourceTarball "https://example.org/pkg-1.0.tar.gz" abcHash))
+    , check "pin: a package the lock does not name" (Right ()) (checkPin (lockOf []) release)
+    ]
+  where
+    against src = checkPin (lockOf [(pid, inMain src mempty)]) release
+    lockOf entries = sample{lockPackages = Map.fromList entries}
+    pid = parse "pkg-1.0" :: PackageIdentifier
+    release =
+        SourcePackage
+            { srcpkgPackageId = pid
+            , srcpkgDescription = emptyGenericPackageDescription
+            , srcpkgSource = RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") pid
+            , srcpkgDescrOverride = Just (LB8.pack "abc")
+            }
+    commit = maybe (error "commit") id (gitCommit "0123456789abcdef0123456789abcdef01234567")
 
 check :: (Eq a, Show a) => String -> a -> a -> IO Bool
 check label expected actual

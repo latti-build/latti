@@ -718,8 +718,11 @@ no change to the lock would help and the solver's error stands. A
 released package is tried at its locked version first all the same, because a
 conflict set names the packages on the path to a conflict as well as
 those in it. That ordering is the only preference in the design, and it
-applies only to packages the solver has had to release. New packages come
-from the index at the lock's index state; moving the index state is
+applies only to packages the solver has had to release. Workspace
+packages are not held, since their `.cabal` files give their versions. New
+packages come from the index at the lock's index state, and so does a
+package that has left the workspace, at whatever version the solver picks:
+its lock entry is a path and pinned nothing. Moving the index state is
 `latti upgrade`'s job. `--locked` never solves around the lock, and fails
 with the mismatches; it also fails if the lock would change, since
 planning from a lock can only drop entries the project no longer reaches.
@@ -729,7 +732,8 @@ wrong. Implemented as `Latti.Solve.resolveAroundLock` and checked on
 `with-split`: adding `splitmix` adds one entry and moves nothing;
 tightening `split`'s bound moves `split` only; requiring a newer
 `splitmix` releases `splitmix` alone, and `random` stays at its locked
-1.2.1.3 although 1.3 is in the index.
+1.2.1.3 although 1.3 is in the index. The pin check passing a package
+that left the workspace is in `latti`'s `lock` suite.
 
 **Implemented. The lock's index state is any instant up to the newest
 entry.** Planning reads the index as of the lock's `index-state`, which

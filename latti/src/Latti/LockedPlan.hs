@@ -481,10 +481,13 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
 
 -- | The index must still have what the lock pinned: the same revision,
 -- with the same bytes. A package the lock does not name, and a local one,
--- has nothing to check.
+-- has nothing to check. Nor has one the lock names at a path: it was a
+-- local package and has left the project, the solver took the same version
+-- from the index in its place, and the lock pinned nothing of it.
 checkPin :: Lock -> SourcePackage PackageLocation -> Either String ()
 checkPin lock srcpkg = case (srcpkgSource srcpkg, lpSource <$> Map.lookup (packageId srcpkg) (lockPackages lock)) of
     (LocalUnpackedPackage _, _) -> Right ()
+    (RepoTarballPackage{}, Just (SourcePath _)) -> Right ()
     (RepoTarballPackage{}, Just (SourceHackage pin))
         | cabalRevision (srcpkgDescription srcpkg) /= hpRevision pin ->
             Left $
