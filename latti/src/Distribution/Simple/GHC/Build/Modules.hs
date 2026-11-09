@@ -160,7 +160,8 @@ compileSteps numJobs lbi target mbMainFile inputModules buildTargetDir neededLib
         needsWaySuffixFlag x y = if x == y then NoFlag else toFlag x
 
     -- Bytecode objects are attached to an existing native way; see
-    -- doc/internal/bytecode-libraries.md for the companion-way rules.
+    -- Cabal's doc/internal/bytecode-libraries.md for the companion-way
+    -- rules.
     bytecodeToo p = if p then toFlag GhcByteCodeAndObjectCode else NoFlag
 
     hasWay way = way `Set.member` neededLibWaysSet

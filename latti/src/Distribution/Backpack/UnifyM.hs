@@ -65,7 +65,7 @@ import qualified Data.Set as Set
 import Data.Traversable
 import Text.PrettyPrint hiding ((<>))
 
--- TODO: more detailed trace output on high logger would probably
+-- TODO: more detailed trace output at debug level would probably
 -- be appreciated by users debugging unification errors.  Collect
 -- some good examples!
 
@@ -356,14 +356,14 @@ convertModule = convertModule' emptyMuEnv
 -----------------------------------------------------------------------
 -- Substitutions
 
--- | The mutable counterpart of a 'ModuleSubst' (not defined here).
+-- | The mutable counterpart of an 'OpenModuleSubst'.
 type ModuleSubstU s = Map ModuleName (ModuleU s)
 
--- | Conversion of 'ModuleSubst' to 'ModuleSubstU'
+-- | Conversion of 'OpenModuleSubst' to 'ModuleSubstU'
 convertModuleSubst :: Map ModuleName OpenModule -> UnifyM s (Map ModuleName (ModuleU s))
 convertModuleSubst = traverse convertModule
 
--- | Conversion of 'ModuleSubstU' to 'ModuleSubst'
+-- | Conversion of 'ModuleSubstU' to 'OpenModuleSubst'
 convertModuleSubstU :: ModuleSubstU s -> UnifyM s OpenModuleSubst
 convertModuleSubstU = traverse convertModuleU
 

@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE PatternGuards #-}
 
--- | A type class 'ModSubst' for objects which can have 'ModuleSubst'
+-- | A type class 'ModSubst' for objects which can have 'OpenModuleSubst'
 -- applied to them.
 --
 -- See also <https://github.com/ezyang/ghc-proposals/blob/backpack/proposals/0000-backpack.rst>
@@ -44,7 +44,7 @@ instance ModSubst (Set ModuleName) where
       (openModuleSubstFreeHoles subst)
 
 -- Substitutions are functorial.  NB: this means that
--- there is an @instance 'ModSubst' 'ModuleSubst'@!
+-- there is an @instance 'ModSubst' 'OpenModuleSubst'@!
 instance ModSubst a => ModSubst (Map k a) where
   modSubst subst = fmap (modSubst subst)
 instance ModSubst a => ModSubst [a] where

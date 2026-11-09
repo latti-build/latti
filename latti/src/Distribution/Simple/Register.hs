@@ -14,7 +14,7 @@
 -- The registration record of a unit's library, and writing it into a
 -- package db. Cabal's register also has a Setup command, registration
 -- scripts and three record shapes (inplace, absolute, relocatable); latti
--- has none of those and one shape ('unitInstalledPackageInfo'), written
+-- has no Setup command or scripts, and one shape ('unitInstalledPackageInfo'), written
 -- @${pkgroot}@-relative ('relocatableRecord') into the unit's own db by
 -- the register phase (DESIGN.md §9, §17).
 module Distribution.Simple.Register

@@ -245,8 +245,7 @@ import System.Directory (copyFileWithMetadata)
 #endif
 
 -- | The version of the Cabal library this code was taken from. The planner
--- uses it as the Cabal version of every Setup that runs in-library, and as
--- the lower bound when it picks a Cabal for an external Setup.
+-- uses it as the Cabal version of every Setup that runs in-library.
 cabalVersion :: Version
 cabalVersion = mkVersion [3, 18, 1, 0]
 
@@ -693,7 +692,7 @@ findAllFiles file = filterM (doesFileExist . file)
 
 -- | Finds the files corresponding to a list of Haskell module names.
 --
--- As 'findModuleFile' but for a list of module names.
+-- As 'findModuleFileEx' but for a list of module names.
 findModuleFilesEx
   :: forall searchDir allowAbsolute
    . [SymbolicPathX allowAbsolute Pkg (Dir searchDir)]
@@ -964,7 +963,7 @@ copyFile = copyFileWithMetadata
 ---------------------------
 -- Temporary files and dirs
 
--- | Advanced options for 'withTempFile' and 'withTempDirectory'.
+-- | Advanced options for 'withTempFile'.
 data TempFileOptions = TempFileOptions
   { optKeepTempFiles :: Bool
   -- ^ Keep temporary files?
@@ -1136,7 +1135,7 @@ findPackageDesc mbPkgDir =
       [cabalFile] -> return (Right $ makeRelativePathEx cabalFile)
       multiple -> return (Left $ MultiDesc multiple)
 
--- | Like 'findPackageDesc', but calls 'die' in case of error.
+-- | Like 'findPackageDesc', but throws in case of error.
 tryFindPackageDesc
   :: Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ directory in which to look

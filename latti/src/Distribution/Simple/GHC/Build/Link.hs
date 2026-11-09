@@ -67,7 +67,7 @@ linkSteps
   -- written, and the 'Discover' output that says which were
   -> (SymbolicPath Pkg (Dir Artifacts), SymbolicPath Pkg (Dir Build))
   -- ^ The build target dir, and the target dir.
-  -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component
+  -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Sources
   -> ((Bool -> [BuildWay], Bool -> BuildWay, BuildWay), BuildWay -> GhcOptions)
   -- ^ The set of build ways wanted based on the user opts, and a function to
   -- convert a build way into the set of ghc options that were used to build
@@ -155,7 +155,7 @@ linkLibrary
   :: SymbolicPath Pkg (Dir Artifacts)
   -- ^ The library target build directory
   -> [SymbolicPath Pkg (Dir Lib)]
-  -- ^ The list of extra lib dirs that exist (aka "cleaned")
+  -- ^ The @extra-lib-dirs@, as written
   -> Library
   -> LocalBuildInfo
   -> ComponentLocalBuildInfo
@@ -294,7 +294,7 @@ linkLibrary buildTargetDir cleanedExtraLibDirs lib lbi clbi extraSources candida
         , ghcOptOutputFile = toFlag bytecodeLibFilePath
         }
 
-    -- See doc/internal/bytecode-libraries.md for how the chosen companion
+    -- See Cabal's doc/internal/bytecode-libraries.md for how the chosen companion
     -- way determines which .gbc files get packed into the .bytecodelib.
     linkWay :: BuildWay -> [GhcStep]
     linkWay = \case
@@ -339,7 +339,7 @@ linkExecutable
   -- used to compile the modules in that way.
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
-  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
+  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Sources)
   -> UnqualComponentName
   -- ^ Name of executable-like target
   -> LocalBuildInfo
@@ -375,7 +375,7 @@ linkFLib
   -- used to compile the modules in that way.
   -> SymbolicPath Pkg (Dir Build)
   -- ^ The target dir (2024-01:note: not the same as build target
-  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Component)
+  -- dir, see Note [Build Target Dir vs Target Dir] in Latti.Analysis.Sources)
   -> Maybe (Candidates (SymbolicPath Pkg File))
   -- ^ Candidate objects
   -> [GhcStep]
@@ -427,9 +427,8 @@ linkFLib flib bi lbi linkerOpts (way, buildOpts) targetDir candidateObjs =
             , ghcOptLinkModDefFiles = toNubListR $ fmap getSymbolicPath $ foreignLibModDefFile flib
             }
       ForeignLibNativeStatic ->
-        -- this should be caught by buildFLib
-        -- (and if we do implement this, we probably don't even want to call
-        -- ghc here, but rather Ar.createArLibArchive or something)
+        -- 'unsupportedForeignLibs' rejects this before the build
+        -- ("Latti.Provider").
         cabalBug "static libraries not yet implemented"
       ForeignLibTypeUnknown ->
         cabalBug "unknown foreign lib type"

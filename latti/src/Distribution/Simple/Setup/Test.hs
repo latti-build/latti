@@ -8,7 +8,7 @@
 {-# LANGUAGE ViewPatterns #-}
 
 -- |
--- Module      :  Distribution.Simple.Test
+-- Module      :  Distribution.Simple.Setup.Test
 -- Copyright   :  Isaac Jones 2003-2004
 --                Duncan Coutts 2007
 -- License     :  BSD3

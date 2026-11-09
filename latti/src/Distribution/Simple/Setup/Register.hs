@@ -48,8 +48,7 @@ import Distribution.Utils.Path
 
 -- ------------------------------------------------------------
 
--- | Flags to @register@ and @unregister@: (user package, gen-script,
--- in-place, logger)
+-- | Flags to @register@ and @unregister@.
 data RegisterFlags = RegisterFlags
   { registerCommonFlags :: !CommonSetupFlags
   , regPackageDB :: Flag PackageDB

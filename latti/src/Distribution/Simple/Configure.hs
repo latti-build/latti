@@ -16,19 +16,12 @@
 --
 -- Portability :  portable
 --
--- This deals with the /configure/ phase. It provides the 'configure' action
--- which is given the package description and configure flags. It then tries
--- to: configure the compiler; resolves any conditionals in the package
--- description; resolve the package dependencies; check if all the extensions
--- used by this package are supported by the compiler; check that all the build
--- tools are available (including version checks if appropriate); checks for
--- any required @pkg-config@ packages (updating the 'BuildInfo' with the
--- results)
---
--- Then based on all this it saves the info in the 'LocalBuildInfo' and writes
--- it out to the @dist\/setup-config@ file. It also displays various details to
--- the user, the amount of information displayed depending on the logger
--- level.
+-- The parts of Cabal's /configure/ phase that latti uses: configuring the
+-- compiler and the programs a package requires, reading package databases,
+-- computing component ids, adjusting the build options to what the
+-- compiler supports, and checking foreign libraries. Cabal's 'configure'
+-- action and the @setup-config@ file it writes are not here: a unit's
+-- 'LocalBuildInfo' is projected by "Latti.Provider".
 module Distribution.Simple.Configure
   ( computeComponentId
   , computeCompatPackageKey
@@ -97,8 +90,8 @@ import System.Directory
 -- | Adjust 'LBC.BuildOptions' to be compatible with the given 'Compiler' and
 -- 'ProgramDb'.
 --
--- See also 'adjustBuildOptionsAndWarn', which additionally informs the user
--- of unavailable requested features via warning messages.
+-- See also 'buildOptionsAdjustmentWarnings', which says which requested
+-- features were dropped.
 adjustBuildOptions :: Compiler -> ProgramDb -> LBC.BuildOptions -> LBC.BuildOptions
 adjustBuildOptions comp programDb opts =
   opts

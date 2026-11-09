@@ -74,7 +74,6 @@ readAndParseFile
   :: (BS.ByteString -> ParseResult CabalFileSource a)
   -- ^ File contents to final value parser
   -> Logger
-  -- ^ Logger
   -> Maybe (SymbolicPath CWD (Dir Pkg))
   -- ^ Working directory
   -> SymbolicPath Pkg File
@@ -94,7 +93,6 @@ parseString
   :: (BS.ByteString -> ParseResult CabalFileSource a)
   -- ^ File contents to final value parser
   -> Logger
-  -- ^ Logger
   -> String
   -- ^ File name
   -> BS.ByteString

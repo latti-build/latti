@@ -8,7 +8,7 @@
 {-# LANGUAGE ViewPatterns #-}
 
 -- |
--- Module      :  Distribution.Simple.Benchmark
+-- Module      :  Distribution.Simple.Setup.Benchmark
 -- Copyright   :  Isaac Jones 2003-2004
 --                Duncan Coutts 2007
 -- License     :  BSD3

@@ -1,7 +1,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 
--- | File modification times, as the file monitor records and compares them.
+-- | File modification times, at 100 ns resolution.
 --
 -- From Cabal 3.18.1.0, Distribution.Compat.Time.
 module Distribution.Utils.ModTime

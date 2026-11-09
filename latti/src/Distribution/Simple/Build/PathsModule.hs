@@ -1,7 +1,7 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Simple.Build.Macros
+-- Module      :  Distribution.Simple.Build.PathsModule
 -- Copyright   :  Isaac Jones 2003-2005,
 --                Ross Paterson 2006,
 --                Duncan Coutts 2007-2008

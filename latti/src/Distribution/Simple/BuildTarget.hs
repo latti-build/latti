@@ -11,7 +11,7 @@
 -----------------------------------------------------------------------------
 
 -- |
--- Module      :  Distribution.Client.BuildTargets
+-- Module      :  Distribution.Simple.BuildTarget
 -- Copyright   :  (c) Duncan Coutts 2012
 -- License     :  BSD-like
 --

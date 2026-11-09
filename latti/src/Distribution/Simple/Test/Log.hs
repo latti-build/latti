@@ -160,8 +160,8 @@ summarizePackage logger packageLog = do
   where
     addTriple (p1, f1, e1) (p2, f2, e2) = (p1 + p2, f1 + f2, e1 + e2)
 
--- | Print a summary of a single test case's result to the console, suppressing
--- output for certain logger or test filter levels.
+-- | Log a summary of a single test case's result at info level, unless the
+-- 'TestShowDetails' level suppresses it.
 summarizeTest :: Logger -> TestShowDetails -> TestLogs -> IO ()
 summarizeTest _ _ (GroupLogs{}) = return ()
 summarizeTest logger details t =
@@ -175,8 +175,7 @@ summarizeTest logger details t =
     shouldPrint = (details > Never) && (notPassed || details == Always)
     notPassed = testResult t /= Pass
 
--- | Print a summary of the test suite's results on the console, suppressing
--- output for certain logger or test filter levels.
+-- | A summary of the test suite's results.
 summarizeSuiteFinish :: TestSuiteLog -> String
 summarizeSuiteFinish testLog =
   unlines

@@ -51,7 +51,7 @@ import Distribution.Utils.Path
 
 -- ------------------------------------------------------------
 
--- | Flags to @install@: (package db, logger)
+-- | Flags to @install@.
 data InstallFlags = InstallFlags
   { installCommonFlags :: !CommonSetupFlags
   , installPackageDB :: Flag PackageDB

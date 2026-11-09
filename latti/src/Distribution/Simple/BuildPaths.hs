@@ -168,9 +168,6 @@ preBuildRulesCacheFile
 preBuildRulesCacheFile lbi clbi =
   componentBuildDir lbi clbi </> makeRelativePathEx "setup-hooks-rules.cache"
 
--- NB: Look at 'checkForeignDeps' for where a simplified version of this
--- has been copy-pasted.
-
 cppHeaderName :: String
 cppHeaderName = "cabal_macros.h"
 
@@ -198,8 +195,6 @@ haddockPath pkg_descr = prettyShow (packageName pkg_descr) <.> "haddock"
 -- | A name of a (sub)library used by haddock, in the form
 -- `<package>:<library>` if it is a sublibrary, or `<package>` if it is the
 -- main library.
---
--- Used by `haddock-project` and `Distribution.Simple.Haddock`.
 haddockPackageLibraryName :: PackageDescription -> Library -> String
 haddockPackageLibraryName pkg_descr lib =
   haddockPackageLibraryName' (packageName pkg_descr) (libName lib)

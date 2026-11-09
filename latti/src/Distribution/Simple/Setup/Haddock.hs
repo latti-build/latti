@@ -409,13 +409,10 @@ data HaddockProjectFlags = HaddockProjectFlags
   -- * `--gen-index`
   -- * `--gen-contents`
   -- * `--hyperlinked-source`
-  , -- options passed to @haddock@ via 'createHaddockIndex'
-    haddockProjectDir :: Flag String
+  , haddockProjectDir :: Flag String
   -- ^ output directory of combined haddocks, the default is './haddocks'
   , haddockProjectPrologue :: Flag String
   , haddockProjectInterfaces :: Flag [(FilePath, Maybe FilePath, Maybe FilePath, Visibility)]
-  -- ^ 'haddocksInterfaces' is inferred by the 'haddocksAction'; currently not
-  -- exposed to the user.
   , -- options passed to @haddock@ via 'HaddockFlags' when building
     -- documentation
 

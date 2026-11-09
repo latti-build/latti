@@ -1,9 +1,9 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE Rank2Types #-}
 
--- | The 'Progress' monad with logging and error messages, for the
--- Backpack configure path. Messages are emitted unconditionally; whether
--- they are shown is the logger's business (DESIGN.md §13).
+-- | The 'Progress' monad with logging and error messages. Messages are
+-- emitted unconditionally; whether they are shown is the logger's business
+-- (DESIGN.md §13).
 module Distribution.Utils.LogProgress
   ( LogProgress
   , runLogProgress

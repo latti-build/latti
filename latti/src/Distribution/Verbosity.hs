@@ -1,8 +1,8 @@
 {-# LANGUAGE DeriveGeneric #-}
 
--- | How chatty the tools latti runs are: @ghc -v@, @Setup -v3@. This is
--- latti's @-vv@, a plain configuration value that travels in the setup
--- flags, and nothing to do with latti's own messages, which go through
+-- | How chatty the tools latti runs are: @ghc -v@, @Setup -v3@. latti's
+-- @-q@ and @-vv@ set it. A plain configuration value that travels in the
+-- setup flags, and nothing to do with latti's own messages, which go through
 -- "Latti.Logger" (@DESIGN.md@ §13). What remains of cabal's @Verbosity@.
 module Distribution.Verbosity
   ( VerbosityLevel (..)

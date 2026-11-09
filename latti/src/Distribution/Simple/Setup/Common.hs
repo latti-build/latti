@@ -77,7 +77,7 @@ import Latti.Logger (Logger)
 -- of a @Setup@ executable, e.g. configure, build, install.
 data CommonSetupFlags = CommonSetupFlags
   { setupVerbosity :: !(Flag VerbosityLevel)
-  -- ^ Logger
+  -- ^ How chatty the tools are (@Setup -v@)
   , setupWorkingDir :: !(Flag (SymbolicPath CWD (Dir Pkg)))
   -- ^ Working directory (optional)
   , setupDistPref :: !(Flag (SymbolicPath Pkg (Dir Dist)))
