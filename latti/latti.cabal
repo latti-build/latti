@@ -346,6 +346,7 @@ test-suite depfile
     default-language: GHC2021
     build-depends:
       , base
+      , filepath
       , latti
 
 -- Commands as values: how an argument's pieces render, and its tags.
