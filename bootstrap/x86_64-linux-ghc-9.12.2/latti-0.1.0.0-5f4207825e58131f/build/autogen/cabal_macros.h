@@ -310,6 +310,16 @@
   (major1) == 2 && (major2) <  23 || \
   (major1) == 2 && (major2) == 23 && (minor) <= 0)
 #endif /* MIN_VERSION_template_haskell */
+/* package terminal-size-0.3.4 */
+#ifndef VERSION_terminal_size
+#define VERSION_terminal_size "0.3.4"
+#endif /* VERSION_terminal_size */
+#ifndef MIN_VERSION_terminal_size
+#define MIN_VERSION_terminal_size(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  3 || \
+  (major1) == 0 && (major2) == 3 && (minor) <= 4)
+#endif /* MIN_VERSION_terminal_size */
 /* package text-2.1.2 */
 #ifndef VERSION_text
 #define VERSION_text "2.1.2"
@@ -413,10 +423,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-8c827e1bbc9f0e63"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-5f4207825e58131f"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-8c827e1bbc9f0e63"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-5f4207825e58131f"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"
