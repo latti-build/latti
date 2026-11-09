@@ -36,6 +36,7 @@ module Latti.Logger (
 
     -- * Sinks
     terminalLogger,
+    consoleLogger,
     ColorChoice (..),
     renderEnv,
     Line,
@@ -63,6 +64,8 @@ import qualified Data.Text as T
 import Lipstick (ColorProfile (..), Inline, Mod, RenderEnv, bold, defaultRenderEnv, envProfile, envWidth, faint, fg, fromInline, green, red, toAnsiLines, yellow)
 import qualified Lipstick
 import Lipstick.Terminal (detectProfile, profileFromEnv)
+
+import Latti.Console (Console, consoleEnv, printAbove)
 import System.Environment (getEnvironment)
 import System.IO (BufferMode (..), Handle, hFlush, hGetBuffering, hPutStr, hSetBuffering)
 
@@ -291,6 +294,14 @@ terminalLogger h choice threshold = do
     when (mode == NoBuffering) $ hSetBuffering h LineBuffering
     env <- renderEnv choice h
     cfilter ((>= threshold) . severity) <$> lineLogger (toTerminal env . styledLines) h
+
+-- | Everything at or above the severity, styled as 'terminalLogger' does
+-- and printed above the console's live area (@DESIGN.md@ §13, "Terminal
+-- output"), which keeps one message from interleaving with another.
+consoleLogger :: Console -> Severity -> Logger
+consoleLogger con threshold =
+    cfilter ((>= threshold) . severity) $
+        LogAction (printAbove con . toTerminal (consoleEnv con) . styledLines)
 
 -- | @--color@: whether the terminal output is styled.
 data ColorChoice

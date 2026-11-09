@@ -44,6 +44,7 @@ library
         Latti.Cmd
         Latti.Component
         Latti.ConcretePlan
+        Latti.Console
         Latti.Depfile
         Latti.DerivedIndex
         Latti.Directories
@@ -250,6 +251,7 @@ library
       , hackage-security >= 0.6.2.0 && < 0.7
       , safe-exceptions >= 0.1.7.0 && < 0.2
       , lipstick ^>= 0.1
+      , terminal-size >= 0.3.4 && < 0.4
     if os(windows)
       build-depends: Win32 >= 2.4.0.0 && < 2.15
 

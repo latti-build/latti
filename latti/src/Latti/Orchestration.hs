@@ -56,6 +56,7 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import Latti.Analysis (UnitBuild, analysePlan)
 import qualified Latti.Analysis as A
+import Latti.Console (Console)
 import Latti.Build (BuildFailure (..), BuildFailureReason (..), BuildOutcomes, UnitStatus (..), buildGraph, checkGraph, demandTests, ensureSources, loadTraces, saveTraces)
 import Latti.Export (planGraph, resolveGraph)
 import Data.Set (Set)
@@ -202,6 +203,9 @@ data Options = Options
     , optTargets :: [Target]
     -- ^ No targets means every component (for 'Test', every test suite) of
     -- every workspace package.
+    , optConsole :: Maybe Console
+    -- ^ The live area of the terminal, for a build that has one
+    -- (DESIGN.md §13, "Terminal output").
     }
 
 -- | Run a command. Exits through 'die'' (so with a non-zero code) on a bad
@@ -209,7 +213,7 @@ data Options = Options
 -- returns normally otherwise, including when 'Test' finds no test suite to
 -- run. 'Lock' stops after phase 1.
 runCommand :: Logger -> BaseContext -> Command -> Options -> IO ()
-runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets} = do
+runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets, optConsole} = do
     (elaboratedPlan, env) <- planProject logger ctx opts
     unless (command == Lock) $ do
         -- Phase 2: select what the targets ask for.
@@ -222,7 +226,7 @@ runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets} = 
         if Map.null selectedTargets
             then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
                 logInfo logger "No test suites to run."
-            else () <$ buildSelected logger ctx optDryRun optVerbose True action selectedTargets elaboratedPlan env
+            else () <$ buildSelected logger ctx optConsole optDryRun optVerbose True action selectedTargets elaboratedPlan env
 
 -- | The packages @packages:@ lists by name. They are workspace packages
 -- (DESIGN.md §4), as the ones at a path are.
@@ -286,6 +290,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
 buildSelected ::
     Logger ->
     BaseContext ->
+    Maybe Console ->
     Bool ->
     Bool ->
     Bool ->
@@ -294,7 +299,7 @@ buildSelected ::
     ElaboratedInstallPlan ->
     BuildEnvironment ->
     IO ConcreteInstallPlan
-buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate action selectedTargets elaboratedPlan env = do
+buildSelected logger ctx@BaseContext{..} console optDryRun optVerbose reportUpToDate action selectedTargets elaboratedPlan env = do
     -- The plan so far is pure: what to build. From here on it is concrete:
     -- where things are, in this project and on this machine.
     let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
@@ -322,7 +327,7 @@ buildSelected logger ctx@BaseContext{..} optDryRun optVerbose reportUpToDate act
     -- Phase 5: do it. The traces are kept before the failures are
     -- reported, which exits.
     unless optDryRun $ do
-        (buildOutcomes, traces') <- buildGraph logger ctxBuildSettings env traces graph
+        (buildOutcomes, traces') <- buildGraph logger console ctxBuildSettings env traces graph
         saveTraces ctxDistDirLayout traces'
         reportBuildFailures optVerbose prunedPlan buildOutcomes
     pure prunedPlan
@@ -480,7 +485,7 @@ reportBuildFailures verbose plan buildOutcomes
             ]
 
     renderFailure :: (ElaboratedConfiguredPackage, BuildFailure) -> String
-    renderFailure (elab, BuildFailure{buildFailureReason, buildFailureLogFile}) =
+    renderFailure (elab, BuildFailure{buildFailureReason, buildFailureLogFile, buildFailureLogTail}) =
         case buildFailureReason of
             DependentFailed dep ->
                 "Did not build " ++ name ++ " because its dependency " ++ prettyShow dep ++ " failed."
@@ -499,7 +504,13 @@ reportBuildFailures verbose plan buildOutcomes
                 ++ requiredBy (installedUnitId elab)
                 ++ "."
                 ++ exceptionDetail e
+                ++ logTail
                 ++ maybe "" ("\n  Build log: " ++) buildFailureLogFile
+        -- The end of the log, where the error is, before its path: the
+        -- most important line last.
+        logTail
+            | null buildFailureLogTail = ""
+            | otherwise = "\n  The end of its build log:" ++ concatMap ("\n    " ++) buildFailureLogTail
 
     -- Exit code 1 is an ordinary failure whose output the user has seen;
     -- anything else is worth spelling out.

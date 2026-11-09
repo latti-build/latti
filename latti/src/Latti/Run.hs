@@ -133,7 +133,7 @@ runRun logger ctx opts command = do
     TargetSelection{selectedTargets} <- case program of
         RunComponent r -> pure (runnableSelection r)
         _ -> either (die' . unlines) pure (selectEnvironmentTargets named plan)
-    built <- buildSelected logger ctx (optDryRun opts) (optVerbose opts) False TargetActionBuild selectedTargets plan env
+    built <- buildSelected logger ctx (optConsole opts) (optDryRun opts) (optVerbose opts) False TargetActionBuild selectedTargets plan env
     when (optDryRun opts) exitSuccess
 
     let units =

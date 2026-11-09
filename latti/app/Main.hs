@@ -9,15 +9,16 @@
 module Main (main) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Latti.Logger (ColorChoice (..), Line, Logger, Message (..), Severity (..), jsonLogger, logError, renderEnv, styledLines, terminalLogger, toTerminal)
+import Latti.Console (Console, withConsole)
+import Latti.Logger (ColorChoice (..), Line, Logger, Message (..), Severity (..), consoleLogger, jsonLogger, logError, renderEnv, styledLines, terminalLogger, toTerminal)
 import Lipstick (bold)
 import Control.Exception (Exception (..), Handler (..), SomeAsyncException, SomeException, catches, throwIO)
 import Control.Monad (unless, when)
 import Data.List (intercalate)
 import System.Console.GetOpt
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.IO (Handle, hPutStrLn, stderr, stdout)
+import System.IO (Handle, hIsTerminalDevice, hPutStrLn, stderr, stdout)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import Text.Read (readMaybe)
 
@@ -270,10 +271,33 @@ runCmd cmd args = do
     when (flagHelp flags) $ printUsage (flagColor flags) stdout >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow lattiVersion) >> exitSuccess
 
-    logger <- case flagMessageFormat flags of
-        Human -> terminalLogger stderr (flagColor flags) (threshold flags)
-        Json -> jsonLogger stdout (threshold flags)
-    withTopHandler logger $ runWith logger flags cmd positional
+    live <- hasLiveArea flags cmd
+    let withLogger body = case flagMessageFormat flags of
+            Json -> jsonLogger stdout (threshold flags) >>= \logger -> body logger Nothing
+            Human
+                | live -> do
+                    env <- renderEnv (flagColor flags) stderr
+                    withConsole stderr env $ \con -> body (consoleLogger con (threshold flags)) (Just con)
+                | otherwise -> terminalLogger stderr (flagColor flags) (threshold flags) >>= \logger -> body logger Nothing
+    withLogger $ \logger console -> withTopHandler logger $ runWith logger console flags cmd positional
+
+-- | Whether a build shows its progress in a live area at the bottom of
+-- the terminal (DESIGN.md §13, "Terminal output"): for build and test,
+-- when stderr is a terminal that moves its cursor, the messages are for a
+-- person, and neither -q, which wants only what matters, nor -v, which
+-- wants everything as it comes, is given.
+hasLiveArea :: Flags -> Cmd -> IO Bool
+hasLiveArea flags cmd = do
+    tty <- hIsTerminalDevice stderr
+    term <- lookupEnv "TERM"
+    let human = case flagMessageFormat flags of
+            Human -> True
+            Json -> False
+        building = case cmd of
+            CmdBuild -> True
+            CmdTest -> True
+            _ -> False
+    pure (tty && term /= Just "dumb" && human && building && not (flagQuiet flags) && flagVerbose flags == 0)
 
 -- | Every exception that ends a run is shown once, through the logger, at
 -- 'Error', and the exit code is 1 (DESIGN.md §13). An exit code thrown as
@@ -301,8 +325,8 @@ threshold flags
     | flagVerbose flags > 0 = Debug
     | otherwise = Info
 
-runWith :: Logger -> Flags -> Cmd -> [String] -> IO ()
-runWith logger flags cmd positional = do
+runWith :: Logger -> Maybe Console -> Flags -> Cmd -> [String] -> IO ()
+runWith logger console flags cmd positional = do
     let failWith' = failWith (flagColor flags)
     defaults <- defaultProjectConfig
     let cliConfig = defaults <> flagsToConfig flags
@@ -332,6 +356,7 @@ runWith logger flags cmd positional = do
                         , optLocked = flagLocked flags
                         , optVerbose = flagVerbose flags > 0
                         , optTargets = targets
+                        , optConsole = console
                         }
             case cmd of
                 CmdRun -> runRun logger ctx opts $ case positional of

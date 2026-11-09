@@ -1950,8 +1950,9 @@ wrong and what to do about it.
   preserving formatting, through the editing layer below), `upgrade`,
   `tree`, `why`, `sdist`, `tool run` (the `uvx` analogue), `--watch` on
   `build` and `test`, shell completions. Cargo-like output: one line per
-  package in place of the plan's list, a closing summary, errors rendered
-  once (how the lines are styled is settled: "Terminal output" below).
+  package in place of the plan's list, a closing summary, a diagnostic
+  that several edges of a unit report shown once (how the lines are
+  styled, and the live area, are settled: "Terminal output" below).
 
 ### `latti run`
 
@@ -2146,8 +2147,15 @@ the top, through the same sink, at Error. The streams of a child process
 are a separate value (`Stdio`), passed beside the logger and consumed by
 one spawn site. A process started during a build never inherits stdin,
 and its stdout and stderr go to one sink, so the log keeps the order the
-process wrote in; only `latti run` inherits the terminal. A build log is
-the logger fanned out to a file plus that file as the process sink.
+process wrote in, except under the live area ("Terminal output" below),
+which reads the two through pipes, a line at a time, and keeps the order
+it read them in; only `latti run` inherits the terminal. A build log is
+the logger fanned out to a file plus that file as the process sink. A
+dependency's edges write build logs, one file per edge (`ghc-4.log`, by
+the edge's rule and its place among the unit's edges) in a directory
+per unit under the cache, in a serial build as in a parallel one: two
+edges of a unit can run at once, and a file has one writer. A workspace
+unit's edges write none; their output is the terminal's.
 Holding a package's output in memory to show it only on failure is a
 further sink and changes nothing upstream. So is `--message-format
 json`: one JSON object per line on stdout, where machine-readable output
@@ -2207,6 +2215,53 @@ cargo and uv do:
 - *The library.* `lipstick`, from Hackage. It also switches on the
   Windows console's escape sequences (§14).
 
+**Implemented. While a build runs on a terminal, the bottom of stderr is
+a live area, after Docker BuildKit.** nix shows the last line of the
+running build and, when it fails, the last 25 lines of its log. Buck2
+lists the running actions and shows an action's output only when it
+fails. cargo draws one progress bar, prints the diagnostics of workspace
+crates and drops the warnings of registry crates. BuildKit gives each
+running step a window of its last lines and erases it when the step
+ends. Lattice takes BuildKit's windows, nix's tail and cargo's rule for
+warnings:
+
+- *A window per running edge:* its description (`ghc static dynamic:
+  colour-2.3.7 library`) in bold, the seconds it has run, dim, and the
+  last three lines its process wrote to stdout, cropped to the
+  terminal's width. GHC writes its progress (`[k of n] Compiling M`) to
+  stdout and its diagnostics to stderr, so the stream tells them apart,
+  for every GHC version. With many edges running the windows show fewer
+  lines, down to their titles, and the area is never more than half the
+  terminal's height, with `… and N more` for the rest. A window is
+  erased when its edge ends, and the area when the build ends, however
+  it ends.
+- *What stays.* latti's messages print above the area, and so does each
+  unit's `Building` line (`Building demo-0.1 (exe:demo)`), in a serial
+  build as in a parallel one. It is printed when the unit's first edge
+  that runs GHC or a Setup starts, as cargo prints `Compiling` when the
+  compiler starts on a crate, not when the files the unit writes or its
+  module graph, which run long before, start. A workspace unit's stderr, its
+  diagnostics, prints above the area and stays, in GHC's colours: latti
+  adds `-fdiagnostics-color=always` to the GHC command it runs when the
+  area is styled, and not to the graph, since the flag recompiles
+  nothing and the export must not carry it. A dependency's stderr shows
+  in its window and stays only in its log, which keeps plain text.
+- *A failure* with a log prints the last 25 lines of the failed edge's
+  log, then the log's path, the most important line last; in every
+  mode, since a dependency's output is never on the terminal otherwise.
+- *A test run* takes the terminal: the area is erased and not drawn
+  until the run ends, one test run at a time.
+- *When.* `build` and `test`, with stderr a terminal whose `TERM` is not
+  `dumb`, `--message-format human`, and neither `-q`, which keeps only
+  what matters, nor `-v`, which wants everything as it comes. `--color
+  never` keeps the area, unstyled: animation follows the terminal, as
+  clig.dev says, and colour follows `--color`. Otherwise a workspace
+  unit's output streams to stderr and a dependency's goes to its log.
+- *Drawing.* The area is redrawn at most five times a second by a thread
+  of its own, and at once after a print: up by the lines drawn, clear to
+  the end of the screen, draw. Its lines are never wrapped, which would
+  break the count. `Latti.Console`.
+
 *Departure from clig.dev:* `--color WHEN` rather than `--no-color`, in
 the spelling of cargo, uv, git, ripgrep and GNU `ls`; one flag covers
 both directions.
@@ -2224,6 +2279,16 @@ both directions.
   colours are already the user's, through the theme.
 - *Reading `FORCE_COLOR`:* `CLICOLOR_FORCE` and `--color always`
   already cover it.
+- *Telling progress from diagnostics by the shape of a line:* the stream
+  already says which is which.
+- *GHC's `-fdiagnostics-as-json` for the live area:* the stream split is
+  enough to keep diagnostics; JSON drops the source snippet, which latti
+  would have to draw again, and needs GHC 9.10. It is the input for
+  counting diagnostics and showing each once, when that is designed
+  (the cargo-like output, Commands above).
+- *Showing a dependency's warnings, as cabal does in a serial build:*
+  they are not the user's to fix, and cargo drops them too; the log
+  keeps them.
 
 ### Editing files in place
 

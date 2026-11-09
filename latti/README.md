@@ -40,7 +40,10 @@ lists them. Messages go to stderr, styled on a terminal (`DESIGN.md` §13,
 "Terminal output"); `-q` keeps only warnings and errors, and quiets the tools too, `-v`
 adds what latti is doing, and `-vv` also makes the tools verbose. With
 `--message-format json` every message is one JSON object on stdout instead
-(see [Logging](#logging)).
+(see [Logging](#logging)). While `build` or `test` runs on a terminal, the
+bottom of the screen is a live area with the last lines of each running
+GHC; a dependency's output goes to its log, and the end of that log is
+printed if it fails.
 
 **`latti run`** follows `DESIGN.md` §13. Options go before the program, and
 everything after it is the program's. A program with a path separator runs
@@ -535,6 +538,13 @@ Two modules of Lattice's own replace it:
   stdin, stdout and stderr to one handle, so a log keeps the order the
   process wrote in. A build log is `withBuildLog`: the logger fanned out to
   the file, plus the file as the process sink. Test suites get `terminal`.
+  Under the live area an edge's process is `piped`: stdout and stderr read
+  a line at a time, each line to the edge's log and window (`Lines`).
+- **`Latti.Console`.** The live area (`DESIGN.md` §13, "Terminal output"):
+  one window per running edge with the last lines of its stdout, drawn
+  below everything else on stderr, redrawn by a thread of its own, and
+  erased when the build ends. The logger's sink for it, `consoleLogger`,
+  prints each message above the area.
 
 What survives of `Distribution.Verbosity` is `VerbosityLevel`, the level
 that tells the tools how chatty to be (`ghc -v`, `Setup -v3`): latti's

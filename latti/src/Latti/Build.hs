@@ -54,7 +54,9 @@ import qualified Latti.Engine as Engine
 import Latti.Export
 import Latti.Invocation (EnvValue, resolveEnvironment)
 import Latti.Logger (Logger, Status (..), logDebug, logStatus, logWarn)
-import Latti.Process (Stdio, detached, runProcess, terminal, withBuildLog)
+import Latti.Console (Console, closeWindow, consoleEnv, openWindow, printAbove, suspended, windowLine)
+import Latti.Process (Lines (..), Stdio, detached, piped, runProcess, terminal, withBuildLog, withLogFile)
+import Lipstick (ColorProfile (NoTTY), envProfile)
 import Latti.ResponseFile (withResponseFile)
 import Latti.Tarball (extractTarGzFile)
 
@@ -64,7 +66,7 @@ import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
-import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride)
+import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedComponent (..), ElaboratedPackageOrComponent (..), ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride, elabPkgOrComp)
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
 import Distribution.Package (PackageId, UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
@@ -72,7 +74,7 @@ import Distribution.Simple.Utils (copyDirectoryRecursive, defaultTempFileOptions
 import Distribution.Utils.Path (getSymbolicPath)
 
 import Control.Concurrent.MVar
-import Control.Exception (SomeException, throwIO)
+import Control.Exception (SomeException, bracket, throwIO)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
@@ -83,7 +85,7 @@ import Data.List (isPrefixOf, stripPrefix)
 import Data.Map (Map)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import qualified Data.Map as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (isJust, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
@@ -174,12 +176,15 @@ data Runtime = Runtime
     -- ^ The source tree of a workspace unit, as the inputs of its edges
     -- that read it (below).
     , rtStarted :: IORef (Set.Set UnitId)
-    -- ^ The units an edge has run for: the first announces the unit.
+    -- ^ The units a compiler edge has run for: the first announces the
+    -- unit.
     , rtConsole :: MVar ()
     -- ^ The terminal, held by one test run at a time.
     , rtRoot :: FilePath
     -- ^ The project root: a command's paths under it are spelled from
     -- the directory the command runs in, as the export spells them.
+    , rtLive :: Maybe Console
+    -- ^ The live area of the terminal, when the build has one.
     }
 
 -- | The engine's rules for an edge.
@@ -271,28 +276,52 @@ sourceTree dist = go
 
 -- | Run an edge's commands in order, with the directories of its outputs
 -- in place first, as Ninja makes them, and its output where the unit's
--- goes: a workspace unit's to the terminal, a dependency's to its log
--- file, and a test run's to the terminal, one at a time. A helper's
--- edge, which is no unit's, goes to the terminal.
+-- goes (DESIGN.md §13, "Terminal output"): a dependency's to its log file,
+-- a test run's to the terminal, one at a time, and a workspace unit's or a
+-- helper's, which is no unit's, to the terminal. With a live area, an
+-- edge that does not own the terminal shows in a window of it what its
+-- process writes to stdout, the progress; what it writes to stderr, the
+-- diagnostics, is printed above the area for a workspace unit or a helper,
+-- and only logged for a dependency.
 runEdge :: Runtime -> Edge FilePath -> IO ()
-runEdge rt@Runtime{rtLogger, rtStarted, rtConsole, rtUnitOf} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
+runEdge rt@Runtime{rtLogger, rtStarted, rtConsole, rtUnitOf, rtLive} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool, edgeDescription, edgeRule} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
     let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
-    case Map.lookup (edgeKey e) rtUnitOf of
-        Nothing -> run rtLogger (detached stderr)
-        Just (unit, _) -> do
+        logFile = edgeLogFile rt e
+    for_ (Map.lookup (edgeKey e) rtUnitOf) $ \(unit, _) ->
+        -- A unit is building when the compiler starts on it, as cargo says
+        -- Compiling: its first edge that runs GHC or a Setup, not the
+        -- files it writes or its module graph, which run long before.
+        when (edgeRule `elem` ["ghc", "setup"]) $ do
             let uid = installedUnitId unit
-                logFile = edgeLogFile rt e
-            -- The first edge of a unit says so in a parallel build, as
-            -- cabal-install's store builds do.
             first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
-            when (first && logFile /= Nothing) $
-                logStatus rtLogger Building (prettyShow (packageId unit))
-            for_ logFile (createDirectoryIfMissing True . takeDirectory)
-            case (edgePool, logFile) of
-                (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
-                (_, Just f) -> withBuildLog rtLogger f run
-                (_, Nothing) -> run rtLogger (detached stderr)
+            when first $ logStatus rtLogger Building (unitName unit)
+    for_ logFile (createDirectoryIfMissing True . takeDirectory)
+    case (edgePool, rtLive, logFile) of
+        (Just ConsolePool, _, _) -> withMVar rtConsole $ \() -> maybe id suspended rtLive (run rtLogger terminal)
+        (_, Nothing, Just f) -> withBuildLog rtLogger f run
+        (_, Nothing, Nothing) -> run rtLogger (detached stderr)
+        (_, Just con, _) ->
+            bracket (openWindow con edgeDescription) closeWindow $ \w ->
+                withLog logFile $ \logger toLog ->
+                    run logger $
+                        piped
+                            Lines
+                                { linesOut = \l -> toLog l >> windowLine w l
+                                , linesErr = \l -> toLog l >> if isJust logFile then windowLine w l else printAbove con l
+                                }
+  where
+    withLog Nothing body = body rtLogger (\_ -> pure ())
+    withLog (Just f) body = withLogFile rtLogger f (\logger _ toLog -> body logger toLog)
+
+-- | A unit as the plan names it: @demo-0.1 (exe:demo)@, the component
+-- left out of a per-package unit.
+unitName :: ConcreteUnit -> String
+unitName unit = prettyShow (packageId unit) ++ component
+  where
+    component = case elabPkgOrComp (unitPlan unit) of
+        ElabPackage _ -> ""
+        ElabComponent comp -> " (" ++ maybe "setup" prettyShow (compComponentName comp) ++ ")"
 
 -- | A unit that is not the project's own builds to log files, one per
 -- edge, in a directory of its own.
@@ -312,16 +341,28 @@ edgeLogFile Runtime{rtSettings, rtShared, rtUnitOf, rtLogNames} e = do
 -- | One command. A program that exits with a failure throws its exit
 -- code, which the failure report renders when it adds anything.
 runCommand :: Logger -> Stdio -> Runtime -> Edge FilePath -> Command FilePath -> IO ()
-runCommand logger stdio Runtime{rtRoot} e cmd = case cmd of
+runCommand logger stdio rt@Runtime{rtRoot, rtLive} e cmd = case cmd of
     Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment, runAbsolute} -> do
         env <- getEnvironment
         let program = case runProgram of
                 Tool _ path -> path
                 Path path -> path
             env' = overrideEnvironment env runEnvironment
+            -- GHC colours its diagnostics only on a terminal, and through
+            -- the live area its stderr is a pipe. The flag is added here,
+            -- not in the graph: it changes no output and recompiles
+            -- nothing, and the export must not carry it (DESIGN.md §13,
+            -- "Terminal output"). Not for an edge with a log, which keeps
+            -- plain text.
+            colour = case (runProgram, rtLive) of
+                (Tool "ghc" _, Just con)
+                    | envProfile (consoleEnv con) /= NoTTY
+                    , isNothing (edgeLogFile rt e) ->
+                        ["-fdiagnostics-color=always"]
+                _ -> []
             spell = map (renderArg (if runAbsolute then id else spellPath rtRoot runDirectory))
             exec extra = do
-                code <- runProcess logger stdio (proc program (spell runArguments ++ extra)){cwd = Just runDirectory, env = Just env'}
+                code <- runProcess logger stdio (proc program (spell runArguments ++ extra ++ colour)){cwd = Just runDirectory, env = Just env'}
                 case code of
                     ExitSuccess -> return ()
                     ExitFailure _ -> throwIO code
@@ -487,10 +528,10 @@ saveTraces layout db = do
     saveDatabase (tracesFile layout) db
 
 -- | What the engine needs to run a graph.
-newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
-newRuntime logger settings BuildEnvironment{envShared} g = do
+newRuntime :: Logger -> Maybe Console -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
+newRuntime logger live settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
-    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g)
+    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g) <*> pure live
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [EdgeKey]
@@ -504,9 +545,9 @@ demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibl
 
 -- | Build the graph: every unit's outputs and test runs. Returns what
 -- happened to each unit, for the failure report, and the traces to keep.
-buildGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
-buildGraph logger settings env db g = do
-    rt <- newRuntime logger settings env g
+buildGraph :: Logger -> Maybe Console -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (BuildOutcomes, Database EdgeKey)
+buildGraph logger live settings env db g = do
+    rt <- newRuntime logger live settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     let config =
             Config
@@ -522,7 +563,22 @@ buildGraph logger settings env db g = do
         -- outputs are its edges', so all of them.
         targets = mapMaybe (producer engine) (targetsOf g)
     (result, db') <- build config (edgeRules rt) engine db targets
-    return (unitOutcomes rt g result, db')
+    outcomes <- traverse (either (fmap Left . withLogTail) (pure . Right)) (unitOutcomes rt g result)
+    return (outcomes, db')
+
+-- | The last lines of a failure's log, which the report shows: the output
+-- the live area or the log file kept from the terminal.
+withLogTail :: BuildFailure -> IO BuildFailure
+withLogTail failure = case buildFailureLogFile failure of
+    Nothing -> pure failure
+    Just f -> do
+        exists <- doesFileExist f
+        ls <- if exists then lines . T.unpack . T.decodeUtf8Lenient <$> BS.readFile f else pure []
+        pure failure{buildFailureLogTail = drop (length ls - logTailLines) ls}
+
+-- | How many lines of a failed edge's log the report shows, as nix does.
+logTailLines :: Int
+logTailLines = 25
 
 -- | What happened to each unit, from what happened to its edges. A unit
 -- fails with the first of its edges that failed on its own, or of the
@@ -550,7 +606,7 @@ unitOutcomes rt g result =
                 ]
             stopped = [(BuildStopped, Nothing) | (_, Stopped) <- failures]
          in case own ++ helpers ++ dependents ++ stopped of
-                (reason, logFile) : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
+                (reason, logFile) : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureLogTail = [], buildFailureReason = reason}
                 [] -> Right BuildResult
 
     -- The failure of a helper edge, followed from the producer an edge
@@ -592,7 +648,7 @@ data UnitStatus
 -- would run, and why, or that a dependency would.
 checkGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Database EdgeKey -> Graph FilePath -> IO (Map UnitId UnitStatus)
 checkGraph logger settings env db g = do
-    rt <- newRuntime logger settings env g
+    rt <- newRuntime logger Nothing settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     let targets = mapMaybe (producer engine) (targetsOf g)
     statuses <- check (edgeRules rt) engine db targets
@@ -646,6 +702,8 @@ data BuildResult = BuildResult
 -- | Information arising from the failure to build a single package.
 data BuildFailure = BuildFailure
     { buildFailureLogFile :: Maybe FilePath
+    , buildFailureLogTail :: [String]
+    -- ^ The last lines of the log, for the report.
     , buildFailureReason :: BuildFailureReason
     }
     deriving Show

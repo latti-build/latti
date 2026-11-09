@@ -343,8 +343,10 @@ resolveBuildTimeSettings
         -- edges of one unit running at once never share a file.
         --
         -- A given log-file template wins, but nothing in latti sets one.
-        -- Otherwise don't use logging, unless building in parallel (in which
-        -- case the default location is used).
+        -- Otherwise the default location, in a serial build too: a
+        -- dependency's output is the log's, and the terminal shows its
+        -- progress and, when it fails, the end of its log (DESIGN.md §13,
+        -- "Terminal output").
         buildSettingLogDirectory ::
             Maybe
                 ( Compiler ->
@@ -364,10 +366,7 @@ resolveBuildTimeSettings
                     </> "$libname"
         givenTemplate = flagToMaybe projectConfigLogFile
 
-        useDefaultTemplate
-            | isJust givenTemplate = False
-            | buildSettingNumJobs > 1 = True
-            | otherwise = False
+        useDefaultTemplate = not (isJust givenTemplate)
 
         substLogFileName ::
             PathTemplate ->
