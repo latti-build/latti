@@ -41,8 +41,7 @@ data ConstraintScope
      -- In other words, the scope applies iff a goal has a top-level qualifier
      -- and its namespace matches the given package name. A namespace is
      -- considered to match a package name when it is either the default
-     -- namespace (for --no-independent-goals) or it is an independent namespace
-     -- with the given package name (for --independent-goals).
+     -- namespace or an independent namespace with the given package name.
 
      -- TODO: Try to generalize the ConstraintScopes once component-based
      -- solving is implemented, and remove this special case for targets.

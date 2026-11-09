@@ -2,8 +2,8 @@
 
 -- |
 --
--- The layout of the .\/dist\/ directory where cabal keeps all of its state
--- and build artifacts.
+-- The layout of the project's build directory, @.latti@ by default, where
+-- latti keeps its state and every unit's build.
 module Distribution.Client.DistDirLayout (
     -- * 'DistDirLayout'
     DistDirLayout (..),
@@ -41,22 +41,21 @@ data DistDirLayout = DistDirLayout
     -- ^ The root directory of the project. Many other files are relative to
     -- this location (e.g. the @cabal.project@ file).
     , distProjectFile :: String -> FilePath
-    -- ^ The @cabal.project@ file and related like @cabal.project.freeze@.
-    -- The parameter is for the extension, like \"freeze\", or \"\" for the
-    -- main file.
+    -- ^ The @cabal.project@ file. The parameter is an extension, \"\" for
+    -- the main file.
     , distDirectory :: FilePath
-    -- ^ The \"dist\" directory, which is the root of where cabal keeps all
-    -- its state including the build artifacts from each package we build.
+    -- ^ The build directory, @.latti@ by default, which is the root of where
+    -- latti keeps its state, including the build of every unit.
     , distBuildDirectory :: UnitId -> FilePath
-    -- ^ A unit's directory: its build, its package db, its executables
-    -- and its file monitors' state. One per unit, named by the unit id,
+    -- ^ A unit's directory: its build, its package db and its executables.
+    -- One per unit, named by the unit id,
     -- every one a sibling of the others under 'distBuildRootDirectory'
     -- (DESIGN.md §17). Unit ids are short ("Distribution.Client.PackageHash"),
     -- which keeps the paths below it within Windows' limit (DESIGN.md §14).
     , distBuildRootDirectory :: FilePath
     , distDownloadSrcDirectory :: FilePath
-    -- ^ The directory under dist where we download tarballs and source
-    -- control repos to.
+    -- ^ The directory under the build directory where we download tarballs
+    -- to.
     , distUnpackedSrcDirectory :: PackageId -> FilePath
     -- ^ The directory under dist where we put the unpacked sources of
     -- packages, in those cases where it makes sense to keep the build
@@ -67,8 +66,7 @@ data DistDirLayout = DistDirLayout
     -- incremental rebuilds).
     , distProjectCacheDirectory :: FilePath
     , distPackageCacheFile :: UnitId -> String -> FilePath
-    -- ^ The location for unit-specific cache files (e.g. state used in
-    -- incremental rebuilds).
+    -- ^ The location for unit-specific cache files.
     , distPackageCacheDirectory :: UnitId -> FilePath
     , distSdistFile :: PackageId -> FilePath
     -- ^ The location that sdists are placed by default.
@@ -76,7 +74,7 @@ data DistDirLayout = DistDirLayout
     , distTempDirectory :: FilePath
     , distBinDirectory :: FilePath
     , distHaddockOutputDir :: Maybe FilePath
-    -- ^ Is needed when `--haddock-output-dir` flag is used.
+    -- ^ The documentation directory. latti has no flag that sets it.
     }
 
 -- | What latti keeps under its cache root for a project's builds: the
@@ -108,12 +106,12 @@ defaultProjectFile :: FilePath
 defaultProjectFile = "cabal.project"
 
 -- | Make the default 'DistDirLayout' based on the project root dir and
--- optional overrides for the location of the @dist@ directory, the
--- @cabal.project@ file and the documentation directory.
+-- optional overrides for the location of the build directory and the
+-- documentation directory.
 defaultDistDirLayout ::
     -- | the project root
     ProjectRoot ->
-    -- | the @dist@ directory (relative to package root)
+    -- | the build directory (relative to the project root; @.latti@ by default)
     Maybe FilePath ->
     -- | the documentation directory
     Maybe FilePath ->

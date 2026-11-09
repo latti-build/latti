@@ -14,7 +14,7 @@
 --   no imports, no @cabal.project.local@ or @.freeze@ files, and no
 --   user-wide config file: everything cabal-install's global config
 --   supplies is a fixed default ('defaultProjectConfig').
--- * Project packages are local directories, local @.cabal@ files, or
+-- * Workspace packages are local directories, local @.cabal@ files, or
 --   packages by name from Hackage. Globs, tarballs and source repositories
 --   are not supported.
 -- * @.cabal@ files are parsed by this repository's own parser,
@@ -225,10 +225,9 @@ projectConfigWithBuilderRepoContext logger BuildTimeSettings{..} =
         (Just buildSettingIgnoreExpiry)
         buildSettingProgPathExtra
 
--- | Use a 'RepoContext', but only for the solver. The solver does not use the
--- full facilities of the 'RepoContext' so we can get away with making one
--- that doesn't have an http transport. And that avoids having to have access
--- to the 'BuildTimeSettings'
+-- | A 'RepoContext' from the project configuration alone, without the
+-- 'BuildTimeSettings': for the solver, @latti update@ and the tarball
+-- fetches of "Latti.Build". The HTTP transport is set up on first use.
 projectConfigWithSolverRepoContext ::
     Logger ->
     ProjectConfigShared ->
@@ -360,7 +359,7 @@ resolveBuildTimeSettings
 
         -- The logging logic: what log file to use and what logger.
         --
-        -- If the --build-log option is set, use the provided location.
+        -- A given log-file template wins, but nothing in latti sets one.
         -- Otherwise don't use logging, unless building in parallel (in which
         -- case the default location is used).
         buildSettingLogFile ::
@@ -419,11 +418,12 @@ resolveBuildTimeSettings
 --   says otherwise).
 -- * The only package repository is hackage.haskell.org, verified with
 --   hackage-security against the root keys cabal-install ships.
--- * The package cache (index and tarballs), the store and the build logs are
---   latti's own, under its cache root (see "Latti.Directories").
+-- * The package cache (index and tarballs) and the build logs are latti's
+--   own, under its cache root (see "Latti.Directories").
 -- * Test suites run with Cabal's default test flags (logs named after the
 --   package and suite, @show-details: direct@), as in cabal-install.
--- * Test suites and benchmarks of local packages are always enabled
+-- * Test suites and benchmarks of workspace packages read from a directory
+--   or a @.cabal@ file (not @hackage:@ entries) are always enabled
 --   (@DESIGN.md@ §6). This makes them solver constraints: a test suite whose
 --   dependencies cannot be satisfied makes planning fail, naming it, rather
 --   than being silently left out. The escape hatch is @buildable: False@.

@@ -14,6 +14,11 @@ import Distribution.Pretty (Pretty(pretty), prettyShow)
 import Text.PrettyPrint (text)
 
 -- | Source of a 'PackageConstraint'.
+--
+-- latti builds only 'ConstraintSourceProjectConfig',
+-- 'ConstraintSourceUserTarget', 'ConstraintSourceConfigFlagOrTarget' and
+-- 'ConstraintSourceProfiledDynamic'. The others name cabal-install's
+-- sources and are never built.
 data ConstraintSource =
 
   -- | Main config file, which is ~/.cabal/config by default.
@@ -57,8 +62,8 @@ data ConstraintSource =
   -- | The source of the constraint is not specified.
   | ConstraintSourceUnknown
 
-  -- | latti: a package held at its version in latti.lock while the solver
-  -- resolves what the lock does not answer.
+  -- | latti: a package held at its version in latti.lock. Nothing builds
+  -- it: "Latti.Solve" holds locked packages itself, not through constraints.
   | ConstraintSourceLock
 
   -- | An internal constraint due to compatibility issues with the Setup.hs

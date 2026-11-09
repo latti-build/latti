@@ -108,9 +108,7 @@ import GHC.Generics (
 -- and resolved settings we actually use will become even bigger.
 data ProjectConfig = ProjectConfig
     { projectPackages :: [String]
-    -- ^ Packages in this project, including local dirs, local .cabal files
-    -- local and remote tarballs. When these are file globs, they must
-    -- match at least one package.
+    -- ^ Packages in this project: local directories and local .cabal files.
     , projectPackagesNamed :: [PackageVersionConstraint]
     -- ^ Packages in this project from hackage repositories.
     , -- See respective types for an explanation of what these
@@ -159,11 +157,7 @@ data ProjectConfigShared = ProjectConfigShared
     , projectConfigHcPath :: Flag FilePath
     , projectConfigHcPkg :: Flag FilePath
     , projectConfigHaddockIndex :: Flag PathTemplate
-    , -- Only makes sense for manual mode, not --local mode
-      -- too much control!
-      -- projectConfigUserInstall       :: Flag Bool,
-
-      projectConfigPackageDBs :: [Maybe PackageDBCWD]
+    , projectConfigPackageDBs :: [Maybe PackageDBCWD]
     , -- configuration used both by the solver and other phases
       projectConfigRemoteRepos :: NubList RemoteRepo
     -- ^ Available Hackage servers.
@@ -177,13 +171,6 @@ data ProjectConfigShared = ProjectConfigShared
     , projectConfigAllowNewer :: Maybe AllowNewer
     , projectConfigPerComponent :: Flag Bool
     , projectConfigProgPathExtra :: NubList FilePath
-    -- More things that only make sense for manual mode, not --local mode
-    -- too much control!
-    -- projectConfigShadowPkgs        :: Flag Bool,
-    -- projectConfigReinstall         :: Flag Bool,
-    -- projectConfigAvoidReinstalls   :: Flag Bool,
-    -- projectConfigOverrideReinstall :: Flag Bool,
-    -- projectConfigUpgradeDeps       :: Flag Bool
     }
     deriving (Eq, Generic, Show)
 
@@ -194,8 +181,7 @@ data ProjectConfigProvenance
       -- being found. See 'Distribution.Client.ProjectConfig.readProjectConfig'
       -- for how implicit configuration is determined.
       Implicit
-    | -- | The path the project configuration was explicitly read from.
-      -- | The configuration was explicitly read from the specified 'ProjectConfigPath'.
+    | -- | The configuration was explicitly read from the specified 'ProjectConfigPath'.
       Explicit ProjectConfigPath
     deriving (Eq, Generic, Ord, Show)
 
@@ -238,27 +224,27 @@ data PackageConfig = PackageConfig
     , packageConfigRelocatable :: Flag Bool
     , packageConfigDebugInfo :: Flag DebugInfoLevel
     , packageConfigDumpBuildInfo :: Flag DumpBuildInfo
-    , packageConfigRunTests :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigDocumentation :: Flag Bool -- TODO: [required eventually] use this
+    , packageConfigRunTests :: Flag Bool
+    , packageConfigDocumentation :: Flag Bool
     -- Haddock options
-    , packageConfigHaddockHoogle :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockHtml :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockHtmlLocation :: Flag String -- TODO: [required eventually] use this
-    , packageConfigHaddockForeignLibs :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockExecutables :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockTestSuites :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockBenchmarks :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockInternal :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockCss :: Flag FilePath -- TODO: [required eventually] use this
-    , packageConfigHaddockLinkedSource :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockQuickJump :: Flag Bool -- TODO: [required eventually] use this
-    , packageConfigHaddockHscolourCss :: Flag FilePath -- TODO: [required eventually] use this
-    , packageConfigHaddockContents :: Flag PathTemplate -- TODO: [required eventually] use this
-    , packageConfigHaddockIndex :: Flag PathTemplate -- TODO: [required eventually] use this
-    , packageConfigHaddockBaseUrl :: Flag String -- TODO: [required eventually] use this
-    , packageConfigHaddockResourcesDir :: Flag String -- TODO: [required eventually] use this
-    , packageConfigHaddockOutputDir :: Flag FilePath -- TODO: [required eventually] use this
-    , packageConfigHaddockUseUnicode :: Flag Bool -- TODO: [required eventually] use this
+    , packageConfigHaddockHoogle :: Flag Bool
+    , packageConfigHaddockHtml :: Flag Bool
+    , packageConfigHaddockHtmlLocation :: Flag String
+    , packageConfigHaddockForeignLibs :: Flag Bool
+    , packageConfigHaddockExecutables :: Flag Bool
+    , packageConfigHaddockTestSuites :: Flag Bool
+    , packageConfigHaddockBenchmarks :: Flag Bool
+    , packageConfigHaddockInternal :: Flag Bool
+    , packageConfigHaddockCss :: Flag FilePath
+    , packageConfigHaddockLinkedSource :: Flag Bool
+    , packageConfigHaddockQuickJump :: Flag Bool
+    , packageConfigHaddockHscolourCss :: Flag FilePath
+    , packageConfigHaddockContents :: Flag PathTemplate
+    , packageConfigHaddockIndex :: Flag PathTemplate
+    , packageConfigHaddockBaseUrl :: Flag String
+    , packageConfigHaddockResourcesDir :: Flag String
+    , packageConfigHaddockOutputDir :: Flag FilePath
+    , packageConfigHaddockUseUnicode :: Flag Bool
     , packageConfigHaddockForHackage :: Flag HaddockTarget
     , -- Test options
       packageConfigTestHumanLog :: Flag PathTemplate

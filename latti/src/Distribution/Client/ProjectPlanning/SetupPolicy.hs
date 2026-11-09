@@ -119,8 +119,7 @@ packageSetupScriptSpecVersion ::
     ComponentDeps [SolverId] ->
     Version
 -- We're going to be using the internal Cabal library, so the spec version of
--- that is simply the version of the Cabal library that cabal-install has been
--- built with.
+-- that is simply the version of the Cabal code latti carries.
 packageSetupScriptSpecVersion SetupNonCustomInternalLib _ _ _ =
     cabalVersion
 -- In all other cases we have a look at what version of the Cabal lib the

@@ -316,8 +316,7 @@ canonicalizePathNoThrow path = do
 -- Modification time
 
 -- | Like Distribution.Simple.Utils.moreRecentFile, but uses getModTime instead
--- of getModificationTime for higher precision. We can't merge the two because
--- Distribution.Client.Time uses MIN_VERSION macros.
+-- of getModificationTime for higher precision.
 moreRecentFile :: FilePath -> FilePath -> IO Bool
 moreRecentFile a b = do
     exists <- doesFileExist b

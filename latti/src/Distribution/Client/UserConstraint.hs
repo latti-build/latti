@@ -37,8 +37,8 @@ import qualified Distribution.Compat.CharParsing as P
 import Distribution.Utils.Structured (Structured)
 import GHC.Generics (Generic)
 
--- | Version of 'Qualifier' that a user may specify on the
--- command line.
+-- | Version of 'Qualifier' that a user may specify in the
+-- @constraints:@ field.
 data UserQualifier
     = -- | Top-level dependency.
       UserQualToplevel
@@ -52,8 +52,8 @@ instance Binary UserQualifier
 instance NFData UserQualifier
 instance Structured UserQualifier
 
--- | Version of 'ConstraintScope' that a user may specify on the
--- command line.
+-- | Version of 'ConstraintScope' that a user may specify in the
+-- @constraints:@ field.
 data UserConstraintScope
     = -- | Scope that applies to the package when it has the specified qualifier.
       UserQualified UserQualifier PackageName
@@ -78,8 +78,8 @@ fromUserConstraintScope (UserQualified q pn) =
 fromUserConstraintScope (UserAnySetupQualifier pn) = ScopeAnySetupQualifier pn
 fromUserConstraintScope (UserAnyQualifier pn) = ScopeAnyQualifier pn
 
--- | Version of 'PackageConstraint' that the user can specify on
--- the command line.
+-- | Version of 'PackageConstraint' that the user can specify in
+-- the @constraints:@ field.
 data UserConstraint
     = UserConstraint UserConstraintScope PackageProperty
     deriving (Eq, Generic, Show)

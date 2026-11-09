@@ -1,9 +1,11 @@
--- | Translate the Setup flags that latti builds for the Cabal library it links
+-- | Translate the Setup flags that latti builds for the Cabal code it carries
 -- into flags an older Cabal library understands.
 --
 -- Extracted from cabal-install's "Distribution.Client.Setup", which is
 -- otherwise cabal-install's command-line interface and is not carried over.
--- The functions are unchanged.
+-- The functions are unchanged, except that 'filterCommonFlags' does not
+-- rewrite the verbosity for Cabal before 2.1: latti never sends the @+flag@
+-- syntax.
 module Distribution.Client.SetupCompat (
     filterCommonFlags,
     filterConfigureFlags,
@@ -54,7 +56,7 @@ filterCommonFlags flags cabalLibVersion
     flags_1_2_5 = flags_2_1_0
 
 -- | Given some 'ConfigFlags' for the version of Cabal that
--- cabal-install was built with, and a target older 'Version' of
+-- latti carries, and a target older 'Version' of
 -- Cabal that we want to pass these flags to, convert the
 -- flags into a form that will be accepted by the older
 -- Setup script.  Generally speaking, this just means filtering
@@ -135,9 +137,10 @@ filterConfigureFlags' flags cabalLibVersion
     flags_3_11_0 =
         flags_3_13_0
             { -- It's too late to convert configPromisedDependencies to anything
-              -- meaningful, so we just assert that it's empty.
-              -- We add a Cabal>=3.11 constraint before solving when multi-repl is
-              -- enabled, so this should never trigger.
+              -- meaningful, so we just assert that it's empty. latti never
+              -- sets promised dependencies
+              -- ("Distribution.Client.ProjectBuilding.SetupFlags"), so this
+              -- never triggers.
               configPromisedDependencies = assert (null $ configPromisedDependencies flags) []
             , -- Cabal < 3.11 does not understand '--coverage-for', which is OK
               -- because previous versions of Cabal using coverage implied
@@ -269,7 +272,7 @@ filterConfigureFlags' flags cabalLibVersion
     flags_1_3_10 = flags_1_10_0{configConstraints = []}
 
 -- | Given some 'BuildFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
+-- latti carries, and a target older 'Version' of
 -- @Cabal@ that we want to pass these flags to, convert the
 -- flags into a form that will be accepted by the older
 -- @Setup@ script.  Generally speaking, this just means filtering
@@ -284,7 +287,7 @@ filterBuildFlags flags cabalLibVersion =
         }
 
 -- | Given some 'TestFlags' for the version of Cabal that
--- cabal-install was built with, and a target older 'Version' of
+-- latti carries, and a target older 'Version' of
 -- Cabal that we want to pass these flags to, convert the
 -- flags into a form that will be accepted by the older
 -- Setup script.  Generally speaking, this just means filtering
@@ -320,7 +323,7 @@ filterTestFlags' flags cabalLibVersion
             }
 
 -- | Given some 'RegisterFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
+-- latti carries, and a target older 'Version' of
 -- @Cabal@ that we want to pass these flags to, convert the
 -- flags into a form that will be accepted by the older
 -- @Setup@ script.  Generally speaking, this just means filtering
@@ -335,7 +338,7 @@ filterRegisterFlags flags cabalLibVersion =
         }
 
 -- | Given some 'CopyFlags' for the version of @Cabal@ that
--- @cabal-install@ was built with, and a target older 'Version' of
+-- latti carries, and a target older 'Version' of
 -- @Cabal@ that we want to pass these flags to, convert the
 -- flags into a form that will be accepted by the older
 -- @Setup@ script.  Generally speaking, this just means filtering

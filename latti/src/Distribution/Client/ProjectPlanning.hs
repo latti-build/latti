@@ -294,19 +294,9 @@ rebuildProjectConfig
 
 ------------------------------------------------------------------------------
 
--- | Return an up-to-date elaborated install plan.
---
--- Two variants of the install plan are returned: with and without packages
--- from the store. That is, the \"improved\" plan where source packages are
--- replaced by pre-existing installed packages from the store (when their ids
--- match), and also the original elaborated plan which uses primarily source
--- packages.
-
--- The improved plan is what we use for building, but the original elaborated
--- plan is useful for reporting and configuration. For example the @freeze@
--- command needs the source package info to know about flag choices and
--- dependencies of executables and setup scripts.
---
+-- | Return the elaborated install plan, with the solver's namespaces, the
+-- shared configuration, the build environment, and the index state and
+-- active repositories the source packages were read at.
 rebuildInstallPlan ::
     Logger ->
     DistDirLayout ->
@@ -335,14 +325,14 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
     (elaboratedPlan, elaboratedShared) <-
         phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
     -- The build environment is where this plan is executed, not part of
-    -- it: the toolchain and the layouts.
+    -- it.
     env <- phaseBuildEnvironment toolchain elaboratedShared elaboratedPlan
     return (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState, activeRepos)
       where
-        -- The build environment: the configured programs, the store, the
-        -- install-dir templates, the package dbs, the scratch directory
-        -- and what pkg-config says about the plan's pkgconfig-depends,
-        -- for the plan's compiler. The scratch directory is under the
+        -- The build environment: the configured programs, the package
+        -- dbs and their installed packages, the scratch directory and
+        -- what pkg-config says about the plan's pkgconfig-depends, for
+        -- the plan's compiler. The scratch directory is under the
         -- project's build directory for now, where cabal-install keeps it.
         -- The package dbs are made absolute here: they end up in the
         -- registration records the analysis computes.
@@ -608,7 +598,8 @@ getSourcePackages logger withRepoCtx idxState activeRepos =
     withRepoCtx $ \repoctx ->
         IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState activeRepos
 
--- | Select the config values to monitor for changes package source hashes.
+-- | The location of each package the solver plan configures, for looking up
+-- its source hash.
 packageLocationsSignature ::
     SolverInstallPlan ->
     [(PackageId, PackageLocation)]
@@ -755,7 +746,7 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
 -- ------------------------------------------------------------
 
 -- | Everything the solver is given: the source and installed package
--- indexes, constraints, preferences and settings. Separate from solving so
+-- indexes and the constraints. Separate from solving so
 -- that a plan built from a lock sees the same source packages the solver
 -- would ('phaseRunSolver').
 solverParams ::
@@ -842,16 +833,6 @@ solverParams
 
 -- This phase goes from the InstallPlan we get from the solver and has to
 -- make an elaborated install plan.
---
--- We go in two steps:
---
---  1. elaborate all the source packages that the solver has chosen.
---  2. swap source packages for pre-existing installed packages wherever
---     possible.
---
--- We do it in this order, elaborating and then replacing, because the easiest
--- way to calculate the installed package ids used for the replacement step is
--- from the elaborated configuration for each package.
 
 ------------------------------------------------------------------------------
 
@@ -932,8 +913,7 @@ solverParams
 -- like a 'ConfiguredId', in that it incorporates the version choices of its
 -- dependencies, but less fine grained.
 
--- | Produce an elaborated install plan using the policy for local builds with
--- a nix-style shared store.
+-- | Produce the elaborated install plan.
 --
 -- Elaboration attaches layers to each package of the solver plan, in
 -- dependency order:
@@ -942,15 +922,12 @@ solverParams
 -- 2. 'configurePackage': the project configuration applied to it
 --    ('PackageConfiguration');
 -- 3. 'elaborateComponent', once per component: its dependencies on the
---    already elaborated plan, its identity (a hash of the layers above,
---    or a fixed name for inplace units) and its mix-in linking;
+--    already elaborated plan, its identity (a hash of the layers above)
+--    and its mix-in linking;
 --    or 'elaborateWholePackage' when the package cannot be built per
 --    component.
 --
 -- Backpack instantiation is a separate pass, 'instantiateInstallPlan'.
---
--- In theory should be able to make an elaborated install plan with a policy
--- matching that of the classic @cabal install --user@ or @--global@
 elaborateInstallPlan ::
     Logger ->
     Platform ->
@@ -1003,8 +980,8 @@ elaborateInstallPlan
 
 -- | Everything elaboration needs that is the same for every package of the
 -- plan: the inputs, the shared configuration, and the sets computed once
--- from the whole solver plan (which packages are local, which build
--- inplace, which need shared or profiling libraries).
+-- from the whole solver plan (which packages are local, which need shared
+-- or profiling libraries).
 data ElaborationContext = ElaborationContext
     { ectxLogger :: Logger
     , ectxCompiler :: Compiler
@@ -1419,10 +1396,7 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
     cfgStanzasRequested = optStanzaTabulate $ \case
         -- NB: even if a package stanza is requested, if the package
         -- doesn't actually have any of that stanza we omit it from
-        -- the request, to ensure that we don't decide that this
-        -- package needs to be rebuilt.  (It needs to be done here,
-        -- because the ElaboratedConfiguredPackage is where we test
-        -- whether or not there have been changes.)
+        -- the request.
         TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites cfgPkgDescription]
         BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks cfgPkgDescription]
       where
@@ -1703,8 +1677,9 @@ notPerComponentReasons ctx pd g =
     cuz_buildtype =
         case PD.buildType pd of
             -- A Configure package builds in-library, per component, like
-            -- a Simple one (DESIGN.md §3): the units of its main library
-            -- and its executables run the configure script first.
+            -- a Simple one (DESIGN.md §3). The units of its main library
+            -- and its executables each run the configure script first,
+            -- where §3 runs it once per package (§17).
             PD.Configure -> []
             PD.Custom -> [CuzBuildType CuzCustomBuildType]
             PD.Make -> error "build-type: Make is no longer supported"
@@ -1726,8 +1701,8 @@ notPerComponentReasons ctx pd g =
     cuz_length
         | length g > 0 = []
         | otherwise = [CuzNoBuildableComponents]
-    -- For ease of testing, we let per-component builds be toggled
-    -- at the top level
+    -- 'projectConfigPerComponent' can turn per-component builds off;
+    -- nothing in latti sets it.
     cuz_flag
         | fromFlagOrDefault True (projectConfigPerComponent (ectxProjectConfig ctx)) =
             []
@@ -2265,8 +2240,7 @@ instantiateInstallPlan plan =
 
     indefiniteComponent :: UnitId -> ComponentId -> InstM ElaboratedPlanPackage
     indefiniteComponent _uid cid
-        -- Only need Configured; this phase happens before improvement, so
-        -- there shouldn't be any Installed packages here.
+        -- Only need Configured: nothing in latti marks a unit Installed.
         | Just (InstallPlan.Configured epkg) <- Map.lookup cid cmap
         , ElabComponent elab_comp <- elabPkgOrComp epkg =
             do
@@ -2327,9 +2301,8 @@ instantiateInstallPlan plan =
 -- data SubComponentTarget = ...
 
 -- One step in the build system is to translate higher level intentions like
--- "build this package", "test that package", or "repl that component" into
--- a more detailed specification of exactly which components to build (or other
--- actions like repl or build docs). This translation is somewhat different for
+-- "build this package" or "test that package" into a more detailed
+-- specification of exactly which components to build. This translation is somewhat different for
 -- different commands. For example "test" for a package will build a different
 -- set of components than "build". In addition, the translation of these
 -- intentions can fail. For example "run" for a package is only unambiguous
@@ -2357,7 +2330,7 @@ instantiateInstallPlan plan =
 -- Note that the type parameter is used to help enforce that command
 -- implementations can only select targets that can actually be built (by
 -- forcing them to return the @k@ value for the selected targets).
--- In particular 'resolveTargets' makes use of this (with @k@ as
+-- In particular "Latti.Targets" makes use of this (with @k@ as
 -- @('UnitId', ComponentName')@) to identify the targets thus selected.
 data AvailableTarget k = AvailableTarget
     { availableTargetPackageId :: PackageId
@@ -2651,9 +2624,8 @@ data TargetAction
 -- to specify which optional stanzas to enable, and which targets within each
 -- package to build.
 --
--- NB: Pruning happens after improvement, which is important because we
--- will prune differently depending on what is already installed (to
--- implement "sticky" test suite enabling behavior).
+-- NB: we prune differently depending on which packages are pre-existing
+-- (to implement "sticky" test suite enabling behavior).
 pruneInstallPlanToTargets ::
     TargetAction ->
     Map UnitId [ComponentTarget] ->
@@ -2759,8 +2731,6 @@ pruneInstallPlanPass1 pkgs = pruned_packages
             else Nothing
 
     find_root (InstallPlan.Configured pkg) = is_root pkg
-    -- When using the extra-packages stanza we need to
-    -- look at installed packages as well.
     find_root (InstallPlan.Installed pkg) = is_root pkg
     find_root _ = Nothing
 
@@ -2772,7 +2742,7 @@ pruneInstallPlanPass1 pkgs = pruned_packages
     --
     -- There are two cases in which we will enable the testsuites (or
     -- benchmarks): if one of the targets is a testsuite, or if all of the
-    -- testsuite dependencies are already cached in the store. The rationale
+    -- testsuite dependencies are pre-existing in the package dbs. The rationale
     -- for the latter is to minimise how often we have to reconfigure due to
     -- the particular targets we choose to build. Otherwise choosing to build
     -- a testsuite target, and then later choosing to build an exe target
@@ -2798,9 +2768,8 @@ pruneInstallPlanPass1 pkgs = pruned_packages
                 -- beginning of pruning.
                 <> optionalStanzasRequiredByTargets elab
                 -- optionalStanzasWithDepsAvailable has to be done at
-                -- prune-time because it depends on what packages are
-                -- installed, which is not known until after improvement
-                -- (pruning is done after improvement)
+                -- prune-time because it depends on which packages are
+                -- pre-existing.
                 <> optionalStanzasWithDepsAvailable availablePkgs elab pkg
     addOptionalStanzas elab = elab
 
@@ -2886,9 +2855,9 @@ optionalStanzasWithDepsAvailable availablePkgs elab pkg =
 -- Achieving sticky behaviour with enabling\/disabling optional stanzas is
 -- tricky. The first approximation was handled by the first pass above, but
 -- it's not quite enough. That pass will enable stanzas if all of the deps
--- of the optional stanza are already installed /in the store/. That's important
--- but it does not account for dependencies that get built inplace as part of
--- the project. We cannot take those inplace build deps into account in the
+-- of the optional stanza are pre-existing in the package dbs. That's important
+-- but it does not account for dependencies that get built as part of the
+-- project. We cannot take those build deps into account in the
 -- pruning pass however because we don't yet know which ones we're going to
 -- build. Once we do know, we can have another go and enable stanzas that have
 -- all their deps available. Now we can consider all packages in the pruned
@@ -2990,8 +2959,6 @@ mapConfiguredPackage f (InstallPlan.Installed pkg) =
 mapConfiguredPackage _ (InstallPlan.PreExisting pkg) =
     InstallPlan.PreExisting pkg
 
--- | To be used for the input for elaborateInstallPlan.
---
 -- | The inputs to a unit's hash: the layers that precede its identity. What
 -- the solver decided, the configuration applied to it, and its
 -- dependencies. Nothing here can refer to the unit itself, which is what

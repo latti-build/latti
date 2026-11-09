@@ -165,7 +165,6 @@ type ElaboratedPlanPackage =
         InstalledPackageInfo
         ElaboratedConfiguredPackage
 
--- | User-friendly display string for an 'ElaboratedPlanPackage'.
 -- | User-friendly display string for an 'ElaboratedPlanPackage': the unit
 -- id when asked, the package name otherwise.
 elabPlanPackageName :: Bool -> ElaboratedPlanPackage -> String
@@ -340,9 +339,7 @@ data PackageConfiguration = PackageConfiguration
     , cfgTestTestOptions :: [PathTemplate]
     , cfgBenchmarkOptions :: [PathTemplate]
     , cfgSetupScriptStyle :: SetupScriptStyle
-    -- ^ One of four modes for how we build and interact with the Setup.hs
-    -- script, based on whether it's a build-type Custom, with or without
-    -- explicit deps and the cabal spec version the .cabal file needs.
+    -- ^ In-library, or through a Setup executable.
     , cfgSetupScriptCliVersion :: Version
     -- ^ The version of the Cabal command line interface that we are using
     -- for this package. This is typically the version of the Cabal lib
@@ -395,8 +392,7 @@ data ElaboratedConfiguredPackage = ElaboratedConfiguredPackage
 -- | What one invocation of the tool asks of a unit: the components to
 -- build, test and benchmark, and for a whole-package unit the optional
 -- stanzas to configure it with. Attached by 'pruneInstallPlanToTargets'
--- for that invocation. It is not part of the unit's identity, and the
--- file monitors leave the component lists out of the configure-step key.
+-- for that invocation. It is not part of the unit's identity.
 data UnitTargets = UnitTargets
     { targetsBuild :: [ComponentTarget]
     , targetsTest :: [ComponentTarget]
@@ -515,7 +511,7 @@ elabBenchTargets = targetsBench . elabTargets
 elabStanzasEnabled :: ElaboratedConfiguredPackage -> OptionalStanzaSet
 elabStanzasEnabled = targetsStanzasEnabled . elabTargets
 
--- | A configuration as the unit hash and the file monitors see it: the
+-- | A configuration as the unit hash sees it: the
 -- program arguments replaced by their normalised form, so that two
 -- configurations that mean the same thing compare equal.
 normalisePackageConfiguration :: PackageConfiguration -> PackageConfiguration
@@ -781,7 +777,8 @@ data NotPerComponentReason
     | -- | There are no buildable components, so we fall-back to a per-package
       -- build for error-reporting purposes.
       CuzNoBuildableComponents
-    | -- | The user passed @--disable-per-component@.
+    | -- | @projectConfigPerComponent@ turned per-component builds off.
+      -- Nothing in latti sets it.
       CuzDisablePerComponent
     deriving (Eq, Generic, Show)
 
@@ -842,8 +839,8 @@ data SubComponentTarget
 instance Binary SubComponentTarget
 instance Structured SubComponentTarget
 
--- | Specific targets within a package or component to act on e.g. to build,
--- haddock or open a repl.
+-- | Specific targets within a package or component to act on, e.g. to build
+-- or test.
 data ComponentTarget = ComponentTarget ComponentName SubComponentTarget
     deriving (Eq, Generic, Ord, Show)
 

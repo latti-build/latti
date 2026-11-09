@@ -50,11 +50,8 @@ import Distribution.System (OS(Windows), buildOS)
 -- | Path to a configuration file, either a singleton project root, or a longer
 -- list representing a path to an import.  The path is a non-empty list that we
 -- build up by prepending relative imports with @consProjectConfigPath@.
---
--- An import can be a URI, such as [a stackage
--- cabal.config](https://www.stackage.org/nightly/cabal.config), but we do not
--- support URIs in the middle of the path, URIs that import other URIs, or URIs
--- that import local files.
+-- latti's project file has no imports, so the path it builds is always the
+-- project root alone.
 --
 -- List elements are relative to each other but once canonicalized, elements are
 -- relative to the directory of the project root.
