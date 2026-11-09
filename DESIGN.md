@@ -86,8 +86,9 @@ website refer to them.
 ### What Lattice is
 
 - Lattice is a **build system, not a package manager**. There is no
-  `latti install`, just as there is no `uv install` (§15). Running a tool
-  from Hackage without installing it is in scope (§13).
+  `latti install` (§15). Running a Hackage tool without installing it,
+  `latti tool run` (the `uvx` analogue), is in scope but its design is
+  still open (§13).
 - **Developer experience first.** Good defaults; when the user's intent is
   ambiguous, guess the most plausible reading rather than demand a flag.
   This rule is about intent: which executable `latti run` means, which
