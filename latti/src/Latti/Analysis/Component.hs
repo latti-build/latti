@@ -235,12 +235,21 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                     -- depfile to name the edge's output.
                     depArgs = [textArg "-MD", textArg "-MF", pathArg depfile, textArg "-MT", pathArg obj]
                     ext = takeExtension (getSymbolicPath src)
+                    -- A C source a preprocessor wrote (hsc2hs's, c2hs's) is
+                    -- absolute here, so its object is declared beside it.
+                    -- The command names the source relative to the package
+                    -- directory, and GHC puts the object of a relative
+                    -- source under -odir by that relative path: -o says
+                    -- where the declared object is.
+                    placed = case symbolicPathRelative_maybe src of
+                        Nothing -> opts{ghcOptOutputFile = Flag obj}
+                        Just _ -> opts
                     (opts', written, readsTree) = case workspace of
-                        Nothing -> (opts, Nothing, False)
+                        Nothing -> (placed, Nothing, False)
                         Just _
-                            | ext `elem` [".c"] -> (opts{ghcOptCcArgs = ghcOptCcArgs opts ++ depArgs}, Just depfile, False)
-                            | ext `elem` [".cpp", ".cc", ".cxx", ".c++", ".C"] -> (opts{ghcOptCxxArgs = ghcOptCxxArgs opts ++ depArgs}, Just depfile, False)
-                            | otherwise -> (opts, Nothing, True)
+                            | ext `elem` [".c"] -> (placed{ghcOptCcArgs = ghcOptCcArgs placed ++ depArgs}, Just depfile, False)
+                            | ext `elem` [".cpp", ".cc", ".cxx", ".c++", ".C"] -> (placed{ghcOptCxxArgs = ghcOptCxxArgs placed ++ depArgs}, Just depfile, False)
+                            | otherwise -> (placed, Nothing, True)
                  in CompileExtra
                         { extraSource = path src
                         , extraWay = way
