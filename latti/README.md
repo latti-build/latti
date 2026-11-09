@@ -349,7 +349,7 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 | `Latti.DerivedIndex` | the derived index (`latti-hackage`) as latti uses it: `latti update` extends a repository's store with every `.cabal` revision in its index cache, parsing on every processor, unless the store's format version and the sizes of the tarball, the cache and the store's index, recorded beside the store (`derived-index.source`), say it is already current; a solve reads a release's stored form, by the block `IndexUtils` kept, instead of parsing its description, except for a release `allow-newer` or `allow-older` may rewrite |
 | `Latti.Tarball` | unpacking a source tarball: cabal-install's `Tar.extractTarGzFile`, from `Compat.Tar`, for `tar` 0.7 only, and `GZipUtils.maybeDecompress` |
 | `Latti.ResponseFile` | Cabal's `Program.ResponseFile`: a program's arguments written to a file and their escaping, for the build and the Ninja export |
-| `Latti.Version` | the version of the running `latti`, in place of cabal-install's `Version`: the `--version` output, the HTTP user agent and `plan.json` |
+| `Latti.Version` | the version of the running `latti`, in place of cabal-install's `Version`: the `--version` output (with the compiler and platform latti was built with), the HTTP user agent and `plan.json` |
 | `app/Main.hs` | the command line, on `System.Console.GetOpt` |
 
 ## What was taken from Cabal and cabal-install-solver, and what changed

@@ -1964,6 +1964,21 @@ below), exit code zero only on success, standard flag names
 when stdin is not a terminal, and error messages that say what went
 wrong and what to do about it.
 
+**Implemented. The help opens with what latti is, and `--version` says
+which build it is.** cargo's help opens with `Rust's package manager`
+and uv's with `An extremely fast Python package manager.`; latti's with
+`A build system for Haskell.`, which does not lean on the working names.
+cargo's `--version` adds the commit and its date, uv's the target
+triple. latti's adds the compiler and the platform it was built with and
+for, `latti 0.1.0.0 (ghc-9.12.2, x86_64-linux)`: facts the build has,
+where a commit hash would have to be handed to it, which neither the
+bootstrap export nor a tarball can do.
+
+*Rejected: a banner,* a logo or a greeting when a command starts, which
+neither cargo nor uv prints: a build's first line is something that
+happened, and a banner is noise in every log and pipe (clig.dev, "say
+just enough").
+
 ### Commands
 
 - **Implemented. `latti build` and `latti test`**, as in §6.

@@ -32,8 +32,7 @@ import Distribution.Client.ProjectConfig (
     projectConfigWithSolverRepoContext,
  )
 import Distribution.Client.ProjectPlanning (rebuildProjectConfig)
-import Latti.Version (lattiVersion)
-import Distribution.Pretty (prettyShow)
+import Latti.Version (versionLine)
 import Distribution.Simple.Flag (pattern Flag)
 
 import Latti.Orchestration
@@ -192,10 +191,13 @@ commands =
     , ("update", CmdUpdate, "Download the latest package index from Hackage")
     ]
 
--- | The help, with its headings in bold.
+-- | The help, with its headings in bold, under what latti is, as cargo
+-- and uv open theirs.
 usage :: [Line]
 usage =
-    [ heading "Usage:" ++ plain " latti COMMAND [OPTIONS] [TARGET...]"
+    [ plain "A build system for Haskell."
+    , []
+    , heading "Usage:" ++ plain " latti COMMAND [OPTIONS] [TARGET...]"
     , plain "       latti run [OPTIONS] [PROGRAM [ARGS...]]"
     , []
     , heading "Commands:"
@@ -238,7 +240,7 @@ main = do
         [] -> printUsage ColorAuto stderr >> exitFailure
         (cmdName : rest)
             | cmdName `elem` ["-h", "--help", "help"] -> printUsage ColorAuto stdout
-            | cmdName == "--version" -> putStrLn ("latti " ++ prettyShow lattiVersion)
+            | cmdName == "--version" -> putStrLn versionLine
             | otherwise -> case [c | (n, c, _) <- commands, n == cmdName] of
                 [cmd] -> runCmd cmd rest
                 _ -> failWith ColorAuto ("unknown command '" ++ cmdName ++ "'. Commands: " ++ intercalate ", " [n | (n, _, _) <- commands])
@@ -269,7 +271,7 @@ runCmd cmd args = do
     unless (null errs) $ failWithAll choice (map (filter (/= '\n')) errs)
     flags <- either (failWith choice) pure parsed
     when (flagHelp flags) $ printUsage (flagColor flags) stdout >> exitSuccess
-    when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow lattiVersion) >> exitSuccess
+    when (flagVersion flags) $ putStrLn versionLine >> exitSuccess
 
     live <- hasLiveArea flags cmd
     let withLogger body = case flagMessageFormat flags of
