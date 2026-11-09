@@ -15,6 +15,8 @@
 module Distribution.Client.ProjectBuilding.UnpackedPackage (
     -- * The unit's programs
     unitProgramDb,
+    ProgramDbCache,
+    newProgramDbCache,
 
     -- * Setup executables
     SetupScriptOptions (..),
@@ -67,6 +69,7 @@ import Distribution.Version
 
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map.Lazy as Map
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import System.Directory (doesFileExist)
 import System.FilePath ((<.>))
 import Control.Monad (filterM)
@@ -107,19 +110,33 @@ import Latti.Analysis
 -- splice can run a build tool the plan built; latti does not (DESIGN.md
 -- §17): no action carries an environment, and a committed export can
 -- name no helper. A Setup executable gets both, 'setupEnvironment'.
-unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
-unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} promised = do
-    let progdb0 =
-            userSpecifyArgss (Map.toList (elabProgramArgs pkg))
-                . userSpecifyPaths (Map.toList (unitProgramPaths unit))
-                $ restoreProgramDb builtinPrograms envPrograms
-    progdb1 <- prependProgramSearchPath logger extraPaths [] progdb0
+--
+-- Every program configured, before the required ones are checked, depends
+-- only on the unit's path, its program settings and the promised programs
+-- not built yet, besides the environment's programs, which a plan has one
+-- of. Most units share all three, and configuring searches the path for
+-- every known program and runs some of them (@tar --help@,
+-- @pkg-config --version@), so the result is shared through the cache.
+unitProgramDb :: Logger -> ProgramDbCache -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
+unitProgramDb logger (ProgramDbCache cache) BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} promised = do
     missing <- filterM (\(_, path, _) -> not <$> doesFileExist path) promised
-    let progdb1' =
-            updateConfiguredProgs
-                (\m -> foldr (\(name, path, version) -> Map.insert name (simpleConfiguredProgram name (UserSpecified path)){programVersion = Just version}) m missing)
-                progdb1
-    progdb2 <- configureAllKnownPrograms (quieter logger) progdb1'
+    let key = (extraPaths, Map.toList (elabProgramArgs pkg), Map.toList (unitProgramPaths unit), missing)
+    cached <- Map.lookup key <$> readIORef cache
+    progdb2 <- case cached of
+        Just progdb -> return progdb
+        Nothing -> do
+            let progdb0 =
+                    userSpecifyArgss (Map.toList (elabProgramArgs pkg))
+                        . userSpecifyPaths (Map.toList (unitProgramPaths unit))
+                        $ restoreProgramDb builtinPrograms envPrograms
+            progdb1 <- prependProgramSearchPath logger extraPaths [] progdb0
+            let progdb1' =
+                    updateConfiguredProgs
+                        (\m -> foldr (\(name, path, version) -> Map.insert name (simpleConfiguredProgram name (UserSpecified path)){programVersion = Just version}) m missing)
+                        progdb1
+            progdb <- configureAllKnownPrograms (quieter logger) progdb1'
+            modifyIORef' cache (Map.insert key progdb)
+            return progdb
     Cabal.configureRequiredPrograms logger requiredBuildTools progdb2
   where
     extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
@@ -138,6 +155,14 @@ unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = 
         externBuildToolDeps ++ PD.buildTools bi
       where
         pkgDescr = elabPkgDescription pkg
+
+-- | The programs 'unitProgramDb' configured, by what they depend on: the
+-- unit's search path, its program arguments and paths, and the promised
+-- programs not built yet. One per plan.
+newtype ProgramDbCache = ProgramDbCache (IORef (Map.Map ([FilePath], [(String, [String])], [(String, FilePath)], [(String, FilePath, Version)]) ProgramDb))
+
+newProgramDbCache :: IO ProgramDbCache
+newProgramDbCache = ProgramDbCache <$> newIORef Map.empty
 
 --------------------------------------------------------------------------------
 
