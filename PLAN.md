@@ -127,6 +127,17 @@ monitors.
   toolchain and 1.5 s when it reads the probe from
   `.latti/cache/toolchain`. Measure the rest: the index read, the
   graph, the traces.
+- [ ] **The build's output without the plan list** (`DESIGN.md` §13,
+  "Terminal output"). The terminal sink leaves the plan's list out of a
+  build, and keeps it under `--dry-run` and `-v`; `--message-format
+  json` still writes the plan. Each `Building` line carries its unit's
+  reason, dim, and a build that built something closes with a
+  `Finished` line: the units, the time and the profile. The site's
+  sample output (`www/`) follows.
+- [ ] **Dependencies without warnings** (`DESIGN.md` §12). Every unit
+  that is not a workspace package gets `-w` last among its GHC options,
+  as the last `--ghc-option` in Setup mode. The dependencies' unit ids
+  change, so the change rewrites the export under `bootstrap/`.
 
 ### Before M0: the dependency plugin in `latti/`
 
