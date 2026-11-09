@@ -3,8 +3,9 @@
 -- | The dependency plugin (DESIGN.md §10): its source, which
 -- the @latti@ executable carries, and what a build calls it by. The
 -- plugin is not a module of latti: a build compiles it against the
--- project's GHC, as a package of its own, and runs it as the frontend of
--- each workspace component's discovery edge ("Latti.Export").
+-- project's GHC, as a package of its own ("Latti.Export"), and runs it as
+-- the frontend of each workspace component's discovery edge
+-- ("Latti.Analysis.Component").
 --
 -- The source is @helpers/Latti/Plugin/MakeDeps.hs@ in this package,
 -- read when this module is compiled. It depends on the compiler's boot

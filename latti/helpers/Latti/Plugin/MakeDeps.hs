@@ -229,7 +229,7 @@ data MkDepFiles
     { mkd_make_file :: OsPath -- Name of the makefile
     , mkd_make_hdl :: Maybe Handle -- Handle for the open makefile
     , mkd_dep_json :: !(Maybe (JsonOutput DepJSON))
-    -- ^ Output interface for the -dep-json file
+    -- ^ The JSON output, when the last frontend option names its file
     , mkd_tmp_file :: OsPath -- Name of the temporary file
     , mkd_tmp_hdl :: Handle -- Handle of the open temporary file
     }
@@ -542,8 +542,7 @@ endMkDependHS
             showPass logger "Installing new makefile"
             copyFile tmp_file makefile
 
-            -- Write the dependency and option data to a json file if the corresponding
-            -- flags were specified.
+            -- Write the JSON, if a frontend option named its file.
             writeJsonOutput mkd_dep_json
 
 -----------------------------------------------------------------
@@ -647,9 +646,6 @@ instance Ord PackageId where
     compare :: PackageId -> PackageId -> Ordering
     compare (PackageId a) (PackageId b) = lexicalCompareFS a b
 
--- unitPackageName :: PackageId -> PackageName
--- unitPackageName (PackageId pkgId) = GHC.unitPackageName pkgId
-
 --------------------------------------------------------------------------------
 -- Output helpers
 --------------------------------------------------------------------------------
@@ -663,16 +659,14 @@ writeJSONFile doc p = do
 -- Output interface for json dumps
 --------------------------------------------------------------------------------
 
--- | Resources for a json dump option, used in "GHC.Driver.MakeFile".
--- The flag @-dep-json@ add an additional output target for dependency
--- diagnostics.
+-- | The JSON output: the file the last frontend option names, and what is
+-- written to it.
 data JsonOutput a
     = JsonOutput
     { json_ref :: IORef a
-    -- ^ This ref is updated in @processDeps@ incrementally, using a
-    -- flag-specific type.
+    -- ^ What is written, built up by @processDeps@.
     , json_path :: FilePath
-    -- ^ The output file path specified as argument to the flag.
+    -- ^ The file the frontend option names.
     }
 
 -- | Allocate an 'IORef' with the given function, for the output to this
@@ -689,8 +683,7 @@ mkJsonOutput mk_ref json_path = do
 updateJson :: Maybe (JsonOutput a) -> (a -> a) -> IO ()
 updateJson out f = traverse_ (\JsonOutput{json_ref} -> modifyIORef' json_ref f) out
 
--- | Write a json object to the flag-dependent file if the output target is
--- present.
+-- | Write the JSON to its file, if there is an output.
 writeJsonOutput ::
     ToJson a =>
     Maybe (JsonOutput a) ->

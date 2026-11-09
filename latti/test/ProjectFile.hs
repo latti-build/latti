@@ -172,12 +172,12 @@ cases =
     , -- A bare name with no colon is a section with an empty body, as in cabal.
       Case "bare name is a section" ["packages: .", "tests"] (Left [(2, "section 'tests' is not supported")])
     , Case "parse error hides other errors" ["tests: True", "packages: {"] (Left [(2, "parse error at column 12: unexpected \"\", expecting \"}\"")])
-    , -- A realistic file: this repository's own cabal.project, verbatim.
+    , -- A realistic file, of the shape of this repository's cabal.project.
       Case "repository cabal.project" latticeCabalProject (packages (local ["latti-parsing", "cabal-parsing-description", "latti"]))
     , Case "typical cabal-install project in the subset" typicalProject (Right typicalExpected)
     ]
 
--- | @latti/cabal.project@ at the time of writing.
+-- | A project file of the shape of this repository's @cabal.project@.
 latticeCabalProject :: [String]
 latticeCabalProject =
     [ "-- Three of the four packages of this repository, in one project."

@@ -152,8 +152,8 @@ data StoredLookup = StoredLookup
 -- The predicate says which releases may have had their descriptions rewritten
 -- after the index was read: @allow-newer@ and @allow-older@ relax bounds
 -- (@Distribution.Client.Dependency.relaxesPackage@), and a stored release has
--- the bounds its author wrote. Those are never looked up. A project's own
--- packages are not in an index and are never looked up either.
+-- the bounds its author wrote. Those are never looked up. A package given
+-- by path in @packages:@ is not in an index and is never looked up either.
 storedLookup :: (PackageIdentifier -> Bool) -> SourcePackageDb -> IO StoredLookup
 storedLookup rewritten db = do
     opened <- newIORef Map.empty

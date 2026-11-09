@@ -14,10 +14,11 @@
 --
 -- The memo is one record under a fingerprint of the installation: the
 -- settings that choose the programs (the compiler flags, the search path,
--- the program paths the project configures) and a stamp of every file and
--- directory the answer came from (the programs found, the directories
--- searched, the package dbs, the @pkg-config@ directories). A run whose
--- fingerprint matches reads the record; any other probes again. This is
+-- and the configuration's program paths and package dbs, which no input
+-- sets) and a stamp of every file and directory the answer came from (the
+-- programs found, the directories searched, the package dbs, the
+-- @pkg-config@ directories). A run whose fingerprint matches reads the
+-- record; any other probes again. This is
 -- latti's one planning cache, where cabal-install has its @Rebuild@
 -- monad: the plan itself is cheap to recompute, and the lock holds the
 -- solver's output.
@@ -64,8 +65,7 @@ data Toolchain = Toolchain
     , toolchainPrograms :: ProgramDb
     -- ^ Every known program, configured where it was found.
     , toolchainInstalled :: InstalledPackageIndex
-    -- ^ The packages of the project's package dbs: the global db, unless
-    -- the project names others.
+    -- ^ The packages of the compiler's global package db.
     , toolchainPkgConfig :: Maybe PkgConfigDb
     -- ^ What @pkg-config@ knows, when there is one.
     }
@@ -133,7 +133,8 @@ probeToolchain
                     else probe key file
             _ -> probe key file
       where
-        -- The project's extra program paths, then the local packages'.
+        -- The configuration's extra program paths, the shared ones first;
+        -- no input sets either.
         extraPaths = fromNubList projectConfigProgPathExtra ++ fromNubList packageConfigProgramPathExtra
 
         probe key file = do
