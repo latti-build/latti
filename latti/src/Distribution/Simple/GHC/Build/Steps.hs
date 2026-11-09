@@ -9,14 +9,12 @@
 -- values). 'GhcOptions' goes no further than that.
 module Distribution.Simple.GHC.Build.Steps
   ( GhcStep (..)
-  , Candidates (..)
   ) where
 
 import Distribution.ModuleName (ModuleName)
 import Distribution.Simple.BuildWay (BuildWay)
 import Distribution.Simple.Program.GHC (GhcOptions)
 import Distribution.Utils.Path
-import Latti.Action (Candidates (..))
 
 data GhcStep
   = -- | One @ghc --make@ over the component's modules and Haskell main
@@ -42,23 +40,18 @@ data GhcStep
     CompileExtra
       { extraSource :: SymbolicPath Pkg File
       , extraWay :: BuildWay
-      , extraCandidate :: Maybe (SymbolicPath Pkg File)
-      -- ^ For a candidate source, the 'Discover' output that says
-      -- whether it was written.
       , extraOptions :: GhcOptions
       }
   | -- | The archive of a library's objects in one way, through @ar@.
     Archive
       { archiveTarget :: SymbolicPath Pkg File
       , archiveObjects :: [SymbolicPath Pkg File]
-      , archiveCandidates :: Maybe (Candidates (SymbolicPath Pkg File))
       }
   | -- | A library's objects combined into one for GHCi, through
     -- @ld -r@.
     CombineObjects
       { combineTarget :: SymbolicPath Pkg File
       , combineObjects :: [SymbolicPath Pkg File]
-      , combineCandidates :: Maybe (Candidates (SymbolicPath Pkg File))
       }
   | -- | A link through GHC: a shared, static or bytecode library over
     -- the objects, an executable through @ghc --make@ over the inputs
@@ -67,7 +60,6 @@ data GhcStep
     Link
       { linkWay :: BuildWay
       , linkOptions :: GhcOptions
-      , linkCandidates :: Maybe (Candidates (SymbolicPath Pkg File))
       }
   | -- | A foreign library is linked under the name that gives it its
     -- soname and renamed to its target name.

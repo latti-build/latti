@@ -190,11 +190,11 @@ projects =
     , Project
         "preprocessed"
         [ Latti ["build"]
-        , RunsAndPrints "preprocessed" "42\n"
+        , RunsAndPrints "preprocessed" "42\nTrue\n5\n"
         , UpToDate ["build", "--locked"]
         , PlanStable
         , BuildReadOnly
-        , Export [("preprocessed", "42\n")]
+        , Export [("preprocessed", "42\nTrue\n5\n")]
         , ColdLock
         ]
     , Project

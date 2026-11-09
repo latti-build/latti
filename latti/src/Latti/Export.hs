@@ -192,8 +192,7 @@ data Edge p = Edge
     , edgePool :: Maybe Pool
     , edgeDyndep :: Maybe p
     -- ^ A file, written by a discovery edge this one depends on, that
-    -- adds to this edge's inputs: the objects of the candidate sources
-    -- that were written ('Dyndep'), or the sources and CPP includes of a
+    -- adds to this edge's inputs: the sources and CPP includes of a
     -- component's modules ('MakefileDyndep').
     , edgeDiscovered :: [Discovered p]
     -- ^ Where the edge says, once it ran, what it read that it could
@@ -284,14 +283,6 @@ data Command p
         , unpackInto :: p
         , unpackExclude :: Maybe String
         -- ^ A member, as named in the archive.
-        }
-    | -- | Which of the candidate sources were written, as the dyndep
-      -- file that adds their objects to the edges that would read them:
-      -- for each edge's output, the candidate sources and the objects
-      -- to add for them.
-      Dyndep
-        { discoverEdges :: [(p, [(p, p)])]
-        , discoverTo :: p
         }
     | -- | The dyndep file of a component's compile edges, from the
       -- makefile @ghc -M@ wrote in the directory: each edge's output
@@ -771,7 +762,7 @@ inLibraryGraph
             for_ components $ \(target, sources, actions) -> componentNodes ctx' lbi target sources actions
             for_ configureEdge $ \e -> do
                 wrote <- gets (reverse . fromMaybe [] . declaredConfigure)
-                let art = artifactAt ctx' Set.empty . rootAt ctx'
+                let art = artifactAt ctx' . rootAt ctx'
                     (stamps, buildinfo) = splitAt (length (edgeOutputs e)) known
                 inputs <- mapM art (edgeInputs e)
                 implicit <- mapM art (edgeImplicitInputs e)
@@ -871,15 +862,14 @@ declarePaths paths = for paths $ \path -> do
     modify' (\d -> d{declaredOutputs = Map.insert path o (declaredOutputs d)})
     return o
 
--- | The artifact at a path a step names: the output declared there, one
--- of the candidates, a file the configure script wrote, or a source.
-artifactAt :: Context -> Set.Set (Rooted Root) -> Rooted Root -> UnitAnalysis (G.Artifact Root)
-artifactAt ctx candidates path = do
+-- | The artifact at a path a step names: the output declared there, a
+-- file the configure script wrote, or a source.
+artifactAt :: Context -> Rooted Root -> UnitAnalysis (G.Artifact Root)
+artifactAt ctx path = do
     d <- get
     case Map.lookup path (declaredOutputs d) of
         Just o -> return (G.output o)
         Nothing
-            | path `Set.member` candidates -> lift (G.candidate path)
             | Just wrote <- declaredConfigure d
             , resolve (unitLayout ctx) path `isUnder` ctxUnitDir ctx -> do
                 o <- lift (G.declare path)
@@ -892,11 +882,9 @@ artifactAt ctx candidates path = do
 -- inventory found, the preprocessed modules, the generated modules and
 -- the dependencies' dbs; an extra source's compile comes after the
 -- modules', whose stub headers it may include; a link reads every
--- object; a candidate object reaches an archive or a link through the
--- dyndep file the 'Discover' node writes. Every step's outputs are
--- declared before any action is made, so that an action may read an
--- output whose action comes later; a path a step names is an artifact
--- by 'artifactAt'.
+-- object. Every step's outputs are declared before any action is made,
+-- so that an action may read an output whose action comes later; a path
+-- a step names is an artifact by 'artifactAt'.
 --
 -- A workspace unit's compiles also say what they read (DESIGN.md §11),
 -- through what its steps hold ("Latti.Analysis.Component"):
@@ -912,7 +900,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         autogenOutputs = outputsOf (\s -> case s of Autogen{} -> True; _ -> False)
         preprocessOutputs = outputsOf (\s -> case s of Preprocess{} -> True; CopyFile{copyFileTo} | isBootCopy copyFileTo -> True; _ -> False)
         compileOutputs = outputsOf (\s -> case s of Compile{} -> True; _ -> False)
-        extraOutputs = outputsOf (\s -> case s of CompileExtra{extraCandidate = Nothing} -> True; _ -> False)
+        extraOutputs = outputsOf (\s -> case s of CompileExtra{} -> True; _ -> False)
     found <- mapM (art . cabalPath . getSymbolicPath) sourcesFound
     implicit <- mapM (art . rootAt ctx) ctxImplicit
     orderOnly <- mapM (art . rootAt ctx) ctxOrderOnly
@@ -944,10 +932,11 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 [ node (edge "write" ("write " ++ autogenFileName file ++ ": " ++ what) [] [] [Write (r path) contents]) ins (G.Outputs [o] [])
                 | ((file, path, contents), o) <- zip autogenFiles os
                 ]
-        Preprocess{ppPreprocessor, ppSource, ppInvocation} -> do
+        Preprocess{ppPreprocessor, ppSource, ppOptionalOutputs, ppInvocation} -> do
             source <- art ppSource
+            let optional = map r ppOptionalOutputs
             node
-                (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ shortName ppSource ++ ": " ++ what) [] [] [Exec (invocationRun ctx ppInvocation)])
+                (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ shortName ppSource ++ ": " ++ what) [] [] (map RemoveFile optional ++ [Exec (invocationRun ctx ppInvocation)] ++ map Touch optional))
                     { edgeReadsSourceTree = True
                     }
                 ins{G.explicitInputs = [source], G.implicitInputs = autogenOutputs ++ implicit, G.orderOnlyInputs = orderOnly}
@@ -957,11 +946,6 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
             node
                 (edge "copy" ("copy " ++ shortName copyFileFrom ++ ": " ++ what) [] [] [Copy (r copyFileFrom) (r copyFileTo)])
                 ins{G.explicitInputs = [from], G.orderOnlyInputs = orderOnly}
-                (G.Outputs os [])
-        Discover{discoverOutput} ->
-            node
-                (edge "discover" ("discover the C sources written: " ++ what) [] [] [Dyndep candidateEdges (r discoverOutput)])
-                ins{G.orderOnlyInputs = preprocessOutputs}
                 (G.Outputs os [])
         Compile{compileWays, compileCommand, compileDumps} ->
             node
@@ -976,7 +960,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 (edge "copy" ("copy " ++ shortName copyFrom ++ ": " ++ what) [] [] [CopyTree (r copyFrom) (r copyTo)])
                 ins{G.implicitInputs = compileOutputs}
                 (G.Outputs os [])
-        CompileExtra{extraSource, extraWay, extraCandidate, extraCommand, extraDepfile, extraReadsTree} -> do
+        CompileExtra{extraSource, extraWay, extraCommand, extraDepfile, extraReadsTree} -> do
             source <- art extraSource
             node
                 (edge "ghc" ("ghc " ++ wayName extraWay ++ " " ++ shortName extraSource ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb (map (fmap r) extraCommand))])
@@ -986,26 +970,23 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 ins
                     { G.explicitInputs = [source]
                     , G.implicitInputs = autogenOutputs ++ compileOutputs ++ implicit
-                    , G.orderOnlyInputs = orderOnly ++ [o | Just _ <- [extraCandidate], o <- preprocessOutputs]
+                    , G.orderOnlyInputs = orderOnly
                     }
                 (G.Outputs os [])
-        Archive{archiveTarget, archiveObjects, archiveCandidates, archiveStrip} -> do
+        Archive{archiveTarget, archiveObjects, archiveStrip} -> do
             objects <- mapM art archiveObjects
-            discovered <- candidatesArtifact archiveCandidates
             node
                 (stripped archiveStrip True (r archiveTarget) (edge "ar" ("ar " ++ takeFileName (r archiveTarget) ++ ": " ++ what) [] [] (RemoveFile (r archiveTarget) : arCommands ctx progdb (r archiveTarget) (map r archiveObjects))))
-                ins{G.explicitInputs = objects, G.implicitInputs = maybeToList discovered, G.dyndepInput = discovered}
+                ins{G.explicitInputs = objects}
                 (G.Outputs os [])
-        CombineObjects{combineTarget, combineObjects, combineCandidates} -> do
+        CombineObjects{combineTarget, combineObjects} -> do
             objects <- mapM art combineObjects
-            discovered <- candidatesArtifact combineCandidates
             node
                 (edge "ld" ("ld -r " ++ takeFileName (r combineTarget) ++ ": " ++ what) [] [] [Exec (ldRun ctx progdb (r combineTarget) (map r combineObjects))])
-                ins{G.explicitInputs = objects, G.implicitInputs = maybeToList discovered, G.dyndepInput = discovered}
+                ins{G.explicitInputs = objects}
                 (G.Outputs os [])
-        Link{linkWay, linkCommand, linkInputs, linkOutput, linkReadsTree, linkCandidates, linkStrip} -> do
+        Link{linkWay, linkCommand, linkInputs, linkOutput, linkReadsTree, linkStrip} -> do
             inputs <- mapM art linkInputs
-            discovered <- candidatesArtifact linkCandidates
             node
                 ( stripped linkStrip False (r linkOutput) $
                     (edge "ghc" ("link " ++ wayName linkWay ++ " " ++ takeFileName (r linkOutput) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb (map (fmap r) linkCommand))])
@@ -1014,9 +995,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
                 )
                 ins
                     { G.explicitInputs = inputs
-                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ implicit ++ maybeToList discovered
+                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ implicit
                     , G.orderOnlyInputs = orderOnly
-                    , G.dyndepInput = discovered
                     }
                 (G.Outputs os [])
         Rename{renameFrom, renameTo} -> do
@@ -1044,7 +1024,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
       where
         args = concat [runArguments ++ fromMaybe [] runResponseFile | Exec Run{runArguments, runResponseFile} <- edgeCommands e]
 
-    art = artifactAt ctx candidateSources
+    art = artifactAt ctx
 
     -- @strip@ over the step's output, in place, as the edge's last
     -- command, when the step asks for it and the platform strips such a
@@ -1054,25 +1034,6 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
         , Just args <- stripArguments ctxPlatform progdb lib =
             e{edgeCommands = edgeCommands e ++ [Exec (stripRun ctx progdb args out)]}
         | otherwise = e
-
-    -- The C sources @c2hs@ may write, which no action declares, and the
-    -- 'Discover' output an archive or link reads to learn which it did.
-    candidateSources = Set.fromList [src | step <- steps, (_, Just cs) <- [stepCandidates step], (src, _) <- candidateObjects cs]
-    candidatesArtifact mcs = case mcs of
-        Nothing -> return Nothing
-        Just Candidates{candidatesDiscovered} -> Just <$> art candidatesDiscovered
-
-    -- The candidate objects an archive or link may gain, by its output.
-    candidateEdges =
-        [ (r target', [(r src, r obj) | (src, obj) <- candidateObjects cs])
-        | step <- steps
-        , (target', Just cs) <- [stepCandidates step]
-        ]
-    stepCandidates step = case step of
-        Archive{archiveTarget, archiveCandidates} -> (archiveTarget, archiveCandidates)
-        CombineObjects{combineTarget, combineCandidates} -> (combineTarget, combineCandidates)
-        Link{linkOutput, linkCandidates} -> (linkOutput, linkCandidates)
-        _ -> (Rooted Project mempty, Nothing)
 
     -- A path in a description: a source's below the package's sources,
     -- or its file name, since a description is in the export and the

@@ -5,7 +5,7 @@
 -- makes its nodes in the 'Analysis' monad: it declares each output below
 -- the root that owns it, binds it by making the action that writes it,
 -- and names what an action reads by 'Artifact's, which only a declared
--- output, a source or a candidate yields. Running the monad gives the
+-- output or a source yields. Running the monad gives the
 -- nodes with their inputs and outputs as rooted paths ("Latti.Path"),
 -- the first-order IR of §8: edges are still paths, and an artifact is
 -- the path, made by its producer instead of worked out again by its
@@ -38,7 +38,6 @@ module Latti.Analysis.Graph (
     runAnalysis,
     declare,
     source,
-    candidate,
     Inputs (..),
     noInputs,
     Outputs (..),
@@ -64,8 +63,8 @@ import System.FilePath (normalise, splitDirectories)
 -- Artifacts
 
 -- | A path as the analysis holds it, with where it comes from: a source
--- file, an output some action binds, or a candidate. Made only by
--- 'source', 'output' and 'candidate'.
+-- file or an output some action binds. Made only by 'source' and
+-- 'output'.
 data Artifact root = Artifact
     { artifactPath :: Rooted root
     , _artifactOrigin :: Origin
@@ -75,7 +74,6 @@ data Artifact root = Artifact
 data Origin
     = Source
     | Produced Int
-    | Candidate
     deriving (Eq, Ord, Show)
 
 -- | An output declared below a root, which one action must bind.
@@ -178,15 +176,6 @@ source :: Rooted root -> Analysis root n (Artifact root)
 source path = Analysis $ do
     modify' $ \st -> st{stSources = path : stSources st}
     return (Artifact path Source)
-
--- | A file an action may write and may not, which no action can declare,
--- since an output must exist after its action ran: the C source @c2hs@
--- writes beside a module only when the module needs one (DESIGN.md §8).
--- The actions that read it wait for the one that may write it, and a
--- discovery edge says whether it did. Under an output directory, and no
--- source.
-candidate :: Rooted root -> Analysis root n (Artifact root)
-candidate path = return (Artifact path Candidate)
 
 -- | What an action reads. The explicit inputs are the files its command
 -- names; the implicit ones it reads without naming; the order-only ones
