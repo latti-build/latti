@@ -37,11 +37,6 @@
 --
 -- There's also good default behavior for trying to find \"foo\" in
 -- PATH, being able to override its location, etc.
---
--- There's also a hook for adding programs in a Setup.lhs script.  See
--- hookedPrograms in 'Distribution.Simple.UserHooks'.  This gives a
--- hook user the ability to get the above flags and such so that they
--- don't have to write all the PATH logic inside Setup.lhs.
 module Distribution.Simple.Program
   ( -- * Program and functions for constructing them
     Program (..)
@@ -146,7 +141,6 @@ import Latti.Logger (Logger)
 runProgram
   :: Logger
   -> Stdio
-  -- ^ Logger
   -> ConfiguredProgram
   -- ^ The program to run
   -> [ProgArg]
@@ -159,7 +153,6 @@ runProgram logger stdio prog args =
 runProgramCwd
   :: Logger
   -> Stdio
-  -- ^ Logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ Working directory
   -> ConfiguredProgram
@@ -173,7 +166,6 @@ runProgramCwd logger stdio mbWorkDir prog args =
 -- | Runs the given configured program and gets the output.
 getProgramOutput
   :: Logger
-  -- ^ Logger
   -> ConfiguredProgram
   -- ^ The program to run
   -> [ProgArg]
@@ -186,7 +178,6 @@ getProgramOutput logger prog args =
 runDbProgram
   :: Logger
   -> Stdio
-  -- ^ logger
   -> Program
   -- ^ The program to run
   -> ProgramDb
@@ -201,7 +192,6 @@ runDbProgram logger stdio prog progDb args =
 runDbProgramCwd
   :: Logger
   -> Stdio
-  -- ^ logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ working directory
   -> Program
@@ -220,7 +210,6 @@ runDbProgramCwd logger stdio mbWorkDir prog programDb args =
 -- | Looks up the given program in the program database and runs it.
 getDbProgramOutput
   :: Logger
-  -- ^ logger
   -> Program
   -- ^ The program to run
   -> ProgramDb
@@ -234,7 +223,6 @@ getDbProgramOutput verb prog progDb args =
 -- | Looks up the given program in the program database and runs it.
 getDbProgramOutputCwd
   :: Logger
-  -- ^ logger
   -> Maybe (SymbolicPath CWD (Dir to))
   -- ^ working directory
   -> Program

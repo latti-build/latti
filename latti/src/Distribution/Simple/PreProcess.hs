@@ -58,7 +58,8 @@ import System.Info (arch, os)
 -- | A preprocessor and the suffix of the sources it takes.
 type PPSuffixHandler = (Suffix, Preprocessor)
 
--- | Standard preprocessors: GreenCard, c2hs, hsc2hs, happy, alex and cpphs.
+-- | The preprocessors latti runs, by source suffix: c2hs, hsc2hs, alex,
+-- happy and cpphs.
 knownSuffixHandlers :: [PPSuffixHandler]
 knownSuffixHandlers =
   [ (Suffix "chs", C2hs)
@@ -73,8 +74,7 @@ knownSuffixHandlers =
 ppSuffixes :: [PPSuffixHandler] -> [Suffix]
 ppSuffixes = map fst
 
--- | Unlit a literate Haskell file into another: how a @Setup.lhs@ becomes
--- the Setup executable's source.
+-- | Unlit a literate Haskell file into another.
 unlitFile :: FilePath -> FilePath -> IO ()
 unlitFile inFile outFile =
   withUTF8FileContents inFile $ \contents ->
@@ -121,11 +121,8 @@ preprocessorInvocation pp bi lbi clbi (inBaseDir, inRelativeFile) (outBaseDir, o
       return $
         simple prog $
           ["-E", "-cpp"]
-            -- This is a bit of an ugly hack. We're going to
-            -- unlit the file ourselves later on if appropriate,
-            -- so we need GHC not to unlit it now or it'll get
-            -- double-unlitted. In the future we might switch to
-            -- using cpphs --unlit instead.
+            -- GHC does not know the .cpphs suffix: read the source
+            -- as Haskell.
             ++ ["-x", "hs"]
             ++ ["-optP-include", "-optP" ++ u (autogenComponentModulesDir lbi clbi </> makeRelativePathEx cppHeaderName)]
             ++ ["-o", outFile, inFile]

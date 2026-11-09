@@ -39,7 +39,7 @@
 --     transitive dependencies.)
 --
 -- This 'PackageIndex' is NOT to be confused with
--- 'Distribution.Client.PackageIndex', which indexes packages only by
+-- "Distribution.Solver.Types.PackageIndex", which indexes packages only by
 -- 'PackageName' (this makes it suitable for indexing source packages,
 -- for which we don't know 'UnitId's.)
 module Distribution.Simple.PackageIndex

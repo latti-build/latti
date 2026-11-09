@@ -23,8 +23,9 @@ data GhcStep
     -- file, in one way or a dynamic-too pair.
     Compile
       { compileWays :: [BuildWay]
-      -- ^ One way, or the static and dynamic pair that @-dynamic-too@
-      -- builds in one invocation, static first.
+      -- ^ One way, or the pair that @-dynamic-too@ builds in one
+      -- invocation (static and dynamic, or profiled and profiled
+      -- dynamic), the non-dynamic way first.
       , compileModules :: [ModuleName]
       -- ^ The modules, the main module among them when the main file
       -- is Haskell: what the invocation writes objects for.

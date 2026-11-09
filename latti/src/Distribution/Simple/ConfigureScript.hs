@@ -68,8 +68,9 @@ data ConfigureInvocation = ConfigureInvocation
   , configureDirectory :: FilePath
   -- ^ The unit's build directory, where the script runs and writes.
   , configureEnvironment :: [(String, EnvValue)]
-  -- ^ The C compiler flags, the @CABAL_FLAG_*@ variables and the extra
-  -- program path, over whatever environment the script is given.
+  -- ^ @CFLAGS@ and @CXXFLAGS@, the @CABAL_FLAG_*@ and @CABAL_FLAGS@
+  -- variables and the extra program path, over whatever environment the
+  -- script is given.
   }
 
 -- | What running the script consists of. Fails when there is no script
@@ -84,7 +85,7 @@ configureScriptInvocation
   -> IO ConfigureInvocation
 configureScriptInvocation logger cfg flags programDb hp = do
   let commonCfg = configCommonFlags cfg
-  -- latti always passes the build directory.
+  -- latti always sets the dist directory, so the default is never used.
   let dist_dir = fromFlagOrDefault defaultDistPref $ setupDistPref commonCfg
       build_dir = dist_dir </> makeRelativePathEx "build"
       mbWorkDir = flagToMaybe $ setupWorkingDir commonCfg
@@ -97,8 +98,8 @@ configureScriptInvocation logger cfg flags programDb hp = do
   ccProgShort <- getShortPathName ccProg
   -- The C compiler's compilation and linker flags (e.g.
   -- "C compiler flags" and "Gcc Linker flags" from GHC) have already
-  -- been merged into ccFlags, so we set both CFLAGS and LDFLAGS
-  -- to ccFlags
+  -- been merged into ccFlags, which go to the script as CFLAGS;
+  -- LDFLAGS is not set.
   -- We don't try and tell configure which ld to use, as we don't have
   -- a way to pass its flags too
 
@@ -271,10 +272,8 @@ toUnix = FilePath.normalise
 -- a chance to work around it. That's not bullet proof though:
 -- some objects might not have a short name.
 --
--- Writing this comment in 2026, I don't know whether the aforementioned
--- issue with Autoconf and spaces remains relevant. It's possible
--- that things have improved during the last 10 years
--- since https://github.com/haskell/cabal/issues/3185 was merged.
+-- Whether current Autoconf still has trouble with spaces is unverified
+-- (https://github.com/haskell/cabal/issues/3185).
 --
 -- Compare to the similar functionality in Stack:
 -- https://hackage.haskell.org/package/stack-3.3.1/docs/src/Stack.Config.html#local-6989586621679973356

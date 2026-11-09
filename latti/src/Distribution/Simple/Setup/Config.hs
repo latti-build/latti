@@ -84,15 +84,12 @@ import qualified Text.PrettyPrint as Disp
 
 -- | Flags to @configure@ command.
 --
--- IMPORTANT: every time a new flag is added, 'D.C.Setup.filterConfigureFlags'
--- should be updated.
+-- IMPORTANT: every time a new flag is added,
+-- 'Distribution.Client.SetupCompat.filterConfigureFlags' should be updated.
 -- IMPORTANT: every time a new flag is added, it should be added to the Eq instance
 data ConfigFlags = ConfigFlags
   { configCommonFlags :: !CommonSetupFlags
-  , -- FIXME: the configPrograms is only here to pass info through to configure
-    -- because the type of configure is constrained by the UserHooks.
-    -- when we change UserHooks next we should pass the initial
-    -- ProgramDb directly and not via ConfigFlags
+  , -- Nothing in latti reads it: 'configPrograms' has no caller.
     configPrograms_ :: Maybe (Last ProgramDb)
   -- ^ All programs that
   --  @cabal@ may run
@@ -1100,7 +1097,7 @@ configureArgs bcHack flags =
       (Flag hc, NoFlag) -> [hc_flag_name ++ prettyShow hc]
       (NoFlag, NoFlag) -> []
     hc_flag_name
-      -- TODO kill off this bc hack when defaultUserHooks is removed.
+      -- Its only caller, "Distribution.Simple.ConfigureScript", passes False.
       | bcHack = "--with-hc="
       | otherwise = "--with-compiler="
     optFlag name config_field = case config_field flags of

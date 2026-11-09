@@ -52,7 +52,7 @@ import Distribution.Utils.Path
 
 -- ------------------------------------------------------------
 
--- | Flags to @copy@: (destdir, copy-prefix (backwards compat), logger)
+-- | Flags to @copy@.
 data CopyFlags = CopyFlags
   { copyCommonFlags :: !CommonSetupFlags
   , copyDest :: Flag CopyDest

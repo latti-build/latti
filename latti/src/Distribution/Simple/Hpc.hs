@@ -13,8 +13,7 @@
 -- Portability :  portable
 --
 -- This module provides functions for locating various HPC-related paths and
--- a function for adding the necessary options to a PackageDescription to
--- build test suites with HPC enabled.
+-- 'markupPackage', which writes a package's coverage report.
 module Distribution.Simple.Hpc
   ( Way (..)
   , guessWay

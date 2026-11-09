@@ -17,11 +17,6 @@
 -- One nice thing about using it is that any program that is
 -- registered with Cabal will get some \"configure\" and \".cabal\"
 -- helpers like --with-foo-args --foo-path= and extra-foo-args.
---
--- There's also a hook for adding programs in a Setup.lhs script.  See
--- hookedPrograms in 'Distribution.Simple.UserHooks'.  This gives a
--- hook user the ability to get the above flags and such so that they
--- don't have to write all the PATH logic inside Setup.lhs.
 module Distribution.Simple.Program.Db
   ( -- * The collection of configured programs we can run
     ProgramDb (..)
