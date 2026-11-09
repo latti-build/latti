@@ -2,10 +2,17 @@ cabal-version: 3.0
 name:          preprocessed
 version:       0.1
 build-type:    Simple
+extra-source-files:
+    include/point.h
 
 executable preprocessed
-    hs-source-dirs:   app
-    main-is:          Main.hs
-    other-modules:    Twice
-    build-depends:    base
-    default-language: Haskell2010
+    hs-source-dirs:     app
+    main-is:            Main.hs
+    other-modules:      Twice
+                        Size
+                        Point
+    include-dirs:       include
+    c-sources:          cbits/point.c
+    build-depends:      base
+    build-tool-depends: c2hs:c2hs
+    default-language:   Haskell2010

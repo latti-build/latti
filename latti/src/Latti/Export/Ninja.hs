@@ -175,7 +175,6 @@ tools graph =
         Exec Run{runProgram = Tool name path} -> [(variable name, (defaultName path, path))]
         Fetch{} -> [("curl", ("curl", "curl"))]
         Unpack{} -> [("tar", ("tar", "tar"))]
-        Dyndep{} -> [("sh", ("sh", "sh"))]
         MakefileDyndep{} -> [("sh", ("sh", "sh"))]
         _ -> []
 
@@ -251,11 +250,10 @@ statement r Edge{..} =
     poolName FetchPool = "fetch"
 
 -- | The files a command reads that the renderer writes: a generated
--- input, a discovery script.
+-- input, a dyndep script.
 generatedInputs :: Renderer -> Command (Rooted Root) -> [FilePath]
 generatedInputs r c = case c of
     Write path _ -> [stored r path]
-    Dyndep{discoverTo} -> [stored r discoverTo <.> "sh"]
     MakefileDyndep{dyndepTo} -> [stored r dyndepTo <.> "sh"]
     _ -> []
 
@@ -286,13 +284,6 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     Write path contents ->
         let (text, _, cwd') = commandAt r cwd rspFile (Copy (stored r path) (absolute r path))
          in (text, [(stored r path, contents)], cwd')
-    Dyndep{..} ->
-        ( tool "sh" ++ " " ++ p script
-        , [(script, toUTF8LBS (discoverScript r [(absolute r t, [(absolute r src, absolute r obj) | (src, obj) <- cands]) | (t, cands) <- discoverEdges] (absolute r discoverTo)))]
-        , cwd
-        )
-      where
-        script = stored r discoverTo <.> "sh"
     MakefileDyndep{..} ->
         ( (if cwd `sameDirectory` rRoot then "" else cd (spath r cwd rRoot) ++ " && ")
             ++ tool "sh"
@@ -305,7 +296,6 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         script = stored r dyndepTo <.> "sh"
     _ -> commandAt r cwd rspFile (fmap (absolute r) c)
   where
-    p = spath r cwd
     tool name = "${" ++ name ++ "}"
     cd dir
         | rOS == Windows = "cd /d " ++ dir
@@ -343,7 +333,6 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         , cwd
         )
     Write{} -> error "commandAt: a write is rendered from its root"
-    Dyndep{} -> error "commandAt: a dyndep script is rendered from its root"
     MakefileDyndep{} -> error "commandAt: a dyndep script is rendered from its root"
   where
     windows = rOS == Windows
@@ -408,8 +397,10 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     removeTree path
         | windows = "(if exist " ++ p path ++ " rmdir /s /q " ++ p path ++ ")"
         | otherwise = "rm -rf " ++ p path
+    -- Create it empty if missing, else only update its time: never
+    -- truncate, since it may be a file a tool wrote (c2hs's C file).
     touch path
-        | windows = "type nul > " ++ p path
+        | windows = "(if exist " ++ p path ++ " (copy /b " ++ p path ++ " +,, " ++ p path ++ " >nul) else (type nul > " ++ p path ++ "))"
         | otherwise = "touch " ++ p path
 
     -- Download to a temporary name, check, and rename, so that the file
@@ -430,28 +421,6 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
                 | windows = "(del /q " ++ tmp ++ " & exit /b 1)"
                 | otherwise = "(rm -f " ++ tmp ++ "; exit 1)"
          in "(" ++ intercalate " && " (download : check ++ [rename]) ++ " || " ++ cleanup ++ ")"
-
--- | The script that writes a dyndep file: for each edge, the objects of
--- the candidate sources that exist. Paths are relative to the root,
--- where the build runs.
-discoverScript :: Renderer -> [(FilePath, [(FilePath, FilePath)])] -> FilePath -> String
-discoverScript r edges to =
-    unlines $
-        [ "#!/bin/sh"
-        , "# Which of the C sources c2hs may have written were written, as the"
-        , "# dyndep file of the edges that read their objects (DESIGN.md §8)."
-        , "{"
-        , "  echo 'ninja_dyndep = 1'"
-        ]
-            ++ [ "  o=''; "
-                    ++ concat ["[ -f " ++ q src ++ " ] && o=\"$o " ++ q obj ++ "\"; " | (src, obj) <- candidates]
-                    ++ "echo \"build " ++ q target ++ ": dyndep${o:+ |$o}\""
-               | (target, candidates) <- edges
-               ]
-            ++ [ "} > " ++ q to
-               ]
-  where
-    q = shellQuote (rOS r) . relativeToRoot r
 
 -- | The script that turns the makefile @ghc -M@ wrote into the dyndep
 -- file of a component's compiles and the discovery edge's own depfile,

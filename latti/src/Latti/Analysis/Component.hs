@@ -97,6 +97,7 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                     , ppSource = path (ppsSourceDir </> ppsSourceFile)
                     , ppOutput = path (ppOutputOf pps)
                     , ppExtraOutputs = if ppsWritesC then map path [under (stem ++ "_hsc.c"), under (stem ++ "_hsc.h")] else []
+                    , ppOptionalOutputs = [path (under (stem ++ ".chs.c")) | ppsPreprocessor == C2hs]
                     , ppInvocation = invocation
                     }
                     : [ CopyFile
@@ -113,13 +114,12 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
     -- compiled after the Haskell modules, because they may depend on the
     -- stub headers the modules' compile writes (#842, #3294).
     (compile, buildOpts) <- compileSteps numJobs lbi target hsMainFile sourcesModules buildTargetDir finalModBuildWays
-    let (extras, extraSources) = extraSourceSteps nonHsMainFile hscCSources candidates buildTargetDir wantedWays lbi target
+    let (extras, extraSources) = extraSourceSteps nonHsMainFile writtenCSources buildTargetDir wantedWays lbi target
         link =
             linkSteps
                 lbi
                 target
                 extraSources
-                candidates
                 (buildTargetDir, targetDir)
                 (wantedWays, buildOpts)
                 (extraLibDirs bi, extraLibDirsStatic bi)
@@ -225,7 +225,7 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                         [] -> Nothing
                     }
             Ghc.CopyDirectory{Ghc.copyFrom = from, Ghc.copyTo = to} -> CopyDirectory{copyFrom = path from, copyTo = path to}
-            Ghc.CompileExtra{Ghc.extraSource = src, Ghc.extraWay = way, Ghc.extraCandidate = cand, Ghc.extraOptions = opts} ->
+            Ghc.CompileExtra{Ghc.extraSource = src, Ghc.extraWay = way, Ghc.extraOptions = opts} ->
                 let obj = case ghcOptObjDir opts of
                         Flag odir -> objectFilePath odir (fromFlagOrDefault "o" (ghcOptObjSuffix opts)) src
                         NoFlag -> error "componentActions: an extra source's compile without an object directory"
@@ -253,17 +253,16 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                  in CompileExtra
                         { extraSource = path src
                         , extraWay = way
-                        , extraCandidate = fmap path cand
                         , extraCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts'
                         , extraObject = path obj
                         , extraDepfile = fmap path written
                         , extraReadsTree = readsTree
                         }
-            Ghc.Archive{Ghc.archiveTarget = t, Ghc.archiveObjects = objs, Ghc.archiveCandidates = cands} ->
-                Archive{archiveTarget = path t, archiveObjects = map path objs, archiveCandidates = fmap (fmap path) cands, archiveStrip = False}
-            Ghc.CombineObjects{Ghc.combineTarget = t, Ghc.combineObjects = objs, Ghc.combineCandidates = cands} ->
-                CombineObjects{combineTarget = path t, combineObjects = map path objs, combineCandidates = fmap (fmap path) cands}
-            Ghc.Link{Ghc.linkWay = way, Ghc.linkOptions = opts, Ghc.linkCandidates = cands} ->
+            Ghc.Archive{Ghc.archiveTarget = t, Ghc.archiveObjects = objs} ->
+                Archive{archiveTarget = path t, archiveObjects = map path objs, archiveStrip = False}
+            Ghc.CombineObjects{Ghc.combineTarget = t, Ghc.combineObjects = objs} ->
+                CombineObjects{combineTarget = path t, combineObjects = map path objs}
+            Ghc.Link{Ghc.linkWay = way, Ghc.linkOptions = opts} ->
                 Link
                     { linkWay = way
                     , linkCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts
@@ -274,7 +273,6 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                     , -- A link reads a library in a directory of the
                       -- package that nothing names.
                       linkReadsTree = any (not . isAbsolute . getSymbolicPath) (fromNubListR (ghcOptLinkLibPath opts))
-                    , linkCandidates = fmap (fmap path) cands
                     , linkStrip = False
                     }
             Ghc.Rename{Ghc.renameFrom = from, Ghc.renameTo = to} -> Rename{renameFrom = path from, renameTo = path to}
@@ -284,7 +282,6 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                 [ depend
                 , [Autogen{autogenFiles = [(file, path autogenDir FilePath.</> autogenFileName file, contents) | (file, contents) <- Map.assocs (builtinAutogenFiles pkg lbi clbi)]}]
                 , preprocess
-                , [Discover{discoverCandidates = map path sources, discoverOutput = path discovered} | Just (discovered, sources) <- [candidates]]
                 , map (strip . ghcStep) (compile ++ extras ++ link)
                 , installIncludes
                 , dataFiles
@@ -334,18 +331,16 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
                 | otherwise -> (Nothing, Just mainFile)
             Nothing -> (Nothing, Nothing)
 
-    -- The C sources the preprocessors write: hsc2hs's, known from the
-    -- source; c2hs's, candidates the 'Discover' action settles.
-    hscCSources =
-        [ under (dropExtension (getSymbolicPath ppsSourceFile) ++ "_hsc.c")
-        | PreprocessedSource{ppsPreprocessor = Hsc2hs, ppsSourceFile, ppsWritesC = True} <- sourcesPreprocessed
+    -- The C sources the preprocessors write: hsc2hs's when the source has
+    -- a #def, c2hs's always (empty unless it needs C wrappers).
+    writtenCSources =
+        [ under (dropExtension (getSymbolicPath ppsSourceFile) ++ suffix)
+        | PreprocessedSource{ppsPreprocessor, ppsSourceFile, ppsWritesC} <- sourcesPreprocessed
+        , suffix <- case ppsPreprocessor of
+            Hsc2hs | ppsWritesC -> ["_hsc.c"]
+            C2hs -> [".chs.c"]
+            _ -> []
         ]
-    candidates = case
-        [ under (dropExtension (getSymbolicPath ppsSourceFile) ++ ".chs.c")
-        | PreprocessedSource{ppsPreprocessor = C2hs, ppsSourceFile} <- sourcesPreprocessed
-        ] of
-        [] -> Nothing
-        sources -> Just (under "discovered", sources)
 
     -- Ways which are wanted from configuration flags
     wantedWays@(wantedLibWays, wantedFLibWay, wantedExeWay) = buildWays lbi

@@ -332,15 +332,6 @@ runCommand logger stdio Runtime{rtRoot} e cmd = case cmd of
         writeFileAtomic path (toUTF8LBS (unlines digests))
     Fetch{} -> notRun "fetch"
     Unpack{} -> notRun "unpack"
-    Dyndep{discoverEdges, discoverTo} -> do
-        entries <- sequence
-            [ do
-                written <- filterM' (\(src, _) -> doesFileExist src) candidates
-                return (target, map snd written)
-            | (target, candidates) <- discoverEdges
-            ]
-        createDirectoryIfMissing True (takeDirectory discoverTo)
-        writeFileAtomic discoverTo (toUTF8LBS (renderDyndep entries))
     MakefileDyndep{..} -> do
         rules <- parseMakefile <$> readFile' dyndepMakefile
         let deps = ordNub (map (resolvePath dyndepDirectory) (moduleDependencies rules))
@@ -348,7 +339,6 @@ runCommand logger stdio Runtime{rtRoot} e cmd = case cmd of
         writeFileAtomic dyndepDepfile (toUTF8LBS (renderDepfile dyndepTo deps))
   where
     notRun what = die' (what ++ " is the export's: latti build " ++ what ++ "s in-process before the graph is made (" ++ edgeDescription e ++ ")")
-    filterM' p = fmap concat . mapM (\x -> do ok <- p x; return [x | ok])
 
 -- | The environment with the overrides applied.
 overrideEnvironment :: [(String, String)] -> [(String, EnvValue)] -> [(String, String)]

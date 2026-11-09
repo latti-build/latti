@@ -120,12 +120,9 @@ website refer to them.
 - **Implemented.** `pkgconfig-depends`: the library's flags come from
   `pkg-config` (`Latti.Provider`), and the names enter the unit id (§8).
   No fixture exercises it.
-- **Partial.** `c2hs`, with its C source compiled only when c2hs writes
-  one (§8). Built: c2hs comes from Hackage as a build tool, preprocesses,
-  and the module compiles. Missing: a `.chs` module that needs no C
-  wrapper fails the build, because the engine runs the compile of the
-  `.chs.c` that c2hs did not write (`PLAN.md`, "c2hs without a C
-  source").
+- **Implemented.** `c2hs`: it comes from Hackage as a build tool, and the
+  C source it writes for a module's C wrappers is compiled and linked like
+  `hsc2hs`'s (§8).
 - **Implemented.** `mixins` for renaming and hiding.
 - **Implemented.** **Backpack signatures are supported.** The one thing
   this requires of every other part: the identity of a build target and of
@@ -958,8 +955,7 @@ nodes:
 - A *discovery edge*: a node that runs after its producers and writes a
   file of edges, which the executor reads before scheduling the nodes
   that name it (Ninja's `dyndep`, below). The module graph of a unit is
-  one, deciding which home interfaces each compile reads; the scan for the
-  C sources `c2hs` wrote is another.
+  one, deciding which home interfaces each compile reads.
 - *Discovered inputs*, read back after a node ran and recorded in its
   trace (§11): the files Template Haskell declared through
   `addDependentFile`, and the headers a C compile read.
@@ -1095,11 +1091,20 @@ without being run. A dynamic output adds edges, never nodes. The C source
 `hsc2hs` may write for a module is a declared output of its preprocess
 node, since `hsc2hs` writes it exactly when the source has a `#def`
 directive, a planning query over the source text. `c2hs` decides from the
-C headers, so each `.chs` module has a compile node for that file from
-the start, ordered after its preprocess node and demanded only if the
-unit's discovery edge gives the link node its object as an input.
+C headers, so its preprocess node declares the C source, removes it
+before `c2hs` runs and writes it empty if `c2hs` did not: the source
+always exists, and is compiled and linked like `hsc2hs`'s.
 Ordering that is not a data dependency (Template Haskell needs the
 compiler's own way built first) is an edge, never the order of a list.
+
+*Rejected: a discovery edge for the C source `c2hs` may write*, a
+compile node per `.chs` module that runs only if a discovery edge, run
+after preprocessing, gives the link the object as an input. A dyndep
+file adds inputs, not arguments, so every link, `ar` and `ld -r` command
+would have to read the objects that were written from a file the
+discovery wrote, as a response file, which `ar` on macOS does not take.
+The empty C source costs one trivial C compile per `.chs` module that
+needs no wrapper.
 
 **The planner is a plain function** of the concrete plan and the build
 environment; it is not incremental. The plan is cheap to recompute, and
@@ -1261,18 +1266,12 @@ dependencies of C sources use Ninja's other mechanism, a dependency file
 the C compiler writes. A stub header from a foreign export is an implicit
 output of the module's compile edge, reported by the module graph, which
 replaces Cabal's rule that every C file is compiled after every Haskell
-module. The C source `c2hs` may write fits the same way: its compile
-statement exists per `.chs` module, with the source as an input that no
-statement declares and an order-only dependency on the preprocessed
-module, and the unit's discovery statement, run after preprocessing,
-writes the dyndep file that gives the link statement the object as an
-input, so the compile runs only when the source was written. The
-references: cabal has no such value (`build-info.json` is a dump after the
-fact); cargo's jobs are closures, with a serialised `--build-plan` on the
-side; Buck2's analysis registers first-order actions with declared inputs
-and outputs, `aquery` prints them, and execution is a separate phase;
-Go's `-n` prints the commands without running them. Lattice wants Buck2's
-shape and Go's `-n`.
+module. The references: cabal has no such value (`build-info.json` is
+a dump after the fact); cargo's jobs are closures, with a serialised
+`--build-plan` on the side; Buck2's analysis registers first-order
+actions with declared inputs and outputs, `aquery` prints them, and
+execution is a separate phase; Go's `-n` prints the commands without
+running them. Lattice wants Buck2's shape and Go's `-n`.
 
 ### The action vocabulary
 
@@ -1331,14 +1330,10 @@ Per component, in the package's component order:
   cpp), `alex -g`, `happy -agc` or cpphs. Reads the source and the headers
   it includes; writes `<Module>.hs` into the component build directory,
   with the module's `.hs-boot` copied beside it, and for `hsc2hs` with a
-  `#def` the `<Module>_hsc.c` and `<Module>_hsc.h` beside it. A test
+  `#def` the `<Module>_hsc.c` and `<Module>_hsc.h` beside it, and for
+  `c2hs` the `<Module>.chs.c`, empty if c2hs wrote none. A test
   suite's `test-code-generators` run at analysis time (above), and the
   modules they write are ordinary inputs of the compile node.
-- *discover*: per component with `.chs` modules, after its preprocess
-  nodes: which of the candidate C sources `c2hs` wrote. Reads the
-  component build directory; writes their paths, which the candidates'
-  compile nodes and the link nodes name and read before they run. The
-  module-graph node (§10, §11) is the same kind.
 - *compile*: per needed way, or per dynamic-too pair: one `ghc --make`
   (`-no-link` for anything but a library) over the component's modules
   and main file, with the closure's records as `-package-id`, the per-way
@@ -2118,16 +2113,14 @@ Ninja is an export and an oracle, never the engine (§15).
   absolute path), so the `<pkg>_datadir` variables are in the
   environment of every preprocessor run and test run, absolute through
   `root`. A strip is a command of the edge that wrote its target, since
-  Ninja has no in-place edit. The module graph's conversion (§11) and the
-  discovery of the C sources c2hs wrote are generated `sh` scripts on
-  every platform. The rpaths of a dynamic way under the root become
-  relative, which is wrong at run time (§9, known limit). Test suites
-  are a phony target in the `console` pool.
-- *Checked on Linux:* the six fixture projects and latti itself build
-  from their exports, a second `ninja` has nothing to do, and the `test`
-  target passes. *Not checked:* the Windows rendering (`cmd` quoting,
-  `copy`, `certutil`; §16, item 14), macOS's `shasum`, and c2hs, which
-  no fixture uses.
+  Ninja has no in-place edit. The module graph's conversion (§11) is a
+  generated `sh` script on every platform. The rpaths of a dynamic way
+  under the root become relative, which is wrong at run time (§9, known
+  limit). Test suites are a phony target in the `console` pool.
+- *Checked on Linux:* the seven buildable fixture projects and latti
+  itself build from their exports, a second `ninja` has nothing to do,
+  and the `test` target passes. *Not checked:* the Windows rendering
+  (`cmd` quoting, `copy`, `certutil`; §16, item 14) and macOS's `shasum`.
 
 ### Logging
 
@@ -2452,10 +2445,11 @@ and deletes it here.
    that analysis is a pure function of plan and providers does not cover.
    Options: stage analysis, so that a unit whose analysis needs a program
    is analysed after that program's unit is built; or make those programs
-   actions whose outputs add edges to pre-declared nodes, as the `c2hs`
-   candidates do. **One-way** for the `latti-hooks` protocol, which is
-   public and fixes when each hook is called; **two-way** for
-   `test-code-generators`. *Settle with `latti-hooks` (M4).*
+   actions whose outputs add edges to pre-declared nodes, through a
+   discovery edge as the module graph does. **One-way** for the
+   `latti-hooks` protocol, which is public and fixes when each hook is
+   called; **two-way** for `test-code-generators`. *Settle with
+   `latti-hooks` (M4).*
 6. **Store relocatability** (§9). Outputs that contain their own location
    (rpaths, `Paths_<pkg>`, Setup-mode prefixes) are keyed by action but
    not shareable across store roots, and Windows has no rpath. Options:

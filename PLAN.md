@@ -120,11 +120,6 @@ main that the bootstrapped latti writes the export back unchanged.
 (`DESIGN.md` §8, §11), in place of cabal-install's builder and file
 monitors.
 
-- [ ] **c2hs without a C source.** A `.chs` module that needs no C
-  wrapper fails the build: the engine runs the compile of the `.chs.c`
-  c2hs did not write, where the discovery action should leave it out
-  (`DESIGN.md` §2, §8). Then a `c2hs` fixture, with and without a C
-  wrapper.
 - [ ] **The rest of a test run.** The package log of a test run and the
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **Where an up-to-date build spends its time.** On the `with-split`
@@ -326,7 +321,7 @@ are not serialised: nothing locks `.latti/`.
      (`Latti.Build.ensureSources`).
   2. *Prepare each home unit.* Step 3's function, then every action
      before the component's `Compile` (autogen, preprocessing, the
-     `.hs-boot` copies, `Discover`), run through `latti-engine` as
+     `.hs-boot` copies), run through `latti-engine` as
      `latti build` runs them, and the extra sources as step 0 found they
      must be. Nothing is compiled. Every step is the build's own action,
      so the rebuilder that skips a preprocessed module that is up to date

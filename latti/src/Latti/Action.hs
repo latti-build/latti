@@ -13,19 +13,9 @@
 -- inputs. Nothing in an action is a closure or an options record, so a
 -- component's list can be printed and compared without being run. The
 -- path type is a parameter, as for the action graph.
---
--- The one thing not known until the build runs is whether @c2hs@ wrote a
--- C file beside a module. Its compile action exists from the start, a
--- candidate, and the component's 'Discover' action, run after the
--- preprocessing, writes which candidates were written; the actions that
--- would read a candidate's object name that file and read it (§8:
--- dynamic outputs add edges, never nodes). @hsc2hs@ needs none of this:
--- it writes its C file exactly when the source has a @#def@, which the
--- inventory reads off the source.
 module Latti.Action (
     Action (..),
     Step (..),
-    Candidates (..),
     Dumps (..),
     Invocation (..),
     actionName,
@@ -52,16 +42,6 @@ import System.FilePath ((<.>))
 data Action p = Action
     { actionComponent :: ComponentName
     , actionStep :: Step p
-    }
-    deriving (Functor)
-
--- | The candidate objects an action may read: those of the C sources
--- @c2hs@ may have written, and the 'Discover' output that says which it
--- did.
-data Candidates p = Candidates
-    { candidatesDiscovered :: p
-    , candidateObjects :: [(p, p)]
-    -- ^ Each candidate source and its object.
     }
     deriving (Functor)
 
@@ -109,6 +89,12 @@ data Step p
         , ppExtraOutputs :: [p]
         -- ^ What else it is known to write: @hsc2hs@'s C file and header
         -- when the source has a @#def@.
+        , ppOptionalOutputs :: [p]
+        -- ^ What it may or may not write, which the action removes before
+        -- it runs and writes empty if it did not: @c2hs@'s C file, which
+        -- c2hs writes only for a module that needs C wrappers. Every
+        -- output then exists, and the C file is compiled and linked like
+        -- @hsc2hs@'s (DESIGN.md §8).
         , ppInvocation :: Invocation
         }
     | -- | Copy one file: a module's @.hs-boot@ beside its preprocessed
@@ -116,13 +102,6 @@ data Step p
       CopyFile
         { copyFileFrom :: p
         , copyFileTo :: p
-        }
-    | -- | After the preprocessing: which of the candidate C sources were
-      -- written. Writes their paths, one per line, for the actions that
-      -- name the file.
-      Discover
-        { discoverCandidates :: [p]
-        , discoverOutput :: p
         }
     | -- | One @ghc --make@ over the component's modules and Haskell main
       -- file, in one way or a dynamic-too pair.
@@ -150,9 +129,6 @@ data Step p
       CompileExtra
         { extraSource :: p
         , extraWay :: BuildWay
-        , extraCandidate :: Maybe p
-        -- ^ For a candidate source, the 'Discover' output that says
-        -- whether it was written; the action runs only if it was.
         , extraCommand :: [Arg p]
         , extraObject :: p
         , extraDepfile :: Maybe p
@@ -166,7 +142,6 @@ data Step p
       Archive
         { archiveTarget :: p
         , archiveObjects :: [p]
-        , archiveCandidates :: Maybe (Candidates p)
         , archiveStrip :: Bool
         -- ^ Strip the archive once it is written: stripping libraries is
         -- on.
@@ -176,7 +151,6 @@ data Step p
       CombineObjects
         { combineTarget :: p
         , combineObjects :: [p]
-        , combineCandidates :: Maybe (Candidates p)
         }
     | -- | A link through GHC: a shared, static or bytecode library over
       -- the objects, an executable through @ghc --make@ over the inputs
@@ -190,7 +164,6 @@ data Step p
         , linkReadsTree :: Bool
         -- ^ It reads a library in a directory of the package that
         -- nothing names.
-        , linkCandidates :: Maybe (Candidates p)
         , linkStrip :: Bool
         -- ^ Strip the output once it is linked: an executable, with
         -- stripping executables on.
@@ -211,11 +184,9 @@ actionName Action{actionComponent, actionStep} =
         Autogen{autogenFiles} -> "autogen " ++ unwords [autogenFileName file | (file, _, _) <- autogenFiles]
         Preprocess{ppPreprocessor, ppSource} -> "preprocess " ++ ppSource ++ " with " ++ preprocessorName ppPreprocessor
         CopyFile{copyFileFrom, copyFileTo} -> "copy " ++ copyFileFrom ++ " to " ++ copyFileTo
-        Discover{discoverOutput} -> "discover the C sources written by preprocessing, into " ++ discoverOutput
         Compile{compileWays} -> "compile " ++ intercalate "+" (map way compileWays)
         CopyDirectory{copyFrom, copyTo} -> "copy " ++ copyFrom ++ " to " ++ copyTo
-        CompileExtra{extraSource, extraWay, extraCandidate} ->
-            "compile " ++ way extraWay ++ " " ++ extraSource ++ maybe "" (const " (if it was written)") extraCandidate
+        CompileExtra{extraSource, extraWay} -> "compile " ++ way extraWay ++ " " ++ extraSource
         Archive{archiveTarget} -> "archive " ++ archiveTarget
         CombineObjects{combineTarget} -> "combine objects into " ++ combineTarget
         Link{linkWay, linkOutput} -> "link " ++ way linkWay ++ " " ++ linkOutput
@@ -237,9 +208,8 @@ actionOutputs :: Step p -> [p]
 actionOutputs step = case step of
     Depend{dependDyndep, dependMakefile, dependJson} -> dependDyndep : dependMakefile : maybeToList dependJson
     Autogen{autogenFiles} -> [path | (_, path, _) <- autogenFiles]
-    Preprocess{ppOutput, ppExtraOutputs} -> ppOutput : ppExtraOutputs
+    Preprocess{ppOutput, ppExtraOutputs, ppOptionalOutputs} -> ppOutput : ppExtraOutputs ++ ppOptionalOutputs
     CopyFile{copyFileTo} -> [copyFileTo]
-    Discover{discoverOutput} -> [discoverOutput]
     Compile{compileOutputs} -> compileOutputs
     CopyDirectory{copyTo} -> [copyTo]
     CompileExtra{extraObject} -> [extraObject]

@@ -104,11 +104,6 @@ commandToJ c = case c of
     Stamp path -> J.object ["stamp" J..= J.String path]
     Fetch{..} -> J.object ["fetch" J..= J.String fetchUrl, "sha256" J..= fmap J.String fetchSha256, "to" J..= J.String fetchTo]
     Unpack{..} -> J.object ["unpack" J..= J.String unpackTarball, "into" J..= J.String unpackInto, "exclude" J..= fmap J.String unpackExclude]
-    Dyndep{..} ->
-        J.object
-            [ "discover" J..= J.object [target J..= [J.Array [J.String src, J.String obj] | (src, obj) <- candidates] | (target, candidates) <- discoverEdges]
-            , "to" J..= J.String discoverTo
-            ]
     MakefileDyndep{..} ->
         J.object
             [ "dyndep-from-makefile" J..= J.String dyndepMakefile
