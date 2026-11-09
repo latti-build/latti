@@ -1,12 +1,15 @@
 -- | Tests for "Latti.Depfile": one case per form a dependency file, a
 -- makefile of @ghc -M@ or an interface dump takes, each as the program
 -- writes it (the texts are copied from GCC 15, GHC 9.12.2's @-M@ and its
--- @-ddump-hi@), and one per way a dump's path is formed.
+-- @-ddump-hi@), and one per way a dump's path is formed. A path the
+-- module builds has the platform's separators, so its expected value is
+-- written with @/@ and normalised.
 module Main (main) where
 
 import Control.Monad (unless)
 import Latti.Depfile
 import System.Exit (exitFailure)
+import System.FilePath (normalise)
 
 main :: IO ()
 main = do
@@ -98,23 +101,25 @@ cases =
     , Case
         "a dump under the dump directory, every way"
         (dumpFiles "/p" "/p/dist/dump" "src/A.hs")
-        [ "/p/dist/dump/src/A.dump-hi"
-        , "/p/dist/dump/src/A.dyn.dump-hi"
-        , "/p/dist/dump/src/A.p.dump-hi"
-        , "/p/dist/dump/src/A.p_dyn.dump-hi"
-        , "/p/src/A.dump-hi"
-        , "/p/src/A.dyn.dump-hi"
-        , "/p/src/A.p.dump-hi"
-        , "/p/src/A.p_dyn.dump-hi"
-        ]
+        ( map normalise
+            [ "/p/dist/dump/src/A.dump-hi"
+            , "/p/dist/dump/src/A.dyn.dump-hi"
+            , "/p/dist/dump/src/A.p.dump-hi"
+            , "/p/dist/dump/src/A.p_dyn.dump-hi"
+            , "/p/src/A.dump-hi"
+            , "/p/src/A.dyn.dump-hi"
+            , "/p/src/A.p.dump-hi"
+            , "/p/src/A.p_dyn.dump-hi"
+            ]
+        )
     , Case
         "a source above the package climbs the padded dump directory"
         (take 1 (dumpFiles "/r/p" "/r/dist/u/dump-hi/_" "../shared/A.hs"))
-        ["/r/dist/u/dump-hi/shared/A.dump-hi"]
+        (map normalise ["/r/dist/u/dump-hi/shared/A.dump-hi"])
     , Case
         "an absolute source: the dump is beside it"
         (take 1 (dumpFiles "/r/p" "/r/dist/u/dump-hi" "/r/dist/u/build/autogen/Paths_p.hs"))
-        ["/r/dist/u/build/autogen/Paths_p.dump-hi"]
+        (map normalise ["/r/dist/u/build/autogen/Paths_p.dump-hi"])
     , Case
         "the files a dump's splices declared"
         ( dependentFiles
@@ -131,7 +136,7 @@ cases =
     , Case
         "a path against a directory, with . and .. taken back"
         (map (resolvePath "/r/p") ["src/A.hs", "./src/A.hs", "../dist/x.h", "/usr/include/a/../b.h", "/g/lib/../lib/x.h"])
-        ["/r/p/src/A.hs", "/r/p/src/A.hs", "/r/dist/x.h", "/usr/include/b.h", "/g/lib/x.h"]
+        (map normalise ["/r/p/src/A.hs", "/r/p/src/A.hs", "/r/dist/x.h", "/usr/include/b.h", "/g/lib/x.h"])
     , Case
         "one target's dependency file, escaped"
         (renderDepfile "out/x.dyndep" ["/r/a b.h", "/r/c$.h"])
