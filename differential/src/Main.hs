@@ -2,14 +2,14 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PackageImports #-}
 
--- | Run both the reference parser (@Cabal-syntax@'s) and the @flatparse@
--- reimplementation over a corpus of files and report every disagreement.
+-- | Run both the reference parser (@Cabal-syntax@'s) and its reimplementation,
+-- @latti-parsing@, over a corpus of files and report every disagreement.
 --
 -- Every input is also checked against the laws of exact printing
 -- (@latti-parsing/EXACT.md@ §12) that hold for any file; see "Exact".
 --
--- The two packages expose the same module names with distinct types, so the
--- comparison goes through 'show': the @Show@ instances are derived and
+-- The two packages define structurally identical types in different modules,
+-- so the comparison goes through 'show': the @Show@ instances are derived and
 -- identical on both sides, which makes a string comparison exact.
 module Main (main) where
 

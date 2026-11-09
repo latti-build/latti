@@ -27,9 +27,10 @@ the deferred test suites and benchmarks are the same. What differs:
 Every revision, because a lock pins an index state, and a release revised
 after that state has a newer block than the one the lock's state reads.
 Opened per lookup, because ~19 KB of handle buffers a lookup is ~80 MB
-against the ~23 GB a haskell-language-server plan allocates, and no handle
-held open is one fewer thing to manage, and lets `latti update` extend a store
-another `latti` is reading, which Windows forbids while a handle is open.
+against the 7.1 GB a haskell-language-server plan allocates with the store
+(below). In exchange there is no open handle to manage, and `latti update`
+can extend a store another `latti` is reading, which Windows forbids while a
+handle is open.
 
 ## What it stores
 

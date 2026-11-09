@@ -8,9 +8,8 @@ it its actions through a record of functions (`Rules`) and runs them itself.
 
 In the prototype it runs `latti build`'s action graph (`Latti.Build`), in
 place of cabal-install's `Rebuild` monad, its file monitors and its
-two-level job control. It is the engine M0 then grows: the
-content-addressed store of §9 goes behind the `Store` interface, and the
-compile node splits per module.
+two-level job control. It is the engine M0 then grows: it gains the
+content-addressed store of §9, and the compile node splits per module.
 
 ## What it is
 
@@ -37,7 +36,7 @@ and comes with per-module compilation.
 - **Not Shake.** Shake keys its database by path and rule in a per-project
   `.shake` directory and its rules are closures; §9 keys the store by action
   digest and §8 wants the graph as a value. This is the part of Shake that
-  Lattice uses, about a thousand lines, over a graph it already has.
+  Lattice uses, about 850 lines with comments, over a graph it already has.
 - **Not an incremental query engine.** Nothing here memoises planning
   (DESIGN.md §8). The graph is recomputed every run and handed
   in whole.
@@ -53,8 +52,11 @@ and comes with per-module compilation.
   each other.
 - A file modified within the clock's resolution after it was hashed, with
   the same size, is taken as unchanged by the stamp cache, like Ninja's
-  modification times and Shake's `ChangeModtimeAndDigest`. An action's own
-  outputs are always hashed afresh.
+  modification times and Shake's `ChangeModtimeAndDigest`. An action's
+  outputs are hashed afresh after it runs; checking an earlier trace's
+  outputs goes through the stamp cache like any other file. A file that
+  changes between being hashed and being stamped is cached with its new
+  stamp and its old digest.
 - The database is one file, loaded whole and written whole. `DESIGN.md` §16
   item 11, the trace format, is open until measured.
 

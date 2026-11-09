@@ -1,7 +1,7 @@
 # cabal-parsing-description
 
 Everything between `[Field Position]` and a `GenericPackageDescription`, on top
-of this repository's `flatparse` field parser.
+of this repository's field parser, `latti-parsing`.
 
 The field grammars come from `Cabal-syntax` and are used exactly as they are —
 `packageDescriptionFieldGrammar`, `libraryFieldGrammar`, and the rest, driven by
@@ -46,8 +46,9 @@ is a separate, total function: no state, no lenses, and the duplicate-main-libra
 check is a question about a list.
 
 **The five component kinds share their shape.** `library`, `foreign-library`,
-`executable`, `test-suite` and `benchmark` all parse a name, then a conditional
-tree, then check a required field. The original writes that out five times, with
+`executable`, `test-suite` and `benchmark` all parse a name (the main library
+has none) and then a conditional tree; `foreign-library`, `test-suite` and
+`benchmark` then check that a required field is set on every branch. The original writes that out five times, with
 the "missing required field … in all conditional branches" message spelled out
 three times. Here it is one helper and two message shapes.
 
@@ -112,16 +113,16 @@ On the 200 largest cabal files in the cabal repository (375 KB), end to end,
 both land between 65 ms and 85 ms depending on the run — the difference is
 inside the noise.
 
-That is the expected result, and worth stating plainly. The field layer is about
-1.9× faster here (3.9 ms against 7.4 ms), but 3.5 ms is under 5% of the total.
-The rest is `FieldGrammar` running `Parsec` value parsers over field contents,
+The field layer is a small part of that total on either side; how its speed
+compares with `Cabal-syntax`'s is measured in `latti-parsing`'s README. The
+rest is `FieldGrammar` running `Parsec` value parsers over field contents,
 which both implementations do identically. A faster field parser does not make
 `.cabal` parsing meaningfully faster; the value layer would have to move too.
 
 ## platform-forks
 
 Not part of the parser: a measurement that needs `GenericPackageDescription`
-and so lives in the one package allowed to depend on `Cabal-syntax`. It
+and so lives in the one package that parses with `Cabal-syntax`. It
 evaluates each library's conditionals on the tier-1 platforms and on several
 GHC versions, and reports how often a universal lock would have to fork. The
 figures and the decision they support are in `DESIGN.md` §5.

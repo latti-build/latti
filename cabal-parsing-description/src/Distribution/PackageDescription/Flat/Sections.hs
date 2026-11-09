@@ -464,8 +464,8 @@ stanzaName pos args = fromUTF8BS <$> stanzaNameBS pos args
 -- Building a component from nothing but a BuildInfo
 -------------------------------------------------------------------------------
 
--- These say what an imported common stanza turns into when it is merged into a
--- component that has not been parsed yet.
+-- These turn an imported common stanza's conditional branches, which carry
+-- only a 'BuildInfo', into branches of the importing component's type.
 
 libraryFromBuildInfo :: LibraryName -> BuildInfo -> Library
 libraryFromBuildInfo n bi =

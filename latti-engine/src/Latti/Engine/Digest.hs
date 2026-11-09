@@ -4,11 +4,11 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- | Values hash (DESIGN.md §11). A 'Digest' is the SHA-256 of a value: of a
--- file's bytes, or of a list of digests, which is how a key is made from
--- many. The digests of files on disk go through 'FileDigests', a cache in
--- front of the hashing keyed by a file's modification time and size, so
--- that a build re-hashes a file only when it looks changed. The cache is
+-- | Values hash (DESIGN.md §11). A 'Digest' is the SHA-256 of a file's
+-- bytes, a string, or a list of digests. The digests of files on disk go
+-- through 'FileDigests', a cache in front of the hashing keyed by a file's
+-- modification time and size, so that a build re-hashes a file only when it
+-- looks changed. The cache is
 -- part of the database the build keeps between runs ("Latti.Engine.Trace").
 module Latti.Engine.Digest (
     -- * Digests
@@ -61,7 +61,7 @@ digestHex (Digest d) = concatMap hex (SBS.unpack d)
 hashBytes :: BS.ByteString -> Digest
 hashBytes = Digest . SBS.toShort . SHA256.hash
 
--- | The digest of a string's UTF-8 encoding: paths, mostly.
+-- | The digest of a string's UTF-8 encoding.
 hashString :: String -> Digest
 hashString = Digest . SBS.toShort . SHA256.hashlazy . Builder.toLazyByteString . Builder.stringUtf8
 
@@ -136,9 +136,9 @@ fileDigestAfterWrite (FileDigests var) path = do
     case r of
         Left (_ :: IOException) -> return Nothing
         Right d -> do
-            -- The stamp is taken after the hash: if the file changes between
-            -- the two, the stamp is newer than the hashed bytes and the next
-            -- lookup still misses, which is the safe side.
+            -- The stamp is taken after the hash. A file that changes between
+            -- the two is cached with its new stamp and its old digest, and
+            -- the next lookup returns that old digest.
             mstamp <- stamp path
             case mstamp of
                 Nothing -> return Nothing

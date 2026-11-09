@@ -138,8 +138,7 @@ import           System.IO                               (IOMode (..),
 -- a different version is ignored rather than misread: a generic CBOR encoding
 -- is positional, so reordering a constructor silently changes meaning.
 --
--- latti's own numbering, from 1. The encoding is @pubgrub-hs@'s format 11.
--- 2 since @pubgrub-cabal@ stopped translating @build-tools: greencard@.
+-- latti's own numbering. The encoding is @pubgrub-hs@'s format 11.
 storeFormatVersion :: Int
 storeFormatVersion = 2
 
@@ -301,8 +300,8 @@ recordBytes = 16
 -- The index is read whole here, and nothing is held open afterwards: each
 -- lookup opens the data file, seeks and reads one entry. That costs ~19 KB of
 -- handle buffers a lookup, measured in @pubgrub-hs@, whose driver therefore
--- holds the file open for a solve. Here it is ~80 MB against the ~23 GB a
--- haskell-language-server plan allocates, and in exchange a store has no open
+-- holds the file open for a solve. Here it is ~80 MB against the 7.1 GB a
+-- haskell-language-server plan allocates with the store, and in exchange a store has no open
 -- handle to manage and @latti update@ can extend it while a plan is reading
 -- it, which an open handle forbids on Windows.
 openStore :: FilePath -> IO (Maybe StoreReader)
