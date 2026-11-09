@@ -96,10 +96,10 @@ import Latti.Analysis
 -- for this package are applied; the unit's path is prepended: the
 -- executables it depends on first, then @extra-prog-path@; every known
 -- program is configured, so the ones on the path are found and the ones
--- the compiler configured already are kept; and the build tools the
--- package requires that the plan does not build (legacy @build-tools@ on
--- the whitelist, and @build-tool-depends@ on packages not in the plan)
--- must be found, or the build fails here.
+-- the compiler configured already are kept; and every build tool the
+-- package requires (its @build-tool-depends@ on other packages, and what
+-- "Latti.BuildTools" left in @build-tools@, a program on the PATH) must be
+-- found, or the build fails here.
 --
 -- The programs run with the environment latti has. cabal-install also
 -- puts the unit's path and the data directories of the plan's inplace
@@ -222,7 +222,7 @@ setupCommandArgs cmd getCommonFlags flags extraArgs =
 
 -- | The @Setup.hs@ latti generates for a Hooks package, which has only
 -- @SetupHooks.hs@: Cabal's main, given the package's hooks. It imports
--- @Distribution.Simple@ from @Cabal@, which 'setupDependencies' exposes.
+-- @Distribution.Simple@ from @Cabal@, which 'Latti.Analysis.setupDependencies' exposes.
 hooksSetupScript :: LBS.ByteString
 hooksSetupScript =
     "{-# LANGUAGE NoImplicitPrelude #-}\n"

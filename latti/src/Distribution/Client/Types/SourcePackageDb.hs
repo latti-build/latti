@@ -23,7 +23,7 @@ import Data.Map.Strict (Map)
 import Data.Word (Word32)
 import GHC.Generics (Generic)
 
--- | This is the information we get from a @00-index.tar.gz@ hackage index.
+-- | This is the information we get from a repository's index (@01-index.tar@).
 data SourcePackageDb = SourcePackageDb
     { packageIndex :: PackageIndex (SourcePackage PackageLocation)
     , packagePreferences :: Map PackageName VersionRange

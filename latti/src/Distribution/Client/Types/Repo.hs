@@ -70,9 +70,9 @@ instance Binary RemoteRepo
 instance NFData RemoteRepo
 instance Structured RemoteRepo
 
--- Orphans: 'RemoteRepo' is part of the project configuration, which the
--- rebuild monad caches with 'Binary' and 'Structured', and network-uri
--- provides neither instance.
+-- Orphans: 'RemoteRepo' derives 'Binary' and 'Structured' along with the
+-- project configuration types, and network-uri provides neither instance
+-- for 'URI'.
 instance Binary URI where
     put (URI a b c d e) = do put a; put b; put c; put d; put e
     get = do

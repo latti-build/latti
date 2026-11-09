@@ -105,10 +105,9 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
             InstallPlan.PreExisting ipi -> installedPackageInfoToJ ipi
             InstallPlan.Configured unit -> elaboratedPackageToJ False unit
             InstallPlan.Installed unit -> elaboratedPackageToJ True unit
-    -- Note that the plan.json currently only uses the elaborated plan,
-    -- not the improved plan. So we will not get the Installed state for
-    -- that case, but the code supports it in case we want to use this
-    -- later in some use case where we want the status of the build.
+    -- Nothing in latti marks a unit Installed, so plan.json never has
+    -- that state; the code supports it in case we want the status of the
+    -- build.
 
     installedPackageInfoToJ :: InstalledPackageInfo -> J.Value
     installedPackageInfoToJ ipi =

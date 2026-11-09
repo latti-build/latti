@@ -177,14 +177,11 @@ getInstalledPackages logger comp packageDbs progdb =
   where
     logger' = quieter logger
 
--- | Get filename base (i.e. without file extension) for index-related files
+-- | Get filename base (i.e. without file extension) for index-related files:
+-- @01-index@ for a secure repository, @noindex@ for a local no-index one.
 --
--- /Secure/ cabal repositories use a new extended & incremental
--- @01-index.tar@. In order to avoid issues resulting from clobbering
--- new/old-style index data, we save them locally to different names.
---
--- Example: Use @indexBaseName repo <.> "tar.gz"@ to compute the 'FilePath' of the
--- @00-index.tar.gz@/@01-index.tar.gz@ file.
+-- Example: Use @indexBaseName repo <.> "cache"@ to compute the 'FilePath' of
+-- the index cache.
 indexBaseName :: Repo -> FilePath
 indexBaseName repo = repoLocalDir repo </> fn
   where
@@ -254,7 +251,7 @@ getSourcePackages logger repoCtxt =
 -- it was at a particular time.
 --
 -- Returns also the total index where repositories'
--- RepoIndexState's are not HEAD. This is used in v2-freeze.
+-- RepoIndexState's are not HEAD, which the lock records ("Latti.Locking").
 getSourcePackagesAtIndexState ::
     Logger ->
     RepoContext ->

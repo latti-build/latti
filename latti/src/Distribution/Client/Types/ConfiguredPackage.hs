@@ -28,8 +28,8 @@ import GHC.Generics (Generic)
 -- the sense that it provides all the configuration information and so the
 -- final configure process will be independent of the environment.
 --
--- 'ConfiguredPackage' is assumed to not support Backpack.  Only the
--- @v2-build@ codepath supports Backpack.
+-- 'ConfiguredPackage' is assumed to not support Backpack; the elaborated plan
+-- ("Distribution.Client.ProjectPlanning.Types") does.
 data ConfiguredPackage loc = ConfiguredPackage
     { confPkgId :: InstalledPackageId
     , confPkgSource :: SourcePackage loc
@@ -53,7 +53,7 @@ data ConfiguredPackage loc = ConfiguredPackage
 instance HasConfiguredId (ConfiguredPackage loc) where
     configuredId pkg = ConfiguredId (packageId pkg) (Just (CLibName LMainLibName)) (confPkgId pkg)
 
--- 'ConfiguredPackage' is the legacy codepath, we are guaranteed
+-- 'ConfiguredPackage' does not support Backpack, so we are guaranteed
 -- to never have a nontrivial 'UnitId'
 instance PackageFixedDeps (ConfiguredPackage loc) where
     depends = fmap (map (newSimpleUnitId . confInstId)) . confPkgDeps

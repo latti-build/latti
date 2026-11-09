@@ -116,9 +116,6 @@ import Distribution.Solver.Types.SolverId
 import Distribution.Utils.LogProgress
 import Distribution.Utils.Structured (Structure (Nominal), Structured (..))
 
--- TODO: Need this when we compute final UnitIds
--- import qualified Distribution.Simple.Configure as Configure
-
 import Control.Exception (assert)
 import Control.Monad (foldM)
 import Data.Binary (Binary (..))
@@ -606,7 +603,7 @@ fromSolverInstallPlanWithProgress f plan = do
 -- by the reverse top-sort (we assume the graph is not broken).
 
 -- | Conversion of 'SolverInstallPlan' to 'InstallPlan'.
--- Similar to 'elaboratedInstallPlan'
+-- Similar to 'elaborateInstallPlan'
 configureInstallPlan :: Cabal.ConfigFlags -> SolverInstallPlan -> InstallPlan
 configureInstallPlan configFlags solverPlan =
     flip fromSolverInstallPlan solverPlan $ \mapDep planpkg ->
@@ -872,10 +869,9 @@ processingInvariant plan (Processing processingSet completedSet failedSet) =
 -- the order in which they would be processed when the plan is executed. This
 -- can be used for simulations or presenting execution dry-runs.
 --
--- It is guaranteed to give the same order as using 'execute' with one job,
--- which is a reverse topological orderings of the
--- source packages in the dependency graph, albeit not necessarily exactly the
--- same ordering as that produced by 'reverseTopologicalOrder'.
+-- It is a reverse topological ordering of the source packages in the
+-- dependency graph, albeit not necessarily exactly the same ordering as that
+-- produced by 'reverseTopologicalOrder'.
 executionOrder ::
     (IsUnit ipkg, IsUnit srcpkg) =>
     GenericInstallPlan ipkg srcpkg ->
