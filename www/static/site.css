@@ -94,7 +94,7 @@ a[aria-current="page"] .nav-num { color: var(--ink); }
 .lt-prose img { max-width: 100%; height: auto; }
 .lt-prose h4 { font-size: 16px; line-height: 26px; font-weight: 600; margin: var(--space-5) 0 var(--space-2); }
 
-/* The date beside a decision label. */
+/* The parenthetical beside a decision label. */
 .lt-when { font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); white-space: nowrap; }
 
 /* Tables: the design system's data table, without needing a wrapper. */

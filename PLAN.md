@@ -91,8 +91,9 @@ Where part of a piece exists, the item says so and lists what is left.
 - [ ] **11. Repository layout and CI.** `latti-engine` is a package of its
   own. Left: the toolchain layer, sources and the CLI as packages in this
   repository (the solver stays in its own repository until its interface
-  settles), and Windows CI, which `DESIGN.md` §14 wants from the first
-  commit that has code.
+  settles), and the Windows CI that builds with latti: CI builds and runs
+  `cabal test all` on Windows, but neither the bootstrap nor
+  `latti-projects` runs there ("The Windows export").
 
 ## 3. Milestones
 
@@ -103,8 +104,8 @@ Each milestone names what it proves and when it is done. The work in
 
 `latti plan` exports the plan's action graph as JSON and as Ninja
 (`DESIGN.md` §8, §13), and latti bootstraps from the committed export on
-Linux; the `bootstrap` workflow checks on every push that the
-bootstrapped latti writes the export back unchanged.
+Linux; the `bootstrap` job checks on every pull request and push to
+main that the bootstrapped latti writes the export back unchanged.
 
 - [ ] **The Windows export.** On a Windows machine with GHC, `ninja` and
   an MSYS2 `sh`, make the first Windows export, commit it under
@@ -141,7 +142,7 @@ the departures are in §17). Reading the plugin's JSON is M0's.
 
 ### Before M0: the graph constructor in `latti/`
 
-Planned in `DESIGN.md` §8: a unit's analysis makes its nodes through an
+Partial in `DESIGN.md` §8: a unit's analysis makes its nodes through an
 eDSL that declares outputs, binds them and hands back artifacts, instead
 of building the IR by hand; the departure is in §17. It comes before the
 per-module split because the split multiplies the places where a
@@ -438,15 +439,15 @@ land in a global store (piece 1). No `.cabal` reading, no linking beyond
 one executable, no worker.
 
 **Shape.** The engine is `latti-engine`, which runs the prototype's
-action graph, in `Build.System.cloudShake`'s shape: a `Key` GADT indexed
-by value type; `Task` in the paper's form over `Monad`, here a lookup in
-the graph with one monadic fetch for the discovery edge; a `Store`
-interface; a suspending scheduler on threads and STM; constructive traces
-that survive the process. M0 adds the content-addressed file area behind
-the `Store` interface, with values that are digests, bytes in the store
-and materialisation a separate cheap step, and splits a workspace
-component's compile node per module, on the graph constructor; a
-dependency keeps its `--make` node (`DESIGN.md` §10). The Ninja export of
+action graph on a suspending scheduler (threads and STM) with
+constructive traces that survive the process. M0 brings it to
+`Build.System.cloudShake`'s shape: a `Key` GADT indexed by value type;
+`Task` in the paper's form over `Monad`, here a lookup in the graph with
+one monadic fetch for the discovery edge; a `Store` interface with the
+content-addressed file area behind it, with values that are digests,
+bytes in the store and materialisation a separate cheap step. It also
+splits a workspace component's compile node per module, on the graph
+constructor; a dependency keeps its `--make` node (`DESIGN.md` §10). The Ninja export of
 the per-module plan (static compile edges, one dyndep edge per unit from
 the plugin's JSON) is the oracle: the engine's build and the Ninja build
 of one plan must agree.
@@ -504,8 +505,7 @@ path. Setup mode is not yet needed if the chosen test project avoids
 Custom dependencies.
 
 - [ ] **Done when** `cabal-parsing-description` builds under `latti`
-  against a snapshot, with `Cabal-syntax` coming from a source rather than
-  a sibling checkout.
+  against a snapshot.
 
 ### M3. Solver and lock
 
@@ -538,8 +538,8 @@ against the real repository.
 
 ### Across all milestones
 
-- Windows CI runs on every change once code exists; a Windows failure blocks
-  a milestone.
+- A milestone's done-when holds on Windows too, in CI; a Windows failure
+  blocks the milestone.
 - The CLI grows with each milestone rather than as a milestone of its own.
 - `DESIGN.md` is updated when a milestone changes a decision or answers an
   open question.
@@ -551,7 +551,7 @@ against the real repository.
   `pubgrub-hs` already uses `Cabal-syntax`'s types for all of these. Either
   those types become Lattice's model, or `cabal-parsing-description`
   converts at its boundary and nothing above it sees them. Needed before
-  M1 starts piece 7.
+  M1.
 - **Trace store backend** and **action granularity per module**
   (`DESIGN.md` §16, items 10 and 11) are answered by M0 rather than
   decided up front.

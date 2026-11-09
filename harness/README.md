@@ -5,7 +5,8 @@ Scripts that check `latti` can build real projects, not just the fixtures in
 gives it a project file latti reads, builds every component with
 `latti build`, and checks that a second `latti build --locked` is "Up to
 date". They are local tools, not part of `cabal test` or CI. They need
-GHC, `curl`, `tar` and network access.
+GHC, `curl`, `tar`, network access, and cabal unless `LATTI` names a
+latti.
 
 ```console
 harness/run hls                   # build haskell-language-server

@@ -14,7 +14,7 @@ theory follows *Build Systems à la Carte*.
 **Design.** The features Lattice offers, and those it deliberately does not,
 are being decided. What the repository holds today is the parsing layer that
 any implementation will need, and `latti/`, a prototype built on
-cabal-install's planner and builder (see [Repository layout](#repository-layout)).
+cabal-install's planner and Cabal's build code (see [Repository layout](#repository-layout)).
 The package is a ship of Theseus: it stays, and its inherited code is
 replaced piece by piece with Lattice's own `Latti.*` modules, which is where
 new pieces go. The inherited code is not the design, and it knowingly
@@ -135,10 +135,11 @@ root). `differential/` has its own `cabal.project`.
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `update`): cabal-install's `ProjectPlanning` and `ProjectBuilding` with the rest of cabal-install cut away, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
+| `latti/` | Prototype `latti` (`build`, `test`, `run`, `plan`, `lock`, `update`): cabal-install's `ProjectPlanning` with the rest of cabal-install cut away, its builds run through `latti-engine`, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
 
-Each package has a README that explains what changed relative to the original
-and why. Read it before touching that package.
+Each package but `differential/` has a README that explains what changed
+relative to the original and why; `differential/cabal.project` says how to
+run the differential. Read it before touching that package.
 
 ## Sibling checkouts
 
@@ -152,6 +153,8 @@ inputs. Paths are relative to the parent of this repository.
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
+| `haskell-tuf/` | A TUF client: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`. The index over TUF is to be built on it (`PLAN.md` piece 5). Not needed to build anything. |
+| `build-env/` | A reference for computing, fetching and building a plan into a package database through `Setup`. Not needed to build anything. |
 
 ## Building and testing
 
@@ -175,12 +178,12 @@ automatically. When the plan, the lock or the exporter changes, `mise run
 bootstrap-export` rewrites the export and it is committed; `mise run
 bootstrap-check` is CI's fixpoint check, that the bootstrapped `latti`
 writes the committed export back unchanged. `mise run bootstrap-cabal`
-is the old way, for a machine without an export.
+builds it with cabal, for a machine without an export.
 
 ```console
 # from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti-engine, latti
 cabal build all
-cabal test all                 # golden suites, latti's project-file, lock and build-tools suites, the store's suite, the engine's suite; no reference needed
+cabal test all                 # every package's test suites; no reference needed
 
 # field-layer differential tests and benchmark
 cd differential
@@ -195,7 +198,7 @@ cabal build latti
 cabal test latti
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- update   # latti's own index, never cabal's
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
-cabal run latti-projects         # end-to-end: builds latti/test/projects against an empty store
+cabal run latti-projects         # end-to-end: builds latti/test/projects from an empty .latti
 
 # GenericPackageDescription differential test
 cd cabal-parsing-description
@@ -211,7 +214,7 @@ harness/run hls -- -j            # haskell-language-server; local only, not CI
 ```
 
 The bar for a parser change is **zero disagreements** with the reference on
-the full Hackage index (199,633 files) plus the cabal repository's own
+the full Hackage index plus the cabal repository's own
 corpus, and the golden suite green. Run the differential before claiming a
 parser change is correct; the golden suite alone has missed real bugs.
 

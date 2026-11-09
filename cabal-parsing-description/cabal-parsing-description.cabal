@@ -42,8 +42,8 @@ library
         , deepseq       >=1.4  && <1.7
         , transformers  >=0.5  && <0.7
 
--- Compares this parser against Cabal-syntax's own, which is the whole point of
--- the exercise. Needs the sibling cabal checkout; see cabal.project.
+-- Compares this parser against Cabal-syntax's own over a corpus: the index
+-- tarball (--tar) or a directory, such as the sibling cabal checkout.
 executable gpd-differential
     import:           warnings
     hs-source-dirs:   test

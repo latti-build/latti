@@ -20,7 +20,7 @@ The commit types choose the next version:
 | At least one breaking change, of any type | `B` + 1 |
 | At least one `feat` | `C` + 1 |
 | At least one `fix` or `perf` | `D` + 1 |
-| Only `docs`, `ci`, `test`, `refactor`, `build`, `chore`, `style` | No release |
+| Only `docs`, `ci`, `test`, `refactor`, `build`, `chore`, `style`, `revert` | No release |
 
 Pull requests are merged with rebase merge. A squash merge would leave only the PR title for the release task to read.
 
@@ -41,8 +41,8 @@ The `version:` fields in the `.cabal` files are the only source of the version. 
 The maintainer makes releases.
 
 1. Make sure that `main` is green.
-2. Run `mise run release-pr`. It reads the commits since the last release tag, sets the next version in every `.cabal` file, regenerates `CHANGELOG.md` with [git-cliff](https://git-cliff.org/), and opens a pull request titled `chore(release): VERSION`. If there are no releasable commits, it says so and does nothing. The versions of the packages are also in `latti.lock` and in the bootstrap export, so the task bootstraps `latti` from `main` and writes both again with it (`latti lock`, then `bootstrap/export.sh`). It therefore runs only on a machine that has an export under `bootstrap/`, with that GHC and `ninja`, and the Hackage index of the lock (`latti update`). It warns about an export for another platform, which must be written on that platform and pushed to the release branch.
-3. Review the pull request. To increment `A`, change the version by hand in every `.cabal` file, run `latti lock` and `sh bootstrap/export.sh`, and change the `CHANGELOG.md` header and the commit description to the same version. Edits to `CHANGELOG.md` are lost at the next release, which regenerates it; wording that must stay goes in `cliff.toml`.
+2. Run `mise run release-pr`. It reads the commits since the last release tag, sets the next version in every `.cabal` file, regenerates `CHANGELOG.md` with [git-cliff](https://git-cliff.org/) and copies it into each package directory, and opens a pull request titled `chore(release): VERSION`. If there are no releasable commits, it says so and does nothing. The versions of the packages are also in `latti.lock` and in the bootstrap export, so the task bootstraps `latti` from `main` and writes both again with it (`latti lock`, then `bootstrap/export.sh`). It therefore runs only on a machine that has an export under `bootstrap/`, with that GHC and `ninja`, and the Hackage index of the lock (`latti update`). It warns about an export for another platform, which must be written on that platform and pushed to the release branch.
+3. Review the pull request. To increment `A`, change the version by hand in every `.cabal` file, run `latti lock` and `sh bootstrap/export.sh`, and change the version in the commit description and in the header of `CHANGELOG.md` and of each package's copy. Edits to `CHANGELOG.md` are lost at the next release, which regenerates it; wording that must stay goes in `cliff.toml`.
 4. When `ci-ok` passes, merge the pull request with rebase merge.
 5. CI's `release` job sees the release commit on `main`. It publishes a GitHub release with the source distribution of every package, the documentation of every package as Hackage takes it, and the `latti` executable for each platform, their `SHA256SUMS`, and the notes from `CHANGELOG.md`. Publishing creates the tag. Then the `pages` job publishes the documentation of the release to <https://latti-build.github.io/latti/>.
 6. Verify the release:

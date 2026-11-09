@@ -204,7 +204,7 @@ def design_pages():
                 "template": "doc-section.html",
                 "page_template": "doc-page.html",
                 "weight": 1,
-                "extra": {"kind": "Explanation", "blurb": "What Lattice is, and why: every decision with its status and date."},
+                "extra": {"kind": "Explanation", "blurb": "What Lattice is, and why: every decision with its status."},
             },
         )
     ]
