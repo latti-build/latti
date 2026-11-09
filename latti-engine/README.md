@@ -50,13 +50,11 @@ and comes with per-module compilation.
 - A cycle through the edges a discovery file adds is caught only on the
   chain that meets it (the demand stack), not across two chains waiting on
   each other.
-- A file modified within the clock's resolution after it was hashed, with
+- A file modified within the clock's resolution after it was stamped, with
   the same size, is taken as unchanged by the stamp cache, like Ninja's
   modification times and Shake's `ChangeModtimeAndDigest`. An action's
   outputs are hashed afresh after it runs; checking an earlier trace's
-  outputs goes through the stamp cache like any other file. A file that
-  changes between being hashed and being stamped is cached with its new
-  stamp and its old digest.
+  outputs goes through the stamp cache like any other file.
 - The database is one file, loaded whole and written whole. `DESIGN.md` §16
   item 11, the trace format, is open until measured.
 
