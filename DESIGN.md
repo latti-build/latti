@@ -2546,8 +2546,8 @@ and `latti/README.md` lists every difference from cabal-install.
   benchmarks are always enabled (§6).
 - The lock (§5): `Latti.Lock`, `Latti.LockedPlan` (the authoritative
   lock), `Latti.Solve` (solving around it), `Latti.Namespace`, the
-  index-state rule, the tarball check, and PubGrub (`../pubgrub-hs`) as
-  the solver. The index is verified with hackage-security (§5).
+  index-state rule, the tarball check, and PubGrub (`pubgrub` and
+  `pubgrub-cabal`, from Hackage) as the solver. The index is verified with hackage-security (§5).
 - The plan is pure. The elaborated plan and its nodes hold what to build
   for one compiler and platform and nothing about the machine; the unit
   hash is a function of the node alone. The build environment (configured

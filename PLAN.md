@@ -13,7 +13,7 @@ and what each still lacks for Lattice.
 | piece | where | gap for Lattice |
 |---|---|---|
 | exact printing and editing of the fields format | `latti-parsing` (`EXACT.md`) | the package-description layer on top (`latti add`, `latti remove`), which knows each field's value syntax |
-| PubGrub solver | `../pubgrub-hs`: `pubgrub`, the solver over any domain, and `pubgrub-cabal`, the cabal domain; `latti/` resolves with them | no public sublibraries; one source, not an ordered list; host platform only |
+| PubGrub solver | on Hackage, from `../pubgrub-hs`: `pubgrub`, the solver over any domain, and `pubgrub-cabal`, the cabal domain; `latti/` resolves with them | no public sublibraries; one source, not an ordered list; host platform only |
 | Hackage index reader | inside `pubgrub-hs`; its derived index copied into `latti-hackage` | `pubgrub-hs` keeps its own copy, in step with `latti-hackage`, until latti is published; latti's other index access is the inherited `IndexUtils`, which reads through `hackage-security` and should become its own package over `haskell-tuf` |
 | TUF client | `../haskell-tuf`: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage` | never run against real Hackage; interoperability with python-tuf metadata untested |
 | module graph | `../ghc-make-deps`, bundled in `latti` as the discovery edge on a dynamic GHC 9.12 (`DESIGN.md` §10) | `MIN_VERSION_ghc` for more versions than `^>= 9.12`; a static build; the JSON read at M0 |
@@ -557,8 +557,6 @@ against the real repository.
   decided up front.
 - **Repository layout.** `latti-engine` is a package of its own; where the
   toolchain layer, sources and the CLI go is fixed at the start of M0.
-- **How `latti` depends on `pubgrub` and `pubgrub-cabal`.** They are path
-  packages from `../pubgrub-hs`; settle it before anything is pushed.
 - **Whether Lattice honours Hackage deprecations** (`preferred-versions`,
   `DESIGN.md` §16, item 17). The index reader parses them and
   `pubgrub-cabal` does not consult them; the modular solver read them as

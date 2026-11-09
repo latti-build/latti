@@ -28,13 +28,10 @@ The repository carries `latti`'s own build as a Ninja file, written by
 `.local/bin`, which mise puts on the `PATH` inside the checkout. The
 export exists for one platform, `x86_64-linux` with GHC 9.12.2
 (`bootstrap/`). Elsewhere, `mise run bootstrap-cabal` builds it with
-cabal. Both routes need a checkout of
-[`pubgrub-hs`](https://github.com/tweag/pubgrub-hs), the solver, beside
-this repository; the Ninja route also needs `ninja`, `curl` and `tar`.
+cabal. The Ninja route needs `ninja`, `curl` and `tar`.
 GHC 9.12.2 is the compiler the project is built and tested with.
 
 ```console
-$ git clone https://github.com/tweag/pubgrub-hs
 $ git clone https://github.com/latti-build/latti
 $ cd latti
 $ mise run bootstrap        # or: mise run bootstrap-cabal
@@ -87,9 +84,9 @@ is the same and whether it is faster, with measured numbers.
 ## Building and testing
 
 Five packages form one cabal project at the root; `differential/` has its
-own. `Cabal-syntax` comes from Hackage. The solver comes from the
-`pubgrub-hs` checkout beside the repository, as above. The toolchain is
-GHC 9.12.2 and cabal from ghcup, plus `ninja`.
+own. `Cabal-syntax` and the solver, `pubgrub` and `pubgrub-cabal`, come
+from Hackage. The toolchain is GHC 9.12.2 and cabal from ghcup, plus
+`ninja`.
 
 ```console
 $ cabal build all

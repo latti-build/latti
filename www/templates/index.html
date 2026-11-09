@@ -124,15 +124,13 @@ In order, the following will be built (use -v for more details):
           </div>
           {% set copy_label = "Copy the commands" %}{% include "partials/copy.html" %}
         </div>
-        <div class="lt-tabpanel" role="tabpanel" id="p-ninja" aria-labelledby="t-ninja"><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone https://github.com/tweag/pubgrub-hs</span></span>
-<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
+        <div class="lt-tabpanel" role="tabpanel" id="p-ninja" aria-labelledby="t-ninja"><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">cd latti</span></span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">mise run bootstrap</span></span></code></pre></div>
-        <div class="lt-tabpanel" role="tabpanel" id="p-cabal" aria-labelledby="t-cabal" hidden><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone https://github.com/tweag/pubgrub-hs</span></span>
-<span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
+        <div class="lt-tabpanel" role="tabpanel" id="p-cabal" aria-labelledby="t-cabal" hidden><pre tabindex="0"><code><span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">git clone {{ config.extra.repo_url }}</span></span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">cd latti</span></span>
 <span class="lt-cmd-line"><span class="lt-prompt" aria-hidden="true">$ </span><span class="lt-cmd-text">mise run bootstrap-cabal</span></span></code></pre></div>
-        <p class="lt-cmd-note">The solver, <code>pubgrub-hs</code>, is a checkout beside the repository. Needs GHC 9.12.2, plus <code>ninja</code>, <code>curl</code> and <code>tar</code> for the export. Then <code>latti update</code> fetches the Hackage index.</p>
+        <p class="lt-cmd-note">Needs GHC 9.12.2, plus <code>ninja</code>, <code>curl</code> and <code>tar</code> for the export. Then <code>latti update</code> fetches the Hackage index.</p>
       </div>
     </div>
   </section>
