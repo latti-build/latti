@@ -223,8 +223,12 @@ main = do
                 _ -> failWith ("unknown command '" ++ cmdName ++ "'. Commands: " ++ intercalate ", " [n | (n, _, _) <- commands])
 
 failWith :: String -> IO a
-failWith msg = do
-    hPutStrLn stderr ("latti: " ++ msg)
+failWith msg = failWithAll [msg]
+
+-- | Several errors, one line each, then the usage hint once.
+failWithAll :: [String] -> IO a
+failWithAll msgs = do
+    mapM_ (\msg -> hPutStrLn stderr ("latti: " ++ msg)) msgs
     hPutStrLn stderr "Run 'latti --help' for usage."
     exitFailure
 
@@ -235,7 +239,8 @@ runCmd cmd args = do
             CmdRun -> RequireOrder
             _ -> Permute
         (updates, positional, errs) = getOpt ordering options args
-    unless (null errs) $ failWith (concatMap (filter (/= '\n')) errs)
+    -- getOpt ends each message with a newline.
+    unless (null errs) $ failWithAll (map (filter (/= '\n')) errs)
     flags <- either failWith pure (foldl (>>=) (Right defaultFlags) updates)
     when (flagHelp flags) $ putStr usage >> exitSuccess
     when (flagVersion flags) $ putStrLn ("latti " ++ prettyShow cabalInstallVersion) >> exitSuccess
