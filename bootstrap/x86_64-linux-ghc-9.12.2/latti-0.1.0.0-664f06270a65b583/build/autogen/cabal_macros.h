@@ -270,16 +270,6 @@
   (major1) == 0 && (major2) <  1 || \
   (major1) == 0 && (major2) == 1 && (minor) <= 0)
 #endif /* MIN_VERSION_pubgrub_cabal */
-/* package random-1.3.1 */
-#ifndef VERSION_random
-#define VERSION_random "1.3.1"
-#endif /* VERSION_random */
-#ifndef MIN_VERSION_random
-#define MIN_VERSION_random(major1,major2,minor) (\
-  (major1) <  1 || \
-  (major1) == 1 && (major2) <  3 || \
-  (major1) == 1 && (major2) == 3 && (minor) <= 1)
-#endif /* MIN_VERSION_random */
 /* package safe-exceptions-0.1.7.4 */
 #ifndef VERSION_safe_exceptions
 #define VERSION_safe_exceptions "0.1.7.4"
@@ -290,16 +280,6 @@
   (major1) == 0 && (major2) <  1 || \
   (major1) == 0 && (major2) == 1 && (minor) <= 7)
 #endif /* MIN_VERSION_safe_exceptions */
-/* package stm-2.5.3.1 */
-#ifndef VERSION_stm
-#define VERSION_stm "2.5.3.1"
-#endif /* VERSION_stm */
-#ifndef MIN_VERSION_stm
-#define MIN_VERSION_stm(major1,major2,minor) (\
-  (major1) <  2 || \
-  (major1) == 2 && (major2) <  5 || \
-  (major1) == 2 && (major2) == 5 && (minor) <= 3)
-#endif /* MIN_VERSION_stm */
 /* package tar-0.7.2.0 */
 #ifndef VERSION_tar
 #define VERSION_tar "0.7.2.0"
@@ -423,10 +403,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-aaf0451a4c623e3e"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-664f06270a65b583"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-aaf0451a4c623e3e"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-664f06270a65b583"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"
