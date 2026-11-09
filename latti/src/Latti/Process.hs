@@ -33,7 +33,7 @@ module Latti.Process (
 
 import Control.Exception (bracket)
 import System.Exit (ExitCode (..))
-import System.IO (Handle, IOMode (AppendMode), hFlush, withFile)
+import System.IO (Handle, IOMode (WriteMode), hFlush, withFile)
 import System.Process (
     CmdSpec (..),
     CreateProcess (..),
@@ -126,10 +126,11 @@ withJob = id
 #endif
 
 -- | Run the body with the logger fanned out to the file as well, and a
--- 'Stdio' that sends child processes to the same file. The file is opened
--- for appending and closed when the body ends.
+-- 'Stdio' that sends child processes to the same file. The file is
+-- written anew and closed when the body ends. One body writes a file at a
+-- time: GHC's runtime refuses a second writer.
 withBuildLog :: Logger -> FilePath -> (Logger -> Stdio -> IO a) -> IO a
 withBuildLog logger path body =
-    withFile path AppendMode $ \h -> do
+    withFile path WriteMode $ \h -> do
         fileLogger <- handleLogger h
         body (logger <> fileLogger) (detached h)

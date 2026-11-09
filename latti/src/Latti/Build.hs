@@ -81,6 +81,7 @@ import Data.Foldable (for_)
 import Data.IORef
 import Data.List (isPrefixOf, stripPrefix)
 import Data.Map (Map)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import qualified Data.Map as Map
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
@@ -167,11 +168,13 @@ data Runtime = Runtime
     , rtSettings :: BuildTimeSettings
     , rtShared :: ElaboratedSharedConfig
     , rtUnitOf :: Map EdgeKey (ConcreteUnit, UnitBuild)
+    , rtLogNames :: Map EdgeKey FilePath
+    -- ^ The name of each unit edge's log in its unit's log directory.
     , rtExtraInputs :: Map EdgeKey [FilePath]
     -- ^ The source tree of a workspace unit, as the inputs of its edges
     -- that read it (below).
     , rtStarted :: IORef (Set.Set UnitId)
-    -- ^ The units an edge has run for: the first starts the unit's log.
+    -- ^ The units an edge has run for: the first announces the unit.
     , rtConsole :: MVar ()
     -- ^ The terminal, held by one test run at a time.
     , rtRoot :: FilePath
@@ -206,6 +209,19 @@ unitsByEdge g =
         | u <- graphUnits g
         , e <- unitGraphEdges u
         ]
+
+-- | Each unit edge's log, named by its rule and its place among the
+-- unit's edges, which the plan fixes: @ghc-3.log@. One file per edge, so
+-- that two edges of a unit running at once never write the same file.
+logNames :: Graph FilePath -> Map EdgeKey FilePath
+logNames g =
+    Map.fromList
+        [ (edgeKey e, filter safe (edgeRule e) ++ "-" ++ show i ++ ".log")
+        | u <- graphUnits g
+        , (i, e) <- zip [1 :: Int ..] (unitGraphEdges u)
+        ]
+  where
+    safe c = isAsciiLower c || isAsciiUpper c || isDigit c || c == '-'
 
 -- | A workspace unit's sources, as inputs of the edges of the unit that
 -- read files of the tree they neither name nor discover
@@ -259,33 +275,39 @@ sourceTree dist = go
 -- file, and a test run's to the terminal, one at a time. A helper's
 -- edge, which is no unit's, goes to the terminal.
 runEdge :: Runtime -> Edge FilePath -> IO ()
-runEdge rt@Runtime{rtLogger, rtSettings, rtShared, rtStarted, rtConsole, rtUnitOf} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
+runEdge rt@Runtime{rtLogger, rtStarted, rtConsole, rtUnitOf} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
     let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
     case Map.lookup (edgeKey e) rtUnitOf of
         Nothing -> run rtLogger (detached stderr)
         Just (unit, _) -> do
             let uid = installedUnitId unit
-                logFile = unitLogFile rtSettings rtShared unit
-            -- The first edge of a unit starts its log, and says so in a
-            -- parallel build, as cabal-install's store builds do.
+                logFile = edgeLogFile rt e
+            -- The first edge of a unit says so in a parallel build, as
+            -- cabal-install's store builds do.
             first <- atomicModifyIORef' rtStarted (\s -> (Set.insert uid s, Set.notMember uid s))
-            when first $ do
-                for_ logFile $ \f -> do
-                    createDirectoryIfMissing True (takeDirectory f)
-                    removeFileForcibly f
-                when (buildSettingNumJobs rtSettings > 1 && not (elabLocalToProject (unitPlan unit))) $
-                    logStatus rtLogger Building (prettyShow (packageId unit))
+            when (first && logFile /= Nothing) $
+                logStatus rtLogger Building (prettyShow (packageId unit))
+            for_ logFile (createDirectoryIfMissing True . takeDirectory)
             case (edgePool, logFile) of
                 (Just ConsolePool, _) -> withMVar rtConsole $ \() -> run rtLogger terminal
                 (_, Just f) -> withBuildLog rtLogger f run
                 (_, Nothing) -> run rtLogger (detached stderr)
 
--- | A unit that is not the project's own builds to a log file.
-unitLogFile :: BuildTimeSettings -> ElaboratedSharedConfig -> ConcreteUnit -> Maybe FilePath
-unitLogFile BuildTimeSettings{buildSettingLogFile} ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} unit
+-- | A unit that is not the project's own builds to log files, one per
+-- edge, in a directory of its own.
+unitLogDirectory :: BuildTimeSettings -> ElaboratedSharedConfig -> ConcreteUnit -> Maybe FilePath
+unitLogDirectory BuildTimeSettings{buildSettingLogDirectory} ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} unit
     | elabLocalToProject (unitPlan unit) = Nothing
-    | otherwise = fmap (\mk -> mk pkgConfigCompiler pkgConfigPlatform (packageId unit) (installedUnitId unit)) buildSettingLogFile
+    | otherwise = fmap (\mk -> mk pkgConfigCompiler pkgConfigPlatform (packageId unit) (installedUnitId unit)) buildSettingLogDirectory
+
+-- | The log of a unit's edge, if the unit builds to log files.
+edgeLogFile :: Runtime -> Edge FilePath -> Maybe FilePath
+edgeLogFile Runtime{rtSettings, rtShared, rtUnitOf, rtLogNames} e = do
+    (unit, _) <- Map.lookup (edgeKey e) rtUnitOf
+    dir <- unitLogDirectory rtSettings rtShared unit
+    name <- Map.lookup (edgeKey e) rtLogNames
+    pure (dir </> name)
 
 -- | One command. A program that exits with a failure throws its exit
 -- code, which the failure report renders when it adds anything.
@@ -468,7 +490,7 @@ saveTraces layout db = do
 newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
 newRuntime logger settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
-    Runtime logger settings envShared (unitsByEdge g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g)
+    Runtime logger settings envShared (unitsByEdge g) (logNames g) extra <$> newIORef Set.empty <*> newMVar () <*> pure (graphRoot g)
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [EdgeKey]
@@ -509,27 +531,27 @@ buildGraph logger settings env db g = do
 -- because of that dependency, and one whose edges were stopped by a
 -- failure elsewhere was not built.
 unitOutcomes :: Runtime -> Graph FilePath -> Result EdgeKey -> BuildOutcomes
-unitOutcomes rt@Runtime{rtSettings, rtShared} g result =
+unitOutcomes rt g result =
     Map.fromList
         [ (installedUnitId unit, outcome unit unitGraphEdges)
         | UnitGraph{unitGraphUnit = unit, unitGraphEdges} <- graphUnits g
         ]
   where
     outcome unit edges =
-        let logFile = unitLogFile rtSettings rtShared unit
-            failures = [(e, f) | e <- edges, Just (Failed f) <- [Map.lookup (edgeKey e) result]]
-            own = [r | (e, f) <- failures, Just r <- [direct e f]]
-            helpers = [r | (_, Upstream k) <- failures, Just r <- [helperFailure k]]
+        let failures = [(e, f) | e <- edges, Just (Failed f) <- [Map.lookup (edgeKey e) result]]
+            -- An edge that failed on its own points at its log.
+            own = [(r, edgeLogFile rt e) | (e, f) <- failures, Just r <- [direct e f]]
+            helpers = [(r, Nothing) | (_, Upstream k) <- failures, Just r <- [helperFailure k]]
             dependents =
-                [ DependentFailed (packageId dep)
+                [ (DependentFailed (packageId dep), Nothing)
                 | (_, Upstream k) <- failures
                 , Just (dep, _) <- [Map.lookup k (rtUnitOf rt)]
                 , installedUnitId dep /= installedUnitId unit
                 ]
-            stopped = [BuildStopped | (_, Stopped) <- failures]
+            stopped = [(BuildStopped, Nothing) | (_, Stopped) <- failures]
          in case own ++ helpers ++ dependents ++ stopped of
-                reason : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
-                [] -> Right BuildResult{buildResultLogFile = logFile}
+                (reason, logFile) : _ -> Left BuildFailure{buildFailureLogFile = logFile, buildFailureReason = reason}
+                [] -> Right BuildResult
 
     -- The failure of a helper edge, followed from the producer an edge
     -- waited on to the one that failed on its own.
@@ -619,8 +641,6 @@ type BuildOutcome = Either BuildFailure BuildResult
 
 -- | Information arising from successfully building a single package.
 data BuildResult = BuildResult
-    { buildResultLogFile :: Maybe FilePath
-    }
     deriving Show
 
 -- | Information arising from the failure to build a single package.

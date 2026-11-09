@@ -312,7 +312,7 @@ resolveBuildTimeSettings
       where
         buildSettingDryRun = fromFlag projectConfigDryRun
         buildSettingSummaryFile = fromNubList projectConfigSummaryFile
-        -- buildSettingLogFile       -- defined below, more complicated
+        -- buildSettingLogDirectory  -- defined below, more complicated
         -- buildSettingLogger  -- defined below, more complicated
         buildSettingNumJobs = determineNumJobs projectConfigNumJobs
         buildSettingKeepGoing = fromFlag projectConfigKeepGoing
@@ -338,12 +338,14 @@ resolveBuildTimeSettings
                 , projectConfigIgnoreExpiry = toFlag False
                 }
 
-        -- The logging logic: what log file to use and what logger.
+        -- The logging logic: where the logs go and what logger. A unit's
+        -- logs are a directory, one file per edge (Latti.Build), so that
+        -- edges of one unit running at once never share a file.
         --
         -- A given log-file template wins, but nothing in latti sets one.
         -- Otherwise don't use logging, unless building in parallel (in which
         -- case the default location is used).
-        buildSettingLogFile ::
+        buildSettingLogDirectory ::
             Maybe
                 ( Compiler ->
                   Platform ->
@@ -351,7 +353,7 @@ resolveBuildTimeSettings
                   UnitId ->
                   FilePath
                 )
-        buildSettingLogFile
+        buildSettingLogDirectory
             | useDefaultTemplate = Just (substLogFileName defaultTemplate)
             | otherwise = fmap substLogFileName givenTemplate
 
@@ -360,7 +362,6 @@ resolveBuildTimeSettings
                 cabalLogsDirectory
                     </> "$compiler"
                     </> "$libname"
-                        <.> "log"
         givenTemplate = flagToMaybe projectConfigLogFile
 
         useDefaultTemplate

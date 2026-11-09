@@ -332,7 +332,9 @@ data SolverSettings = SolverSettings
 data BuildTimeSettings = BuildTimeSettings
     { buildSettingDryRun :: Bool
     , buildSettingSummaryFile :: [PathTemplate]
-    , buildSettingLogFile ::
+    , buildSettingLogDirectory ::
+        -- ^ Where a dependency's build logs go, one file per edge, when
+        -- they go to files at all.
         Maybe
             ( Compiler ->
               Platform ->
