@@ -148,6 +148,8 @@ buildWorldWith :: Bool -> World -> [String] -> IO (Result String, [String])
 buildWorldWith keepGoing World{wDir, wRules, wGraph, wRuns, wEvents} targets = do
     writeIORef (runOrder wRuns) []
     writeIORef wEvents []
+    -- The gate opens on bad's failure in this build, not an earlier one.
+    _ <- tryTakeMVar (runGate wRuns)
     db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> "db")
     let event e = do
             atomicModifyIORef' wEvents (\es -> (e : es, ()))
