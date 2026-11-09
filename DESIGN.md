@@ -1906,6 +1906,35 @@ dependencies two profiles build identically share one set of actions. A
 plan has one profile, which is also what makes a session's units compile
 the same way (§13).
 
+**Planned. A dependency compiles with its warnings off.** A profile
+gives every unit that is not a workspace package `-w`, last among its
+GHC options, after the package's own `ghc-options`; in Setup mode it is
+the last `--ghc-option`. cargo passes `--cap-lints allow` to every
+crate that is not a path dependency. cabal and stack compile a
+dependency with its own options: they show its warnings in a serial
+build, and fail on its `-Werror`. Lattice does what cargo does:
+
+- A dependency's warnings are not the user's to act on. The fix goes
+  upstream, and a package being fixed is made a workspace package,
+  which keeps its warnings.
+- A dependency's `-Werror` cannot fail the build when a newer GHC adds a
+  warning, which is cargo's reason for the cap.
+- A failure's log tail (§13) shows the error, not pages of warnings.
+- The checks behind `-Wall`, the pattern-match coverage checker above
+  all, cost time on large modules.
+
+On GHC 9.12.2, `-w` last on the command line silences `-Wall`,
+`-Werror` and `-Werror=…` before it. A module's own `{-# OPTIONS_GHC
+-Werror #-}` still wins, and GHC has no cap that it cannot override, so
+the cap holds for options and not for pragmas; a pragma that turns
+warnings into errors is rare on Hackage and is the package's bug. `-w`
+is one of the unit's options, so it enters the configured unit, the
+action digest and the export, unlike `-fdiagnostics-color` (§13), and
+GHC's recompilation check ignores it.
+
+*Rejected: compiling a dependency with its warnings, as cabal and stack
+do,* for the reasons above.
+
 **Open** (§16, item 12): whether the dev profile builds workspace packages
 at `-O0`. It is the largest single win for incremental build time and the
 largest departure from cabal's default. Leaning yes.
@@ -1949,10 +1978,10 @@ wrong and what to do about it.
   `init` (minimal templates), `add` and `remove` (edit `build-depends`
   preserving formatting, through the editing layer below), `upgrade`,
   `tree`, `why`, `sdist`, `tool run` (the `uvx` analogue), `--watch` on
-  `build` and `test`, shell completions. Cargo-like output: one line per
-  package in place of the plan's list, a closing summary, a diagnostic
-  that several edges of a unit report shown once (how the lines are
-  styled, and the live area, are settled: "Terminal output" below).
+  `build` and `test`, shell completions. A diagnostic that several actions
+  of a unit report shown once (the rest of the output, its styles, the
+  live area, the plan and the closing summary, is settled: "Terminal
+  output" below).
 
 ### `latti run`
 
@@ -2151,11 +2180,12 @@ process wrote in, except under the live area ("Terminal output" below),
 which reads the two through pipes, a line at a time, and keeps the order
 it read them in; only `latti run` inherits the terminal. A build log is
 the logger fanned out to a file plus that file as the process sink. A
-dependency's edges write build logs, one file per edge (`ghc-4.log`, by
-the edge's rule and its place among the unit's edges) in a directory
-per unit under the cache, in a serial build as in a parallel one: two
-edges of a unit can run at once, and a file has one writer. A workspace
-unit's edges write none; their output is the terminal's.
+dependency's actions write build logs, one file per action
+(`ghc-4.log`, by the action's rule and its place among the unit's
+actions) in a directory per unit under the cache, in a serial build as
+in a parallel one: two actions of a unit can run at once, and a file has
+one writer. A workspace unit's actions write none; their output is the
+terminal's.
 Holding a package's output in memory to show it only on failure is a
 further sink and changes nothing upstream. So is `--message-format
 json`: one JSON object per line on stdout, where machine-readable output
@@ -2225,19 +2255,19 @@ running step a window of its last lines and erases it when the step
 ends. Lattice takes BuildKit's windows, nix's tail and cargo's rule for
 warnings:
 
-- *A window per running edge:* its description (`ghc static dynamic:
+- *A window per running action:* its description (`ghc static dynamic:
   colour-2.3.7 library`) in bold, the seconds it has run, dim, and the
   last three lines its process wrote to stdout, cropped to the
   terminal's width. GHC writes its progress (`[k of n] Compiling M`) to
   stdout and its diagnostics to stderr, so the stream tells them apart,
-  for every GHC version. With many edges running the windows show fewer
+  for every GHC version. With many actions running the windows show fewer
   lines, down to their titles, and the area is never more than half the
   terminal's height, with `… and N more` for the rest. A window is
-  erased when its edge ends, and the area when the build ends, however
+  erased when its action ends, and the area when the build ends, however
   it ends.
 - *What stays.* latti's messages print above the area, and so does each
   unit's `Building` line (`Building demo-0.1 (exe:demo)`), in a serial
-  build as in a parallel one. It is printed when the unit's first edge
+  build as in a parallel one. It is printed when the unit's first action
   that runs GHC or a Setup starts, as cargo prints `Compiling` when the
   compiler starts on a crate, not when the files the unit writes or its
   module graph, which run long before, start. A workspace unit's stderr, its
@@ -2246,7 +2276,7 @@ warnings:
   area is styled, and not to the graph, since the flag recompiles
   nothing and the export must not carry it. A dependency's stderr shows
   in its window and stays only in its log, which keeps plain text.
-- *A failure* with a log prints the last 25 lines of the failed edge's
+- *A failure* with a log prints the last 25 lines of the failed action's
   log, then the log's path, the most important line last; in every
   mode, since a dependency's output is never on the terminal otherwise.
 - *A test run* takes the terminal: the area is erased and not drawn
@@ -2261,6 +2291,32 @@ warnings:
   of its own, and at once after a print: up by the lines drawn, clear to
   the end of the screen, draw. Its lines are never wrapped, which would
   break the count. `Latti.Console`.
+
+**Planned. A build says what it builds when it builds it, and how it
+went at the end.** cabal prints the plan's list (`In order, the
+following will be built`) before the first `Building` line, as nix
+prints `these 42 derivations will be built:`. cargo and stack list
+nothing ahead: one line per package as it starts, and cargo closes with
+`Finished … in 2m 03s`; uv counts (`Resolved 42 packages`). The list
+before a build repeats the `Building` lines that follow it. What it
+adds, the reason a unit is built and how much there is to build, fits
+elsewhere:
+
+- *No list before a build.* The `Building` line carries the reason,
+  dim: `Building demo-0.1 (lib) (file src/Demo.hs changed)`.
+- *A closing line* after a build that built something: `Finished 42
+  units in 2m 03s (ghc-9.12.2, -O1)`, its verb styled as a status. It
+  carries the profile, so no `Build profile:` line opens the build. A
+  build with nothing to do still says `Up to date`, and a build that
+  fails ends with its error, the line that matters, and no summary.
+- *The list stays* where it is the answer: under `--dry-run`, and under
+  `-v`, with each unit's steps.
+- *One event, many sinks.* The plan is an event in every mode, and
+  `--message-format json` writes it; the terminal sink is what leaves
+  it out (Logging above).
+
+`-q` drops the `Building` and `Finished` lines, as it drops every
+status.
 
 *Departure from clig.dev:* `--color WHEN` rather than `--no-color`, in
 the spelling of cargo, uv, git, ripgrep and GNU `ls`; one flag covers
@@ -2287,8 +2343,7 @@ both directions.
   counting diagnostics and showing each once, when that is designed
   (the cargo-like output, Commands above).
 - *Showing a dependency's warnings, as cabal does in a serial build:*
-  they are not the user's to fix, and cargo drops them too; the log
-  keeps them.
+  a dependency compiles without them (§12).
 
 ### Editing files in place
 
@@ -2594,9 +2649,9 @@ and deletes it here.
    Whether a `hackage:NAME`, git or tarball entry in `packages:` is a
    workspace package in every respect: its test suites built by `latti
    build` and their dependencies locked (§6), a home unit in a session
-   (§13), `-O0` in the dev profile (§12), compiled per module (§10).
-   **One-way**: the semantics of a committed project file. *Settle with
-   the project-file field set (§4).*
+   (§13), `-O0` in the dev profile and its warnings shown (§12),
+   compiled per module (§10). **One-way**: the semantics of a committed
+   project file. *Settle with the project-file field set (§4).*
 8. **Per-project files and `latti clean`** (§9, §13). There is no
    per-project build directory, and environments are store outputs
    collected by age, yet session unit files and the Ninja export's
