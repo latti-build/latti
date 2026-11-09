@@ -1779,6 +1779,14 @@ executor").
 - *Suspending on STM.* One thread per demanded key, claim-or-wait on the
   key's state, so two demands of one key share one run; a job semaphore
   bounds the spawned processes.
+- *A failure stops the build, unless `--keep-going`.* A failed action's
+  dependents never run. Without the flag, no action starts after the
+  first failure: those already running finish, and the rest are
+  reported as not built, counted in one line. With it, everything that
+  does not depend on a failure is built. Stopping is the default of
+  cabal, cargo and Ninja. *Rejected:* always keep going, which makes the
+  user wait for the rest of the build before the failure is reported,
+  and buries the error under the output of what built after it.
 - *The monadic fetch* is the discovery edge's file (§8): a node fetches
   its static inputs, then the edge file its graph entry names, then the
   inputs that file adds. The same mechanism as the export's `dyndep`, so

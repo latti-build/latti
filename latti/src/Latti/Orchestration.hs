@@ -439,8 +439,9 @@ printPlan logger verbose BaseContext{ctxProjectConfig} dryRun elaboratedShared p
 -- | A reduced cabal-install @dieOnBuildFailures@. For each unit that failed,
 -- one paragraph: which component of which package, which phase, the exit code
 -- or exception when it adds anything, and the build log when there is one.
--- Units skipped because a dependency failed are only counted, unless
--- verbose. Exits with 'die'' if anything failed.
+-- Units skipped because a dependency failed, and units a failure stopped
+-- before they started, are only counted, unless verbose. Exits with
+-- 'die'' if anything failed.
 --
 -- Dropped relative to cabal-install: printing the build log inline, the
 -- "simple case" that prints nothing, POSIX signal names, build reports.
@@ -456,12 +457,15 @@ reportBuildFailures verbose plan buildOutcomes
         , InstallPlan.Configured unit <- toList (InstallPlan.lookup plan uid)
         ]
 
+    (stoppedFailures, otherFailures) =
+        partition (isStopped . buildFailureReason . snd) failures
+
     (dependentFailures, directFailures) =
-        partition (isDependentFailure . buildFailureReason . snd) failures
+        partition (isDependentFailure . buildFailureReason . snd) otherFailures
 
     message =
         intercalate "\n" $
-            map renderFailure directFailures ++ dependents
+            map renderFailure directFailures ++ dependents ++ stopped
 
     dependents
         | null dependentFailures = []
@@ -471,11 +475,22 @@ reportBuildFailures verbose plan buildOutcomes
                 ++ " more unit(s) were not built because a dependency failed (use -v to list them)."
             ]
 
+    stopped
+        | null stoppedFailures = []
+        | verbose = map renderFailure stoppedFailures
+        | otherwise =
+            [ show (length stoppedFailures)
+                ++ " more unit(s) were not built because the build stopped at the first failure"
+                ++ " (use --keep-going to build them, -v to list them)."
+            ]
+
     renderFailure :: (ElaboratedConfiguredPackage, BuildFailure) -> String
     renderFailure (elab, BuildFailure{buildFailureReason, buildFailureLogFile}) =
         case buildFailureReason of
             DependentFailed dep ->
                 "Did not build " ++ name ++ " because its dependency " ++ prettyShow dep ++ " failed."
+            BuildStopped ->
+                "Did not build " ++ name ++ " because the build stopped at the first failure."
             GracefulFailure msg -> msg
             DownloadFailed e -> failed "Failed to download " e
             UnpackFailed e -> failed "Failed to unpack " e
@@ -523,3 +538,6 @@ reportBuildFailures verbose plan buildOutcomes
 
     isDependentFailure DependentFailed{} = True
     isDependentFailure _ = False
+
+    isStopped BuildStopped = True
+    isStopped _ = False
