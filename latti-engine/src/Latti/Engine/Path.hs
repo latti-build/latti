@@ -25,6 +25,8 @@ module Latti.Engine.Path (
 
 import Codec.Serialise (Serialise)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Short as SBS
 import Data.Char (chr, ord)
 import Data.Word (Word8)
@@ -42,7 +44,13 @@ instance Show Path where
 -- already, so one that is, by 'isNormal', is taken as it is rather than
 -- split and joined again.
 fromFilePath :: FilePath -> Path
-fromFilePath p = Path (SBS.pack (encodeString (if isNormal p then p else normalise p)))
+fromFilePath p
+    -- Nearly every path is ASCII, whose UTF-8 is a byte a character:
+    -- written straight into the array, without a list of bytes between.
+    | all (< '\x80') normal = Path (SBS.toShort (BC.pack normal))
+    | otherwise = Path (SBS.pack (encodeString normal))
+  where
+    normal = if isNormal p then p else normalise p
 
 -- | Whether 'normalise' leaves the path as it is, when that is cheap to
 -- see: a POSIX path with no empty segment and no @.@ segment but a lone
@@ -60,7 +68,11 @@ isNormal p = pathSeparator == '/' && not (null p) && not ("./" `isPrefixOf` p) &
         [] -> True
 
 toFilePath :: Path -> FilePath
-toFilePath (Path bytes) = decode (SBS.unpack bytes)
+toFilePath (Path bytes)
+    | B.all (< 0x80) flat = BC.unpack flat
+    | otherwise = decode (B.unpack flat)
+  where
+    flat = SBS.fromShort bytes
 
 -- | A string's 'encode', an ASCII character a byte without a list of its
 -- own.
