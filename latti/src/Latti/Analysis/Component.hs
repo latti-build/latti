@@ -2,17 +2,19 @@
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | The actions of one component, from the unit's projected
--- 'LocalBuildInfo', the component and the inventory of its sources
--- (DESIGN.md §8). 'componentActions' is what Cabal's @buildComponent@ and
+-- | The actions of one component, from the unit's options
+-- ("Latti.Analysis.UnitOptions"), its projected 'LocalBuildInfo', the
+-- component and the inventory of its sources (DESIGN.md §8).
+-- 'componentActions' is what Cabal's @buildComponent@ and
 -- @GHC.build@ decided, as a list: a workspace component's module graph,
 -- autogen, the preprocessing, the compiles, the extra sources, the links,
 -- and the copies into the unit's directory. A pure function: everything
 -- read from the file system is in the 'ComponentSources'
 -- ("Latti.Analysis.Sources").
 --
--- Cabal's code decides each GHC invocation as an options record
--- ("Distribution.Simple.GHC.Build.Steps"); here it becomes a command
+-- The GHC invocations are decided as options records
+-- ("Latti.Analysis.GhcStep"), from the unit's options and not its
+-- 'LocalBuildInfo'; here each becomes a command
 -- (DESIGN.md §8, commands are values), with what a workspace unit adds
 -- so that its compiles say what they read (§11).
 --
@@ -27,7 +29,12 @@ module Latti.Analysis.Component (
 ) where
 
 import Latti.Action
+import Latti.Analysis.Compile (compileSteps)
+import Latti.Analysis.ExtraSources (extraSourceSteps)
+import qualified Latti.Analysis.GhcStep as Ghc
+import Latti.Analysis.Link (linkSteps, runtimePaths)
 import Latti.Analysis.Sources
+import Latti.Analysis.UnitOptions
 import Latti.Cmd (outputArg, pathArg, textArg)
 import Latti.Plugin (pluginModule, pluginPackage)
 
@@ -38,15 +45,12 @@ import qualified Distribution.ModuleName as ModuleName
 import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
 import Distribution.Simple.Errors (CabalException)
 import Distribution.Simple.Flag (Flag, fromFlagOrDefault, pattern Flag, pattern NoFlag)
-import Distribution.Simple.GHC.Build.ExtraSources (extraSourceSteps)
-import Distribution.Simple.GHC.Build.Link (getRPaths, linkSteps)
-import Distribution.Simple.GHC.Build.Modules (compileSteps)
-import qualified Distribution.Simple.GHC.Build.Steps as Ghc
 import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, objectFilePath, withDynFLib)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
 import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs)
 import Distribution.Types.ComponentLocalBuildInfo (componentIsIndefinite)
+import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.ParStrat (ParStrat)
 import Distribution.Types.TargetInfo (TargetInfo (..))
 import qualified Distribution.Utils.Graph as Graph
@@ -84,10 +88,14 @@ componentActions ::
     -- ^ The files its autogen action writes ("Latti.Analysis.Autogen")
     TargetInfo ->
     -- ^ The component as the plan has it
+    UnitOptions ->
+    -- ^ What its GHC options are made from
     LocalBuildInfo ->
+    -- ^ What its preprocessors' invocations and generated modules are
+    -- made from
     ComponentSources ->
     Either CabalException [Action FilePath]
-componentActions numJobs distPref copyDataFiles discovery generated target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
+componentActions numJobs distPref copyDataFiles discovery generated target0 unitOpts lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
@@ -114,11 +122,11 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
     -- The compiles, the extra sources, and the links. C sources are
     -- compiled after the Haskell modules, because they may depend on the
     -- stub headers the modules' compile writes (#842, #3294).
-    (compile, buildOpts) <- compileSteps numJobs lbi target hsMainFile sourcesModules buildTargetDir finalModBuildWays
-    let (extras, extraSources) = extraSourceSteps nonHsMainFile writtenCSources buildTargetDir wantedWays lbi target
+    (compile, buildOpts) <- compileSteps numJobs unitOpts target hsMainFile sourcesModules buildTargetDir finalModBuildWays
+    let (extras, extraSources) = extraSourceSteps nonHsMainFile writtenCSources buildTargetDir wantedWays unitOpts target
         link =
             linkSteps
-                lbi
+                unitOpts
                 target
                 extraSources
                 (buildTargetDir, targetDir)
@@ -144,8 +152,8 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
     -- Stripping, when asked for: of the linked binary or the static
     -- library, by the action that writes it (DESIGN.md §8).
     let strip step = case step of
-            Link{} | not isLib, stripExes lbi -> step{linkStrip = True}
-            Archive{} | stripLibs lbi -> step{archiveStrip = True}
+            Link{} | not isLib, LBC.stripExes (optBuildOptions unitOpts) -> step{linkStrip = True}
+            Archive{} | LBC.stripLibs (optBuildOptions unitOpts) -> step{archiveStrip = True}
             _ -> step
 
     -- The compiles that write something, with their options.
@@ -175,7 +183,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
         depend =
             [ Depend
                 { dependCommand =
-                    ghcArgs (compiler lbi) (hostPlatform lbi) (dependOptions opts)
+                    ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) (dependOptions opts)
                         ++ concat
                             [ [textArg "-package-db", pathArg db, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
                             | Just (db, _) <- [discoveryPlugin]
@@ -218,7 +226,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
                     { compileWays = ways
                     , compileModules = modules
                     , compileCommand =
-                        ghcArgs (compiler lbi) (hostPlatform lbi) opts
+                        ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts
                             ++ concat [[textArg "-ddump-hi", textArg "-ddump-to-file", textArg "-dumpdir", pathArg dumpDirectory] | Dumps{dumpDirectory} <- dumps]
                     , compileOutputs = compileOutputsOf ways modules opts
                     , compileDumps = case dumps of
@@ -254,7 +262,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
                  in CompileExtra
                         { extraSource = path src
                         , extraWay = way
-                        , extraCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts'
+                        , extraCommand = ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts'
                         , extraObject = path obj
                         , extraDepfile = fmap path written
                         , extraReadsTree = readsTree
@@ -266,7 +274,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
             Ghc.Link{Ghc.linkWay = way, Ghc.linkOptions = opts} ->
                 Link
                     { linkWay = way
-                    , linkCommand = ghcArgs (compiler lbi) (hostPlatform lbi) opts
+                    , linkCommand = ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts
                     , linkInputs = map path (fromNubListR (ghcOptInputFiles opts))
                     , linkOutput = case ghcOptOutputFile opts of
                         Flag out -> path out
@@ -306,7 +314,6 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
         , m <- modules
         ]
 
-    pkg = localPkgDescr lbi
     clbi = targetCLBI target0
     target = TargetInfo{targetCLBI = clbi, targetComponent = comp}
     bi = componentBuildInfo comp
@@ -317,10 +324,11 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
     -- See Note [Build Target Dir vs Target Dir] in Latti.Analysis.Sources
     targetDir :: SymbolicPath Pkg ('Dir Build)
     targetDir = case comp of
-        CLib{} -> componentBuildDir lbi clbi
-        CFLib{} -> componentBuildDir lbi clbi
+        CLib{} -> componentBuildDirectory unitOpts clbi
+        CFLib{} -> componentBuildDirectory unitOpts clbi
         _ -> coerceSymbolicPath distPref </> makeRelativePathEx "bin"
-    buildTargetDir = buildTargetDirOf lbi clbi
+    buildTargetDir :: SymbolicPath Pkg ('Dir Artifacts)
+    buildTargetDir = coerceSymbolicPath (componentBuildDirectory unitOpts clbi)
     under :: FilePath -> SymbolicPath Pkg File
     under file = coerceSymbolicPath buildTargetDir </> makeRelativePathEx file
     ppOutputOf PreprocessedSource{ppsSourceFile} = under (dropExtension (getSymbolicPath ppsSourceFile) <.> "hs")
@@ -344,7 +352,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
         ]
 
     -- Ways which are wanted from configuration flags
-    wantedWays@(wantedLibWays, wantedFLibWay, wantedExeWay) = buildWays lbi
+    wantedWays@(wantedLibWays, wantedFLibWay, wantedExeWay) = buildWays (optBuildOptions unitOpts)
 
     -- Ways which are needed due to the compiler configuration
     doingTH =
@@ -355,17 +363,15 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
         -- dependencies.
         any usesTemplateHaskellOrQQ thisCompAndReverseDepsBuildInfos
 
-    -- The BuildInfos for this component and all of the components that
-    -- transitively depend on it (its reverse dependencies).
+    -- The BuildInfos for this component and all of the components of the
+    -- unit that transitively depend on it (its reverse dependencies).
     thisCompAndReverseDepsBuildInfos =
-        [ componentBuildInfo revDepComp
-        | let compUnitId = componentUnitId clbi
-        , -- 'revClosure' retrieves components that depend on this component.
-        revDepCLBI <- fromMaybe [clbi] $ Graph.revClosure (componentGraph lbi) [compUnitId]
-        , Just revDepComp <- [lookupComponent pkg $ componentLocalName revDepCLBI]
+        [ componentBuildInfo (targetComponent revDep)
+        | -- 'revClosure' retrieves components that depend on this component.
+        revDep <- fromMaybe [target0] $ Graph.revClosure (Graph.fromDistinctList (optComponents unitOpts)) [componentUnitId clbi]
         ]
 
-    defaultGhcWay = compilerBuildWay (compiler lbi)
+    defaultGhcWay = compilerBuildWay (optCompiler unitOpts)
     isIndef = componentIsIndefinite clbi
     wantedModBuildWays = case comp of
         CLib _ -> wantedLibWays isIndef
@@ -379,6 +385,6 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 lbi 
 
     -- If not building dynamically, we don't pass any runtime paths.
     rpaths
-        | DynWay `elem` wantedModBuildWays = getRPaths lbi target
+        | DynWay `elem` wantedModBuildWays = runtimePaths unitOpts target
         | otherwise = mempty
 

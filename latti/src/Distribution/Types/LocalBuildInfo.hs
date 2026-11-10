@@ -74,7 +74,6 @@ module Distribution.Types.LocalBuildInfo
   , componentNameTargets'
   , allTargetsInBuildOrder'
   , neededTargetsInBuildOrder'
-  , buildWays
 
   ) where
 
@@ -95,7 +94,6 @@ import Distribution.Utils.Path
 
 import Distribution.PackageDescription
 import Distribution.Pretty
-import Distribution.Simple.BuildWay
 import Distribution.Simple.Compiler
 import Distribution.Simple.Flag
 import Distribution.Simple.InstallDirs hiding
@@ -364,47 +362,3 @@ neededTargetsInBuildOrder' pkg_descr lbi@(LocalBuildInfo{componentGraph = compsG
   case Graph.closure compsGraph uids of
     Nothing -> error $ "localBuildPlan: missing uids " ++ intercalate ", " (map prettyShow uids)
     Just clos -> map (mkTargetInfo pkg_descr lbi) (Graph.revTopSort (Graph.fromDistinctList clos))
-
-
--- | Returns a list of ways, in the order which they should be built, and the
--- way we build executable and foreign library components.
---
--- Ideally all this info should be fixed at configure time and not dependent on
--- additional info but `LocalBuildInfo` is per package (not per component) so it's
--- currently not possible to configure components to be built in certain ways.
-buildWays :: LocalBuildInfo -> (Bool -> [BuildWay], Bool -> BuildWay, BuildWay)
-buildWays lbi =
-  let
-    -- enable-library-profiling (enable (static profiling way)) .p_o
-    -- enable-shared (enabled dynamic way)  .dyn_o
-    -- enable-profiling-shared (enable dynamic profilng way) .p_dyn_o
-    -- enable-library-vanilla (enable vanilla way) .o
-    --
-    -- enable-executable-dynamic => build dynamic executables
-    -- => --enable-profiling + --enable-executable-dynamic => build dynamic profiled executables
-    -- => --enable-profiling => build vanilla profiled executables
-
-    wantedLibWays is_indef =
-      [ProfDynWay | withProfLibShared lbi && not is_indef]
-        <> [ProfWay | withProfLib lbi]
-        -- I don't see why we shouldn't build with dynamic-- indefinite components.
-        <> [DynWay | withSharedLib lbi && not is_indef]
-        -- MP: Ideally we should have `BuildOptions` on a per component basis, in
-        -- which case this `is_indef` check could be moved to configure time.
-        <> [StaticWay | withVanillaLib lbi || withStaticLib lbi]
-
-    wantedFLibWay is_dyn_flib =
-      case (is_dyn_flib, withProfExe lbi) of
-        (True, True) -> ProfDynWay
-        (False, True) -> ProfWay
-        (True, False) -> DynWay
-        (False, False) -> StaticWay
-
-    wantedExeWay =
-      case (withDynExe lbi, withProfExe lbi) of
-        (True, True) -> ProfDynWay
-        (True, False) -> DynWay
-        (False, True) -> ProfWay
-        (False, False) -> StaticWay
-   in
-    (wantedLibWays, wantedFLibWay, wantedExeWay)

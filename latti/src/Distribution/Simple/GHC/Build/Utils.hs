@@ -18,9 +18,6 @@ import Distribution.Simple.Compiler
 import qualified Distribution.Simple.GHC.Internal as Internal
 import Distribution.Simple.Utils
 import Distribution.System
-import Distribution.Types.LocalBuildInfo
-  ( LocalBuildInfo (hostPlatform)
-  )
 import Distribution.Utils.Path
 import System.FilePath
   ( takeExtension
@@ -106,23 +103,23 @@ objectFilePath buildTargetDir objExt src =
 -- TODO: We do use `dllExtension` and co here, but really that's wrong: they
 -- use the OS used to build cabal to determine which extension to use, rather
 -- than the target OS (but this is wrong elsewhere in Cabal as well).
-flibTargetName :: LocalBuildInfo -> ForeignLib -> String
-flibTargetName lbi flib =
+flibTargetName :: Platform -> ForeignLib -> String
+flibTargetName platform flib =
   case (os, foreignLibType flib) of
     (Windows, ForeignLibNativeShared) -> nm <.> "dll"
     (Windows, ForeignLibNativeStatic) -> nm <.> "lib"
     (Linux, ForeignLibNativeShared) -> "lib" ++ nm <.> versionedExt
     (_other, ForeignLibNativeShared) ->
-      "lib" ++ nm <.> dllExtension (hostPlatform lbi)
+      "lib" ++ nm <.> dllExtension platform
     (_other, ForeignLibNativeStatic) ->
-      "lib" ++ nm <.> staticLibExtension (hostPlatform lbi)
+      "lib" ++ nm <.> staticLibExtension platform
     (_any, ForeignLibTypeUnknown) -> cabalBug "unknown foreign lib type"
   where
     nm :: String
     nm = unUnqualComponentName $ foreignLibName flib
 
     os :: OS
-    Platform _ os = hostPlatform lbi
+    Platform _ os = platform
 
     -- If a foreign lib foo has lib-version-info 5:1:2 or
     -- lib-version-linux 3.2.1, it should be built as libfoo.so.3.2.1
@@ -149,18 +146,18 @@ flibTargetName lbi flib =
 --
 -- This method allows to adjust the name of the library at build time
 -- such that the correct soname can be set.
-flibBuildName :: LocalBuildInfo -> ForeignLib -> String
-flibBuildName lbi flib
+flibBuildName :: Platform -> ForeignLib -> String
+flibBuildName platform flib
   -- On linux, if a foreign-library has version data, the first digit is used
   -- to produce the SONAME.
   | (os, foreignLibType flib)
       == (Linux, ForeignLibNativeShared) =
       let nums = foreignLibVersion flib os
        in "lib" ++ nm <.> foldl (<.>) "so" (map show (take 1 nums))
-  | otherwise = flibTargetName lbi flib
+  | otherwise = flibTargetName platform flib
   where
     os :: OS
-    Platform _ os = hostPlatform lbi
+    Platform _ os = platform
 
     nm :: String
     nm = unUnqualComponentName $ foreignLibName flib

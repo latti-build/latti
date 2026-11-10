@@ -20,7 +20,6 @@ module Distribution.Simple.GHC.Internal
   , targetPlatform
   , getGhcInfo
   , componentGhcOptions
-  , sourcesGhcOptions
   , mkGHCiLibName
   , mkGHCiProfLibName
   , ghcLookupProperty
@@ -30,9 +29,6 @@ module Distribution.Simple.GHC.Internal
   , profDetailLevelFlag
   , ghcOptionsSince
   , linkGhcOptions
-  , optimizationCFlags
-  , splitCandCxxOptions
-  , SplitSource (..)
 
     -- * GHC platform and version strings
   , ghcArchString
@@ -337,136 +333,6 @@ includePaths lbi bi clbi odir =
          | dir <- mapMaybe (symbolicPathRelative_maybe . unsafeCoerceSymbolicPath) $ includeDirs bi
          ]
 
-data SplitSource = CcProgram | CxxProgram
-
-splitCandCxxOptions
-  :: SplitSource
-  -> VerbosityLevel
-  -> LocalBuildInfo
-  -> BuildInfo
-  -> ComponentLocalBuildInfo
-  -> SymbolicPath Pkg (Dir Artifacts)
-  -> SymbolicPath Pkg File
-  -> GhcOptions
-splitCandCxxOptions source logger lbi bi clbi odir filename = case source of
-  CxxProgram ->
-    -- For C++ sources: reset ccOptions for GHC < 8.10, because on those
-    -- old GHCs there's no -optcxx flag — all options go through -optc.
-    -- Without this reset, C-specific flags (ccOptions) would leak into
-    -- C++ compilation via -optc, which is wrong.
-    setGppProgram $ setCcOptions $ sourcesGhcOptions logger lbi bi clbi odir filename
-  CcProgram ->
-    -- For C sources: reset cxxOptions for GHC < 8.10, because on those
-    -- old GHCs there's no -optcxx flag — all options go through -optc.
-    -- Without this reset, C++-specific flags (cxxOptions) would leak into
-    -- C compilation via -optc, which is wrong.
-    setCcProgram $ setCxxOptions $ sourcesGhcOptions logger lbi bi clbi odir filename
-  where
-    setCcOptions xxx =
-      xxx
-        { -- C compiler options: GHC >= 8.10 requires -optcxx, older requires -optc
-          -- we want to be able to support cxx-options and cc-options separately
-          -- https://gitlab.haskell.org/ghc/ghc/-/issues/16477
-          -- see example in cabal-testsuite/PackageTests/FFI/ForeignOptsCxx
-          ghcOptCcOptions =
-            ghcOptionsSince
-              (mkVersion [8, 10])
-              (compiler lbi)
-              (optimizationCFlags lbi ++ ccOptions bi)
-        }
-    setCxxOptions xxx =
-      xxx
-        { -- C++ compiler options: GHC >= 8.10 requires -optcxx, older requires -optc
-          -- we want to be able to support cxx-options and cc-options separately
-          -- https://gitlab.haskell.org/ghc/ghc/-/issues/16477
-          -- see example in cabal-testsuite/PackageTests/FFI/ForeignOptsC
-          ghcOptCxxOptions =
-            ghcOptionsSince
-              (mkVersion [8, 10])
-              (compiler lbi)
-              (optimizationCFlags lbi ++ cxxOptions bi)
-        }
-    setCcProgram xxx =
-      xxx
-        { -- We pass -pgmc to ensure that GHC respects cc-options and ld-options (#4435, #9801).
-          -- However, we deliberately restrict this flag ONLY to C and C++ source files.
-          -- We do not pass it globally (e.g., during linking or ordinary Haskell compilation)
-          -- for two reasons:
-          -- 1. Status quo: This preserves Cabal's historical behavior.
-          -- 2. GHC < 9.4 bug (https://gitlab.haskell.org/ghc/ghc/-/issues/15319): Before GHC 9.4,
-          --    passing a custom C compiler via -pgmc caused GHC to automatically disable the
-          --    -no-pie flag (which is critical during linking on auto-hardened toolchains).
-          --    Passing -pgmc globally would therefore break linking on older GHCs.
-          --    https://gitlab.haskell.org/ghc/ghc/-/merge_requests/6949 fixed this by moving
-          --    the -no-pie check to -pgml, but scoping -pgmc exclusively to C/C++ compilation
-          --    protects older GHC versions from this link-time breakage.
-          -- see example in cabal-testsuite/PackageTests/FFI/ForeignOptsPgmc
-          ghcOptCcProgram = maybeToFlag $ programPath <$> lookupProgram gccProgram (withPrograms lbi)
-        }
-    setGppProgram xxx =
-      xxx
-        { -- We explicitly pass the C++ compiler via -pgmcxx because GHC >= 9.4
-          -- does not automatically detect it from the toolchain. Without this GHC
-          -- falls back to a gcc as a C++ compiler.
-          -- Related: #11805
-          ghcOptGppProgram =
-            ghcOptionsSince
-              (mkVersion [9, 4])
-              (compiler lbi)
-              (maybeToFlag $ programPath <$> lookupProgram gppProgram (withPrograms lbi))
-        , -- For GHC < 9.4, which does not support -pgmcxx, we fall back to
-          -- passing the C++ compiler via -pgmc. This ensures C++ sources are
-          -- compiled with the correct compiler even on older GHCs.
-          -- Note: we use gppProgram (C++ compiler), NOT gccProgram (C compiler),
-          -- because this path is specifically for C++ source files.
-          -- Related: #11805
-          ghcOptCcProgram =
-            ghcOptionsBefore
-              (mkVersion [9, 4])
-              (compiler lbi)
-              (maybeToFlag $ programPath <$> lookupProgram gppProgram (withPrograms lbi))
-        }
-
-sourcesGhcOptions
-  :: VerbosityLevel
-  -> LocalBuildInfo
-  -> BuildInfo
-  -> ComponentLocalBuildInfo
-  -> SymbolicPath Pkg (Dir Artifacts)
-  -> SymbolicPath Pkg File
-  -> GhcOptions
-sourcesGhcOptions logger lbi bi clbi odir filename =
-  (componentGhcOptions logger lbi bi clbi odir)
-    { ghcOptVerbosity = toFlag (min logger Normal)
-    , ghcOptMode = toFlag GhcModeCompile
-    , ghcOptInputFiles = toNubListR [filename]
-    , ghcOptObjDir = toFlag odir
-    , ghcOptPackages = toNubListR $ mkGhcOptPackages (promisedPkgs lbi) clbi
-    , -- cpp-options apply only to .hs files; GHC ignores -optP for non-Haskell
-      -- files (and since 9.10 this behavior is explicit/enforced)
-      ghcOptCppOptions = []
-    }
-
-optimizationCFlags :: LocalBuildInfo -> [String]
-optimizationCFlags lbi =
-  ( case withOptimization lbi of
-      -- see --disable-optimization
-      NoOptimisation -> []
-      -- '*-options: -O[n]' is generally not needed. When building with
-      -- optimisations Cabal automatically adds '-O2' for * code. Setting it
-      -- yourself interferes with the --disable-optimization flag.
-      -- see https://github.com/haskell/cabal/pull/8250
-      NormalOptimisation -> ["-O2"]
-      -- see --enable-optimization
-      MaximumOptimisation -> ["-O2"]
-  )
-    ++ ( case withDebugInfo lbi of
-          NoDebugInfo -> []
-          MinimalDebugInfo -> ["-g1"]
-          NormalDebugInfo -> ["-g"]
-          MaximalDebugInfo -> ["-g3"]
-       )
-
 -- Applies options only if the GHC version is greater than or
 -- equal to the given one.
 ghcOptionsSince :: Monoid a => Version -> Compiler -> a -> a
@@ -474,15 +340,6 @@ ghcOptionsSince ver comp defOptions =
   case compilerCompatVersion GHC comp of
     Just v
       | v >= ver -> defOptions
-      | otherwise -> mempty
-    Nothing -> mempty
-
--- Applies options only if the GHC version is less than the given one.
-ghcOptionsBefore :: Monoid a => Version -> Compiler -> a -> a
-ghcOptionsBefore ver comp defOptions =
-  case compilerCompatVersion GHC comp of
-    Just v
-      | v < ver -> defOptions
       | otherwise -> mempty
     Nothing -> mempty
 

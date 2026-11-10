@@ -37,9 +37,15 @@ library
         Latti.Action
         Latti.Analysis
         Latti.Analysis.Autogen
+        Latti.Analysis.Compile
         Latti.Analysis.Component
+        Latti.Analysis.ExtraSources
+        Latti.Analysis.GhcOptions
+        Latti.Analysis.GhcStep
         Latti.Analysis.Graph
+        Latti.Analysis.Link
         Latti.Analysis.Sources
+        Latti.Analysis.UnitOptions
         Latti.Build
         Latti.BuildTools
         Latti.Cmd
@@ -161,10 +167,6 @@ library
         Distribution.Simple.Errors
         Distribution.Simple.Flag
         Distribution.Simple.GHC
-        Distribution.Simple.GHC.Build.ExtraSources
-        Distribution.Simple.GHC.Build.Link
-        Distribution.Simple.GHC.Build.Modules
-        Distribution.Simple.GHC.Build.Steps
         Distribution.Simple.GHC.Build.Utils
         Distribution.Simple.GHC.ImplInfo
         Distribution.Simple.GHC.Internal

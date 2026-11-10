@@ -1,13 +1,13 @@
 {-# LANGUAGE DataKinds #-}
 
--- | The steps of a component's build as Cabal's GHC build code decides
+-- | The steps of a component's build as Cabal's GHC build code decided
 -- them: each GHC invocation as its options record, each path as Cabal
 -- names it, relative to the package directory or absolute.
--- "Distribution.Simple.GHC.Build.Modules", @.ExtraSources@ and @.Link@
--- make them; "Latti.Analysis.Component" turns them into
--- 'Latti.Action.Step's, which hold commands (DESIGN.md §8, commands are
--- values). 'GhcOptions' goes no further than that.
-module Distribution.Simple.GHC.Build.Steps
+-- "Latti.Analysis.Compile", "Latti.Analysis.ExtraSources" and
+-- "Latti.Analysis.Link" make them; "Latti.Analysis.Component" turns them
+-- into 'Latti.Action.Step's, which hold commands (DESIGN.md §8, commands
+-- are values). 'GhcOptions' goes no further than that.
+module Latti.Analysis.GhcStep
   ( GhcStep (..)
   ) where
 

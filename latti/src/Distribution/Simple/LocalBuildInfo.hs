@@ -30,7 +30,6 @@ module Distribution.Simple.LocalBuildInfo
   , interpretSymbolicPathLBI
   , mbWorkDirLBI
   , toolVerbosity
-  , buildWays
 
     -- * Buildable package components
   , Component (..)
@@ -49,7 +48,6 @@ module Distribution.Simple.LocalBuildInfo
   , pkgBuildableComponents
   , lookupComponent
   , getComponent
-  , depLibraryPaths
   , allLibModules
 
     -- * Installation directories
@@ -61,7 +59,6 @@ module Distribution.Simple.LocalBuildInfo
   ) where
 
 import Distribution.Verbosity (VerbosityLevel (..))
-import Data.Maybe (isJust)
 
 import Distribution.Types.Component
 import Distribution.Types.ComponentLocalBuildInfo
@@ -69,11 +66,9 @@ import Distribution.Types.ComponentName
 import Distribution.Types.LocalBuildInfo
 import Distribution.Types.PackageDescription
 import Distribution.Types.PackageId
-import Distribution.Types.TargetInfo
 import Distribution.Types.UnitId
 import Distribution.Types.UnqualComponentName
 
-import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.ModuleName
 import Distribution.Package
 import Distribution.PackageDescription
@@ -86,13 +81,11 @@ import Distribution.Simple.InstallDirs hiding
   , substPathTemplate
   )
 import qualified Distribution.Simple.InstallDirs as InstallDirs
-import Distribution.Simple.PackageIndex
 import Distribution.Simple.Setup.Common
 import Distribution.Simple.Setup.Config
 import Distribution.Simple.Utils
 import Distribution.Utils.Path
 
-import Data.List (stripPrefix)
 
 -- -----------------------------------------------------------------------------
 -- Configuration information of buildable components
@@ -146,110 +139,6 @@ mbWorkDirLBI =
 toolVerbosity :: LocalBuildInfo -> VerbosityLevel
 toolVerbosity = fromFlag . setupVerbosity . configCommonFlags . configFlags
 
-
--- -----------------------------------------------------------------------------
--- A random function that has no business in this module
-
--- | Determine the directories containing the dynamic libraries of the
--- transitive dependencies of the component we are building.
---
--- When wanted, and possible, returns paths relative to the installDirs 'prefix'
-depLibraryPaths
-  :: Bool
-  -- ^ Building for inplace?
-  -> Bool
-  -- ^ Generate prefix-relative library paths
-  -> LocalBuildInfo
-  -> ComponentLocalBuildInfo
-  -- ^ Component that is being built
-  -> [FilePath]
-depLibraryPaths
-  inplace
-  relative
-  lbi@( LocalBuildInfo
-          { localPkgDescr = pkgDescr
-          , installedPkgs = installed
-          }
-        )
-  clbi =
-    let installDirs = absoluteComponentInstallDirs pkgDescr lbi (componentUnitId clbi) NoCopyDest
-        executable = case clbi of
-          ExeComponentLocalBuildInfo{} -> True
-          _ -> False
-        relDir
-          | executable = bindir installDirs
-          | otherwise = libdir installDirs
-
-        -- TODO: this is kind of inefficient
-        internalDeps =
-          [ uid
-          | (uid, _) <- componentPackageDeps clbi
-          , -- Test that it's internal
-          sub_target <- allTargetsInBuildOrder' pkgDescr lbi
-          , componentUnitId (targetCLBI sub_target) == uid
-          ]
-        internalLibs =
-          [ getLibDir (targetCLBI sub_target)
-          | sub_target <-
-              neededTargetsInBuildOrder'
-                pkgDescr
-                lbi
-                internalDeps
-          ]
-        {-
-      -- This is better, but it doesn't work, because we may be passed a
-      -- CLBI which doesn't actually exist, and was faked up when we
-      -- were building a test suite/benchmark.  See #3599 for proposal
-      -- to fix this.
-      let internalCLBIs = filter ((/= componentUnitId clbi) . componentUnitId)
-                        . map targetCLBI
-                        $ neededTargetsInBuildOrder lbi [componentUnitId clbi]
-          internalLibs = map getLibDir internalCLBIs
-      -}
-        getLibDir sub_clbi
-          | inplace = interpretSymbolicPathLBI lbi $ componentBuildDir lbi sub_clbi
-          | otherwise = dynlibdir (absoluteComponentInstallDirs pkgDescr lbi (componentUnitId sub_clbi) NoCopyDest)
-
-        -- Why do we go through all the trouble of a hand-crafting
-        -- internalLibs, when 'installedPkgs' actually contains the
-        -- internal libraries?  The trouble is that 'installedPkgs'
-        -- may contain *inplace* entries, which we must NOT use for
-        -- not inplace 'depLibraryPaths' (e.g., for RPATH calculation).
-        -- See #4025 for more details. This is all horrible but it
-        -- is a moot point if you are using a per-component build,
-        -- because you never have any internal libraries in this case;
-        -- they're all external.
-        external_ipkgs = filter is_external (allPackages installed)
-        is_external ipkg = installedUnitId ipkg `notElem` internalDeps
-        -- First look for dynamic libraries in `dynamic-library-dirs`, and use
-        -- `library-dirs` as a fall back.
-        getDynDir pkg = case Installed.libraryDynDirs pkg of
-          [] -> Installed.libraryDirs pkg
-          d -> d
-        allDepLibDirs = concatMap getDynDir external_ipkgs
-
-        -- Cabal canonicalised these here, which reads the file system;
-        -- the records' paths are used as they are.
-        allDepLibDirsC = internalLibs ++ allDepLibDirs
-
-        p = prefix installDirs
-        prefixRelative l = isJust (stripPrefix p l)
-        libPaths
-          | relative
-              && prefixRelative relDir =
-              map
-                ( \l ->
-                    if prefixRelative l
-                      then shortRelativePath relDir l
-                      else l
-                )
-                allDepLibDirsC
-          | otherwise = allDepLibDirsC
-
-     in -- For some reason, this function returns lots of duplicates. Avoid
-        -- exceeding `ARG_MAX` (the result of this function is used to populate
-        -- `LD_LIBRARY_PATH`) by deduplicating the list.
-        ordNub libPaths
 
 -- | Get all module names that needed to be built by GHC; i.e., all
 -- of these 'ModuleName's have interface files associated with them

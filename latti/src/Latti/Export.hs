@@ -71,6 +71,7 @@ import qualified Latti.Analysis.Graph as G
 import Latti.Analysis.Autogen (generatedFiles, generatedModules)
 import Latti.Analysis.Component (Discovery (..), componentActions)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
+import Latti.Analysis.UnitOptions (UnitOptions (..), unitOptions)
 import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, textArg)
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
@@ -105,6 +106,7 @@ import Distribution.System (OS (..), Platform (..))
 import Distribution.Types.BuildType (BuildType (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.ParStrat (ParStratX (..))
+import Distribution.Types.LocalBuildInfo (allTargetsInBuildOrder')
 import Distribution.Types.TargetInfo (TargetInfo (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.LogProgress (runLogProgress)
@@ -771,9 +773,17 @@ inLibraryGraph
         -- the project root, where the export runs: a committed export
         -- holds no absolute path (DESIGN.md §13). The build's bakes them
         -- absolute (§17); @<pkg>_datadir@ overrides both.
-        let lbiExport = withInstallDirTemplates (fmap (toPathTemplate . relativeToRoot ctxRoot . fromPathTemplate)) lbi
+        let exportTemplates = fmap (toPathTemplate . relativeToRoot ctxRoot . fromPathTemplate)
+            lbiExport = withInstallDirTemplates exportTemplates lbi
             pathsDirs = fmap (relativeToRoot ctxRoot) (unitInstallDirs unit)
             toolVersions = Map.fromList [(programId prog, v) | prog <- configuredPrograms progdb, Just v <- [programVersion prog]]
+
+        -- What the components' GHC options are made from: the unit, its
+        -- programs, its components, and its dependencies' providers.
+        -- Its install directories are the export's too, which a package
+        -- built whole names its own libraries' runtime paths by.
+        let options0 = unitOptions env buildSettingToolVerbosity progdb unit index (allTargetsInBuildOrder' (localPkgDescr lbi) lbi)
+            options = options0{optInstallDirs = exportTemplates (optInstallDirs options0)}
 
         -- The components, in build order.
         components <- case unitBuildStep of
@@ -799,7 +809,7 @@ inLibraryGraph
                     sources <- inventory logger (not ctxLocal) (generatedModules generated) lbi target
                     actions <-
                         either dieWithException return $
-                            componentActions numJobs distPref first discovery generated target lbiExport sources
+                            componentActions numJobs distPref first discovery generated target options lbiExport sources
                     return (target, sources, actions)
 
         -- The analysis: the configure script's known outputs, the

@@ -42,6 +42,7 @@ module Latti.Provider (
 
     -- * The projection
     localBuildInfo,
+    unitBuildOptions,
     unitDistDirectory,
     unitRecords,
 ) where
@@ -249,7 +250,7 @@ localBuildInfo
                 addExtraIncludeLibDirsFromConfigFlags (elabPkgDescription elab) configFlags
 
         -- The build options, less what the compiler cannot do.
-        let buildOptions = adjustBuildOptions compiler progdb (elabBuildOptions elab)
+        let buildOptions = unitBuildOptions env progdb unit
         traverse_
             (warnProgress . text)
             (buildOptionsAdjustmentWarnings compiler (elabBuildOptions elab) buildOptions)
@@ -376,6 +377,12 @@ localBuildInfo
             case elabPkgOrComp elab of
                 ElabPackage _ -> (toFlag (prettyShow (elabComponentId elab)), mempty)
                 ElabComponent _ -> (mempty, toFlag (elabComponentId elab))
+
+-- | A unit's build options: the plan's, less what the compiler cannot
+-- do with these programs.
+unitBuildOptions :: BuildEnvironment -> ProgramDb -> ConcreteUnit -> LBC.BuildOptions
+unitBuildOptions env progdb unit =
+    adjustBuildOptions (pkgConfigCompiler (envShared env)) progdb (elabBuildOptions (unitPlan unit))
 
 -- | Add what pkg-config said about each component's @pkgconfig-depends@
 -- to its build info, as Cabal's configure does by running pkg-config

@@ -138,9 +138,6 @@ monitors.
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
     `LocalBuildInfo` and program database: a fifth. From the analysis
     towards the planner, each step leaving the exports byte-identical:
-    - A component's GHC options made from the unit and its
-      dependencies' providers, not by Cabal's option code over a
-      `LocalBuildInfo`; an in-library unit then has none.
     - Lattice's own configured unit, made from the resolved plan and
       the package model (piece 12), in place of
       `ElaboratedConfiguredPackage` and `ProjectPlanning`'s elaboration. Whether the unit ids stay exactly as they are is
@@ -238,8 +235,9 @@ latti on the same project.
 
 **What exists.** The compile of a component is data: the `Compile` step
 of `Latti.Action` holds its command, rendered from the `GhcOptions` of
-the vendored `Distribution.Simple.GHC.Build.Steps.GhcStep`, made by
-`Latti.Analysis.Component.componentActions` from the unit's projected
+`Latti.Analysis.GhcStep.GhcStep`, made by
+`Latti.Analysis.Component.componentActions` from the unit's options
+(`Latti.Analysis.UnitOptions.unitOptions`), its projected
 `LocalBuildInfo` (`Latti.Provider.localBuildInfo`) and the inventory of
 its sources (`Latti.Analysis.Sources.inventory`). One caller makes that
 list, `Latti.Export.inLibraryGraph`, from the unit record; `latti build`
@@ -304,7 +302,7 @@ are not serialised: nothing locks `.latti/`.
   out of `Latti.Export.inLibraryGraph` the function from a concrete
   in-library unit, its providers and its programs to the
   `LocalBuildInfo` (with the configure action's `.buildinfo` merged for
-  a Configure unit), and per component, in build order, its
+  a Configure unit) and the unit's options, and per component, in build order, its
   `TargetInfo`, inventory and actions. The export, and through it the
   build, and the session (step 5) call it. A refactor: the export of this
   repository and of every fixture is unchanged, which `bootstrap-check`
@@ -348,7 +346,7 @@ are not serialised: nothing locks `.latti/`.
      must be. Nothing is compiled. Every step is the build's own action,
      so the rebuilder that skips a preprocessed module that is up to date
      applies.
-  3. *The unit file.* The `Compile` step's `GhcOptions` (the vendored
+  3. *The unit file.* The `Compile` step's `GhcOptions` (the
      `GhcStep`'s, before it is rendered) with the mode, the output
      directories, the way and its suffixes, the optimisation level, the
      job count and the verbosity removed; `-working-dir` the unit's

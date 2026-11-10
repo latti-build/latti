@@ -3006,9 +3006,16 @@ and `latti/README.md` lists every difference from cabal-install.
   flattening of a plan node into `ConfigFlags` and Cabal's
   `configureFinal`, the `setup-config` file and the inherited configure
   pipeline. While the inherited build code remains, the projection
-  produces a full `LocalBuildInfo`, because the option computation
-  `Latti.Analysis.Component` calls (`GHC.Build.Modules`, `ExtraSources`,
-  `Link`) and `Register` consume it.
+  produces a full `LocalBuildInfo`, because the inherited code
+  `Latti.Analysis.Component` and the export call (the preprocessors'
+  invocations, the generated modules, the inventory of a component's
+  sources, the configure script's invocation) and `Register` consume it.
+  A component's GHC options are not among them: its compile,
+  extra-source and link steps (`Latti.Analysis.Compile`,
+  `ExtraSources`, `Link`) read the unit's options
+  (`Latti.Analysis.UnitOptions`), made from the plan node, the build
+  environment, the unit's programs and its dependencies' providers, and
+  its components as Cabal's Backpack configure made them.
 - Configure is native (§3): units build in-library through Cabal's
   `runConfigureScript`, with the `.buildinfo` read through
   `cabal-parsing-description` and merged after the projection, which
