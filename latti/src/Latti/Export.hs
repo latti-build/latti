@@ -74,7 +74,7 @@ import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, path
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
-import Latti.Path (Rooted (..), relPath, renderRelPath, resolve)
+import Latti.Path (RelPath, Rooted (..), dropSegments, relPath, renderRelPath, resolve, segments)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
@@ -117,14 +117,14 @@ import Control.Monad.State.Strict (StateT, evalStateT, get, gets, modify', put)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import qualified Data.ByteString.Lazy as LBS
-import Data.List (dropWhileEnd, isPrefixOf)
+import Data.List (dropWhileEnd, isPrefixOf, stripPrefix)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
+import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
@@ -407,6 +407,25 @@ rootIn Roots{rootsByDirectory = Directories _ top} path =
                 under below' rest (maybe found (\root -> (root, rest) : found) here)
         _ -> found
 
+-- | The directory of the trie at an absolute directory, if any root is
+-- at it or below it.
+directoryAt :: Roots -> FilePath -> Maybe Directories
+directoryAt Roots{rootsByDirectory} dir = go rootsByDirectory (splitDirectories (dropTrailingPathSeparator (normalise dir)))
+  where
+    go d [] = Just d
+    go (Directories _ below) (seg : rest) = Map.lookup seg below >>= \d -> go d rest
+
+-- | A path below a directory of the trie, under the deepest root it lies
+-- under: the directory's own, unless one is below it on the way.
+rootBelow :: Directories -> RelPath -> Maybe (Rooted Root)
+rootBelow (Directories here below) rel = go below 0 (segments rel) (fmap (\root -> (root, 0)) here)
+  where
+    go m depth segs found = case segs of
+        seg : rest
+            | Just (Directories here' below') <- Map.lookup seg m ->
+                go below' (depth + 1) rest (maybe found (\root -> Just (root, depth + 1)) here')
+        _ -> fmap (\(root, n) -> Rooted root (dropSegments n rel)) found
+
 -- | The graph with its paths rooted: for the Ninja export.
 rootGraph :: Graph FilePath -> Graph (Rooted Root)
 rootGraph g = fmap (rootIn (graphRoots g)) g
@@ -503,6 +522,12 @@ data Context = Context
     -- ^ The dependency plugin, when the compiler can run it: what a
     -- workspace component's discovery edge runs in place of @ghc -M@.
     , ctxRoots :: Roots
+    , ctxSourceRoots :: Maybe Directories
+    -- ^ The roots at and below the unit's sources, where a relative path
+    -- of its steps lies.
+    , ctxUnitPrefix :: FilePath
+    -- ^ The unit's directory as the layout has it, with a separator: the
+    -- prefix of an absolute path of its steps under it.
     }
 
 -- | A unit's edges.
@@ -562,6 +587,8 @@ unitGraph logger root roots env settings plan provs plugin programs done unit bu
                 , ctxDataDirs = [(var, EnvSet dir) | (var, Just dir) <- dataDirsEnvironment plan]
                 , ctxPlugin = plugin
                 , ctxRoots = roots
+                , ctxSourceRoots = directoryAt roots (getSymbolicPath unitWorkDir)
+                , ctxUnitPrefix = rootLayout roots (UnitDir (installedUnitId unit)) ++ [pathSeparator]
                 }
     (edges, outputs, tests) <- case unitSetup of
         InLibrary -> inLibraryGraph logger env settings plan provs programs ctx build
@@ -843,6 +870,24 @@ unitLayout = rootLayout . ctxRoots
 rootAt :: Context -> FilePath -> Rooted Root
 rootAt = rootIn . ctxRoots
 
+-- | A path of a component's steps, rooted where it enters: Cabal's code
+-- names it relative to the package's sources, or absolute, and most of
+-- the absolute ones are under the unit's directory. Those two are rooted
+-- from the unit's own roots, a relative path under the deepest root
+-- below the sources (a package at the project root has the build
+-- directory below them); any other path by every root of the plan
+-- ('rootIn'), as is a path that climbs.
+rootStepPath :: Context -> FilePath -> Rooted Root
+rootStepPath ctx@Context{ctxSourceDir, ctxSourceRoots, ctxUnitPrefix, ctxUnit} path
+    | isAbsolute path = case stripPrefix ctxUnitPrefix path of
+        Just rest | Right rel <- relPath rest -> Rooted (UnitDir (installedUnitId ctxUnit)) rel
+        _ -> rootAt ctx path
+    | Right rel <- relPath path
+    , Just roots <- ctxSourceRoots
+    , Just rooted <- rootBelow roots rel =
+        rooted
+    | otherwise = rootAt ctx (ctxSourceDir </> path)
+
 -- | A unit's analysis: the constructor, with what the unit declared so
 -- far by path, since the inherited steps name what they read by path.
 type UnitAnalysis = StateT Declared (G.Analysis Root (Edge FilePath))
@@ -1034,7 +1079,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- The steps, their paths rooted where they enter: Cabal's code names
     -- a path relative to the package directory, or absolute.
     steps = map (fmap cabalPath . actionStep) actions
-    cabalPath = rootAt ctx . normalise . (ctxSourceDir </>)
+    cabalPath = rootStepPath ctx
     -- A path in a command, which is absolute here.
     r = resolve (unitLayout ctx)
     isBootCopy p = ".hs-boot" `isSuffixOfPath` r p

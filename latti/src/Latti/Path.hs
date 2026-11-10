@@ -16,6 +16,7 @@ module Latti.Path (
     relPath,
     relPathUnder,
     segments,
+    dropSegments,
     renderRelPath,
 
     -- * Rooted paths
@@ -71,6 +72,10 @@ relPathUnder dir path
 
 segments :: RelPath -> [String]
 segments (RelPath parts) = parts
+
+-- | The path below its first @n@ segments.
+dropSegments :: Int -> RelPath -> RelPath
+dropSegments n (RelPath parts) = RelPath (drop n parts)
 
 -- | The relative path with the platform's separator; @.@ for the
 -- directory itself.
