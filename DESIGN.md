@@ -880,14 +880,44 @@ Lattice never links the `Cabal` library, and `Cabal-syntax` parses in
 exactly one package. The places Cabal code is involved, and the rule that
 confines each:
 
-1. **Implemented. `cabal-parsing-description` depends on `Cabal-syntax`**
-   for the field grammars and the `GenericPackageDescription` type. This
-   is the only package that parses with it. Do not spread the dependency,
-   and do not reimplement the value layer unless this is revisited.
-   Whether `Cabal-syntax`'s *types* may serve as Lattice's package model
-   above this package is open (§16, item 2), and is being answered in
-   practice: the lock (§5), `latti-hackage` (item 3), `pubgrub-hs` and the
-   `latti` package all use its types.
+1. **Partial. `cabal-parsing-description` depends on `Cabal-syntax`**
+   for the field grammars and the `GenericPackageDescription` type, and
+   takes the value parsers over from it field by field. This is the only
+   package that parses with it; do not spread the dependency.
+   - **Why.** `Cabal-syntax` parses a field's value with Parsec, one
+     `Char` at a time, through parsers polymorphic in the parsing monad,
+     and builds `String`s. That costs 200 to 500 ns per byte of value
+     whatever the field, and is most of the time of parsing a `.cabal`
+     file; the field layer is under a tenth, and `FieldGrammar` itself
+     about 4% of a stanza body (latest revision of every sixth
+     package, index of 2026-11-10). There is no hot spot to fix upstream:
+     the cost is the engine.
+   - **Implemented.** `build-depends`, `exposed-modules` and
+     `other-modules` are parsed from the bytes, into `Cabal-syntax`'s
+     types, 20 to 40 times faster than the Parsec parsers and 1.7 times
+     faster end to end on the same sample. Each parser takes the syntax
+     that means the same at the file's `cabal-version` and raises no
+     warning, and leaves the rest to `Cabal-syntax`'s grammar, so the
+     result is identical on every revision in the index.
+   - **Planned.** The other fields Lattice acts on follow, in order of
+     the bytes they hold, each with the differential against
+     `Cabal-syntax` at zero. A field Lattice does not act on (`license`,
+     `tested-with`, the descriptive ones) is kept as raw text and never
+     parsed. Where Lattice's own parser and `Cabal-syntax` disagree,
+     accepting more than cabal is never a problem; accepting less, or
+     reading a value differently, is a bug.
+   - **Open.** Whether the parsers go on producing `Cabal-syntax`'s
+     types or Lattice's own is §16, item 2. Answered (b),
+     `Cabal-syntax` becomes a dependency of the differential test alone.
+     It is being answered (a) in practice: the lock (§5),
+     `latti-hackage` (item 3), `pubgrub-hs` and the `latti` package all
+     use its types.
+   - *Rejected:* fixing the cost upstream. Specialising `Cabal-syntax`'s
+     parsers would help, but leaves the `Char` stream and the `String`
+     results, and arrives with a `Cabal-syntax` release. *Rejected:* a
+     new `FieldGrammar` interpretation on a faster parser. The grammar
+     reaches its value parsers through the `Parsec` class, at Parsec's
+     own monad, so the engine cannot be swapped from outside.
 2. **The `Cabal` library is a dependency of Setup executables and of
    `latti-hooks`, and nothing else.** Lattice never links it; `latti`
    links `latti-hooks-protocol`, which does not depend on it (§3).

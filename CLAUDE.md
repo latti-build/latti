@@ -75,8 +75,11 @@ this repository:
   meaning the `Cabal` build library and `Setup.hs`. The parsers here exist for
   that reason.
 - **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
-  for the field grammars and the `GenericPackageDescription` type. Do not spread that dependency, and do not reimplement the value
-  layer unless the decision is revisited. The `latti/` prototype
+  for the field grammars and the `GenericPackageDescription` type. Do not
+  spread that dependency. The package takes the value parsers over field
+  by field, each with the differential at zero; a field Lattice does not
+  act on stays raw text, and accepting more than cabal is never a problem
+  (`DESIGN.md` §7). The `latti/` prototype
   (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7),
   are the documented exceptions; they do not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
@@ -131,7 +134,7 @@ root). `differential/` has its own `cabal.project`.
 | directory | what it is |
 |---|---|
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
-| `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar` unchanged. |
+| `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar`, with value parsers of its own for `build-depends` and the module lists. |
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
