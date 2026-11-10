@@ -23,9 +23,9 @@
 -- and copied into place; a dependency edge between units is every
 -- program-running edge of the dependent reading the dependency's
 -- @package.cache@ and db stamp ('dbStamp'). The edges are made with
--- absolute paths and 'planGraph' gives each its root ('Root');
--- 'resolveGraph' makes them absolute again for the build and the JSON,
--- and the Ninja renderer makes them relative to the project root.
+-- absolute paths, which the build and the JSON export take as they are;
+-- for the Ninja export, 'rootGraph' gives each its root ('Root'), and
+-- the renderer makes them relative to the project root.
 module Latti.Export (
     -- * The graph
     Graph (..),
@@ -43,7 +43,7 @@ module Latti.Export (
     Roots,
     rootDirectories,
     graphLayout,
-    resolveGraph,
+    rootGraph,
 
     -- * Computing it
     planGraph,
@@ -131,10 +131,10 @@ import Text.PrettyPrint (render)
 --------------------------------------------------------------------------------
 -- The graph
 
--- | The action graph of a plan, its paths of type @p@: rooted
--- ('Rooted' 'Root') as 'planGraph' makes it and the Ninja export renders
--- it, absolute ('FilePath') as 'resolveGraph' gives it to the build and
--- the JSON export.
+-- | The action graph of a plan, its paths of type @p@: absolute
+-- ('FilePath') as 'planGraph' makes it and the build and the JSON export
+-- take it, rooted ('Rooted' 'Root') as 'rootGraph' gives it to the Ninja
+-- export.
 data Graph p = Graph
     { graphRoot :: FilePath
     -- ^ The project root, absolute. A path under it is the project's and
@@ -332,8 +332,9 @@ data Program p
 -- project, its build directory, a unit's directory below that, a
 -- package's sources, or, for a file of the machine (a tool, the
 -- compiler's installation), the whole path. The edges are made from
--- absolute paths, and 'planGraph' roots each by the deepest root it lies
--- under ('rootIn'), at that one place. A component's steps are rooted by
+-- absolute paths, and 'rootGraph' roots each by the deepest root it lies
+-- under ('rootIn'), at that one place, for the export: the build takes
+-- them absolute, and has no use for their roots. A component's steps are rooted by
 -- the same rule where they enter its unit's analysis ('rootAt'), for the
 -- constructor's checks, and resolved again. Making the unit edges through
 -- the constructor, and rooted paths in the analysis itself, are the items
@@ -390,13 +391,14 @@ graphLayout :: Graph p -> Root -> FilePath
 graphLayout = rootLayout . graphRoots
 
 -- | An absolute path under the deepest root it lies under, without
--- climbing; the whole path, 'Unrooted', under none.
+-- climbing; the whole path, 'Unrooted' and normalised, under none.
 rootIn :: Roots -> FilePath -> Rooted Root
 rootIn Roots{rootsByDirectory = Directories _ top} path =
-    case [Rooted root rel | (root, rest) <- under top (splitDirectories (normalise path)) [], Right rel <- [relPath (joinPath rest)]] of
+    case [Rooted root rel | (root, rest) <- under top (splitDirectories normalised) [], Right rel <- [relPath (joinPath rest)]] of
         rooted : _ -> rooted
-        [] -> Rooted (Unrooted path) mempty
+        [] -> Rooted (Unrooted normalised) mempty
   where
+    normalised = normalise path
     -- The roots the path lies under, deepest first, each with the rest
     -- of the path below it.
     under below segs found = case segs of
@@ -405,9 +407,9 @@ rootIn Roots{rootsByDirectory = Directories _ top} path =
                 under below' rest (maybe found (\root -> (root, rest) : found) here)
         _ -> found
 
--- | The graph with its paths absolute: for the build and the JSON export.
-resolveGraph :: Graph (Rooted Root) -> Graph FilePath
-resolveGraph g = fmap (resolve (graphLayout g)) g
+-- | The graph with its paths rooted: for the Ninja export.
+rootGraph :: Graph FilePath -> Graph (Rooted Root)
+rootGraph g = fmap (rootIn (graphRoots g)) g
 
 --------------------------------------------------------------------------------
 -- Computing it
@@ -425,7 +427,7 @@ planGraph ::
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Map UnitId UnitBuild ->
-    IO (Graph (Rooted Root))
+    IO (Graph FilePath)
 planGraph logger root dist env settings plan builds = do
     let provs = providers env plan
         units =
@@ -445,20 +447,21 @@ planGraph logger root dist env settings plan builds = do
     -- tools' units copy, which it finds in their graphs (@done@).
     programs <- newProgramDbCache
     unitGraphs <-
-        foldM
-            ( \done (unit, build) -> do
-                g <- unitGraph logger root roots env settings plan provs plugin programs (Map.fromList [(installedUnitId (unitGraphUnit d), d) | d <- done]) unit build
-                return (done ++ [g])
-            )
-            []
-            units
+        reverse . snd
+            <$> foldM
+                ( \(done, gs) (unit, build) -> do
+                    g <- unitGraph logger root roots env settings plan provs plugin programs done unit build
+                    return (Map.insert (installedUnitId unit) g done, g : gs)
+                )
+                (Map.empty, [])
+                units
     -- The plugin's edges, when an edge runs it: a plan of dependencies
     -- alone has no discovery edge.
     let helpers = case plugin of
             Just Plugin{pluginReads, pluginEdges}
                 | or [any (`elem` pluginReads) (edgeImplicitInputs e) | g <- unitGraphs, e <- unitGraphEdges g] -> pluginEdges
             _ -> []
-    return . fmap (rootIn roots) $
+    return
         Graph
             { graphRoot = root
             , graphRoots = roots

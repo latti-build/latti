@@ -91,6 +91,8 @@ Rooted root p /> q = Rooted root (p <> q)
 
 infixl 5 />
 
--- | Where the path is, given where each root is.
+-- | Where the path is, given where each root is. A layout that gives each
+-- root's directory normalised gives the path normalised: a 'RelPath''s
+-- segments are, so nothing is normalised again.
 resolve :: (root -> FilePath) -> Rooted root -> FilePath
-resolve layout (Rooted root (RelPath parts)) = normalise (foldl (</>) (layout root) parts)
+resolve layout (Rooted root (RelPath parts)) = foldl (</>) (layout root) parts

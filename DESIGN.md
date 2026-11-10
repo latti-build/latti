@@ -1172,8 +1172,8 @@ constructor of its own shape, below, and no query engine.
   and hashed, with the same traces and early cutoff as the actions: one
   mechanism for every step, pure or not, as in Buck2. It is deferred,
   not rejected: it is the remedy if a no-op plan stays well above a few
-  hundred milliseconds once planning reads only the pins and the
-  analysis makes rooted paths, if the per-module split (§10) makes
+  hundred milliseconds once planning reads only the pins and the build
+  no longer roots and resolves every path, if the per-module split (§10) makes
   planning dominate a no-op build, or if a long-lived session needs to
   plan again only what changed. A cache beside the engine
   (cabal-install's `Rebuild` monad) is not the remedy; planning would
@@ -2916,9 +2916,10 @@ and `latti/README.md` lists every difference from cabal-install.
   declared at that path, or a source); the unit nodes (fetch, unpack,
   Setup phases, registration, test runs) are built by hand, and the edges
   between units are lists of paths in the export's context. Providers
-  carry no artifacts. Nodes are made with absolute paths, which are given
-  their roots in one place, by the deepest root each lies under, rather
-  than by the code that makes them; the rest of `Latti.*` holds
+  carry no artifacts. Nodes are made with absolute paths, which the build
+  takes as they are and the Ninja export gives their roots in one place,
+  by the deepest root each lies under, rather than the code that makes
+  them giving them; the rest of `Latti.*` holds
   `FilePath`s past the boundary. Commands are values (§8) for the GHC
   actions only: a preprocessor's invocation is text (`Latti.Invocation`),
   so the Ninja renderer searches its arguments for the project root, as
@@ -3000,17 +3001,16 @@ and `latti/README.md` lists every difference from cabal-install.
   plan built rather than one assembled view; nothing holds a lease on
   it, since nothing collects; there is no `--with`, and no
   `dependencies:` (§4).
-- **Planning takes seconds** (§8). The analysis makes absolute `String`
-  paths; the export roots each by the deepest root it lies under,
-  normalising and splitting it, and the build resolves each back to an
-  absolute path, normalising it again. A no-op `latti build` of this
+- **Planning takes over a second** (§8). A no-op `latti build` of this
   repository (93 packages pinned from Hackage and 5 workspace packages,
-  index state 2026-11-09T09:46:15Z) takes 2.6 s, about three quarters of
-  it planning: by profile, over a third of the run normalising paths and
-  an eighth parsing the pinned `.cabal` files. Replaced by the analysis
-  making rooted paths, and Lattice's own construction of the configured
-  target graph (§8) in place of `ProjectPlanning`'s (`PLAN.md`, "A no-op
-  plan in a few hundred milliseconds").
+  index state 2026-11-09T09:46:15Z) takes 1.3 s, about seven tenths of it
+  planning: by profile, two fifths the units' analysis, which is
+  `ProjectPlanning`'s configured units run through Cabal's build code, a
+  fifth parsing the pinned `.cabal` files, and a seventh the engine
+  normalising every path of the graph where it enters. Replaced by
+  Lattice's own construction of the configured target graph (§8) in
+  place of `ProjectPlanning`'s (`PLAN.md`, "A no-op plan in a few hundred
+  milliseconds").
 - **An action's trace is keyed by its first output and holds no digest
   of its command** (§9, §11). A trace records the digests of the files an
   action reads and writes, so a change to the command alone is seen only
