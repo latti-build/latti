@@ -3174,18 +3174,19 @@ and `latti/README.md` lists every difference from cabal-install.
   `dependencies:` (§4).
 - **Planning takes most of a second** (§8). A no-op `latti build` of
   this repository (93 packages pinned from Hackage and 5 workspace
-  packages, index state 2026-11-09T09:46:15Z) takes about 0.7 s and
-  allocates 1.7 GB, a third of the time in the garbage collector. By
-  allocation, half is making the action graph, a fifth resolving and
-  elaborating the plan (half of that reading the pinned `.cabal`
-  files), and a quarter the dry run and the engine's graph. No part of
-  the action graph stands out: paths rooted, resolved to `String`s and
-  encoded again for the engine are a sixth of the run, and Cabal's
-  `LocalBuildInfo` for each unit a twentieth. Replaced, in this order,
-  by rooted paths from the analysis to the engine's keys and by
+  packages, index state 2026-11-09T09:46:15Z) takes about 0.65 s and
+  allocates 1.6 GB, a third of the time in the garbage collector; a
+  larger allocation area makes it slower. By allocation, half is making
+  the action graph, a quarter resolving and elaborating the plan (half
+  of that reading the pinned `.cabal` files), and a quarter the dry
+  run, the engine's graph and its traces. No part of the action graph
+  stands out: the generated files, the inventory of the sources,
+  Cabal's `LocalBuildInfo` for each unit and resolving rooted paths to
+  `String`s are each about a twentieth of the run. Replaced by
   Lattice's own construction of the configured target graph (§8) in
-  place of `ProjectPlanning`'s (`PLAN.md`, "A no-op plan in a few
-  hundred milliseconds").
+  place of `ProjectPlanning`'s, and by rooted paths from the analysis
+  to the engine's keys (`PLAN.md`, "A no-op plan in a few hundred
+  milliseconds").
 - **An action's trace is keyed by its first output** (§9, §11), not by
   its action digest. The trace holds a digest of the action's command,
   its outputs and where it says what it read, beside the digests of the

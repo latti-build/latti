@@ -132,13 +132,13 @@ monitors.
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
-  takes about 0.7 s, most of it planning, with no part of it above a
-  sixth. In order, measuring after each, by allocation as well as by
-  time, which varies more:
-  - "Rooted paths in the rest of `Latti.*`" of the graph constructor,
-    below: a path rooted once, where the analysis makes it, and encoded
-    once for the engine, in place of a `String` rooted, resolved and
-    encoded again. A sixth.
+  takes about 0.65 s, most of it planning, with no part of it above an
+  eighth. Each of these is measured after it lands, by allocation as
+  well as by time, which varies more; the share is of a no-op build's
+  allocation:
+  - Reading the pinned `.cabal` files: an eighth. The package model
+    (piece 12) parses less of each, and storing it in the derived index
+    (`DESIGN.md` §16, item 18) parses none.
   - Lattice's own construction of the configured target graph in place
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
     `LocalBuildInfo` and program database: a twentieth for the
@@ -148,6 +148,10 @@ monitors.
       the package model (piece 12), in place of
       `ElaboratedConfiguredPackage` and `ProjectPlanning`'s
       elaboration. The unit ids stay exactly as they are.
+  - "Rooted paths in the rest of `Latti.*`" of the graph constructor,
+    below: a twentieth, the resolving of each rooted path to a
+    `String`. It waits for the store's relocatability, which decides
+    the engine's keys.
   - If planning still costs more than the target: planning in the
     engine (`DESIGN.md` §8, deferred).
 
