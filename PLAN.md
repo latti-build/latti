@@ -124,11 +124,22 @@ monitors.
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
-  takes 1.3 s, about seven tenths of it planning. Lattice's own
-  construction of the configured target graph in place of
-  `ProjectPlanning`'s, measuring after it, and then, if planning still
-  costs more than the target, planning in the engine (`DESIGN.md` §8,
-  deferred).
+  takes about 1.5 s, most of it planning. In order, measuring after
+  each:
+  - The analysis makes rooted paths (`DESIGN.md` §8, "Paths are
+    rooted"): a component's steps name their paths rooted, so that
+    `componentNodes` no longer roots each by the deepest root it lies
+    under, and the steps' commands are not normalised path by path: a
+    sixth of the run, by profile.
+  - The engine takes a path that is already normalised as it is, rather
+    than normalising every path of the graph again: a tenth.
+  - The command digest hashes the commands from a direct encoding, not
+    the JSON export's: a sixteenth.
+  - Lattice's own construction of the configured target graph in place
+    of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
+    `LocalBuildInfo` and program database: a fifth.
+  - If planning still costs more than the target: planning in the
+    engine (`DESIGN.md` §8, deferred).
 
 ### Before M0: the dependency plugin in `latti/`
 
