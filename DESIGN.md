@@ -142,9 +142,14 @@ dead in practice, and (initially) foreign libraries.
 
 ### The package model
 
-**Planned.** Lattice reads a `.cabal` file into a package model of its
-own: the fields Lattice acts on, and nothing else. §17 says what the
-`latti` package reads instead.
+**Partial.** Lattice reads a `.cabal` file into a package model of its
+own: the fields Lattice acts on, and nothing else. `latti-package` has
+the model and its parser for a package's name, version and
+`cabal-version`, its flags, its components with their guarded blocks,
+and of the build fields `build-depends`, `exposed-modules` and
+`other-modules`; the rest of the table below, the configuring of a
+component and the conversion at the solver's boundary are not built.
+§17 says what the `latti` package reads instead.
 
 cabal has one type for every reader, `GenericPackageDescription`: the
 solver, the builder, `cabal check` and the pretty-printer share it, so it
@@ -160,8 +165,13 @@ narrowing.
 - **Two values.** A *package*, as the file says it: identity, flags, and
   components, each a list of guarded blocks of build fields. And a
   component's *build fields* once configured: the blocks whose conditions
-  hold for one flag assignment, platform and compiler, concatenated in
-  file order. The first is what resolution and the lock read (§5); the
+  hold for one flag assignment, platform and compiler, joined in cabal's
+  order: a stanza's own fields, those of the common stanzas it imports
+  before them, then its conditionals, each the same way. Blocks join as
+  cabal joins them, field by field: most lists append, and some
+  (`build-depends`, the module and source lists, the directories) drop
+  what they already hold. The first is what resolution and the lock
+  read (§5); the
   second is what the analysis of a configured unit reads (§8).
 - **Membership.** A field is in the model if and only if Lattice's code
   reads it. A field that is not is never parsed, and a field joins the

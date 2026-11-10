@@ -6,6 +6,7 @@
 packages:
   latti-parsing
   cabal-parsing-description
+  latti-package
   latti-hackage
   latti-engine
   latti

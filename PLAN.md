@@ -94,14 +94,26 @@ Where part of a piece exists, the item says so and lists what is left.
   settles), and the Windows CI that builds with latti: CI builds and runs
   `cabal test all` on Windows, but neither the bootstrap nor
   `latti-projects` runs there ("The Windows export").
-- [ ] **12. The package model.** (`DESIGN.md` §2, §7.) Its types, the
-  configuring of a component, and its parser: a table of fields for each
-  stanza over `latti-parsing`'s field tree, with
-  `cabal-parsing-description`'s value parsers. The oracle is the
-  differential against the same projection of `Cabal-syntax`'s
-  `GenericPackageDescription`, at zero over the index. Its first reader
-  is Lattice's own configured unit (§3, the executor), and the types are
-  designed with it; the conversion to the solver's types follows.
+- [ ] **12. The package model.** (`DESIGN.md` §2, §7.) `latti-package`
+  has the types and the parser for the package's identity, its flags,
+  its components' guarded blocks, and `build-depends` and the module
+  lists; `model-differential` compares it with the same projection of
+  `Cabal-syntax`'s `GenericPackageDescription`. Each of these lands
+  with that differential at zero over the index:
+  - `buildable`, `build-tool-depends` with `build-tools`,
+    `pkgconfig-depends`, `mixins`, `setup-depends` and `build-type`:
+    with `build-depends`, all the solver reads;
+  - the rest of the build fields, by group: sources and directories
+    with the path rule, languages and extensions, options, libraries;
+  - `main-is`, a test suite's `type`, `reexported-modules`,
+    `signatures`, a library's visibility, `data-files`;
+  - the fields cabal ignores below a `cabal-version`, ignored the same;
+  - the configuring of a component, tested against cabal's own
+    flattening of the description;
+  - a Configure package's `.buildinfo`;
+  - the unknown-field warning for a workspace package;
+  - the conversion to the solver's types, and then its first reader,
+    Lattice's own configured unit (§3, the executor).
 
 ## 3. Milestones
 

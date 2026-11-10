@@ -130,13 +130,14 @@ Rules for keeping `DESIGN.md` coherent:
 
 ## Repository layout
 
-Six Haskell packages. Five form one cabal project (`cabal.project` at the
+Seven Haskell packages. Six form one cabal project (`cabal.project` at the
 root). `differential/` has its own `cabal.project`.
 
 | directory | what it is |
 |---|---|
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar`, with value parsers of its own for the largest fields. |
+| `latti-package/` | Lattice's package model (`DESIGN.md` §2): what a `.cabal` file says of the fields Lattice acts on, with each component's build fields in guarded blocks, and its parser over `latti-parsing`'s fields. Depends only on GHC boot libraries; its oracle is `model-differential` in `cabal-parsing-description`, against the same projection of `Cabal-syntax`'s description. |
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
@@ -186,7 +187,7 @@ writes the committed export back unchanged. `mise run bootstrap-cabal`
 builds it with cabal, for a machine without an export.
 
 ```console
-# from the repository root: latti-parsing, cabal-parsing-description, latti-hackage, latti-engine, latti
+# from the repository root: latti-parsing, cabal-parsing-description, latti-package, latti-hackage, latti-engine, latti
 cabal build all
 cabal test all                 # every package's test suites; no reference needed
 
@@ -209,6 +210,10 @@ cabal run latti-projects         # end-to-end: builds latti/test/projects from a
 cd cabal-parsing-description
 cabal run gpd-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 cabal run gpd-differential -- ../../cabal
+
+# package model differential test (DESIGN.md §2)
+cabal run model-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+cabal run model-differential -- ../../cabal
 
 # how often Hackage would force a universal lock to fork (DESIGN.md §5)
 cabal run platform-forks -- ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar

@@ -61,6 +61,24 @@ executable gpd-differential
         , directory
         , filepath
 
+-- Compares the package model of latti-package with the same projection of
+-- Cabal-syntax's description over a corpus (DESIGN.md §2, §7).
+executable model-differential
+    import:           warnings
+    hs-source-dirs:   test
+    default-language: Haskell2010
+    main-is:          ModelDiff.hs
+    ghc-options:      -O1 -rtsopts
+    build-depends:
+        , base
+        , bytestring
+        , Cabal-syntax
+        , cabal-parsing-description
+        , containers
+        , directory
+        , filepath
+        , latti-package
+
 -- How often Hackage packages ask for incompatible things on different
 -- platforms or compilers: the evidence behind the lock decision in
 -- DESIGN.md §5. Takes the index tarball as its argument.
