@@ -55,8 +55,7 @@ import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, 
 import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
 import Latti.Export
-import Latti.Export.Json (commandToJ, discoveredToJ)
-import Latti.Invocation (EnvValue, resolveEnvironment)
+import Latti.Invocation (EnvValue (..), resolveEnvironment)
 import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause, logWarn)
 import Latti.Console (Console, closeWindow, consoleEnv, openWindow, printAbove, suspended, windowLine)
 import Latti.Process (Lines (..), Stdio, detached, piped, runProcess, terminal, withBuildLog, withLogFile)
@@ -67,7 +66,6 @@ import Latti.Tarball (extractTarGzFile)
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Distribution.Client.FetchUtils (checkFetched, fetchPackage)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
-import qualified Distribution.Client.Utils.Json as J
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
@@ -216,18 +214,63 @@ edgeRules rt =
 
 -- | What an edge does, for its trace (DESIGN.md §11, "Self-tracking"):
 -- its commands, with their directories, environments and the bytes a
--- 'Write' writes, what it writes and where it says what it read, as the
--- JSON export spells them. A change to any of them runs the edge again.
--- The files it reads are not here: the trace holds their digests.
+-- 'Write' writes, what it writes and where it says what it read. A
+-- change to any of them runs the edge again. The files it reads are not
+-- here: the trace holds their digests.
+--
+-- The encoding is one no two edges share: a tag for each constructor,
+-- a count before each list and string, a length before each byte
+-- string. Every constructor is matched, so a new one cannot be left out.
 edgeCommandDigest :: Edge FilePath -> Digest
 edgeCommandDigest Edge{edgeCommands, edgeOutputs, edgeImplicitOutputs, edgeDiscovered} =
-    hashLazyBytes . BB.toLazyByteString . J.encodeToBuilder $
-        J.object
-            [ "commands" J..= map commandToJ edgeCommands
-            , "outputs" J..= map J.String edgeOutputs
-            , "implicit-outputs" J..= map J.String edgeImplicitOutputs
-            , "discovered" J..= map discoveredToJ edgeDiscovered
-            ]
+    hashLazyBytes . BB.toLazyByteString $
+        list command edgeCommands <> list str edgeOutputs <> list str edgeImplicitOutputs <> list discovered edgeDiscovered
+  where
+    tag :: Int -> BB.Builder
+    tag = BB.word8 . fromIntegral
+    count :: Int -> BB.Builder
+    count = BB.word64BE . fromIntegral
+    str s = count (length s) <> BB.stringUtf8 s
+    list :: (a -> BB.Builder) -> [a] -> BB.Builder
+    list f xs = count (length xs) <> foldMap f xs
+    optional f = maybe (tag 0) (\x -> tag 1 <> f x)
+    arg = str . renderArg id
+
+    command c = case c of
+        Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment, runAbsolute} ->
+            tag 0
+                <> str runDirectory
+                <> program runProgram
+                <> list arg runArguments
+                <> optional (list arg) runResponseFile
+                <> list environment runEnvironment
+                <> tag (fromEnum runAbsolute)
+        Write path bytes -> tag 1 <> str path <> count (fromIntegral (LBS.length bytes)) <> BB.lazyByteString bytes
+        Copy from to -> tag 2 <> str from <> str to
+        CopyTree from to -> tag 3 <> str from <> str to
+        Move from to -> tag 4 <> str from <> str to
+        RemoveFile path -> tag 5 <> str path
+        RemoveTree path -> tag 6 <> str path
+        Touch path -> tag 7 <> str path
+        Stamp path -> tag 8 <> str path
+        Fetch{fetchUrl, fetchSha256, fetchTo} -> tag 9 <> str fetchUrl <> optional str fetchSha256 <> str fetchTo
+        Unpack{unpackTarball, unpackInto, unpackExclude} -> tag 10 <> str unpackTarball <> str unpackInto <> optional str unpackExclude
+        MakefileDyndep{dyndepMakefile, dyndepDirectory, dyndepTargets, dyndepTo, dyndepDepfile} ->
+            tag 11 <> str dyndepMakefile <> str dyndepDirectory <> list str dyndepTargets <> str dyndepTo <> str dyndepDepfile
+
+    program p = case p of
+        Tool name path -> tag 0 <> str name <> str path
+        Path path -> tag 1 <> str path
+
+    environment (name, value) =
+        str name <> case value of
+            EnvSet s -> tag 0 <> str s
+            EnvPrependPath dirs -> tag 1 <> list str dirs
+            EnvAppendWords ws -> tag 2 <> str ws
+
+    discovered d = case d of
+        Depfile file dir -> tag 0 <> str file <> str dir
+        InterfaceDumps{dumpsMakefile, dumpsDirectory, dumpsRunDirectory} -> tag 1 <> str dumpsMakefile <> str dumpsDirectory <> str dumpsRunDirectory
 
 -- | The engine's graph: every unit's edges and the helpers' (the
 -- dependency plugin's). The fetch and unpack edges are left out (above).

@@ -10,8 +10,6 @@
 -- elsewhere.
 module Latti.Export.Json (
     encodeGraph,
-    commandToJ,
-    discoveredToJ,
 ) where
 
 import Latti.Analysis (unitSteps)

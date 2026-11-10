@@ -126,15 +126,6 @@ monitors.
   the departure is in §17). A no-op `latti build` of this repository
   takes about 1.5 s, most of it planning. In order, measuring after
   each:
-  - The analysis makes rooted paths (`DESIGN.md` §8, "Paths are
-    rooted"): a component's steps name their paths rooted, so that
-    `componentNodes` no longer roots each by the deepest root it lies
-    under, and the steps' commands are not normalised path by path: a
-    sixth of the run, by profile.
-  - The engine takes a path that is already normalised as it is, rather
-    than normalising every path of the graph again: a tenth.
-  - The command digest hashes the commands from a direct encoding, not
-    the JSON export's: a sixteenth.
   - Lattice's own construction of the configured target graph in place
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
     `LocalBuildInfo` and program database: a fifth.
@@ -194,9 +185,11 @@ a finding to explain, not to accept.
   engine's suite over a toy graph shows the error.
 - [ ] **Rooted paths in the rest of `Latti.*`** (CLAUDE.md, "Paths carry
   their root"). The analysis makes rooted paths itself, in place of
-  `rootIn`, which roots each path by the deepest root it lies under
-  because Cabal's code names the unit's build directory relative to the
-  package, like its sources. The inventory (`Latti.Analysis.Sources`)
+  `componentNodes` rooting each step's path where it enters, from the
+  unit's own roots (`rootStepPath`), and `rootGraph` rooting every path
+  of the graph for the Ninja export by the deepest root it lies under
+  (`rootIn`), because Cabal's code names the unit's build directory
+  relative to the package, like its sources. The inventory (`Latti.Analysis.Sources`)
   leaves `SymbolicPath` with it; its reader is the vendored code, which
   would only turn rooted paths back. The other modules that hold a
   `FilePath` past the boundary: `Latti.Build`'s interpreter,

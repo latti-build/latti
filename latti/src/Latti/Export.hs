@@ -334,9 +334,10 @@ data Program p
 -- compiler's installation), the whole path. The edges are made from
 -- absolute paths, and 'rootGraph' roots each by the deepest root it lies
 -- under ('rootIn'), at that one place, for the export: the build takes
--- them absolute, and has no use for their roots. A component's steps are rooted by
--- the same rule where they enter its unit's analysis ('rootAt'), for the
--- constructor's checks, and resolved again. Making the unit edges through
+-- them absolute, and has no use for their roots. A component's steps are
+-- rooted by the same rule where they enter its unit's analysis, from the
+-- unit's own roots ('rootStepPath'), for the constructor's checks, and
+-- resolved again. Making the unit edges through
 -- the constructor, and rooted paths in the analysis itself, are the items
 -- "The units through it" and "Rooted paths in the rest of @Latti.*@" of
 -- PLAN.md, "Before M0: the graph constructor".

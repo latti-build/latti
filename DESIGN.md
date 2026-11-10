@@ -3003,11 +3003,13 @@ and `latti/README.md` lists every difference from cabal-install.
   `dependencies:` (§4).
 - **Planning takes over a second** (§8). A no-op `latti build` of this
   repository (93 packages pinned from Hackage and 5 workspace packages,
-  index state 2026-11-09T09:46:15Z) takes 1.3 s, about seven tenths of it
-  planning: by profile, two fifths the units' analysis, which is
-  `ProjectPlanning`'s configured units run through Cabal's build code, a
-  fifth parsing the pinned `.cabal` files, and a seventh the engine
-  normalising every path of the graph where it enters. Replaced by
+  index state 2026-11-09T09:46:15Z) takes about 1.5 s, most of it
+  planning: by profile, a fifth Cabal's build code run for each of
+  `ProjectPlanning`'s configured units (its `LocalBuildInfo`, its
+  program database, the inventory of its sources), a fifth the graph
+  constructor making the components' nodes, and a fifth parsing the
+  pinned `.cabal` files; the dry run and the engine's graph take a
+  sixth. Replaced by
   Lattice's own construction of the configured target graph (§8) in
   place of `ProjectPlanning`'s (`PLAN.md`, "A no-op plan in a few hundred
   milliseconds").
