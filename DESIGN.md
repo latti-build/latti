@@ -654,8 +654,8 @@ on GHC 9.12.4.
 be committed. It is the committed subset of the resolved plan, not a
 serialisation of the configured target graph: the configured graph also
 holds the toolchain, target platform and profile (§8), which differ
-between machines sharing one lock. The resolved plan is to be a key of
-the build (§11, planned).
+between machines sharing one lock. The lock is the one thing resolution
+keeps between runs: every run plans again from it (§8).
 
 - **What it records.** A header: lock format version, compiler version,
   declared platforms, index state (and the snapshot with its hash, once
@@ -713,6 +713,20 @@ the solver's unit ids: each fixture, planned again from its lock with
 `--locked`, finds the solver's build up to date. Both paths sort each
 package's dependency lists, since the solver's order is an accident of its
 search and the configure arguments of a `Setup` build follow it.
+
+**Planned. With a lock, planning reads only what the lock pins.** Each
+locked package version's entries in the index are found through a lookup
+by name and version, which reads that version's entries and no other
+package's. The pinned revision must be the newest of them at the lock's
+index state, and its `.cabal` file must have the pinned hash, so an index
+that disagrees with a pin is refused (below). The index
+state is checked against the newest entry of the local index alone. The
+whole index is read only when the solver runs: with no lock, and around
+a lock that does not fit (below). Planning from a lock then costs what
+the plan holds, not what Hackage holds, which is what lets every run plan
+again (§8). cargo reads only the index files of the crates its lock
+names; uv reads no index when its lock satisfies the project. §17 says
+what the `latti` package does instead.
 
 **Implemented. A lock that does not fit the project is solved around**, as
 cargo and uv do. Planning from the lock names each mismatch (a dependency
@@ -1108,8 +1122,12 @@ The empty C source costs one trivial C compile per `.chs` module that
 needs no wrapper.
 
 **The planner is a plain function** of the concrete plan and the build
-environment; it is not incremental. The plan is cheap to recompute, and
-incrementality belongs to the executor (§11). What the inherited build
+environment; it is not incremental. Every run plans again, as cargo and
+Go do, so planning has to be cheap: with a lock, its cost grows with the
+plan, not with the index (§5), and a no-op plan of this repository is to
+take a few hundred milliseconds (§17 says what the `latti` package
+takes). Incrementality
+belongs to the executor (§11). What the inherited build
 code read from the file system while deciding what to run is classified
 once into three kinds, none of them an action's business: a *planning
 query*, resolved before the graph is built and recorded as a plan field
@@ -1133,11 +1151,29 @@ constructor of its own shape, below, and no query engine.
   the lock is the solver's output, §5, and a workspace unit's id has no
   source hash), cheap (the project file and the `.cabal` files), or a
   toolchain probe, which wants one memo keyed by the installation
-  fingerprint (§10), not an engine. If planning time is ever measured to
-  matter, the first remedy is a trace entry per unit's analysis, keyed by
-  the digest of its plan node and the environment fingerprint, in the
-  executor's own trace database (§11): analysis as a cached action, with
-  no second mechanism.
+  fingerprint (§10), not an engine. Planning is linear in the plan's
+  units, and what a no-op spends on planning goes to reading what the
+  lock already pins (§5) and to how paths are represented: costs that
+  making planning cheap removes, where a cache would only hide them.
+  Planning again every run is also the simplest self-tracking (§11):
+  nothing kept between runs can go stale. cargo and Go plan from scratch
+  on every run; Buck2 and Bazel keep planning in their engines (DICE,
+  Skyframe) because their analysis is user-written rules over hundreds of
+  thousands of targets, held by a daemon, which Lattice's closed set of
+  rules and plans of hundreds of units are not.
+
+  *Deferred: planning in the executor's engine.* Each step of planning
+  (the project file and each `.cabal` file parsed, the plan, each unit's
+  analysis, the graph) a key whose value is a Haskell value, serialised
+  and hashed, with the same traces and early cutoff as the actions: one
+  mechanism for every step, pure or not, as in Buck2. It is deferred,
+  not rejected: it is the remedy if a no-op plan stays well above a few
+  hundred milliseconds once planning reads only the pins and the
+  analysis makes rooted paths, if the per-module split (§10) makes
+  planning dominate a no-op build, or if a long-lived session needs to
+  plan again only what changed. A cache beside the engine
+  (cabal-install's `Rebuild` monad) is not the remedy; planning would
+  move into the engine, with no second mechanism.
 - **Implemented. Edges are paths.** A node's inputs and outputs are paths,
   and the graph is the producer-of-path relation over them, which is
   Ninja's and Buck2's shape and what the export (§13) proved complete. A
@@ -1702,9 +1738,11 @@ Lattice is **cloud Shake**:
 **Consequences.**
 
 - **Planned.** Keys are a closed, typed sum, serialisable and stable
-  across runs: module interface, module object, unit library, resolved
-  plan, downloaded tarball, index state, toolchain fingerprint, the
-  `.cabal` file itself.
+  across runs: module interface, module object, unit library, downloaded
+  tarball. The toolchain fingerprint is an input of every action digest
+  (§9), not a key. Planning's steps are not keys; they
+  would become keys only if planning moved into the engine (§8,
+  deferred).
 - **Partial.** Values hash. Interfaces hash by GHC's own ABI hash stored
   in the `.hi` file, so early cutoff agrees with GHC's recompilation
   logic. Objects hash by content. Built: every output hashes by content.
@@ -1713,12 +1751,14 @@ Lattice is **cloud Shake**:
   `.o` and their dynamic twins. The engine keys the action, not the
   file, and maps each output to its one producer, which is the paper's
   `multi` partition.
-- **Planned.** Self-tracking: the `.cabal` file, project file and
-  toolchain are input keys; the task producing a unit's build tasks
-  fetches and parses the `.cabal` file (the monadic self-tracking variant).
-- **Planned.** Everything is a key, including resolution: the resolved
-  plan is a value and `latti.lock` is its committed subset (§5);
-  downloading a tarball is a task; the index state is an input.
+- **Partial.** Self-tracking: every run plans again from the `.cabal`
+  files, the project file, the lock and the toolchain (§8), and what they
+  decide reaches each action through its command and its inputs, which
+  name its output (the action digest of §9). A change to any of them
+  rebuilds what it changes and nothing else. Built: planning again every
+  run. Missing: the command in the action's identity (§17).
+- **Implemented.** Resolution keeps one value between runs, `latti.lock`
+  (§5), and every run plans from it.
 - **Implemented.** The module graph is recorded as a value the build
   depends on, never as ambient state, so adding an import is visible
   immediately.
@@ -1798,7 +1838,8 @@ executor").
   the engine and Ninja cannot disagree about the graph.
 - *Constructive traces, one per action.* A trace holds the digests of the
   static inputs, the discovered inputs with their digests, and the
-  digests of the outputs; lookup is the two-step one above. A dependent's
+  digests of the outputs; lookup is the two-step one above, under the
+  action's digest (§9; §17 says what the `latti` package keys it by). A dependent's
   trace holds its producer's output digest (by content; an interface by
   its ABI hash once interfaces hash that way, above), which is early
   cutoff.
@@ -2481,8 +2522,8 @@ this list; `PLAN.md` holds the steps.
   compile options, interactive; the `Setup.hs` of a Simple or Configure
   package is an error saying Lattice does not use it, since there is no
   `Cabal` in its plan to compile it against (§3); any other file gets the
-  `latti run ghci` environment. A no-op plan of this repository takes
-  about 0.5 s, and HLS asks once per session, not per edit.
+  `latti run ghci` environment. HLS asks once per session, not per edit,
+  so a session pays for one plan (§8).
 - *Experiments (GHC 9.12.2, HLS 2.14.0.0)*, on this repository's
   `latti-parsing` and `cabal-parsing-description` libraries, with unit
   files made by hand from `latti plan --format json`. GHC typechecks the
@@ -2581,7 +2622,8 @@ package has not verified.
 keeps them possible); Lattice installing GHC
 itself;
 hpack; a native project file; snapshots; remote cache and remote
-execution; the items in §5's "reopen when" table.
+execution; planning in the executor's engine (§8); the items in §5's
+"reopen when" table.
 
 ## 16. Open questions
 
@@ -2954,6 +2996,25 @@ and `latti/README.md` lists every difference from cabal-install.
   plan built rather than one assembled view; nothing holds a lease on
   it, since nothing collects; there is no `--with`, and no
   `dependencies:` (§4).
+- **Planning takes seconds** (§5, §8). With a lock, it reads the whole
+  index at the lock's index state through the inherited `IndexUtils`,
+  where §5 reads only the pinned versions' entries. The analysis makes
+  absolute `String` paths; the export roots each by the deepest root it
+  lies under, normalising and splitting it, and the build resolves each
+  back to an absolute path, normalising it again. A no-op `latti build`
+  of this repository (93 packages pinned from Hackage and 5 workspace
+  packages, index state 2026-11-09T09:46:15Z) takes 3 to 4 s, about four
+  fifths of it planning: a third of the run reading the index, a quarter
+  normalising paths. Replaced by reading only the pins, the analysis
+  making rooted paths, and Lattice's own construction of the configured
+  target graph (§8) in place of `ProjectPlanning`'s (`PLAN.md`, "A no-op
+  plan in a few hundred milliseconds").
+- **An action's trace is keyed by its first output and holds no digest
+  of its command** (§9, §11). A trace records the digests of the files an
+  action reads and writes, so a change to the command alone is seen only
+  where it also changes a path, as a unit's configuration does through
+  the unit id, which hashes it and names the unit's directory. Replaced
+  by the action digest of the store (§9).
 - **HTTP goes through cabal-install's transports**
   (`Distribution.Client.HttpUtils`: `curl`, `wget` or `powershell` on
   `PATH`, then plain HTTP), against §5. Replacing it is a plank like any

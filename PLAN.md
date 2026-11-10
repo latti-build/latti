@@ -122,11 +122,21 @@ monitors.
 
 - [ ] **The rest of a test run.** The package log of a test run and the
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
-- [ ] **Where an up-to-date build spends its time.** On the `with-split`
-  fixture, up to date, `latti build` takes 2.8 s when it probes the
-  toolchain and 1.5 s when it reads the probe from
-  `.latti/cache/toolchain`. Measure the rest: the index read, the
-  graph, the traces.
+- [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
+  the departure is in §17). A no-op `latti build` of this repository
+  takes 3 to 4 s, about four fifths of it planning. In order, measuring
+  after each:
+  - With a lock, read only the pinned versions' entries of the index,
+    checking each pin's revision and hash (`DESIGN.md` §5), in place of
+    `IndexUtils` reading the whole index: a third of the run.
+  - The analysis makes rooted paths, so that neither the export's
+    rooting nor the build's resolving normalises every path (`DESIGN.md`
+    §8, "Paths are rooted"): a quarter of the run. `planGraph` assembles
+    the units' graphs in linear time.
+  - If planning still costs more than the target: Lattice's own
+    construction of the configured target graph in place of
+    `ProjectPlanning`'s, and then planning in the engine (`DESIGN.md` §8,
+    deferred).
 
 ### Before M0: the dependency plugin in `latti/`
 
