@@ -17,10 +17,13 @@ warnings.
 
 ## What it reads
 
-The package's name, version and `cabal-version`; its flags; its
-libraries, executables, test suites and benchmarks; and of their build
-fields `build-depends`, `exposed-modules` and `other-modules`. The other
-fields of `DESIGN.md` §2 are not read yet (`PLAN.md`, piece 12).
+The package's name, version, `cabal-version` and `build-type`; the
+`setup-depends` of its `custom-setup` stanza; its flags; its libraries,
+executables, test suites and benchmarks; and of their build fields
+`buildable`, `build-depends`, `build-tool-depends` (with the legacy
+`build-tools`), `pkgconfig-depends`, `mixins`, `exposed-modules` and
+`other-modules`. The other fields of `DESIGN.md` §2 are not read yet
+(`PLAN.md`, piece 12).
 
 ## Is it the same as cabal?
 
@@ -38,8 +41,8 @@ $ cabal run model-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.
 
 $ cabal run model-differential -- ../../cabal
 
-  refused by Cabal-syntax, read by the model: 175
-  refused by both: 98
+  refused by Cabal-syntax, read by the model: 161
+  refused by both: 112
   same: 6807
 ```
 
@@ -52,5 +55,12 @@ The 31 that differ are revisions `Cabal-syntax` reads only after
 patching the bytes, by checksum
 (`Distribution.PackageDescription.Quirks`): files with a field name
 without its dash, a `\DEL` character, an operator glued to the next. The
-model has no such table, so it refuses 26 of them and reads 5 as they
-were written.
+model has no such table (`DESIGN.md` §2, *Rejected*), so it refuses 26
+of them and reads 5 as they were written.
+
+Two things are compared after a translation, because cabal does not keep
+what was written. A legacy `build-tools` entry is a build tool
+dependency in the model, by Lattice's own rule, which the test applies
+to cabal's side too. And before `cabal-version: 3.0` cabal keeps a
+`pkg-config` range as intervals, where the model keeps its operators;
+the test hands the model's range to cabal for the intervals.

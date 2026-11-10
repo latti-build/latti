@@ -95,14 +95,11 @@ Where part of a piece exists, the item says so and lists what is left.
   `cabal test all` on Windows, but neither the bootstrap nor
   `latti-projects` runs there ("The Windows export").
 - [ ] **12. The package model.** (`DESIGN.md` §2, §7.) `latti-package`
-  has the types and the parser for the package's identity, its flags,
-  its components' guarded blocks, and `build-depends` and the module
-  lists; `model-differential` compares it with the same projection of
+  has the types and the parser for the package's identity, its build
+  type and flags, its components' guarded blocks, what resolution reads
+  of them and the module lists; `model-differential` compares it with the same projection of
   `Cabal-syntax`'s `GenericPackageDescription`. Each of these lands
   with that differential at zero over the index:
-  - `buildable`, `build-tool-depends` with `build-tools`,
-    `pkgconfig-depends`, `mixins`, `setup-depends` and `build-type`:
-    with `build-depends`, all the solver reads;
   - the rest of the build fields, by group: sources and directories
     with the path rule, languages and extensions, options, libraries;
   - `main-is`, a test suite's `type`, `reexported-modules`,

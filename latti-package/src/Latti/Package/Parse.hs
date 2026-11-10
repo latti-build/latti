@@ -47,24 +47,39 @@ parsePackage input = do
   spec <- specVersion input header
   name <- required "name" packageNameValue header
   version <- required "version" versionValue header
-  stanzas <- parseStanzas spec sections
+  let executables = Set.fromList [SBS.toShort n | Section (Name _ "executable") [arg] _ <- sections, n <- sectionArgBytes arg]
+      PackageName self = name
+  stanzas <- parseStanzas Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} sections
   let mainLibraries = [() | StanzaComponent (Library MainLibrary) _ <- stanzas]
   when (length mainLibraries > 1) $ Left "more than one main library"
   let components = [Component kind (blocks tree) | StanzaComponent kind tree <- stanzas]
-      rewritten
-        | spec >= SpecVersion [3, 4] = components
-        | otherwise = map (ownSublibraries name components) components
+      -- The last custom-setup stanza is the one cabal keeps.
+      setup = listToMaybe (reverse [deps | StanzaSetup deps <- stanzas])
+      (ownDependency, ownComponent)
+        | spec >= SpecVersion [3, 4] = (\dep -> [dep], id)
+        | otherwise = ownSublibraries name components
+  buildType <- case lastValue "build-type" header of
+    Just value -> maybe (Left ("malformed build-type: " ++ B8.unpack value)) Right (buildTypeValue value)
+    Nothing
+      | spec >= SpecVersion [2, 2] && null [() | StanzaSetup _ <- stanzas] -> Right Simple
+      | otherwise -> Right Custom
   Right
     Package
       { packageName = name
       , packageVersion = version
       , packageSpecVersion = spec
+      , packageBuildType = buildType
+      , packageSetupDepends = fmap (concatMap ownDependency) setup
       , packageFlags = [flag | StanzaFlag flag <- stanzas]
-      , packageComponents = rewritten
+      , packageComponents = map ownComponent components
       }
   where
     isField Field{} = True
     isField Section{} = False
+    sectionArgBytes arg = case arg of
+      SecArgName _ n -> [n]
+      SecArgStr _ n -> [n]
+      SecArgOther _ _ -> []
 
 -- | The last value of a field among these, read whole. cabal takes the
 -- last of a field given more than once.
@@ -209,6 +224,18 @@ specOf v
 data Stanza
   = StanzaComponent ComponentKind Tree
   | StanzaFlag FlagDeclaration
+  | -- | A @custom-setup@ stanza's @setup-depends@.
+    StanzaSetup [Dependency]
+
+-- | What reading a stanza's fields needs of the rest of the file.
+data Scope = Scope
+  { scopeSpec :: SpecVersion
+  , scopeSelf :: SBS.ShortByteString
+  -- ^ The package's name.
+  , scopeExecutables :: Set.Set SBS.ShortByteString
+  -- ^ Its executables, whatever their conditions: a legacy build tool
+  -- of such a name is that executable.
+  }
 
 -- | A stanza's body: its own fields, and its conditionals in order, each
 -- with what holds when it does and when it does not.
@@ -222,10 +249,10 @@ type Commons = Map.Map B.ByteString Tree
 -- | Every section, left to right: a common stanza is in scope for the
 -- sections after it, and may import the ones before it. A field after the
 -- first section is ignored, as cabal ignores it.
-parseStanzas :: SpecVersion -> [Field Position] -> Either String [Stanza]
-parseStanzas spec = go Map.empty
+parseStanzas :: Scope -> [Field Position] -> Either String [Stanza]
+parseStanzas scope = go Map.empty
   where
-    commonStanzas = spec >= SpecVersion [2, 2]
+    commonStanzas = scopeSpec scope >= SpecVersion [2, 2]
 
     go _ [] = Right []
     go commons (Field{} : rest) = go commons rest
@@ -235,7 +262,7 @@ parseStanzas spec = go Map.empty
             then go commons rest
             else do
               key <- stanzaName args
-              tree <- stanzaTree spec commons False body
+              tree <- stanzaTree scope commons False body
               when (Map.member key commons) $ Left ("duplicate common stanza: " ++ B8.unpack key)
               go (Map.insert key tree commons) rest
       | name == "library" && null args = component (Library MainLibrary) True
@@ -247,16 +274,18 @@ parseStanzas spec = go Map.empty
           key <- stanzaName args
           flag <- flagDeclaration key body
           (StanzaFlag flag :) <$> go commons rest
-      -- foreign-library is not in the model (DESIGN.md §15), nor are
-      -- custom-setup and source-repository yet; any other is no section
-      -- of cabal's.
+      | name == "custom-setup" && null args = do
+          deps <- concat <$> traverse (\v -> maybe (Left ("malformed setup-depends: " ++ B8.unpack v)) Right (dependencies v)) [fieldValue ls | Field (Name _ "setup-depends") ls <- body]
+          (StanzaSetup deps :) <$> go commons rest
+      -- foreign-library is not in the model (DESIGN.md §15), nor is
+      -- source-repository; any other is no section of cabal's.
       | otherwise = go commons rest
       where
         named kind library = do
           key <- stanzaName args
           component (kind (ComponentName (SBS.toShort key))) library
         component kind library = do
-          tree <- stanzaTree spec commons library body
+          tree <- stanzaTree scope commons library body
           (StanzaComponent kind tree :) <$> go commons rest
 
 -- | The one argument that names a stanza.
@@ -284,11 +313,12 @@ flagDeclaration key body = do
 -- stanzas it imports merged in. An @import@ counts at the top of the
 -- stanza, and from @cabal-version: 3.0@ at the top of each conditional's
 -- body; anywhere else cabal drops it, and so does this.
-stanzaTree :: SpecVersion -> Commons -> Bool -> [Field Position] -> Either String Tree
-stanzaTree spec commons library body0 = do
+stanzaTree :: Scope -> Commons -> Bool -> [Field Position] -> Either String Tree
+stanzaTree scope commons library body0 = do
   (body, imported) <- takeImports body0
   merge imported <$> node body
   where
+    spec = scopeSpec scope
     commonStanzas = spec >= SpecVersion [2, 2]
     nestedImports = spec >= SpecVersion [3, 0]
     elifs = spec >= SpecVersion [2, 2]
@@ -312,7 +342,7 @@ stanzaTree spec commons library body0 = do
     node fields0 = do
       (fields, imported) <-
         if nestedImports then takeImports fields0 else Right (filter (not . isImport) fields0, [])
-      here <- buildFields library [(n, fieldValue ls) | Field (Name _ n) ls <- fields]
+      here <- buildFields scope library [(n, fieldValue ls) | Field (Name _ n) ls <- fields]
       branches <- concat <$> traverse conditionals (sectionRuns fields)
       Right (merge imported (Tree here branches))
 
@@ -356,10 +386,45 @@ sectionRuns = filter (not . null) . go []
 
 -- | The build fields among a body's fields. A field given more than once
 -- adds up, in order; a field the model does not have is skipped.
-buildFields :: Bool -> [(B.ByteString, B.ByteString)] -> Either String BuildFields
-buildFields library = foldM add mempty
+--
+-- The legacy @build-tools@ are read as build tool dependencies, after
+-- those of @build-tool-depends@ in a block, wherever each was written.
+-- @mixins@ exists from @cabal-version: 2.0@, and cabal ignores it in an
+-- older file.
+buildFields :: Scope -> Bool -> [(B.ByteString, B.ByteString)] -> Either String BuildFields
+buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} library fields = do
+  (fs, legacy) <- foldM add (mempty, []) fields
+  Right fs{buildToolDepends = buildToolDepends fs ++ mapMaybe tool legacy}
   where
-    add fs (name, value)
+    -- A legacy tool is one of the package's own executables, or one of
+    -- the tools known to be the executable of a package of its name.
+    tool (t, range)
+      | t `Set.member` executables = Just (ExeDependency (PackageName self) (ComponentName t) range)
+      | t `elem` knownTools = Just (ExeDependency (PackageName t) (ComponentName t) range)
+      | otherwise = Nothing
+    knownTools = ["hscolour", "haddock", "happy", "alex", "hsc2hs", "c2hs", "cpphs", "hspec-discover"]
+
+    add (fs, legacy) (name, value)
+      | name == "build-tools" = do
+          tools <- parsed legacyTools
+          Right (fs, legacy ++ tools)
+      | otherwise = flip (,) legacy <$> add' fs (name, value)
+      where
+        parsed p = maybe (Left ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)) Right (p value)
+
+    add' fs (name, value)
+      | name == "buildable" = do
+          b <- parsed boolean
+          Right fs{buildable = b}
+      | name == "build-tool-depends" = do
+          deps <- parsed exeDependencies
+          Right fs{buildToolDepends = buildToolDepends fs ++ deps}
+      | name == "pkgconfig-depends" = do
+          deps <- parsed (pkgconfigDependencies (spec >= SpecVersion [3, 0]))
+          Right fs{pkgconfigDepends = pkgconfigDepends fs ++ deps}
+      | name == "mixins" && spec >= SpecVersion [2, 0] = do
+          ms <- parsed mixinList
+          Right fs{mixins = mixins fs ++ ms}
       | name == "build-depends" = do
           deps <- parsed dependencies
           Right fs{buildDepends = buildDepends fs ++ deps}
@@ -398,10 +463,20 @@ blocks = go []
 -- say which. Such a dependency becomes one on the package's sublibrary;
 -- if it names other libraries of that name too, those stay a dependency
 -- on the other package.
-ownSublibraries :: PackageName -> [Component] -> Component -> Component
-ownSublibraries package components component =
-  component{componentBlocks = [Guarded c fs{buildDepends = concatMap rewrite (buildDepends fs)} | Guarded c fs <- componentBlocks component]}
+-- A mixin of such a name is rewritten likewise.
+--
+-- Returns the rewrite of a dependency, for @setup-depends@, and of a
+-- component.
+ownSublibraries :: PackageName -> [Component] -> (Dependency -> [Dependency], Component -> Component)
+ownSublibraries package components = (rewrite, component)
   where
+    component c =
+      c{componentBlocks = [Guarded g fs{buildDepends = concatMap rewrite (buildDepends fs), mixins = map mixin (mixins fs)} | Guarded g fs <- componentBlocks c]}
+
+    mixin (Mixin (PackageName pn) MainLibrary provides requires)
+      | pn `Set.member` sublibraries = Mixin package (SubLibrary (ComponentName pn)) provides requires
+    mixin m = m
+
     sublibraries = Set.fromList (mapMaybe sublibrary components)
     sublibrary c = case componentKind c of
       Library (SubLibrary (ComponentName n)) -> Just n

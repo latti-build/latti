@@ -145,10 +145,14 @@ dead in practice, and (initially) foreign libraries.
 **Partial.** Lattice reads a `.cabal` file into a package model of its
 own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for a package's name, version and
-`cabal-version`, its flags, its components with their guarded blocks,
-and of the build fields `build-depends`, `exposed-modules` and
-`other-modules`; the rest of the table below, the configuring of a
-component and the conversion at the solver's boundary are not built.
+`cabal-version`, its `build-type` and `setup-depends`, its flags, its
+components with their guarded blocks, and of the build fields what
+resolution reads (`buildable`, `build-depends`, `build-tool-depends`,
+`pkgconfig-depends`, `mixins`) and the module lists; the rest of the
+table below, the configuring of a component and the conversion at the
+solver's boundary are not built. It reads every revision in the Hackage
+index (2026-11-09) as `Cabal-syntax` does, but 31 that `Cabal-syntax`
+patches before reading.
 §17 says what the `latti` package reads instead.
 
 cabal has one type for every reader, `GenericPackageDescription`: the
@@ -252,6 +256,12 @@ directories, `hmatrix` at OpenBLAS, `vulkan` at `/usr/local/lib`. 17 of
 them had an upload or a revision in 2022 or later, and 7 declare
 `cabal-version: 3.0` or later.
 
+- *Rejected:* `Cabal-syntax`'s table of patches for published files it
+  could not otherwise read (a field name without its dash, a `\DEL`
+  character, an operator glued to the next), applied by checksum. It
+  covers 31 old revisions of the index, of which the model refuses 26
+  and reads 5 as they were written, and it needs an MD5 and the patches
+  carried for good.
 - *Rejected:* `Cabal-syntax`'s types as the model. They are what the
   inherited code reads, so nothing would need converting; but every
   field is then parsed for every reader, text is `String`, the known

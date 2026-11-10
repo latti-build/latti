@@ -92,6 +92,8 @@ difference a b
   | packageName a /= packageName b = ["name: " ++ show (packageName a) ++ " /= " ++ show (packageName b)]
   | packageVersion a /= packageVersion b = ["version: " ++ show (packageVersion a) ++ " /= " ++ show (packageVersion b)]
   | packageSpecVersion a /= packageSpecVersion b = ["cabal-version: " ++ show (packageSpecVersion a) ++ " /= " ++ show (packageSpecVersion b)]
+  | packageBuildType a /= packageBuildType b = ["build-type: " ++ show (packageBuildType a) ++ " /= " ++ show (packageBuildType b)]
+  | packageSetupDepends a /= packageSetupDepends b = ["setup-depends: " ++ show (packageSetupDepends a), "           /= " ++ show (packageSetupDepends b)]
   | packageFlags a /= packageFlags b = ["flags: " ++ show (packageFlags a), "    /= " ++ show (packageFlags b)]
   | map componentKind (packageComponents a) /= map componentKind (packageComponents b) =
       ["components: " ++ show (map componentKind (packageComponents a)), "         /= " ++ show (map componentKind (packageComponents b))]
@@ -113,10 +115,19 @@ difference a b
 
 -- | The model with what cabal does not keep taken out: the order of
 -- components of different kinds, and a version range's spelling.
+--
+-- Before @cabal-version: 3.0@ cabal reads a @pkg-config@ range as one of
+-- its own and keeps its intervals, not its operators; the model keeps
+-- the operators, and is given cabal's intervals here, by cabal.
 normalise :: Package -> Package
 normalise pkg =
-  pkg{packageComponents = map component (sortOn (rank . componentKind) (packageComponents pkg))}
+  pkg
+    { packageComponents = map component (sortOn (rank . componentKind) (packageComponents pkg))
+    , packageSetupDepends = fmap (map dep) (packageSetupDepends pkg)
+    }
   where
+    legacyPkgconfig = packageSpecVersion pkg < SpecVersion [3, 0]
+    dep (Dependency n r ls) = Dependency n (range r) ls
     rank :: ComponentKind -> Int
     rank kind = case kind of
       Library MainLibrary -> 0
@@ -125,7 +136,24 @@ normalise pkg =
       TestSuite _ -> 3
       Benchmark _ -> 4
     component c = c{componentBlocks = [Guarded (guard g) (fields fs) | Guarded g fs <- componentBlocks c]}
-    fields fs = fs{buildDepends = [Dependency n (range r) ls | Dependency n r ls <- buildDepends fs]}
+    fields fs =
+      fs
+        { buildDepends = map dep (buildDepends fs)
+        , buildToolDepends = [ExeDependency n e (range r) | ExeDependency n e r <- buildToolDepends fs]
+        , pkgconfigDepends = [PkgconfigDependency n (if legacyPkgconfig then intervals r else r) | PkgconfigDependency n r <- pkgconfigDepends fs]
+        }
+    intervals r = pkgconfigRange (C.versionRangeToPkgconfigVersionRange (cabalRange r))
+    -- A range the model made from one of cabal's, back as cabal's.
+    cabalRange r = case r of
+      PcAnyVersion -> C.anyVersion
+      PcThisVersion v -> C.thisVersion (cabalVersion v)
+      PcLaterVersion v -> C.laterVersion (cabalVersion v)
+      PcEarlierVersion v -> C.earlierVersion (cabalVersion v)
+      PcOrLaterVersion v -> C.orLaterVersion (cabalVersion v)
+      PcOrEarlierVersion v -> C.orEarlierVersion (cabalVersion v)
+      PcUnionVersionRanges x y -> C.unionVersionRanges (cabalRange x) (cabalRange y)
+      PcIntersectVersionRanges x y -> C.intersectVersionRanges (cabalRange x) (cabalRange y)
+    cabalVersion v = C.mkVersion (map (read . B8.unpack) (B8.split '.' (SBS.fromShort v)))
     guard c = case c of
       Not x -> Not (guard x)
       And x y -> And (guard x) (guard y)
@@ -150,29 +178,73 @@ project gpd =
     { packageName = PackageName (text (C.unPackageName (C.pkgName (C.package pd))))
     , packageVersion = version (C.pkgVersion (C.package pd))
     , packageSpecVersion = SpecVersion (cabalSpecToVersionDigits (C.specVersion pd))
+    , packageBuildType = case C.buildType pd of
+        C.Simple -> Simple
+        C.Configure -> Configure
+        C.Custom -> Custom
+        C.Hooks -> Hooks
+        C.Make -> Make
+    , packageSetupDepends = map dependency . C.setupDepends <$> C.setupBuildInfo pd
     , packageFlags = [FlagDeclaration (FlagName (text (C.unFlagName (C.flagName f)))) (C.flagDefault f) (C.flagManual f) | f <- C.genPackageFlags gpd]
     , packageComponents =
         concat
           [ [Component (Library MainLibrary) (blocksOf libraryFields t) | Just t <- [C.condLibrary gpd]]
           , [Component (Library (SubLibrary (componentName n))) (blocksOf libraryFields t) | (n, t) <- C.condSubLibraries gpd]
-          , [Component (Executable (componentName n)) (blocksOf buildInfoFields t) | (n, t) <- C.condExecutables gpd]
-          , [Component (TestSuite (componentName n)) (blocksOf buildInfoFields t) | (n, t) <- C.condTestSuites gpd]
-          , [Component (Benchmark (componentName n)) (blocksOf buildInfoFields t) | (n, t) <- C.condBenchmarks gpd]
+          , [Component (Executable (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condExecutables gpd]
+          , [Component (TestSuite (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condTestSuites gpd]
+          , [Component (Benchmark (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condBenchmarks gpd]
           ]
     }
   where
     pd = C.packageDescription gpd
-    libraryFields lib = (buildInfoFields lib){exposedModules = map moduleName (C.exposedModules lib)}
+    fieldsOf :: L.HasBuildInfo a => a -> BuildFields
+    fieldsOf = buildInfoFields (C.pkgName (C.package pd)) (map fst (C.condExecutables gpd))
+    libraryFields lib = (fieldsOf lib){exposedModules = map moduleName (C.exposedModules lib)}
 
-buildInfoFields :: L.HasBuildInfo a => a -> BuildFields
-buildInfoFields a =
+buildInfoFields :: L.HasBuildInfo a => C.PackageName -> [C.UnqualComponentName] -> a -> BuildFields
+buildInfoFields self executables a =
   BuildFields
-    { buildDepends = map dependency (C.targetBuildDepends bi)
+    { buildable = C.buildable bi
+    , buildDepends = map dependency (C.targetBuildDepends bi)
+    , buildToolDepends =
+        [ExeDependency (packageNameOf n) (componentName e) (versionRange r) | C.ExeDependency n e r <- C.buildToolDepends bi]
+          ++ [d | C.LegacyExeDependency t r <- C.buildTools bi, Just d <- [legacyTool t (versionRange r)]]
+    , pkgconfigDepends = [PkgconfigDependency (text (C.unPkgconfigName n)) (pkgconfigRange r) | C.PkgconfigDependency n r <- C.pkgconfigDepends bi]
+    , mixins = [Mixin (packageNameOf n) (library l) (renaming (C.includeProvidesRn i)) (renaming (C.includeRequiresRn i)) | C.Mixin n l i <- C.mixins bi]
     , exposedModules = []
     , otherModules = map moduleName (C.otherModules bi)
     }
   where
     bi = view L.buildInfo a
+    -- Lattice's own rule for the legacy field (Latti.BuildTools).
+    legacyTool t r
+      | C.mkUnqualComponentName t `elem` executables = Just (ExeDependency (packageNameOf self) (ComponentName (text t)) r)
+      | t `elem` ["hscolour", "haddock", "happy", "alex", "hsc2hs", "c2hs", "cpphs", "hspec-discover"] = Just (ExeDependency (PackageName (text t)) (ComponentName (text t)) r)
+      | otherwise = Nothing
+    renaming r = case r of
+      C.DefaultRenaming -> DefaultRenaming
+      C.ModuleRenaming rns -> ModuleRenaming [(moduleName x, moduleName y) | (x, y) <- rns]
+      C.HidingRenaming ms -> HidingRenaming (map moduleName ms)
+
+packageNameOf :: C.PackageName -> PackageName
+packageNameOf = PackageName . text . C.unPackageName
+
+library :: C.LibraryName -> LibraryName
+library C.LMainLibName = MainLibrary
+library (C.LSubLibName n) = SubLibrary (componentName n)
+
+pkgconfigRange :: C.PkgconfigVersionRange -> PkgconfigVersionRange
+pkgconfigRange r = case r of
+  C.PcAnyVersion -> PcAnyVersion
+  C.PcThisVersion v -> PcThisVersion (pcVersion v)
+  C.PcLaterVersion v -> PcLaterVersion (pcVersion v)
+  C.PcEarlierVersion v -> PcEarlierVersion (pcVersion v)
+  C.PcOrLaterVersion v -> PcOrLaterVersion (pcVersion v)
+  C.PcOrEarlierVersion v -> PcOrEarlierVersion (pcVersion v)
+  C.PcUnionVersionRanges x y -> PcUnionVersionRanges (pkgconfigRange x) (pkgconfigRange y)
+  C.PcIntersectVersionRanges x y -> PcIntersectVersionRanges (pkgconfigRange x) (pkgconfigRange y)
+  where
+    pcVersion (C.PkgconfigVersion bytes) = SBS.toShort bytes
 
 blocksOf :: (a -> BuildFields) -> C.CondTree C.ConfVar a -> [Guarded BuildFields]
 blocksOf fieldsOf = go []
@@ -196,10 +268,7 @@ condition c = case c of
 
 dependency :: C.Dependency -> Dependency
 dependency (C.Dependency pn r libs) =
-  Dependency (PackageName (text (C.unPackageName pn))) (versionRange r) (Set.fromList (map library (NES.toList libs)))
-  where
-    library C.LMainLibName = MainLibrary
-    library (C.LSubLibName n) = SubLibrary (componentName n)
+  Dependency (packageNameOf pn) (versionRange r) (Set.fromList (map library (NES.toList libs)))
 
 versionRange :: C.VersionRange -> VersionRange
 versionRange = C.cataVersionRange $ \r -> case r of

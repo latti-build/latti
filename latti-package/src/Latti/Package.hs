@@ -24,6 +24,11 @@ module Latti.Package
     -- * Dependencies
   , LibraryName (..)
   , Dependency (..)
+  , ExeDependency (..)
+  , PkgconfigDependency (..)
+  , PkgconfigVersionRange (..)
+  , Mixin (..)
+  , ModuleRenaming (..)
 
     -- * Conditions
   , Condition (..)
@@ -32,6 +37,7 @@ module Latti.Package
 
     -- * Packages
   , Package (..)
+  , BuildType (..)
   , FlagDeclaration (..)
   , Component (..)
   , ComponentKind (..)
@@ -91,6 +97,41 @@ data LibraryName = MainLibrary | SubLibrary ComponentName
 data Dependency = Dependency PackageName VersionRange (Set LibraryName)
   deriving (Eq, Ord, Show)
 
+-- | A dependency on an executable of a package: a build tool.
+data ExeDependency = ExeDependency PackageName ComponentName VersionRange
+  deriving (Eq, Ord, Show)
+
+-- | A dependency on a library @pkg-config@ knows, by its name there.
+data PkgconfigDependency = PkgconfigDependency ShortByteString PkgconfigVersionRange
+  deriving (Eq, Ord, Show)
+
+-- | A range of @pkg-config@ versions, which are not numbers and dots
+-- only: a version is kept as its bytes.
+data PkgconfigVersionRange
+  = PcAnyVersion
+  | PcThisVersion ShortByteString
+  | PcLaterVersion ShortByteString
+  | PcEarlierVersion ShortByteString
+  | PcOrLaterVersion ShortByteString
+  | PcOrEarlierVersion ShortByteString
+  | PcUnionVersionRanges PkgconfigVersionRange PkgconfigVersionRange
+  | PcIntersectVersionRanges PkgconfigVersionRange PkgconfigVersionRange
+  deriving (Eq, Ord, Show)
+
+-- | A library brought into scope with its modules renamed or hidden: the
+-- package, its library, the modules it provides and those it requires.
+data Mixin = Mixin PackageName LibraryName ModuleRenaming ModuleRenaming
+  deriving (Eq, Ord, Show)
+
+data ModuleRenaming
+  = -- | Every module, under its own name.
+    DefaultRenaming
+  | -- | These modules, each under the second name.
+    ModuleRenaming [(ModuleName, ModuleName)]
+  | -- | Every module but these.
+    HidingRenaming [ModuleName]
+  deriving (Eq, Ord, Show)
+
 -- | A condition of an @if@. An operating system and an architecture are
 -- named as cabal names them, in lower case, with its aliases resolved
 -- (@mingw32@ is @windows@); a name cabal does not know is kept as written.
@@ -119,11 +160,20 @@ data Package = Package
   { packageName :: PackageName
   , packageVersion :: Version
   , packageSpecVersion :: SpecVersion
+  , packageBuildType :: BuildType
+  -- ^ As the file says, or what cabal takes a file that does not say to
+  -- be: Custom before @cabal-version: 2.2@ and with a @custom-setup@
+  -- stanza, Simple otherwise.
+  , packageSetupDepends :: Maybe [Dependency]
+  -- ^ The @setup-depends@ of the @custom-setup@ stanza, if there is one.
   , packageFlags :: [FlagDeclaration]
   , packageComponents :: [Component]
   -- ^ In the order of the file.
   }
   deriving (Eq, Show)
+
+data BuildType = Simple | Configure | Custom | Hooks | Make
+  deriving (Eq, Ord, Show)
 
 data FlagDeclaration = FlagDeclaration
   { flagName :: FlagName
@@ -150,7 +200,15 @@ data ComponentKind
 
 -- | The fields of a component that say how it is built.
 data BuildFields = BuildFields
-  { buildDepends :: [Dependency]
+  { buildable :: Bool
+  , buildDepends :: [Dependency]
+  , buildToolDepends :: [ExeDependency]
+  -- ^ With the tools the legacy @build-tools@ names, after them: one of
+  -- the package's own executables, or one of the few tools known to be
+  -- the executable of a package of the same name. Any other name there
+  -- has no meaning and is dropped.
+  , pkgconfigDepends :: [PkgconfigDependency]
+  , mixins :: [Mixin]
   , exposedModules :: [ModuleName]
   -- ^ Of a library only.
   , otherModules :: [ModuleName]
@@ -164,7 +222,11 @@ data BuildFields = BuildFields
 instance Semigroup BuildFields where
   a <> b =
     BuildFields
-      { buildDepends = distinct (buildDepends a ++ buildDepends b)
+      { buildable = buildable a && buildable b
+      , buildDepends = distinct (buildDepends a ++ buildDepends b)
+      , buildToolDepends = buildToolDepends a ++ buildToolDepends b
+      , pkgconfigDepends = pkgconfigDepends a ++ pkgconfigDepends b
+      , mixins = mixins a ++ mixins b
       , exposedModules = exposedModules a ++ exposedModules b
       , otherModules = distinct (otherModules a ++ otherModules b)
       }
@@ -179,4 +241,4 @@ distinct = go Set.empty
       | otherwise = x : go (Set.insert x seen) xs
 
 instance Monoid BuildFields where
-  mempty = BuildFields [] [] []
+  mempty = BuildFields True [] [] [] [] [] []

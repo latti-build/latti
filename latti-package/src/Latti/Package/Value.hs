@@ -9,6 +9,11 @@
 -- (DESIGN.md §7); reading a value cabal accepts differently is a bug.
 module Latti.Package.Value
   ( dependencies
+  , exeDependencies
+  , legacyTools
+  , pkgconfigDependencies
+  , mixinList
+  , buildTypeValue
   , moduleNames
   , tokens
   , boolean
@@ -359,3 +364,279 @@ boolean s = case B8.map lower (trimmed s) of
     lower c
       | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
       | otherwise = c
+
+-------------------------------------------------------------------------------
+-- Comma-separated lists
+-------------------------------------------------------------------------------
+
+-- | A comma-separated list, which may start or end with a comma.
+commaList :: (B.ByteString -> Int -> R a) -> B.ByteString -> Maybe [a]
+commaList element s = start (spaces s 0)
+  where
+    n = B.length s
+
+    start i
+      | i >= n = Just []
+      | at s i == 44 = elements (spaces s (i + 1)) []
+      | otherwise = elements i []
+
+    elements i acc = case element s i of
+      No -> Nothing
+      Yes j x
+        | k >= n -> Just (reverse (x : acc))
+        | at s k == 44 ->
+            let m = spaces s (k + 1)
+             in if m >= n then Just (reverse (x : acc)) else elements m (x : acc)
+        | otherwise -> Nothing
+        where
+          k = spaces s j
+
+-- | A version range after a name, or any version where none is written.
+optionalRange :: B.ByteString -> Int -> R VersionRange
+optionalRange s k
+  | c == 40 || isOperator8 c || c == 45 = versionRange s m
+  | otherwise = Yes m AnyVersion
+  where
+    m = spaces s k
+    c = at s m
+
+-------------------------------------------------------------------------------
+-- Build tools
+-------------------------------------------------------------------------------
+
+-- | @build-tool-depends@: @package:executable@ and a version range or
+-- none.
+exeDependencies :: B.ByteString -> Maybe [ExeDependency]
+exeDependencies = commaList $ \s i -> case name s i of
+  Yes j pkg | at s j == 58 -> case name s (j + 1) of
+    Yes k exe -> case optionalRange s k of
+      Yes m range -> Yes m (ExeDependency (PackageName pkg) (ComponentName exe) range)
+      No -> No
+    No -> No
+  _ -> No
+
+-- | The legacy @build-tools@: a tool's name and a version range or none,
+-- either of them in double quotes or not.
+legacyTools :: B.ByteString -> Maybe [(SBS.ShortByteString, VersionRange)]
+legacyTools = commaList $ \s i -> case quoted toolName s i of
+  No -> No
+  Yes j tool ->
+    let k = spaces s j
+     in if at s k == 34
+          then case versionRange s (k + 1) of
+            Yes m range | at s m == 34 -> Yes (m + 1) (tool, range)
+            _ -> No
+          else case optionalRange s j of
+            Yes m range -> Yes m (tool, range)
+            No -> No
+  where
+    toolName s i0 = go i0
+      where
+        go !i
+          | alphaNum s i || c == 45 || c == 43 || c == 95 = go (i + 1)
+          | i == i0 = No
+          | otherwise = Yes i (short s i0 i)
+          where
+            c = at s i
+
+-- | A value in double quotes, or as it is.
+quoted :: (B.ByteString -> Int -> R a) -> B.ByteString -> Int -> R a
+quoted p s i
+  | at s i == 34 = case p s (i + 1) of
+      Yes j a | at s j == 34 -> Yes (j + 1) a
+      _ -> No
+  | otherwise = p s i
+
+-------------------------------------------------------------------------------
+-- pkg-config
+-------------------------------------------------------------------------------
+
+-- | @pkgconfig-depends@: a name as @pkg-config@ has it and a version
+-- range or none. From @cabal-version: 3.0@ a version is any run of
+-- letters, digits, dots and dashes; before it cabal reads the range as
+-- one of its own, of numbers and dots, and so does this.
+pkgconfigDependencies :: Bool -> B.ByteString -> Maybe [PkgconfigDependency]
+pkgconfigDependencies modern = commaList $ \s i -> case pcName s i of
+  No -> No
+  Yes j pc ->
+    let m = spaces s j
+        c = at s m
+     in if c == 40 || isOperator8 c || c == 45
+          then case (if modern then pcRange s m else legacyRange s m) of
+            Yes e range -> Yes e (PkgconfigDependency pc range)
+            No -> No
+          else Yes m (PkgconfigDependency pc PcAnyVersion)
+  where
+    pcName s i0 = go i0
+      where
+        go !i
+          | alphaNum s i || c == 45 || c == 95 || c == 46 || c == 43 = go (i + 1)
+          | i == i0 = No
+          | otherwise = Yes i (short s i0 i)
+          where
+            c = at s i
+
+    legacyRange s m = case versionRange s m of
+      Yes e range -> Yes e (fromVersionRange range)
+      No -> No
+
+-- | A range of cabal's own as a @pkg-config@ one, operator by operator.
+fromVersionRange :: VersionRange -> PkgconfigVersionRange
+fromVersionRange range = case range of
+  AnyVersion -> PcAnyVersion
+  NoVersion -> PcEarlierVersion "0"
+  ThisVersion v -> PcThisVersion (spell v)
+  LaterVersion v -> PcLaterVersion (spell v)
+  OrLaterVersion v -> PcOrLaterVersion (spell v)
+  EarlierVersion v -> PcEarlierVersion (spell v)
+  OrEarlierVersion v -> PcOrEarlierVersion (spell v)
+  MajorBoundVersion v@(Version ds) -> PcIntersectVersionRanges (PcOrLaterVersion (spell v)) (PcEarlierVersion (spell (Version (majorUpper ds))))
+  WithinVersion v@(Version ds) -> PcIntersectVersionRanges (PcOrLaterVersion (spell v)) (PcEarlierVersion (spell (Version (init ds ++ [last ds + 1]))))
+  UnionVersionRanges a b -> PcUnionVersionRanges (fromVersionRange a) (fromVersionRange b)
+  IntersectVersionRanges a b -> PcIntersectVersionRanges (fromVersionRange a) (fromVersionRange b)
+  where
+    spell (Version ds) = SBS.toShort (B8.intercalate "." (map (B8.pack . show) ds))
+    majorUpper ds = case ds of
+      [] -> [0, 1]
+      [m1] -> [m1, 1]
+      m1 : m2 : _ -> [m1, m2 + 1]
+
+-- | A @pkg-config@ version range: @||@ over @&&@ over comparisons and
+-- parentheses, both associating to the right.
+pcRange :: B.ByteString -> Int -> R PkgconfigVersionRange
+pcRange s = expr
+  where
+    expr i = case term (spaces s i) of
+      No -> No
+      Yes j t
+        | at s j == 124 && at s (j + 1) == 124 -> case expr (j + 2) of
+            No -> No
+            Yes m e -> Yes m (PcUnionVersionRanges t e)
+        | otherwise -> Yes j t
+
+    term i = case factor i of
+      No -> No
+      Yes j f
+        | at s j == 38 && at s (j + 1) == 38 -> case term (spaces s (j + 2)) of
+            No -> No
+            Yes m t -> Yes m (PcIntersectVersionRanges f t)
+        | otherwise -> Yes j f
+
+    -- Each of these takes the white space after it.
+    factor i
+      | at s i == 40 = case expr (i + 1) of
+          Yes j e | at s j == 41 -> Yes (spaces s (j + 1)) e
+          _ -> No
+      | "-any" `B.isPrefixOf` B.drop i s = Yes (spaces s (i + 4)) PcAnyVersion
+      | otherwise =
+          let j = operatorEnd i
+           in case pcVersion (spaces s j) of
+                Nothing -> No
+                Just (k, v) -> case B8.unpack (slice s i j) of
+                  "==" -> Yes (spaces s k) (PcThisVersion v)
+                  ">" -> Yes (spaces s k) (PcLaterVersion v)
+                  "<" -> Yes (spaces s k) (PcEarlierVersion v)
+                  ">=" -> Yes (spaces s k) (PcOrLaterVersion v)
+                  "<=" -> Yes (spaces s k) (PcOrEarlierVersion v)
+                  _ -> No
+
+    pcVersion i0 = go i0
+      where
+        go !i
+          | isDigit8 c || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 45 = go (i + 1)
+          | i == i0 = Nothing
+          | otherwise = Just (i, short s i0 i)
+          where
+            c = at s i
+
+    operatorEnd !i
+      | isOperator8 (at s i) = operatorEnd (i + 1)
+      | otherwise = i
+
+-------------------------------------------------------------------------------
+-- Mixins
+-------------------------------------------------------------------------------
+
+-- | @mixins@: a package, or @package:library@, with the modules it
+-- provides and, after @requires@, those it requires, each renamed in
+-- parentheses, hidden after @hiding@, or as they are. A sublibrary named
+-- like the package is its main library.
+mixinList :: B.ByteString -> Maybe [Mixin]
+mixinList = commaList $ \s i -> case name s i of
+  No -> No
+  Yes j pkg ->
+    let library k = case name s k of
+          Yes m lib -> Just (m, if lib == pkg then MainLibrary else SubLibrary (ComponentName lib))
+          No -> Nothing
+        after = if at s j == 58 then library (j + 1) else Just (j, MainLibrary)
+     in case after of
+          Nothing -> No
+          Just (k, lib) -> case renaming s (spaces s k) of
+            No -> No
+            Yes m provides ->
+              let q = spaces s m
+               in if "requires" `B.isPrefixOf` B.drop q s
+                    then case renaming s (spaces s (q + 8)) of
+                      Yes e requires -> Yes e (Mixin (PackageName pkg) lib provides requires)
+                      No -> No
+                    else Yes m (Mixin (PackageName pkg) lib provides DefaultRenaming)
+
+renaming :: B.ByteString -> Int -> R ModuleRenaming
+renaming s i
+  | at s i == 40 = case entries (spaces s (i + 1)) [] of
+      Just (j, es) -> Yes j (ModuleRenaming es)
+      Nothing -> No
+  | "hiding" `B.isPrefixOf` B.drop i s
+  , let k = spaces s (i + 6)
+  , at s k == 40 = case hidden (spaces s (k + 1)) [] of
+      Just (j, ms) -> Yes j (HidingRenaming ms)
+      Nothing -> No
+  | otherwise = Yes i DefaultRenaming
+  where
+    -- @Module@ or @Module as Other@, comma-separated, to the closing
+    -- parenthesis.
+    entries j acc
+      | at s j == 41 = Just (j + 1, reverse acc)
+      | otherwise = case moduleAt j of
+          Nothing -> Nothing
+          Just (k, orig) ->
+            let q = spaces s k
+             in if "as" `B.isPrefixOf` B.drop q s && (isSpace8 (at s (q + 2)) || nbsp s (q + 2))
+                  then case moduleAt (spaces s (q + 2)) of
+                    Just (e, new) -> next entries (spaces s e) ((orig, new) : acc)
+                    Nothing -> Nothing
+                  else next entries q ((orig, orig) : acc)
+    hidden j acc
+      | at s j == 41 = Just (j + 1, reverse acc)
+      | otherwise = case moduleAt j of
+          Nothing -> Nothing
+          Just (k, m) -> next hidden (spaces s k) (m : acc)
+    next more j acc
+      | at s j == 44 = more (spaces s (j + 1)) acc
+      | at s j == 41 = Just (j + 1, reverse acc)
+      | otherwise = Nothing
+
+    moduleAt i0 = go i0
+      where
+        go !j
+          | alphaNum s j || c == 95 || c == 39 || c == 46 = go (j + 1)
+          | j == i0 = Nothing
+          | otherwise = Just (j, ModuleName (short s i0 j))
+          where
+            c = at s j
+
+-------------------------------------------------------------------------------
+-- The build type
+-------------------------------------------------------------------------------
+
+-- | @build-type@. @Default@ is Custom, as cabal reads the old files that
+-- say it.
+buildTypeValue :: B.ByteString -> Maybe BuildType
+buildTypeValue s = case trimmed s of
+  "Simple" -> Just Simple
+  "Configure" -> Just Configure
+  "Custom" -> Just Custom
+  "Hooks" -> Just Hooks
+  "Make" -> Just Make
+  "Default" -> Just Custom
+  _ -> Nothing
