@@ -28,6 +28,7 @@ import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..), repoName)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Utils (die')
 import Latti.DerivedIndex (extendDerivedIndex)
+import Latti.IndexByVersion (updateIndexByVersion)
 import Latti.Logger (Logger, logInfo, logWarn, quieter)
 import qualified Hackage.Security.Client as Sec
 
@@ -72,6 +73,8 @@ updateIndex logger repoCtxt = mapM_ update (repoContextRepos repoCtxt)
             -- Whether or not anything was downloaded: a store that is missing
             -- or behind the index is extended either way.
             extendDerivedIndex logger index
+            -- And the index by version, which planning from a lock reads.
+            updateIndexByVersion logger index
 
             newTs <- currentIndexTimestamp quiet index
             when (currentTs /= NoTimestamp && newTs /= currentTs)

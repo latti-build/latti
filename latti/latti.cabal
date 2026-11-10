@@ -51,6 +51,7 @@ library
         Latti.Export
         Latti.Export.Json
         Latti.Export.Ninja
+        Latti.IndexByVersion
         Latti.Invocation
         Latti.Lock
         Latti.LockedPlan
@@ -356,6 +357,21 @@ test-suite graph
     build-depends:
       , base
       , filepath
+      , latti
+
+-- The index by version: every version found, every absent one not, and
+-- the file cut at every length refused or answering nothing.
+test-suite indexbyversion
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          IndexByVersion.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , Cabal-syntax
       , latti
 
 -- latti.lock: rendering, reading, and every error the reader reports.

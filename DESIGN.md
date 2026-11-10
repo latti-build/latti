@@ -714,19 +714,23 @@ the solver's unit ids: each fixture, planned again from its lock with
 package's dependency lists, since the solver's order is an accident of its
 search and the configure arguments of a `Setup` build follow it.
 
-**Planned. With a lock, planning reads only what the lock pins.** Each
-locked package version's entries in the index are found through a lookup
-by name and version, which reads that version's entries and no other
-package's. The pinned revision must be the newest of them at the lock's
-index state, and its `.cabal` file must have the pinned hash, so an index
-that disagrees with a pin is refused (below). The index
-state is checked against the newest entry of the local index alone. The
-whole index is read only when the solver runs: with no lock, and around
-a lock that does not fit (below). Planning from a lock then costs what
-the plan holds, not what Hackage holds, which is what lets every run plan
-again (§8). cargo reads only the index files of the crates its lock
-names; uv reads no index when its lock satisfies the project. §17 says
-what the `latti` package does instead.
+**Implemented. With a lock, planning reads only what the lock pins.**
+Each locked package version's entries in the index are found through a
+lookup by name and version, which decodes that version's entries and no
+other package's. The pinned revision must be the newest of them at the
+lock's index state, and its `.cabal` file must have the pinned hash, so
+an index that disagrees with a pin is refused (below). The index state
+is checked against the newest entry of the local index alone. The whole
+index is read only when the solver runs: with no lock, and around a lock
+that does not fit (below). Planning from a lock then costs what the plan
+holds, not what Hackage holds, which is what lets every run plan again
+(§8). cargo reads only the index files of the crates its lock names; uv
+reads no index when its lock satisfies the project. Implemented as
+`Latti.IndexByVersion`: every version in the index with the tar block
+and timestamp of each revision, sorted by version in a file beside the
+index cache, made from the cache by `latti update` or by the first
+planning that finds it missing or behind; without it, the whole index is
+read.
 
 **Implemented. A lock that does not fit the project is solved around**, as
 cargo and uv do. Planning from the lock names each mismatch (a dependency
@@ -2996,16 +3000,14 @@ and `latti/README.md` lists every difference from cabal-install.
   plan built rather than one assembled view; nothing holds a lease on
   it, since nothing collects; there is no `--with`, and no
   `dependencies:` (§4).
-- **Planning takes seconds** (§5, §8). With a lock, it reads the whole
-  index at the lock's index state through the inherited `IndexUtils`,
-  where §5 reads only the pinned versions' entries. The analysis makes
-  absolute `String` paths; the export roots each by the deepest root it
-  lies under, normalising and splitting it, and the build resolves each
-  back to an absolute path, normalising it again. A no-op `latti build`
-  of this repository (93 packages pinned from Hackage and 5 workspace
-  packages, index state 2026-11-09T09:46:15Z) takes 3 to 4 s, about four
-  fifths of it planning: a third of the run reading the index, a quarter
-  normalising paths. Replaced by reading only the pins, the analysis
+- **Planning takes seconds** (§8). The analysis makes absolute `String`
+  paths; the export roots each by the deepest root it lies under,
+  normalising and splitting it, and the build resolves each back to an
+  absolute path, normalising it again. A no-op `latti build` of this
+  repository (93 packages pinned from Hackage and 5 workspace packages,
+  index state 2026-11-09T09:46:15Z) takes 2.6 s, about three quarters of
+  it planning: by profile, over a third of the run normalising paths and
+  an eighth parsing the pinned `.cabal` files. Replaced by the analysis
   making rooted paths, and Lattice's own construction of the configured
   target graph (§8) in place of `ProjectPlanning`'s (`PLAN.md`, "A no-op
   plan in a few hundred milliseconds").

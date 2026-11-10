@@ -124,15 +124,12 @@ monitors.
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
-  takes 3 to 4 s, about four fifths of it planning. In order, measuring
+  takes 2.6 s, about three quarters of it planning. In order, measuring
   after each:
-  - With a lock, read only the pinned versions' entries of the index,
-    checking each pin's revision and hash (`DESIGN.md` §5), in place of
-    `IndexUtils` reading the whole index: a third of the run.
   - The analysis makes rooted paths, so that neither the export's
     rooting nor the build's resolving normalises every path (`DESIGN.md`
-    §8, "Paths are rooted"): a quarter of the run. `planGraph` assembles
-    the units' graphs in linear time.
+    §8, "Paths are rooted"): over a third of the run, by profile.
+    `planGraph` assembles the units' graphs in linear time.
   - If planning still costs more than the target: Lattice's own
     construction of the configured target graph in place of
     `ProjectPlanning`'s, and then planning in the engine (`DESIGN.md` §8,

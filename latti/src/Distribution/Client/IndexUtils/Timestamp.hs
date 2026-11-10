@@ -14,6 +14,7 @@
 module Distribution.Client.IndexUtils.Timestamp (
     Timestamp (NoTimestamp),
     epochTimeToTimestamp,
+    timestampToEpochTime,
     timestampToUTCTime,
     utcTimeToTimestamp,
     maximumTimestamp,
@@ -42,6 +43,11 @@ data Timestamp = NoTimestamp | TS Int64 -- Tar.EpochTime
 
 epochTimeToTimestamp :: Tar.EpochTime -> Timestamp
 epochTimeToTimestamp = TS
+
+-- | The inverse of 'epochTimeToTimestamp'; 'Nothing' for 'NoTimestamp'.
+timestampToEpochTime :: Timestamp -> Maybe Tar.EpochTime
+timestampToEpochTime NoTimestamp = Nothing
+timestampToEpochTime (TS t) = Just t
 
 timestampToUTCTime :: Timestamp -> Maybe UTCTime
 timestampToUTCTime NoTimestamp = Nothing

@@ -5,6 +5,7 @@
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeFamilies #-}
 
 -- |
@@ -85,10 +86,11 @@ import Text.PrettyPrint (
     ($+$),
  )
 
-import Latti.Lock (Lock)
+import Latti.Lock (Lock (..))
 import Latti.LockedPlan (LockProblem (..), checkPin, planFromLock, planFromResolution)
 import Latti.Namespace (Namespaces)
 import Latti.DerivedIndex (storedLookup)
+import Latti.IndexByVersion (pinnedSourcePackages)
 import Latti.Solve (World (..), resolveAroundLock)
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import qualified Latti.Solve
@@ -363,9 +365,12 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
         -- the solver's output kept between runs.
         --
         -- With a lock, the source packages are read at the lock's index state,
-        -- and the plan is built from the same source index the solver would
-        -- have been given ('solverParams'), so that it holds the same package
-        -- descriptions (relaxed bounds).
+        -- and only the versions it pins (DESIGN.md §5): the index by version
+        -- ("Latti.IndexByVersion") finds them without reading the rest of
+        -- the index. The plan is built from the source index the solver
+        -- would have been given ('solverParams'), so that it holds the same
+        -- package descriptions (relaxed bounds). The whole index is read
+        -- only to solve: with no lock, or around a lock that does not fit.
         --
         phaseRunSolver ::
             Toolchain ->
@@ -373,23 +378,20 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
         phaseRunSolver
             Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
                 do
-                        (sourcePkgDb, tis) <-
-                            getSourcePackages
-                                logger
-                                withRepoCtx
-                                (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
-                        -- The derived index stores the bounds each release's
-                        -- author wrote, which allow-newer and allow-older
-                        -- rewrite (removeBounds); it is not consulted for a
-                        -- release they may apply to.
-                        stored <-
-                                storedLookup
-                                    ( \pid ->
-                                        relaxesPackage (unAllowNewer (solverSettingAllowNewer solverSettings)) pid
-                                            || relaxesPackage (unAllowOlder (solverSettingAllowOlder solverSettings)) pid
-                                    )
-                                    sourcePkgDb
-                        let params =
+                        let readIndex =
+                                getSourcePackages
+                                    logger
+                                    withRepoCtx
+                                    (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
+                            -- The versions the lock pins, at its index state;
+                            -- the whole index when they cannot be read alone.
+                            readPinned lock = case lockTotalIndexState lock of
+                                Nothing -> readIndex
+                                Just indexState ->
+                                    withRepoCtx (\ctx -> pinnedSourcePackages logger ctx indexState (Map.keys (lockPackages lock))) >>= \case
+                                        Just db -> return (db, indexState)
+                                        Nothing -> readIndex
+                            paramsOf sourcePkgDb =
                                 solverParams
                                     solverSettings
                                     installedPkgIndex
@@ -402,21 +404,36 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                         -- since we don't need to depend on all the programs here, just the
                         -- ones relevant for the compiler.
 
-                        let world =
-                                World
-                                    { wPlatform = platform
-                                    , wCompiler = compilerInfo compiler
-                                    , wPkgConfig = pkgConfigDB
-                                    , wInstalled = depResolverInstalledPkgIndex params
-                                    , wSources = depResolverSourcePkgIndex params
-                                    , wRoots = localPackages
-                                    , wConstraints = depResolverConstraints params
-                                    , wStored = stored
-                                    }
+                        let worldOf sourcePkgDb = do
+                                -- The derived index stores the bounds each release's
+                                -- author wrote, which allow-newer and allow-older
+                                -- rewrite (removeBounds); it is not consulted for a
+                                -- release they may apply to.
+                                stored <-
+                                    storedLookup
+                                        ( \pid ->
+                                            relaxesPackage (unAllowNewer (solverSettingAllowNewer solverSettings)) pid
+                                                || relaxesPackage (unAllowOlder (solverSettingAllowOlder solverSettings)) pid
+                                        )
+                                        sourcePkgDb
+                                let params = paramsOf sourcePkgDb
+                                return
+                                    ( params
+                                    , World
+                                        { wPlatform = platform
+                                        , wCompiler = compilerInfo compiler
+                                        , wPkgConfig = pkgConfigDB
+                                        , wInstalled = depResolverInstalledPkgIndex params
+                                        , wSources = depResolverSourcePkgIndex params
+                                        , wRoots = localPackages
+                                        , wConstraints = depResolverConstraints params
+                                        , wStored = stored
+                                        }
+                                    )
                             -- A resolution the solver just made: the pins
                             -- of the packages it kept from an old lock are
                             -- checked, and nothing else is.
-                            planResolution pinCheck resolution =
+                            planResolution params pinCheck resolution =
                                 case planFromResolution
                                     platform
                                     (compilerInfo compiler)
@@ -432,11 +449,15 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                                 : map (("  " ++) . lockProblemText) problems
                             lockProblemText (Misfit m) = m
                             lockProblemText (PinMismatch m) = m
-                            solve =
+                            solve = do
+                                (sourcePkgDb, tis) <- readIndex
+                                (params, world) <- worldOf sourcePkgDb
                                 Latti.Solve.solve logger world >>= \case
                                     Left msg -> dieWithException (PhaseRunSolverErr msg)
-                                    Right resolution -> planResolution (const (Right ())) resolution
-                            fromLock lock onMisfit =
+                                    Right resolution -> (,tis) <$> planResolution params (const (Right ())) resolution
+                            fromLock lock onMisfit = do
+                                (sourcePkgDb, tis) <- readPinned lock
+                                let params = paramsOf sourcePkgDb
                                 case planFromLock
                                     platform
                                     (compilerInfo compiler)
@@ -444,7 +465,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                     (depResolverSourcePkgIndex params)
                                     localPackages
                                     lock of
-                                    Right plan -> return plan
+                                    Right plan -> return (plan, tis)
                                     Left problems
                                         | mismatches@(_ : _) <- [m | PinMismatch m <- problems] ->
                                             dieWithException . PhaseRunSolverErr . unlines $
@@ -454,7 +475,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                             doesNotFit misfits =
                                 (lockFileName ++ " does not fit the project:") : map ("  " ++) misfits
 
-                        (plan, namespaces) <- case lockUse of
+                        ((plan, namespaces), tis) <- case lockUse of
                             NoLock -> do
                                 logInfo logger "Resolving dependencies..."
                                 solve
@@ -468,9 +489,11 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                     logInfo logger . unlines $
                                         doesNotFit misfits
                                             ++ ["Resolving dependencies, keeping the locked versions the solver does not have to move..."]
+                                    (sourcePkgDb, tis) <- readIndex
+                                    (params, world) <- worldOf sourcePkgDb
                                     resolveAroundLock logger world lock >>= \case
                                         Left msg -> dieWithException $ PhaseRunSolverErr msg
-                                        Right (resolution, _released) -> planResolution (checkPin lock) resolution
+                                        Right (resolution, _released) -> (,tis) <$> planResolution params (checkPin lock) resolution
                         -- Solved or read from the lock, the plan may not
                         -- use a Custom or Hooks package that does not say
                         -- what its Setup is compiled against.

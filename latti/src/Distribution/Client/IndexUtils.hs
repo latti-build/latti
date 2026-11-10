@@ -28,6 +28,8 @@ module Distribution.Client.IndexUtils (
     PackageEntry (..),
     updateRepoIndexCache,
     readIndexCache,
+    readIndexEntry,
+    checkRepoIndexState,
     Cache (..),
     IndexCacheEntry (..),
     indexFile,
@@ -396,9 +398,7 @@ readRepoIndex logger repoCtxt repo idxState =
                 mkAvailablePackage
                 (RepoIndex repoCtxt repo)
                 idxState
-        when (isRepoRemote repo) $ do
-            warnIfIndexIsOld =<< getIndexFileAge repo
-            dieIfRequestedIdxIsNewer isi
+        checkRepoIndexState logger repo idxState (isiHeadTime isi)
         pure ret
   where
     mkAvailablePackage (NormalPackage pkgid pkgdesc pkgtxt _) =
@@ -423,6 +423,17 @@ readRepoIndex logger repoCtxt repo idxState =
                 return (mempty, mempty, emptyStateInfo, mempty)
             else ioError e
 
+-- | What reading a remote repository's index at an index state checks,
+-- given the newest entry of its index: warn if the index is old, and die
+-- if the state asked for is past the newest entry, since planning at an
+-- older state would build something other than what was asked
+-- (DESIGN.md §5).
+checkRepoIndexState :: Logger -> Repo -> RepoIndexState -> Timestamp -> IO ()
+checkRepoIndexState logger repo idxState latestTime =
+    when (isRepoRemote repo) $ do
+        warnIfIndexIsOld =<< getIndexFileAge repo
+        dieIfRequestedIdxIsNewer
+  where
     isOldThreshold :: Double
     isOldThreshold = 15 -- days
     warnIfIndexIsOld dt = do
@@ -430,14 +441,13 @@ readRepoIndex logger repoCtxt repo idxState =
             RepoSecure{..} -> logWarn logger $ warnOutdatedPackageList repoRemote dt
             RepoLocalNoIndex{} -> return ()
 
-    dieIfRequestedIdxIsNewer isi =
-        let latestTime = isiHeadTime isi
-         in case idxState of
-                IndexStateTime t -> when (t > latestTime) $ case repo of
-                    RepoSecure{..} ->
-                        dieWithException $ UnusableIndexState repoRemote latestTime t
-                    RepoLocalNoIndex{} -> return ()
-                IndexStateHead -> pure ()
+    dieIfRequestedIdxIsNewer =
+        case idxState of
+            IndexStateTime t -> when (t > latestTime) $ case repo of
+                RepoSecure{..} ->
+                    dieWithException $ UnusableIndexState repoRemote latestTime t
+                RepoLocalNoIndex{} -> return ()
+            IndexStateHead -> pure ()
 
     warnOutdatedPackageList repoRemote dt =
         "The package list for '"
@@ -868,49 +878,55 @@ packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty mempty cacheEntri
         -- The magic here is that we use lazy IO to read the .cabal file
         -- from the index tarball if it turns out that we need it.
         -- Most of the time we only need the package id.
-        ~(pkg, pkgtxt) <- unsafeInterleaveIO $ do
-            pkgtxt <- getEntryContent blockno
-            pkg <- readPackageDescription pkgid pkgtxt
-            return (pkg, pkgtxt)
+        ~(pkg, pkgtxt) <- unsafeInterleaveIO (readIndexEntry hnd pkgid blockno)
 
         let srcpkg = mkPkg (NormalPackage pkgid pkg pkgtxt blockno)
         accum (Map.insert pkgid srcpkg srcpkgs) prefs (Map.insert pkgid blockno blocks) entries
     accum srcpkgs prefs blocks (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
         accum srcpkgs (Map.insert pn pref prefs) blocks entries
 
-    getEntryContent :: BlockNo -> IO ByteString
-    getEntryContent blockno = do
+-- | One release's @.cabal@ file, at its block in the index tarball: its
+-- description and its bytes. A file of a newer spec version than this
+-- parser reads is a placeholder that names it, as cabal-install's is.
+readIndexEntry :: Handle -> PackageIdentifier -> BlockNo -> IO (GenericPackageDescription, ByteString)
+readIndexEntry hnd pkgid blockno = do
+    pkgtxt <- getEntryContent
+    pkg <- readPackageDescription pkgtxt
+    return (pkg, pkgtxt)
+  where
+    getEntryContent :: IO ByteString
+    getEntryContent = do
         entry <- Tar.hReadEntry hnd blockno
         case Tar.entryContent entry of
             Tar.NormalFile content _size -> return content
             _ -> interror "unexpected tar entry type"
 
-    readPackageDescription :: PackageIdentifier -> ByteString -> IO GenericPackageDescription
-    readPackageDescription pkgid content =
+    readPackageDescription :: ByteString -> IO GenericPackageDescription
+    readPackageDescription content =
         case snd $ PackageDesc.Parse.runParseResult $ parseGenericPackageDescription $ BS.toStrict content of
             Right gpd -> return (desugarBuildTools gpd)
             Left (Just specVer, _) | specVer >= mkVersion [2, 2] -> return (dummyPackageDescription specVer)
             Left _ -> interror "failed to parse .cabal file"
-      where
-        dummyPackageDescription :: Version -> GenericPackageDescription
-        dummyPackageDescription specVer =
-            GenericPackageDescription
-                { packageDescription =
-                    emptyPackageDescription
-                        { package = pkgid
-                        , synopsis = dummySynopsis
-                        }
-                , gpdScannedVersion = Just specVer -- tells index scanner to skip this file.
-                , genPackageFlags = []
-                , condLibrary = Nothing
-                , condSubLibraries = []
-                , condForeignLibs = []
-                , condExecutables = []
-                , condTestSuites = []
-                , condBenchmarks = []
-                }
 
-        dummySynopsis = "<could not be parsed due to unsupported CABAL spec-version>"
+    dummyPackageDescription :: Version -> GenericPackageDescription
+    dummyPackageDescription specVer =
+        GenericPackageDescription
+            { packageDescription =
+                emptyPackageDescription
+                    { package = pkgid
+                    , synopsis = dummySynopsis
+                    }
+            , gpdScannedVersion = Just specVer -- tells index scanner to skip this file.
+            , genPackageFlags = []
+            , condLibrary = Nothing
+            , condSubLibraries = []
+            , condForeignLibs = []
+            , condExecutables = []
+            , condTestSuites = []
+            , condBenchmarks = []
+            }
+
+    dummySynopsis = "<could not be parsed due to unsupported CABAL spec-version>"
 
     interror :: String -> IO a
     interror msg =
