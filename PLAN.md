@@ -128,7 +128,22 @@ monitors.
   each:
   - Lattice's own construction of the configured target graph in place
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
-    `LocalBuildInfo` and program database: a fifth.
+    `LocalBuildInfo` and program database: a fifth. From the analysis
+    towards the planner, each step leaving the exports byte-identical:
+    - A unit's programs are the build environment's, configured once
+      per plan, with the unit's build tools at the paths the plan builds
+      them to: no search of the `PATH` and no program run per unit
+      (`DESIGN.md` §8, "there is no configure step").
+    - The generated modules and header (`Paths_*`, `PackageInfo_*`,
+      `cabal_macros.h`) written from the unit by Lattice's code, not by
+      Cabal's `builtinAutogenFiles` over a `LocalBuildInfo`.
+    - A component's GHC options made from the unit and its
+      dependencies' providers, not by Cabal's option code over a
+      `LocalBuildInfo`; an in-library unit then has none.
+    - Lattice's own configured unit, made from the resolved plan, in
+      place of `ElaboratedConfiguredPackage` and `ProjectPlanning`'s
+      elaboration. Whether the unit ids stay exactly as they are is
+      decided before it starts.
   - If planning still costs more than the target: planning in the
     engine (`DESIGN.md` §8, deferred).
 
