@@ -78,8 +78,10 @@ this repository:
   for the field grammars and the `GenericPackageDescription` type. Do not
   spread that dependency. The package takes the value parsers over field
   by field, each with the differential at zero; a field Lattice does not
-  act on stays raw text, and accepting more than cabal is never a problem
-  (`DESIGN.md` §7). The `latti/` prototype
+  act on is never parsed, and accepting more than cabal is never a problem
+  (`DESIGN.md` §7). Lattice's package model is its own (planned,
+  `DESIGN.md` §2): the fields Lattice acts on, not a
+  `GenericPackageDescription`. The `latti/` prototype
   (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7),
   are the documented exceptions; they do not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency

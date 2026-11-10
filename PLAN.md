@@ -94,6 +94,14 @@ Where part of a piece exists, the item says so and lists what is left.
   settles), and the Windows CI that builds with latti: CI builds and runs
   `cabal test all` on Windows, but neither the bootstrap nor
   `latti-projects` runs there ("The Windows export").
+- [ ] **12. The package model.** (`DESIGN.md` §2, §7.) Its types, the
+  configuring of a component, and its parser: a table of fields for each
+  stanza over `latti-parsing`'s field tree, with
+  `cabal-parsing-description`'s value parsers. The oracle is the
+  differential against the same projection of `Cabal-syntax`'s
+  `GenericPackageDescription`, at zero over the index. Its first reader
+  is Lattice's own configured unit (§3, the executor), and the types are
+  designed with it; the conversion to the solver's types follows.
 
 ## 3. Milestones
 
@@ -136,9 +144,9 @@ monitors.
     - A component's GHC options made from the unit and its
       dependencies' providers, not by Cabal's option code over a
       `LocalBuildInfo`; an in-library unit then has none.
-    - Lattice's own configured unit, made from the resolved plan, in
-      place of `ElaboratedConfiguredPackage` and `ProjectPlanning`'s
-      elaboration. Whether the unit ids stay exactly as they are is
+    - Lattice's own configured unit, made from the resolved plan and
+      the package model (piece 12), in place of
+      `ElaboratedConfiguredPackage` and `ProjectPlanning`'s elaboration. Whether the unit ids stay exactly as they are is
       decided before it starts.
   - If planning still costs more than the target: planning in the
     engine (`DESIGN.md` §8, deferred).
@@ -208,7 +216,7 @@ a finding to explain, not to accept.
   `Latti.Depfile`. And `latti-engine`, whose rules and traces key paths
   as absolute `FilePath`s: rooted keys would make a trace independent of
   where the project and the build directory are, which the store's
-  relocatability (`DESIGN.md` §16, item 6) wants; whether the engine
+  relocatability (`DESIGN.md` §16, item 5) wants; whether the engine
   takes the root type as a parameter is decided there.
 - [ ] **Inputs from the command.** Collect an action's inputs from its
   command rather than checking them (`DESIGN.md` §8, *commands are
@@ -482,11 +490,11 @@ of one plan must agree.
   the importers run.
 - What multi-output looks like when GHC writes `.hi` and `.o` together, and
   whether "one module in all ways" is one action or several (`DESIGN.md`
-  §16, item 10).
+  §16, item 9).
 - What the trace database must store and how fast it must be, before
   choosing WiredTiger, SQLite or a plain log. `latti-engine` keeps an
   in-memory map serialised on exit; decide after measuring (`DESIGN.md`
-  §16, item 11).
+  §16, item 10).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
 - How cancellation and error reporting flow through suspension.
@@ -546,7 +554,7 @@ join the project file.
 
 **Scope.** Worker pool (piece 4) with measured gain on a Template Haskell
 heavy package; per-component Setup mode on a `cabal-doctest` package
-(Custom, `DESIGN.md` §16 item 9); Hackage index through `haskell-tuf`
+(Custom, `DESIGN.md` §16 item 8); Hackage index through `haskell-tuf`
 against the real repository.
 
 - [ ] **Done when** a Custom package builds through per-component Setup
@@ -563,19 +571,13 @@ against the real repository.
 
 ## 4. Decisions the plan forces
 
-- **`Cabal-syntax` as the package model** (`DESIGN.md` §16, item 2). Pieces
-  6 and 7 need names, versions, ranges, dependencies and conditional trees.
-  `pubgrub-hs` already uses `Cabal-syntax`'s types for all of these. Either
-  those types become Lattice's model, or `cabal-parsing-description`
-  converts at its boundary and nothing above it sees them. Needed before
-  M1.
 - **Trace store backend** and **action granularity per module**
-  (`DESIGN.md` §16, items 10 and 11) are answered by M0 rather than
+  (`DESIGN.md` §16, items 9 and 10) are answered by M0 rather than
   decided up front.
 - **Repository layout.** `latti-engine` is a package of its own; where the
   toolchain layer, sources and the CLI go is fixed at the start of M0.
 - **Whether Lattice honours Hackage deprecations** (`preferred-versions`,
-  `DESIGN.md` §16, item 17). The index reader parses them and
+  `DESIGN.md` §16, item 16). The index reader parses them and
   `pubgrub-cabal` does not consult them; the modular solver read them as
   preferences. It is the one difference between the two on the `hls`
   harness: `open-browser` 0.4.0.0 for 0.3.0.1.

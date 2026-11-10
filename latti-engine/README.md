@@ -57,7 +57,7 @@ and comes with per-module compilation.
   outputs are hashed afresh after it runs; checking an earlier trace's
   outputs goes through the stamp cache like any other file.
 - The database is one file, loaded whole and written whole. `DESIGN.md` §16
-  item 11, the trace format, is open until measured.
+  item 10, the trace format, is open until measured.
 
 ## Tests
 
