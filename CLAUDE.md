@@ -79,7 +79,7 @@ this repository:
   spread that dependency. The package takes the value parsers over field
   by field, each with the differential at zero; a field Lattice does not
   act on is never parsed, and accepting more than cabal is never a problem
-  (`DESIGN.md` §7). Lattice's package model is its own (planned,
+  (`DESIGN.md` §7). Lattice's package model is its own (partial,
   `DESIGN.md` §2): the fields Lattice acts on, not a
   `GenericPackageDescription`. The `latti/` prototype
   (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7),

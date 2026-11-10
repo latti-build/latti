@@ -16,6 +16,10 @@ module Latti.Package.Value
   , buildTypeValue
   , moduleNames
   , tokens
+  , tokenList
+  , optionList
+  , nameList
+  , languageValue
   , boolean
   , packageNameValue
   , versionValue
@@ -27,6 +31,8 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
 import qualified Data.ByteString.Unsafe as BU
+import Data.Bits (shiftR, (.&.), (.|.))
+import Data.Char (ord)
 import qualified Data.Set as Set
 import Data.Word (Word8)
 
@@ -295,24 +301,17 @@ dependency s i = case name s i of
 -- | A list of module names, separated by white space, commas or both.
 -- A name may be in double quotes.
 moduleNames :: B.ByteString -> Maybe [ModuleName]
-moduleNames s = go (separators 0) []
+moduleNames s = go (separators s 0) []
   where
     n = B.length s
-
-    separators !i
-      | isSpace8 c || c == 44 = separators (i + 1)
-      | nbsp s i = separators (i + 2)
-      | otherwise = i
-      where
-        c = at s i
 
     go i acc
       | i >= n = Just (reverse acc)
       | at s i == 34 = case moduleName (i + 1) (i + 1) of
-          Just j | at s j == 34 -> go (separators (j + 1)) (ModuleName (short s (i + 1) j) : acc)
+          Just j | at s j == 34 -> go (separators s (j + 1)) (ModuleName (short s (i + 1) j) : acc)
           _ -> Nothing
       | otherwise = case moduleName i i of
-          Just j -> go (separators j) (ModuleName (short s i j) : acc)
+          Just j -> go (separators s j) (ModuleName (short s i j) : acc)
           Nothing -> Nothing
 
     moduleName i0 !i
@@ -325,34 +324,169 @@ moduleNames s = go (separators 0) []
 -- | A comma-separated list of words, which may start or end with a comma,
 -- as @import:@ has it. A word in double quotes is taken without them.
 tokens :: B.ByteString -> Maybe [B.ByteString]
-tokens s = go (separators 0) []
+tokens s = go (separators s 0) []
   where
     n = B.length s
-
-    separators !i
-      | isSpace8 c || c == 44 = separators (i + 1)
-      | nbsp s i = separators (i + 2)
-      | otherwise = i
-      where
-        c = at s i
 
     go i acc
       | i >= n = Just (reverse acc)
       | at s i == 34 =
-          let j = quoted (i + 1)
-           in if at s j == 34 then go (separators (j + 1)) (slice s (i + 1) j : acc) else Nothing
+          let j = closing (i + 1)
+           in if at s j == 34 then go (separators s (j + 1)) (slice s (i + 1) j : acc) else Nothing
       | otherwise =
           let j = word i
-           in go (separators j) (slice s i j : acc)
+           in go (separators s j) (slice s i j : acc)
 
-    quoted !i
+    closing !i
       | i >= n || at s i == 34 = i
-      | otherwise = quoted (i + 1)
+      | otherwise = closing (i + 1)
     word !i
       | i >= n || isSpace8 c || c == 44 || nbsp s i = i
       | otherwise = word (i + 1)
       where
         c = at s i
+
+-- | A list of tokens, as the path, header and library fields have them:
+-- each a Haskell string or a run of anything but white space and commas,
+-- separated by white space, commas or both.
+tokenList :: B.ByteString -> Maybe [B.ByteString]
+tokenList s = go (separators s 0) []
+  where
+    n = B.length s
+    go i acc
+      | i >= n = Just (reverse acc)
+      | at s i == 34 = case haskellString s i of
+          Yes j t -> go (separators s j) (t : acc)
+          No -> Nothing
+      | otherwise =
+          let j = word i
+           in go (separators s j) (slice s i j : acc)
+    word !i
+      | i >= n || isSpace8 c || c == 44 || nbsp s i = i
+      | otherwise = word (i + 1)
+      where
+        c = at s i
+
+-- | A list of options, as @ghc-options@ and its like have it: each a
+-- Haskell string or a run of anything but white space, a comma included,
+-- separated by white space.
+optionList :: B.ByteString -> Maybe [SBS.ShortByteString]
+optionList s = go (spaces s 0) []
+  where
+    n = B.length s
+    go i acc
+      | i >= n = Just (reverse acc)
+      | at s i == 34 = case haskellString s i of
+          Yes j t -> go (spaces s j) (SBS.toShort t : acc)
+          No -> Nothing
+      | otherwise =
+          let j = word i
+           in go (spaces s j) (short s i j : acc)
+    word !i
+      | i >= n || isSpace8 (at s i) || nbsp s i = i
+      | otherwise = word (i + 1)
+
+-- | A list of names of letters and digits, each in double quotes or not,
+-- separated by white space, commas or both: languages and extensions.
+nameList :: B.ByteString -> Maybe [SBS.ShortByteString]
+nameList s = go (separators s 0) []
+  where
+    n = B.length s
+    go i acc
+      | i >= n = Just (reverse acc)
+      | otherwise = case quoted letters s i of
+          Yes j x -> go (separators s j) (x : acc)
+          No -> Nothing
+
+-- | @default-language@: one name of letters and digits, in double quotes
+-- or not.
+languageValue :: B.ByteString -> Maybe Language
+languageValue = fmap Language . whole (quoted letters)
+
+-- | A name of letters and digits.
+letters :: B.ByteString -> Int -> R SBS.ShortByteString
+letters s i0 = go i0
+  where
+    go !i
+      | alphaNum s i = go (i + 1)
+      | i == i0 = No
+      | otherwise = Yes i (short s i0 i)
+
+-- | White space and commas.
+separators :: B.ByteString -> Int -> Int
+separators s = go
+  where
+    go !i
+      | isSpace8 c || c == 44 = go (i + 1)
+      | nbsp s i = go (i + 2)
+      | otherwise = i
+      where
+        c = at s i
+
+-- | A Haskell string literal at an offset, as its bytes in UTF-8, with
+-- every escape Haskell has: @\\n@, @\\65@, @\\x41@, @\\o101@, @\\NUL@,
+-- @\\^A@, the empty @\\&@ and a gap of white space between backslashes.
+haskellString :: B.ByteString -> Int -> R B.ByteString
+haskellString s i0 = go (i0 + 1) []
+  where
+    go !i acc
+      | c == 34 = Yes (i + 1) (B.pack (concatMap utf8 (reverse acc)))
+      | c == 92 = escape (i + 1) acc
+      | c >= 128 = go (i + 1) (negate (fromIntegral c) : acc)
+      -- A control character up to SUB is not in a string, to cabal.
+      | c > 26 = go (i + 1) (fromIntegral c : acc)
+      | otherwise = No
+      where
+        c = at s i
+
+    -- A character as UTF-8; a byte outside ASCII, written in the string,
+    -- is kept negated and goes through as it is.
+    utf8 :: Int -> [Word8]
+    utf8 x
+      | x < 0 = [fromIntegral (negate x)]
+      | x < 0x80 = [fromIntegral x]
+      | x < 0x800 = map fromIntegral [0xC0 .|. shiftR x 6, 0x80 .|. (x .&. 0x3F)]
+      | x < 0x10000 = map fromIntegral [0xE0 .|. shiftR x 12, 0x80 .|. (shiftR x 6 .&. 0x3F), 0x80 .|. (x .&. 0x3F)]
+      | otherwise = map fromIntegral [0xF0 .|. shiftR x 18, 0x80 .|. (shiftR x 12 .&. 0x3F), 0x80 .|. (shiftR x 6 .&. 0x3F), 0x80 .|. (x .&. 0x3F)]
+
+    escape i acc
+      | c == 38 = go (i + 1) acc
+      | isSpace8 c || nbsp s i =
+          let j = spaces s i
+           in if at s j == 92 then go (j + 1) acc else No
+      | Just x <- lookup c simple = go (i + 1) (x : acc)
+      | c == 94 =
+          let d = at s (i + 1)
+           in if d >= 64 && d <= 90 then go (i + 2) (fromIntegral d - 64 : acc) else No
+      | c == 111 = number 8 (i + 1) acc
+      | c == 120 = number 16 (i + 1) acc
+      | isDigit8 c = number 10 i acc
+      | otherwise = case [(k, x) | (k, x) <- asciiNames, k `B.isPrefixOf` B.drop i s] of
+          (k, x) : _ -> go (i + B.length k) (x : acc)
+          [] -> No
+      where
+        c = at s i
+
+    number :: Int -> Int -> [Int] -> R B.ByteString
+    number base i0' acc = digits i0' 0
+      where
+        digits !i !x = case digit (at s i) of
+          Just d | d < base -> if x * base + d > 0x10FFFF then No else digits (i + 1) (x * base + d)
+          _
+            | i == i0' -> No
+            | otherwise -> go i (x : acc)
+        digit c
+          | isDigit8 c = Just (fromIntegral c - 48)
+          | c >= 65 && c <= 70 = Just (fromIntegral c - 55)
+          | c >= 97 && c <= 102 = Just (fromIntegral c - 87)
+          | otherwise = Nothing
+
+    simple = zip (map (fromIntegral . ord) "abfnrtv\\\"'") (map ord "\a\b\f\n\r\t\v\\\"'")
+    -- The three-letter names first, so that SOH is not SO and H.
+    asciiNames =
+      zip
+        (map B8.pack (words "NUL SOH STX ETX EOT ENQ ACK BEL DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN SUB ESC DEL BS HT LF VT FF CR SO SI EM FS GS RS US SP"))
+        [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 127, 8, 9, 10, 11, 12, 13, 14, 15, 25, 28, 29, 30, 31, 32]
 
 -- | @True@ or @False@, in any case.
 boolean :: B.ByteString -> Maybe Bool

@@ -27,6 +27,7 @@ library
     exposed-modules:
         Latti.Package
         Latti.Package.Parse
+        Latti.Package.Path
     other-modules:
         Latti.Package.Condition
         Latti.Package.Value

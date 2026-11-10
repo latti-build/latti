@@ -19,11 +19,19 @@ warnings.
 
 The package's name, version, `cabal-version` and `build-type`; the
 `setup-depends` of its `custom-setup` stanza; its flags; its libraries,
-executables, test suites and benchmarks; and of their build fields
-`buildable`, `build-depends`, `build-tool-depends` (with the legacy
-`build-tools`), `pkgconfig-depends`, `mixins`, `exposed-modules` and
-`other-modules`. The other fields of `DESIGN.md` §2 are not read yet
-(`PLAN.md`, piece 12).
+executables, test suites and benchmarks; and every build field of
+`DESIGN.md` §2: dependencies, modules, sources and directories,
+languages and extensions, options, and libraries. The legacy
+`build-tools`, `hs-source-dir` and `extensions` join their successors.
+The component fields (`main-is`, `type`, `reexported-modules`,
+`signatures`, `visibility`), `data-files` and `data-dir` are not read
+yet (`PLAN.md`, piece 12).
+
+A path to a source is below the package (`Latti.Package.Path`): `/` and
+`\` both separate, `..` takes away the segment before it, and a path
+that is absolute or climbs out is an error naming the field. A search
+directory (`include-dirs`, `extra-lib-dirs`, `extra-framework-dirs`)
+may also be an absolute directory of the system.
 
 ## Is it the same as cabal?
 
@@ -35,28 +43,38 @@ with both and compares the model with the same projection of
 $ cd cabal-parsing-description
 $ cabal run model-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 
-  patched by Cabal-syntax, read as written by the model: 5
+  patched by Cabal-syntax, read as written by the model: 17
   patched by Cabal-syntax, refused by the model: 26
-  same: 202216
+  refused by the model's path rule: 3
+  same: 202201
 
 $ cabal run model-differential -- ../../cabal
 
   refused by Cabal-syntax, read by the model: 161
   refused by both: 112
-  same: 6807
+  refused by the model's path rule: 9
+  same: 6798
 ```
 
-Every file `Cabal-syntax` reads as published, the model reads the same.
-It reads more: a value parser takes what any `cabal-version` allows, so
-a file is not refused for a construct newer than the version it
-declares.
+Every file `Cabal-syntax` reads as published, the model reads the same,
+but those with a path outside the package. It reads more: a value
+parser takes what any `cabal-version` allows, so a file is not refused
+for a construct newer than the version it declares. A field newer than
+the file's `cabal-version` is ignored, as cabal ignores it; without
+that, 589 revisions of the index would differ.
 
-The 31 that differ are revisions `Cabal-syntax` reads only after
-patching the bytes, by checksum
-(`Distribution.PackageDescription.Quirks`): files with a field name
-without its dash, a `\DEL` character, an operator glued to the next. The
-model has no such table (`DESIGN.md` §2, *Rejected*), so it refuses 26
-of them and reads 5 as they were written.
+The path rule refuses three old revisions of the index (`HsJudy` 0.1,
+`crypto-cipher-types` 0.0.1, `haskell-tools-refactor` 0.2.0.0), and in
+the cabal repository its test of denormalised paths and the copies of
+GHC's `ghc-boot-th` there, whose `hs-source-dirs` is `../ghc-boot-th`.
+
+`Cabal-syntax` reads 57 revisions only after patching the bytes, by
+checksum (`Distribution.PackageDescription.Quirks`): files with a field
+name without its dash, a `\DEL` character, an operator glued to the
+next. The model has no such table (`DESIGN.md` §2, *Rejected*): it
+refuses 26 of them and reads the others as they were written, which for
+17 is not what cabal reads. For those 17 the test also reads cabal's
+patched bytes with the model and requires cabal's description.
 
 Two things are compared after a translation, because cabal does not keep
 what was written. A legacy `build-tools` entry is a build tool
@@ -64,3 +82,22 @@ dependency in the model, by Lattice's own rule, which the test applies
 to cabal's side too. And before `cabal-version: 3.0` cabal keeps a
 `pkg-config` range as intervals, where the model keeps its operators;
 the test hands the model's range to cabal for the intervals.
+
+A path is compared in the model's form: cabal keeps it as written, and
+the test gives it the model's form by the model's own rule. What is
+compared is how each path was split out of the field, not the rule.
+
+Blocks are compared one by one, not joined. The model joins blocks as
+cabal does, with two differences. A path is told from another in the
+model's form, so `src` and `src/` in two blocks are one directory. And
+`extensions` is part of `default-extensions` within a block, so a file
+that has both in different blocks joins them in another order than
+cabal's, which keeps the two apart until it passes both to the
+compiler.
+
+## Is it faster?
+
+Over the latest version of every package in the index (19,663 files,
+54 MB), `parsePackage` takes 1.25 s, of which 0.74 s is `latti-parsing`'s
+field layer; `cabal-parsing-description`'s full
+`GenericPackageDescription` takes 4.9 s on the same files.

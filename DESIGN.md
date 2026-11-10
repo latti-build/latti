@@ -146,13 +146,13 @@ dead in practice, and (initially) foreign libraries.
 own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for a package's name, version and
 `cabal-version`, its `build-type` and `setup-depends`, its flags, its
-components with their guarded blocks, and of the build fields what
-resolution reads (`buildable`, `build-depends`, `build-tool-depends`,
-`pkgconfig-depends`, `mixins`) and the module lists; the rest of the
-table below, the configuring of a component and the conversion at the
-solver's boundary are not built. It reads every revision in the Hackage
-index (2026-11-09) as `Cabal-syntax` does, but 31 that `Cabal-syntax`
-patches before reading.
+components with their guarded blocks, and every build field of the
+table below. Not built: the component fields of the table, `data-files`
+and `data-dir`, a Configure package's `.buildinfo`, the configuring of
+a component and the conversion at the solver's boundary. It reads every
+revision in the Hackage index (2026-11-09) as `Cabal-syntax` does, but
+43 of the 57 that `Cabal-syntax` patches before reading and 3 that the
+path rule refuses (*Evidence*, below).
 §17 says what the `latti` package reads instead.
 
 cabal has one type for every reader, `GenericPackageDescription`: the
@@ -172,9 +172,10 @@ narrowing.
   hold for one flag assignment, platform and compiler, joined in cabal's
   order: a stanza's own fields, those of the common stanzas it imports
   before them, then its conditionals, each the same way. Blocks join as
-  cabal joins them, field by field: most lists append, and some
-  (`build-depends`, the module and source lists, the directories) drop
-  what they already hold. The first is what resolution and the lock
+  cabal joins them, field by field: most lists append, some
+  (`build-depends`, the lists of modules, sources, headers, frameworks
+  and extensions, the directories) drop what they already hold, and the
+  later `default-language` wins. The first is what resolution and the lock
   read (§5); the
   second is what the analysis of a configured unit reads (§8).
 - **Membership.** A field is in the model if and only if Lattice's code
@@ -203,9 +204,10 @@ narrowing.
   stanzas are expanded into the components that import them; files
   older than 1.2, without sections, are given them; `build-tools` becomes
   `build-tool-depends`, `extensions` joins `default-extensions`, and
-  `hs-source-dir` is `hs-source-dirs`; a dependency on the package's own
-  sublibrary by package name is rewritten; a test suite's `type` is
-  inferred where the specification allows leaving it out.
+  `hs-source-dir` is `hs-source-dirs`; a field newer than the file's
+  `cabal-version` is ignored, as cabal ignores it; a dependency on the
+  package's own sublibrary by package name is rewritten; a test suite's
+  `type` is inferred where the specification allows leaving it out.
   `cabal-version` stays in the model as data, for Setup mode (§3).
 - **Values.** Package, component, flag and module names are distinct
   types over short byte strings; an option is text, not a `String`. A
@@ -218,8 +220,11 @@ narrowing.
   package, never absolute and never climbing out of it (`hs-source-dirs`,
   the source lists, `main-is`, `data-files`, `data-dir`); it is a rooted
   path (§8) whose root is the package. Anything else is an error that
-  names the field. `includes` and `install-includes` are header names,
-  looked up along the include directories. The three fields that are
+  names the field. A path reads the same on every platform: `/` and `\`
+  both separate, and `..` takes away the segment before it, so
+  `src/../src` is `src` and only a `..` with nothing before it climbs.
+  `includes` and `install-includes` are header names, looked up along
+  the include directories. The three fields that are
   search directories for the C compiler and the linker (`include-dirs`,
   `extra-lib-dirs` with its static variant, `extra-framework-dirs`) hold
   either a directory of the package or a system directory, an absolute
@@ -256,12 +261,18 @@ directories, `hmatrix` at OpenBLAS, `vulkan` at `/usr/local/lib`. 17 of
 them had an upload or a revision in 2022 or later, and 7 declare
 `cabal-version: 3.0` or later.
 
+Over every revision in the same index, 3 climb out of the package, all
+old versions, and the model refuses them: `HsJudy` 0.1 (`include-dirs:
+../judy/…`), `crypto-cipher-types` 0.0.1 (`hs-source-dirs: ../tests`)
+and `haskell-tools-refactor` 0.2.0.0 (`hs-source-dirs: ../../test`).
+
 - *Rejected:* `Cabal-syntax`'s table of patches for published files it
   could not otherwise read (a field name without its dash, a `\DEL`
   character, an operator glued to the next), applied by checksum. It
-  covers 31 old revisions of the index, of which the model refuses 26
-  and reads 5 as they were written, and it needs an MD5 and the patches
-  carried for good.
+  covers 57 old revisions of the index: the model refuses 26 and reads
+  the others as they were written, which for 17 is not what cabal reads
+  once it has patched them. It needs an MD5 and the patches carried for
+  good.
 - *Rejected:* `Cabal-syntax`'s types as the model. They are what the
   inherited code reads, so nothing would need converting; but every
   field is then parsed for every reader, text is `String`, the known
@@ -1043,19 +1054,23 @@ confines each:
      that means the same at the file's `cabal-version` and raises no
      warning, and leaves the rest to `Cabal-syntax`'s grammar, so the
      result is identical on every revision in the index.
-   - **Planned.** The parser of the package model (§2): Lattice's own
+   - **Partial.** The parser of the package model (§2): Lattice's own
      table of fields for each stanza, which makes the model from the
-     field tree and parses the model's fields and no others, with the
-     value parsers above. No field left to `Cabal-syntax` holds many
-     bytes: what remains of the time is its header grammar, each
-     stanza's grammar walking all of its fields, and Parsec over many
-     small values, so the gain is in the tables, not in more value
-     parsers beside its grammar. `Cabal-syntax` is then the oracle and
+     field tree and parses the model's fields and no others, with value
+     parsers of its own over the bytes. `latti-package` has it for the
+     package, its flags and every build field (§2 says what is missing),
+     at a quarter of the time of `cabal-parsing-description`'s full
+     description; nothing reads it yet. No field left to
+     `Cabal-syntax` holds many bytes: what remains of the time is its
+     header grammar, each stanza's grammar walking all of its fields,
+     and Parsec over many small values, so the gain is in the tables,
+     not in more value parsers beside its grammar. `Cabal-syntax` is then the oracle and
      a dependency of the differential test alone: the test compares
      the model with the same projection of `Cabal-syntax`'s
      `GenericPackageDescription`, over every revision in the index.
      Where the two disagree, accepting more than cabal is never a
-     problem; accepting less, or reading a value differently, is a bug.
+     problem; accepting less, or reading a value differently, is a bug,
+     but for a path outside the package, which §2 refuses.
    - *Rejected:* fixing the cost upstream. Specialising `Cabal-syntax`'s
      parsers would help, but leaves the `Char` stream and the `String`
      results, and arrives with a `Cabal-syntax` release. *Rejected:* a

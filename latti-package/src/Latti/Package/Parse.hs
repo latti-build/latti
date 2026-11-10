@@ -36,6 +36,7 @@ import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position)
 import Latti.Package
 import Latti.Package.Condition (parseCondition)
+import Latti.Package.Path (PathError, packagePath, searchDir)
 import Latti.Package.Value
 
 -- | The package a @.cabal@ file describes, or what is wrong with the file.
@@ -385,16 +386,25 @@ sectionRuns = filter (not . null) . go []
       Section (Name _ name) args body : rest -> go ((name, args, body) : run) rest
 
 -- | The build fields among a body's fields. A field given more than once
--- adds up, in order; a field the model does not have is skipped.
+-- adds up, in order, but @buildable@ and @default-language@, of which
+-- cabal reads the last only; an empty @default-language@ names none. A
+-- field the model does not have is skipped, and so is a field the file's
+-- @cabal-version@ does not have yet, as cabal skips it.
 --
--- The legacy @build-tools@ are read as build tool dependencies, after
--- those of @build-tool-depends@ in a block, wherever each was written.
--- @mixins@ exists from @cabal-version: 2.0@, and cabal ignores it in an
--- older file.
+-- Three legacy fields join their successors in a block, wherever each
+-- was written: the tools of @build-tools@ after those of
+-- @build-tool-depends@, the directories of @hs-source-dir@ after those of
+-- @hs-source-dirs@, and the extensions of @extensions@ before those of
+-- @default-extensions@.
 buildFields :: Scope -> Bool -> [(B.ByteString, B.ByteString)] -> Either String BuildFields
 buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} library fields = do
-  (fs, legacy) <- foldM add (mempty, []) fields
-  Right fs{buildToolDepends = buildToolDepends fs ++ mapMaybe tool legacy}
+  (fs, legacy, tools) <- foldM add (mempty, mempty, []) (lastOfSingular fields)
+  Right
+    fs
+      { buildToolDepends = buildToolDepends fs ++ mapMaybe tool tools
+      , hsSourceDirs = hsSourceDirs fs ++ hsSourceDirs legacy
+      , defaultExtensions = defaultExtensions legacy ++ defaultExtensions fs
+      }
   where
     -- A legacy tool is one of the package's own executables, or one of
     -- the tools known to be the executable of a package of its name.
@@ -404,39 +414,109 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
       | otherwise = Nothing
     knownTools = ["hscolour", "haddock", "happy", "alex", "hsc2hs", "c2hs", "cpphs", "hspec-discover"]
 
-    add (fs, legacy) (name, value)
-      | name == "build-tools" = do
-          tools <- parsed legacyTools
-          Right (fs, legacy ++ tools)
-      | otherwise = flip (,) legacy <$> add' fs (name, value)
-      where
-        parsed p = maybe (Left ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)) Right (p value)
+    lastOfSingular fs = case fs of
+      [] -> []
+      f@(n, _) : rest
+        | n `elem` ["buildable", "default-language"] && any ((== n) . fst) rest -> lastOfSingular rest
+        | otherwise -> f : lastOfSingular rest
 
-    add' fs (name, value)
-      | name == "buildable" = do
-          b <- parsed boolean
-          Right fs{buildable = b}
-      | name == "build-tool-depends" = do
-          deps <- parsed exeDependencies
-          Right fs{buildToolDepends = buildToolDepends fs ++ deps}
-      | name == "pkgconfig-depends" = do
-          deps <- parsed (pkgconfigDependencies (spec >= SpecVersion [3, 0]))
-          Right fs{pkgconfigDepends = pkgconfigDepends fs ++ deps}
-      | name == "mixins" && spec >= SpecVersion [2, 0] = do
-          ms <- parsed mixinList
-          Right fs{mixins = mixins fs ++ ms}
-      | name == "build-depends" = do
-          deps <- parsed dependencies
-          Right fs{buildDepends = buildDepends fs ++ deps}
-      | name == "exposed-modules" && library = do
-          ms <- parsed moduleNames
-          Right fs{exposedModules = exposedModules fs ++ ms}
-      | name == "other-modules" = do
-          ms <- parsed moduleNames
-          Right fs{otherModules = otherModules fs ++ ms}
-      | otherwise = Right fs
+    add (fs, legacy, tools) (name, value)
+      | Just v <- Map.lookup name availableSince, spec < SpecVersion v = Right (fs, legacy, tools)
+      | name == "build-tools" = do
+          ts <- parsed name value legacyTools
+          Right (fs, legacy, tools ++ ts)
+      | name == "hs-source-dir" = do
+          ds <- sources name value
+          Right (fs, legacy{hsSourceDirs = hsSourceDirs legacy ++ ds}, tools)
+      | name == "extensions" = do
+          es <- parsed name value nameList
+          Right (fs, legacy{defaultExtensions = defaultExtensions legacy ++ map Extension es}, tools)
+      | otherwise = (\fs' -> (fs', legacy, tools)) <$> field fs name value
+
+    field fs name value = case name of
+      "buildable" -> (\b -> fs{buildable = b}) <$> parse boolean
+      -- Dependencies
+      "build-depends" -> (\xs -> fs{buildDepends = buildDepends fs ++ xs}) <$> parse dependencies
+      "build-tool-depends" -> (\xs -> fs{buildToolDepends = buildToolDepends fs ++ xs}) <$> parse exeDependencies
+      "pkgconfig-depends" -> (\xs -> fs{pkgconfigDepends = pkgconfigDepends fs ++ xs}) <$> parse (pkgconfigDependencies (spec >= SpecVersion [3, 0]))
+      "mixins" -> (\xs -> fs{mixins = mixins fs ++ xs}) <$> parse mixinList
+      -- Modules and sources
+      "exposed-modules" | library -> (\xs -> fs{exposedModules = exposedModules fs ++ xs}) <$> parse moduleNames
+      "other-modules" -> (\xs -> fs{otherModules = otherModules fs ++ xs}) <$> parse moduleNames
+      "autogen-modules" -> (\xs -> fs{autogenModules = autogenModules fs ++ xs}) <$> parse moduleNames
+      "virtual-modules" -> (\xs -> fs{virtualModules = virtualModules fs ++ xs}) <$> parse moduleNames
+      "hs-source-dirs" -> (\xs -> fs{hsSourceDirs = hsSourceDirs fs ++ xs}) <$> sources name value
+      "c-sources" -> (\xs -> fs{cSources = cSources fs ++ xs}) <$> sources name value
+      "cxx-sources" -> (\xs -> fs{cxxSources = cxxSources fs ++ xs}) <$> sources name value
+      "asm-sources" -> (\xs -> fs{asmSources = asmSources fs ++ xs}) <$> sources name value
+      "cmm-sources" -> (\xs -> fs{cmmSources = cmmSources fs ++ xs}) <$> sources name value
+      "include-dirs" -> (\xs -> fs{includeDirs = includeDirs fs ++ xs}) <$> directories name value
+      "includes" -> (\xs -> fs{includes = includes fs ++ xs}) <$> names
+      "install-includes" -> (\xs -> fs{installIncludes = installIncludes fs ++ xs}) <$> names
+      "autogen-includes" -> (\xs -> fs{autogenIncludes = autogenIncludes fs ++ xs}) <$> names
+      -- Languages and extensions
+      "default-language"
+        | B.null (trimmed value) -> Right fs{defaultLanguage = Nothing}
+        | otherwise -> (\x -> fs{defaultLanguage = Just x}) <$> parse languageValue
+      "default-extensions" -> (\xs -> fs{defaultExtensions = defaultExtensions fs ++ map Extension xs}) <$> parse nameList
+      -- Options
+      "ghc-options" -> (\xs -> fs{ghcOptions = ghcOptions fs ++ xs}) <$> options
+      "ghc-prof-options" -> (\xs -> fs{ghcProfOptions = ghcProfOptions fs ++ xs}) <$> options
+      "ghc-shared-options" -> (\xs -> fs{ghcSharedOptions = ghcSharedOptions fs ++ xs}) <$> options
+      "ghc-prof-shared-options" -> (\xs -> fs{ghcProfSharedOptions = ghcProfSharedOptions fs ++ xs}) <$> options
+      "cpp-options" -> (\xs -> fs{cppOptions = cppOptions fs ++ xs}) <$> options
+      "cc-options" -> (\xs -> fs{ccOptions = ccOptions fs ++ xs}) <$> options
+      "cxx-options" -> (\xs -> fs{cxxOptions = cxxOptions fs ++ xs}) <$> options
+      "asm-options" -> (\xs -> fs{asmOptions = asmOptions fs ++ xs}) <$> options
+      "cmm-options" -> (\xs -> fs{cmmOptions = cmmOptions fs ++ xs}) <$> options
+      "ld-options" -> (\xs -> fs{ldOptions = ldOptions fs ++ xs}) <$> options
+      "hsc2hs-options" -> (\xs -> fs{hsc2hsOptions = hsc2hsOptions fs ++ xs}) <$> options
+      -- Libraries
+      "extra-libraries" -> (\xs -> fs{extraLibraries = extraLibraries fs ++ xs}) <$> names
+      "extra-libraries-static" -> (\xs -> fs{extraLibrariesStatic = extraLibrariesStatic fs ++ xs}) <$> names
+      "extra-ghci-libraries" -> (\xs -> fs{extraGhciLibraries = extraGhciLibraries fs ++ xs}) <$> names
+      "extra-bundled-libraries" -> (\xs -> fs{extraBundledLibraries = extraBundledLibraries fs ++ xs}) <$> names
+      "extra-library-flavours" -> (\xs -> fs{extraLibraryFlavours = extraLibraryFlavours fs ++ xs}) <$> names
+      "extra-dynamic-library-flavours" -> (\xs -> fs{extraDynamicLibraryFlavours = extraDynamicLibraryFlavours fs ++ xs}) <$> names
+      "extra-lib-dirs" -> (\xs -> fs{extraLibDirs = extraLibDirs fs ++ xs}) <$> directories name value
+      "extra-lib-dirs-static" -> (\xs -> fs{extraLibDirsStatic = extraLibDirsStatic fs ++ xs}) <$> directories name value
+      "frameworks" -> (\xs -> fs{frameworks = frameworks fs ++ xs}) <$> names
+      "extra-framework-dirs" -> (\xs -> fs{extraFrameworkDirs = extraFrameworkDirs fs ++ xs}) <$> directories name value
+      _ -> Right fs
       where
-        parsed p = maybe (Left ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)) Right (p value)
+        parse :: (B.ByteString -> Maybe a) -> Either String a
+        parse = parsed name value
+        options = parse optionList
+        names = map SBS.toShort <$> parse tokenList
+
+-- | The fields that hold from a @cabal-version@ on, with it. cabal
+-- ignores each in an older file, with a warning.
+availableSince :: Map.Map B.ByteString [Int]
+availableSince =
+  Map.fromList
+    [ ("default-language", [1, 10]), ("default-extensions", [1, 10])
+    , ("mixins", [2, 0]), ("autogen-modules", [2, 0])
+    , ("cxx-options", [2, 2]), ("cxx-sources", [2, 2]), ("virtual-modules", [2, 2])
+    , ("asm-options", [3, 0]), ("asm-sources", [3, 0]), ("cmm-options", [3, 0]), ("cmm-sources", [3, 0])
+    , ("autogen-includes", [3, 0]), ("extra-dynamic-library-flavours", [3, 0])
+    , ("hsc2hs-options", [3, 6])
+    , ("extra-libraries-static", [3, 8]), ("extra-lib-dirs-static", [3, 8])
+    , ("ghc-prof-shared-options", [3, 14])
+    ]
+
+parsed :: B.ByteString -> B.ByteString -> (B.ByteString -> Maybe a) -> Either String a
+parsed name value p = maybe (Left ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)) Right (p value)
+
+-- | Paths to sources of the package, each below it (DESIGN.md §2).
+sources :: B.ByteString -> B.ByteString -> Either String [PackagePath]
+sources name value = parsed name value tokenList >>= traverse (\p -> either (outside name p) Right (packagePath p))
+
+-- | Search directories, each the package's or the system's.
+directories :: B.ByteString -> B.ByteString -> Either String [SearchDir]
+directories name value = parsed name value tokenList >>= traverse (\p -> either (outside name p) Right (searchDir p))
+
+outside :: B.ByteString -> B.ByteString -> PathError -> Either String a
+outside name p _ = Left (B8.unpack name ++ ": " ++ B8.unpack p ++ " is outside the package")
 
 -------------------------------------------------------------------------------
 -- Guarded blocks

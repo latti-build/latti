@@ -15,6 +15,12 @@ module Latti.Package
   , ComponentName (..)
   , FlagName (..)
   , ModuleName (..)
+  , Language (..)
+  , Extension (..)
+
+    -- * Paths
+  , PackagePath (..)
+  , SearchDir (..)
 
     -- * Versions
   , Version (..)
@@ -61,6 +67,28 @@ newtype FlagName = FlagName ShortByteString
 
 -- | A module's name, dotted.
 newtype ModuleName = ModuleName ShortByteString
+  deriving (Eq, Ord, Show)
+
+-- | A language, as @default-language@ names it: @Haskell2010@, @GHC2021@.
+newtype Language = Language ShortByteString
+  deriving (Eq, Ord, Show)
+
+-- | A language extension as written, @NoCPP@ included. Lattice passes it
+-- to GHC as @-X@ and keeps no table of the ones GHC knows (DESIGN.md §2).
+newtype Extension = Extension ShortByteString
+  deriving (Eq, Ord, Show)
+
+-- | A path below the package's directory, as its segments: none is
+-- empty, @.@ or @..@, so it is never absolute and never climbs out of
+-- the package. No segments is the package's directory itself. It carries
+-- no separator; a file may spell one with @/@ or @\\@.
+newtype PackagePath = PackagePath [ShortByteString]
+  deriving (Eq, Ord, Show)
+
+-- | A directory the C compiler or the linker searches: one of the
+-- package, or a directory of the system, absolute, as written. A system
+-- directory is not an input Lattice tracks (DESIGN.md §2).
+data SearchDir = PackageDir PackagePath | SystemDir ShortByteString
   deriving (Eq, Ord, Show)
 
 newtype Version = Version [Int]
@@ -199,9 +227,15 @@ data ComponentKind
   deriving (Eq, Ord, Show)
 
 -- | The fields of a component that say how it is built.
+--
+-- A field that holds below a @cabal-version@ only is empty in a file
+-- older than that, as cabal ignores it there. A header, a framework and a
+-- library are names, looked up along the search directories; an option
+-- is passed on as it is.
 data BuildFields = BuildFields
   { buildable :: Bool
-  , buildDepends :: [Dependency]
+  , -- Dependencies
+    buildDepends :: [Dependency]
   , buildToolDepends :: [ExeDependency]
   -- ^ With the tools the legacy @build-tools@ names, after them: one of
   -- the package's own executables, or one of the few tools known to be
@@ -209,27 +243,109 @@ data BuildFields = BuildFields
   -- has no meaning and is dropped.
   , pkgconfigDepends :: [PkgconfigDependency]
   , mixins :: [Mixin]
-  , exposedModules :: [ModuleName]
+  , -- Modules and sources
+    exposedModules :: [ModuleName]
   -- ^ Of a library only.
   , otherModules :: [ModuleName]
+  , autogenModules :: [ModuleName]
+  , virtualModules :: [ModuleName]
+  , hsSourceDirs :: [PackagePath]
+  -- ^ With the legacy @hs-source-dir@ after them.
+  , cSources :: [PackagePath]
+  , cxxSources :: [PackagePath]
+  , asmSources :: [PackagePath]
+  , cmmSources :: [PackagePath]
+  , includeDirs :: [SearchDir]
+  , includes :: [ShortByteString]
+  , installIncludes :: [ShortByteString]
+  , autogenIncludes :: [ShortByteString]
+  , -- Languages and extensions
+    defaultLanguage :: Maybe Language
+  , defaultExtensions :: [Extension]
+  -- ^ With the legacy @extensions@ before them, as cabal passes both to
+  -- the compiler.
+  , -- Options
+    ghcOptions :: [ShortByteString]
+  , ghcProfOptions :: [ShortByteString]
+  , ghcSharedOptions :: [ShortByteString]
+  , ghcProfSharedOptions :: [ShortByteString]
+  , cppOptions :: [ShortByteString]
+  , ccOptions :: [ShortByteString]
+  , cxxOptions :: [ShortByteString]
+  , asmOptions :: [ShortByteString]
+  , cmmOptions :: [ShortByteString]
+  , ldOptions :: [ShortByteString]
+  , hsc2hsOptions :: [ShortByteString]
+  , -- Libraries
+    extraLibraries :: [ShortByteString]
+  , extraLibrariesStatic :: [ShortByteString]
+  , extraGhciLibraries :: [ShortByteString]
+  , extraBundledLibraries :: [ShortByteString]
+  , extraLibraryFlavours :: [ShortByteString]
+  , extraDynamicLibraryFlavours :: [ShortByteString]
+  , extraLibDirs :: [SearchDir]
+  , extraLibDirsStatic :: [SearchDir]
+  , frameworks :: [ShortByteString]
+  , extraFrameworkDirs :: [SearchDir]
   }
   deriving (Eq, Show)
 
--- | Blocks join as cabal joins them, field by field: most lists append,
--- and some drop what they already hold, the first of each kept. That is
--- when two blocks join, and not within one: a field that names a module
--- twice keeps both until its block meets another.
+-- | Blocks join as cabal joins them, field by field: options, libraries
+-- and some dependencies append; module, source and directory lists and
+-- @build-depends@ drop what they already hold, the first of each kept;
+-- the later @default-language@ wins. That is when two blocks join, and
+-- not within one: a field that names a module twice keeps both until its
+-- block meets another.
 instance Semigroup BuildFields where
   a <> b =
     BuildFields
       { buildable = buildable a && buildable b
-      , buildDepends = distinct (buildDepends a ++ buildDepends b)
-      , buildToolDepends = buildToolDepends a ++ buildToolDepends b
-      , pkgconfigDepends = pkgconfigDepends a ++ pkgconfigDepends b
-      , mixins = mixins a ++ mixins b
-      , exposedModules = exposedModules a ++ exposedModules b
-      , otherModules = distinct (otherModules a ++ otherModules b)
+      , buildDepends = nub buildDepends
+      , buildToolDepends = append buildToolDepends
+      , pkgconfigDepends = append pkgconfigDepends
+      , mixins = append mixins
+      , exposedModules = append exposedModules
+      , otherModules = nub otherModules
+      , autogenModules = nub autogenModules
+      , virtualModules = nub virtualModules
+      , hsSourceDirs = nub hsSourceDirs
+      , cSources = nub cSources
+      , cxxSources = nub cxxSources
+      , asmSources = nub asmSources
+      , cmmSources = nub cmmSources
+      , includeDirs = nub includeDirs
+      , includes = nub includes
+      , installIncludes = nub installIncludes
+      , autogenIncludes = nub autogenIncludes
+      , defaultLanguage = maybe (defaultLanguage a) Just (defaultLanguage b)
+      , defaultExtensions = nub defaultExtensions
+      , ghcOptions = append ghcOptions
+      , ghcProfOptions = append ghcProfOptions
+      , ghcSharedOptions = append ghcSharedOptions
+      , ghcProfSharedOptions = append ghcProfSharedOptions
+      , cppOptions = append cppOptions
+      , ccOptions = append ccOptions
+      , cxxOptions = append cxxOptions
+      , asmOptions = append asmOptions
+      , cmmOptions = append cmmOptions
+      , ldOptions = append ldOptions
+      , hsc2hsOptions = append hsc2hsOptions
+      , extraLibraries = append extraLibraries
+      , extraLibrariesStatic = append extraLibrariesStatic
+      , extraGhciLibraries = append extraGhciLibraries
+      , extraBundledLibraries = append extraBundledLibraries
+      , extraLibraryFlavours = append extraLibraryFlavours
+      , extraDynamicLibraryFlavours = append extraDynamicLibraryFlavours
+      , extraLibDirs = nub extraLibDirs
+      , extraLibDirsStatic = nub extraLibDirsStatic
+      , frameworks = nub frameworks
+      , extraFrameworkDirs = nub extraFrameworkDirs
       }
+    where
+      append :: (BuildFields -> [x]) -> [x]
+      append f = f a ++ f b
+      nub :: Ord x => (BuildFields -> [x]) -> [x]
+      nub f = distinct (f a ++ f b)
 
 -- | The list without the later of two equal elements.
 distinct :: Ord a => [a] -> [a]
@@ -241,4 +357,47 @@ distinct = go Set.empty
       | otherwise = x : go (Set.insert x seen) xs
 
 instance Monoid BuildFields where
-  mempty = BuildFields True [] [] [] [] [] []
+  mempty =
+    BuildFields
+      { buildable = True
+      , buildDepends = []
+      , buildToolDepends = []
+      , pkgconfigDepends = []
+      , mixins = []
+      , exposedModules = []
+      , otherModules = []
+      , autogenModules = []
+      , virtualModules = []
+      , hsSourceDirs = []
+      , cSources = []
+      , cxxSources = []
+      , asmSources = []
+      , cmmSources = []
+      , includeDirs = []
+      , includes = []
+      , installIncludes = []
+      , autogenIncludes = []
+      , defaultLanguage = Nothing
+      , defaultExtensions = []
+      , ghcOptions = []
+      , ghcProfOptions = []
+      , ghcSharedOptions = []
+      , ghcProfSharedOptions = []
+      , cppOptions = []
+      , ccOptions = []
+      , cxxOptions = []
+      , asmOptions = []
+      , cmmOptions = []
+      , ldOptions = []
+      , hsc2hsOptions = []
+      , extraLibraries = []
+      , extraLibrariesStatic = []
+      , extraGhciLibraries = []
+      , extraBundledLibraries = []
+      , extraLibraryFlavours = []
+      , extraDynamicLibraryFlavours = []
+      , extraLibDirs = []
+      , extraLibDirsStatic = []
+      , frameworks = []
+      , extraFrameworkDirs = []
+      }

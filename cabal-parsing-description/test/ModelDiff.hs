@@ -16,7 +16,7 @@ import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Short as SBS
 import Data.IORef
-import Data.List (isSuffixOf, sortOn)
+import Data.List (isInfixOf, isSuffixOf, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.Directory (doesDirectoryExist, listDirectory)
@@ -25,6 +25,7 @@ import System.Exit (exitFailure)
 import System.FilePath ((</>))
 
 import Distribution.CabalSpecVersion (cabalSpecToVersionDigits)
+import Distribution.Compiler (PerCompilerFlavor (..))
 import qualified Distribution.Compat.NonEmptySet as NES
 import Distribution.Fields (ParseResult, runParseResult)
 import qualified Distribution.ModuleName as CM
@@ -35,10 +36,12 @@ import Distribution.Pretty (prettyShow)
 import qualified Distribution.Types.BuildInfo.Lens as L
 import Distribution.Compat.Lens (view)
 import Distribution.Utils.Generic (toUTF8BS)
+import Distribution.Utils.Path (SymbolicPathX, getSymbolicPath)
 import qualified Distribution.Version as C
 
 import Latti.Package
 import Latti.Package.Parse (parsePackage)
+import Latti.Package.Path (packagePath, searchDir)
 
 main :: IO ()
 main = do
@@ -54,7 +57,7 @@ main = do
   forM_ [e | e@(n, _) <- entries, ".cabal" `isSuffixOf` n] $ \(name, bytes) -> do
     let (verdict, detail) = compareOne bytes
     modifyIORef' tally (Map.insertWith (+) verdict 1)
-    when (verdict `elem` disagreements) $ do
+    when (verdict `elem` (pathRule : disagreements)) $ do
       n <- Map.findWithDefault 0 verdict <$> readIORef shown
       when (n < 12) $ do
         modifyIORef' shown (Map.insertWith (+) verdict 1)
@@ -68,12 +71,21 @@ main = do
 disagreements :: [String]
 disagreements = ["DIFFERENT", "REFUSED BY THE MODEL"]
 
+-- | A file with a path to a source outside the package, which the model
+-- refuses by design (DESIGN.md §2): shown, and no disagreement.
+pathRule :: String
+pathRule = "refused by the model's path rule"
+
 compareOne :: B.ByteString -> (String, [String])
 compareOne bytes =
   case (snd (runParseResult (Flat.parseGenericPackageDescription bytes :: ParseResult () C.GenericPackageDescription)), parsePackage bytes) of
     (Right gpd, Right pkg)
       | expected == actual -> ("same", [])
-      | fst (patchQuirks bytes) -> ("patched by Cabal-syntax, read as written by the model", [])
+      -- Read as written, and as cabal reads it once patched.
+      | (True, patched) <- patchQuirks bytes
+      , Right pkg' <- parsePackage patched
+      , expected == normalise pkg' ->
+          ("patched by Cabal-syntax, read as written by the model", [])
       | otherwise -> ("DIFFERENT", difference expected actual)
       where
         expected = normalise (project gpd)
@@ -82,6 +94,7 @@ compareOne bytes =
       -- A published file that Cabal-syntax reads only after patching it,
       -- by its checksum (Distribution.PackageDescription.Quirks).
       | fst (patchQuirks bytes) -> ("patched by Cabal-syntax, refused by the model", [])
+      | "is outside the package" `isInfixOf` err -> (pathRule, [err])
       | otherwise -> ("REFUSED BY THE MODEL", [take 300 err])
     (Left _, Right _) -> ("refused by Cabal-syntax, read by the model", [])
     (Left _, Left _) -> ("refused by both", [])
@@ -213,9 +226,50 @@ buildInfoFields self executables a =
     , mixins = [Mixin (packageNameOf n) (library l) (renaming (C.includeProvidesRn i)) (renaming (C.includeRequiresRn i)) | C.Mixin n l i <- C.mixins bi]
     , exposedModules = []
     , otherModules = map moduleName (C.otherModules bi)
+    , autogenModules = map moduleName (C.autogenModules bi)
+    , virtualModules = map moduleName (C.virtualModules bi)
+    , hsSourceDirs = map source (C.hsSourceDirs bi)
+    , cSources = map source (C.cSources bi)
+    , cxxSources = map source (C.cxxSources bi)
+    , asmSources = map source (C.asmSources bi)
+    , cmmSources = map source (C.cmmSources bi)
+    , includeDirs = map directory (C.includeDirs bi)
+    , includes = map (text . getSymbolicPath) (C.includes bi)
+    , installIncludes = map (text . getSymbolicPath) (C.installIncludes bi)
+    , autogenIncludes = map (text . getSymbolicPath) (C.autogenIncludes bi)
+    , defaultLanguage = Language . text . prettyShow <$> C.defaultLanguage bi
+    , defaultExtensions = map (Extension . text . prettyShow) (C.oldExtensions bi ++ C.defaultExtensions bi)
+    , ghcOptions = ghc C.options
+    , ghcProfOptions = ghc C.profOptions
+    , ghcSharedOptions = ghc C.sharedOptions
+    , ghcProfSharedOptions = ghc C.profSharedOptions
+    , cppOptions = map text (C.cppOptions bi)
+    , ccOptions = map text (C.ccOptions bi)
+    , cxxOptions = map text (C.cxxOptions bi)
+    , asmOptions = map text (C.asmOptions bi)
+    , cmmOptions = map text (C.cmmOptions bi)
+    , ldOptions = map text (C.ldOptions bi)
+    , hsc2hsOptions = map text (C.hsc2hsOptions bi)
+    , extraLibraries = map text (C.extraLibs bi)
+    , extraLibrariesStatic = map text (C.extraLibsStatic bi)
+    , extraGhciLibraries = map text (C.extraGHCiLibs bi)
+    , extraBundledLibraries = map text (C.extraBundledLibs bi)
+    , extraLibraryFlavours = map text (C.extraLibFlavours bi)
+    , extraDynamicLibraryFlavours = map text (C.extraDynLibFlavours bi)
+    , extraLibDirs = map directory (C.extraLibDirs bi)
+    , extraLibDirsStatic = map directory (C.extraLibDirsStatic bi)
+    , frameworks = map (text . getSymbolicPath) (C.frameworks bi)
+    , extraFrameworkDirs = map directory (C.extraFrameworkDirs bi)
     }
   where
     bi = view L.buildInfo a
+    ghc f = case f bi of PerCompilerFlavor xs _ -> map text xs
+    -- cabal keeps a path as written; it is given the model's form by the
+    -- model's own rule, so what is compared is how each was split out.
+    source :: SymbolicPathX k from to -> PackagePath
+    source p = either (const (PackagePath ["<outside the package>"])) id (packagePath (toUTF8BS (getSymbolicPath p)))
+    directory :: SymbolicPathX k from to -> SearchDir
+    directory p = either (const (PackageDir (PackagePath ["<outside the package>"]))) id (searchDir (toUTF8BS (getSymbolicPath p)))
     -- Lattice's own rule for the legacy field (Latti.BuildTools).
     legacyTool t r
       | C.mkUnqualComponentName t `elem` executables = Just (ExeDependency (packageNameOf self) (ComponentName (text t)) r)
