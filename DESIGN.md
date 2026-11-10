@@ -3015,8 +3015,12 @@ and `latti/README.md` lists every difference from cabal-install.
   of its command** (§9, §11). A trace records the digests of the files an
   action reads and writes, so a change to the command alone is seen only
   where it also changes a path, as a unit's configuration does through
-  the unit id, which hashes it and names the unit's directory. Replaced
-  by the action digest of the store (§9).
+  the unit id, which hashes it and names the unit's directory. A
+  workspace library's registration record is written by such a command
+  and the unit id does not hash the module list, so a module added to
+  the library is missing from its record, and a component that imports
+  it fails, until the record is deleted. Replaced by the action digest
+  of the store (§9).
 - **HTTP goes through cabal-install's transports**
   (`Distribution.Client.HttpUtils`: `curl`, `wget` or `powershell` on
   `PATH`, then plain HTTP), against §5. Replacing it is a plank like any
