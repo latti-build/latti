@@ -28,7 +28,8 @@ import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString.Short as SBS
 import Data.Char (chr, ord)
 import Data.Word (Word8)
-import System.FilePath (normalise)
+import Data.List (isPrefixOf)
+import System.FilePath (normalise, pathSeparator)
 
 newtype Path = Path SBS.ShortByteString
     deriving stock (Eq, Ord)
@@ -37,12 +38,38 @@ newtype Path = Path SBS.ShortByteString
 instance Show Path where
     show = show . toFilePath
 
--- | A path, normalised.
+-- | A path, normalised. A path the build hands in is mostly normalised
+-- already, so one that is, by 'isNormal', is taken as it is rather than
+-- split and joined again.
 fromFilePath :: FilePath -> Path
-fromFilePath = Path . SBS.pack . concatMap encode . normalise
+fromFilePath p = Path (SBS.pack (encodeString (if isNormal p then p else normalise p)))
+
+-- | Whether 'normalise' leaves the path as it is, when that is cheap to
+-- see: a POSIX path with no empty segment and no @.@ segment but a lone
+-- @.@. 'False' says nothing, and the path is normalised; on Windows,
+-- whose 'normalise' also changes separators and drives, it is always
+-- 'False'.
+isNormal :: FilePath -> Bool
+isNormal p = pathSeparator == '/' && not (null p) && not ("./" `isPrefixOf` p) && go p
+  where
+    go s = case s of
+        '/' : '/' : _ -> False
+        '/' : '.' : '/' : _ -> False
+        ['/', '.'] -> False
+        _ : rest -> go rest
+        [] -> True
 
 toFilePath :: Path -> FilePath
 toFilePath (Path bytes) = decode (SBS.unpack bytes)
+
+-- | A string's 'encode', an ASCII character a byte without a list of its
+-- own.
+encodeString :: String -> [Word8]
+encodeString s = case s of
+    [] -> []
+    c : rest
+        | ord c < 0x80 -> fromIntegral (ord c) : encodeString rest
+        | otherwise -> encode c ++ encodeString rest
 
 -- | UTF-8, without refusing the surrogates.
 encode :: Char -> [Word8]

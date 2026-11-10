@@ -17,7 +17,7 @@ Six modules, one step each.
 
 | module | what it does |
 |---|---|
-| `Latti.Engine.Path` | The engine's path: a normalised `FilePath` as its UTF-8 in one byte array, so that the maps keyed by paths compare with `memcmp`. Paths enter as `FilePath` through `Rules` and become `Path` once, when the graph is made. |
+| `Latti.Engine.Path` | The engine's path: a normalised `FilePath` as its UTF-8 in one byte array, so that the maps keyed by paths compare with `memcmp`. Paths enter as `FilePath` through `Rules` and become `Path` once, when the graph is made; one already normalised is taken as it is, which a one-pass check sees on POSIX. |
 | `Latti.Engine.Rules` | What the engine asks of an action: key, a digest of its command, inputs, order-only inputs, outputs, the edge file it reads first, how to run it, what it discovered it read. The graph: actions by key and the producer of every output path. Refuses duplicate keys, two writers of one path, static cycles. |
 | `Latti.Engine.Digest` | SHA-256 digests; the digests of files on disk through a cache keyed by modification time and size. |
 | `Latti.Engine.Trace` | A trace per run: the command's digest, input digests, discovered-input digests, output digests. Up to eight per key. The database, CBOR on disk, written to a temporary name and renamed. |

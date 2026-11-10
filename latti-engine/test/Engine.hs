@@ -29,7 +29,7 @@ import Data.Time (UTCTime (..), fromGregorian)
 import Latti.Engine
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile, setModificationTime)
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (normalise, (</>))
 import System.IO (readFile')
 
 -------------------------------------------------------------------------------
@@ -503,8 +503,14 @@ pathsRoundTrip = do
     let named = [("d" </> [c, 'x'], c) | c <- [minBound .. maxBound], c `notElem` "/\\.\0"]
         roundTrips = [c | (p, c) <- named, toFilePath (fromFilePath p) /= p]
         ordered = and (zipWith (\(p, _) (q, _) -> compare (fromFilePath p) (fromFilePath q) == compare p q) named (drop 1 named))
+        -- Every spelling over these characters up to eight long: each
+        -- comes back as 'normalise' gives it, whether the engine
+        -- normalised it or took it as it was.
+        spellings = concat (take 9 (iterate (\ss -> [c : s | c <- "a/.", s <- ss]) [""]))
+        normalised = [p | p <- spellings, toFilePath (fromFilePath p) /= normalise p]
     checkAll
         "paths"
         [ ("round trip, wrong for " ++ show (take 5 roundTrips), null roundTrips)
         , ("order kept", ordered)
+        , ("normalised, wrong for " ++ show (take 5 normalised) ++ " of " ++ show (length spellings), null normalised)
         ]
