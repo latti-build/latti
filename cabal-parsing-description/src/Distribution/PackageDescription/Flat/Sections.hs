@@ -1,3 +1,4 @@
+{-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
@@ -27,6 +28,7 @@ module Distribution.PackageDescription.Flat.Sections
 import Control.Monad (unless)
 import qualified Data.ByteString as B
 import Data.List (intercalate)
+import qualified Data.List as List
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes)
 import Data.Traversable (for)
@@ -35,7 +37,8 @@ import Distribution.CabalSpecVersion
 import Distribution.Compat.Lens (over)
 import Distribution.Compat.Newtype (unpack)
 import Distribution.FieldGrammar
-  ( ParsecFieldGrammar'
+  ( Fields
+  , ParsecFieldGrammar'
   , Section (..)
   , parseFieldGrammar
   , partitionFields
@@ -43,7 +46,8 @@ import Distribution.FieldGrammar
   , runFieldParser'
   )
 import Distribution.FieldGrammar.Newtypes (CommaFSep, List, Token)
-import Distribution.Fields (Field (..), Name (..), PWarnType (..), SectionArg (..))
+import Distribution.FieldGrammar.Parsec (NamelessField (..))
+import Distribution.Fields (Field (..), FieldLine (..), FieldName, Name (..), PWarnType (..), SectionArg (..))
 import Distribution.Fields.ParseResult
 import Distribution.PackageDescription
 import Distribution.PackageDescription.FieldGrammar
@@ -54,6 +58,7 @@ import qualified Distribution.Types.BuildInfo.Lens as L
 import Distribution.Utils.Generic (fromUTF8BS)
 
 import Distribution.PackageDescription.Flat.Condition (parseCondition)
+import Distribution.PackageDescription.Flat.Values (dependencies, moduleNames)
 
 -------------------------------------------------------------------------------
 -- Stanzas
@@ -114,7 +119,7 @@ parseSection specVer commons (Name pos name) args fields
         else do
           key <- stanzaName pos args
           -- A common stanza may itself import earlier ones.
-          tree <- component buildInfoFieldGrammar id
+          tree <- component buildInfoFieldGrammar ownBuildInfoFields id
           case Map.lookup key commons of
             Just _ -> do
               parseFailure pos $ "Duplicate common stanza: " ++ key
@@ -122,16 +127,16 @@ parseSection specVer commons (Name pos name) args fields
             Nothing -> pure (Map.insert key tree commons, [])
   | name == "library"
   , null args = do
-      tree <- component (libraryFieldGrammar LMainLibName) (libraryFromBuildInfo LMainLibName)
+      tree <- component (libraryFieldGrammar LMainLibName) ownLibraryFields (libraryFromBuildInfo LMainLibName)
       one (StanzaMainLib pos tree)
   | name == "library" = do
       sublib <- componentName pos args
       let lname = LSubLibName sublib
-      tree <- component (libraryFieldGrammar lname) (libraryFromBuildInfo lname)
+      tree <- component (libraryFieldGrammar lname) ownLibraryFields (libraryFromBuildInfo lname)
       one (StanzaSubLib sublib tree)
   | name == "foreign-library" = do
       flib <- componentName pos args
-      tree <- component (foreignLibFieldGrammar flib) (foreignLibFromBuildInfo flib)
+      tree <- component (foreignLibFieldGrammar flib) ownBuildInfoFields (foreignLibFromBuildInfo flib)
       requireOnAllBranches
         pos
         ("Foreign library " ++ show (prettyShow flib))
@@ -143,11 +148,11 @@ parseSection specVer commons (Name pos name) args fields
       one (StanzaForeignLib flib tree)
   | name == "executable" = do
       exe <- componentName pos args
-      tree <- component (executableFieldGrammar exe) (executableFromBuildInfo exe)
+      tree <- component (executableFieldGrammar exe) ownBuildInfoFields (executableFromBuildInfo exe)
       one (StanzaExecutable exe tree)
   | name == "test-suite" = do
       test <- componentName pos args
-      stanza <- component testSuiteFieldGrammar testSuiteFromBuildInfo
+      stanza <- component testSuiteFieldGrammar ownBuildInfoFields testSuiteFromBuildInfo
       tree <- traverse (validateTestSuite specVer pos) stanza
       requireOnAllBranches
         pos
@@ -158,7 +163,7 @@ parseSection specVer commons (Name pos name) args fields
       one (StanzaTestSuite test tree)
   | name == "benchmark" = do
       bench <- componentName pos args
-      stanza <- component benchmarkFieldGrammar benchmarkFromBuildInfo
+      stanza <- component benchmarkFieldGrammar ownBuildInfoFields benchmarkFromBuildInfo
       tree <- traverse (validateBenchmark specVer pos) stanza
       requireOnAllBranches
         pos
@@ -201,11 +206,12 @@ parseSection specVer commons (Name pos name) args fields
     component
       :: L.HasBuildInfo a
       => ParsecFieldGrammar' a
+      -> [OwnField a]
       -> (BuildInfo -> a)
       -> ParseResult src (CondTree ConfVar a)
-    component grammar fromBI = do
+    component grammar own fromBI = do
       (fields', wrap) <- takeImports specVer commons fromBI fields
-      wrap <$> condTree specVer commons grammar fromBI fields'
+      wrap <$> condTree specVer commons grammar own fromBI fields'
 
     componentName p as = mkUnqualComponentName <$> stanzaName p as
 
@@ -277,10 +283,11 @@ condTree
   => CabalSpecVersion
   -> Commons
   -> ParsecFieldGrammar' a
+  -> [OwnField a]
   -> (BuildInfo -> a)
   -> [Field Position]
   -> ParseResult src (CondTree ConfVar a)
-condTree specVer commons grammar fromBI = node
+condTree specVer commons grammar own fromBI = node
   where
     hasElif = specHasElif specVer
 
@@ -295,7 +302,8 @@ condTree specVer commons grammar fromBI = node
             fields1 <- traverse (warnStrayImport specVer) fields0
             pure (catMaybes fields1, id)
       let (plain, sections) = partitionFields fields
-      here <- parseFieldGrammar specVer plain grammar
+          (rest, fill) = takeOwnFields specVer own plain
+      here <- fill <$> parseFieldGrammar specVer rest grammar
       branches <- concat <$> traverse conditionals sections
       pure (wrap (CondNode here branches))
 
@@ -353,6 +361,50 @@ sectionArgPosition (SecArgOther p _) = p
 
 incPos :: Int -> Position -> Position
 incPos n (Position row col) = Position row (col + n)
+
+-------------------------------------------------------------------------------
+-- Fields this package parses itself
+-------------------------------------------------------------------------------
+
+-- | A field whose value this package parses with a parser of its own
+-- ("Distribution.PackageDescription.Flat.Values") instead of leaving it to
+-- the grammar: its name, the parser, and how to add a parsed value to what
+-- the grammar produced.
+data OwnField a
+  = forall v. OwnField FieldName (CabalSpecVersion -> B.ByteString -> Maybe v) (v -> a -> a)
+
+-- | The fields of every component.
+ownBuildInfoFields :: L.HasBuildInfo a => [OwnField a]
+ownBuildInfoFields =
+  [ OwnField "build-depends" dependencies (\ds -> over L.targetBuildDepends (++ ds))
+  , OwnField "other-modules" (const moduleNames) (\ms -> over L.otherModules (++ ms))
+  ]
+
+ownLibraryFields :: [OwnField Library]
+ownLibraryFields =
+  OwnField "exposed-modules" (const moduleNames) (\ms lib -> lib{exposedModules = exposedModules lib ++ ms})
+    : ownBuildInfoFields
+
+-- | Take out of a stanza body the fields this package parses itself, and
+-- return the rest with a function that fills their values into what the
+-- grammar makes of it.
+--
+-- The parsers answer only where the value raises no warning and no error, so
+-- a field they decline stays in the body and the grammar deals with it, in
+-- its usual place among the others. That keeps the warnings in the order
+-- @Cabal-syntax@ gives them. A field written several times is taken only if
+-- every occurrence parses, since the grammar concatenates them.
+takeOwnFields :: CabalSpecVersion -> [OwnField a] -> Fields Position -> (Fields Position, a -> a)
+takeOwnFields specVer own fields0 = List.foldl' take1 (fields0, id) own
+  where
+    take1 (fields, fill) (OwnField name parse add) =
+      case Map.lookup name fields >>= traverse (parse specVer . value) of
+        Nothing -> (fields, fill)
+        Just vs -> (Map.delete name fields, \x -> List.foldl' (flip add) (fill x) vs)
+
+    -- The lines of a value, joined as Cabal-syntax's parsers see them.
+    value (MkNamelessField _ [FieldLine _ line]) = line
+    value (MkNamelessField _ ls) = B.intercalate "\n" [line | FieldLine _ line <- ls]
 
 -------------------------------------------------------------------------------
 -- Common stanzas

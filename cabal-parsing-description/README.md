@@ -3,10 +3,11 @@
 Everything between `[Field Position]` and a `GenericPackageDescription`, on top
 of this repository's field parser, `latti-parsing`.
 
-The field grammars come from `Cabal-syntax` and are used exactly as they are —
-`packageDescriptionFieldGrammar`, `libraryFieldGrammar`, and the rest, driven by
-`parseFieldGrammar`. What is reimplemented is the plumbing around them, which in
-`Cabal-syntax` lives in `Distribution.PackageDescription.Parsec`.
+The field grammars come from `Cabal-syntax` — `packageDescriptionFieldGrammar`,
+`libraryFieldGrammar`, and the rest, driven by `parseFieldGrammar`. What is
+reimplemented is the plumbing around them, which in `Cabal-syntax` lives in
+`Distribution.PackageDescription.Parsec`, and the value parsers of three
+fields: `build-depends`, `exposed-modules` and `other-modules`.
 
 ```haskell
 parseGenericPackageDescription      :: ByteString -> ParseResult src GenericPackageDescription
@@ -26,6 +27,7 @@ parseHookedBuildInfo                :: ByteString -> ParseResult src HookedBuild
 | pre-1.2 flat files → sections | `Flat.OldSyntax` |
 | header fields → `PackageDescription` | `Cabal-syntax`'s grammar |
 | sections → `[Stanza]` | `Flat.Sections` |
+| values of `build-depends` and the module lists | `Flat.Values` |
 | `if` / `elif` / `else` conditions | `Flat.Condition` |
 | `[Stanza]` → `GenericPackageDescription` | `Flat` |
 | whole-package checks, internal-dependency rewrite | `Flat` |
@@ -61,6 +63,23 @@ list, in about the same number of lines and without the instance. Leaf values
 `Parsec` instances — those are value-layer grammars, the same family as the
 field grammars.
 
+**Three fields have value parsers of their own.** `Cabal-syntax` parses a
+field's value with Parsec, one `Char` at a time, through parsers that are
+polymorphic in the parsing monad, and that is where the time of parsing a
+`.cabal` file goes: about 200 to 500 ns per byte of value, whatever the field.
+`build-depends`, `exposed-modules` and `other-modules` hold most of those
+bytes, so `Flat.Values` parses them directly from the `ByteString`, into the
+same `Cabal-syntax` types.
+
+Each parser recognises a subset of what `Cabal-syntax` accepts: the syntax
+that means the same at the file's `cabal-version` and raises no warning. For
+anything else (text outside ASCII, quoted names, `-any`, version sets, version
+tags, `pkg:{a,b}`, a construct newer than the file's `cabal-version`) it
+declines, and the field stays in the stanza for `Cabal-syntax`'s grammar, which
+then produces the value, the warning or the error, in its usual place among
+the others. On the latest revision of every sixth package of the index, the
+parsers take 98% of the `build-depends` values and 99% of the module lists.
+
 **Names say what they mean.** `sectionizeFields` is `desugar`,
 `processImports` is `takeImports`, `postProcessInternalDeps` is
 `resolveInternalDependencies`, `checkForUndefinedFlags` is
@@ -80,44 +99,55 @@ as rendered.
 ```console
 $ cd cabal-parsing-description
 $ cabal run gpd-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-checked 199633 entries
+checked 202247 entries
 
-  same: 199633
+  same: 202247
 
 $ cabal run gpd-differential -- ../../cabal
-checking 977 files
+checking 7080 files
 
-  same: 976
-  same verdict, different error message: 1
+  same: 7073
+  same verdict, different error message: 7
 ```
 
 Every version of every package ever published to Hackage parses to an identical
 description, with identical warnings and identical errors.
 
-The one file that differs is `ParserTests/warnings/gluedop.cabal`, and both
-implementations reject it. Only the wording and position of the complaint
+The file that differs is `ParserTests/warnings/gluedop.cabal`, which the
+checkout holds seven copies of, and both implementations reject it. Only the wording and position of the complaint
 differ, because the condition parser is a reimplementation rather than a
 transcription of Parsec's error machinery: `Cabal-syntax` reports at the last
 token it consumed, this one reports at the token it choked on.
 
 The same applies to a *field-layer* syntax error, which reaches the caller as
 `show` of a `ParseError` — and `latti-parsing`'s `ParseError` is not Parsec's.
-Hackage has no such files (it validates on upload), so none of the 199,633
+Hackage has no such files (it validates on upload), so none of the 202,247
 exercise this path.
 
 ## Is it faster?
 
-No — and it is worth being clear about why.
+Yes, by as much as the three fields with parsers of their own weigh in the
+file.
 
-On the 200 largest cabal files in the cabal repository (375 KB), end to end,
-both land between 65 ms and 85 ms depending on the run — the difference is
-inside the noise.
+```console
+$ cd cabal-parsing-description
+$ cabal run --enable-benchmarks gpd-bench -- ../../cabal
+```
 
-The field layer is a small part of that total on either side; how its speed
-compares with `Cabal-syntax`'s is measured in `latti-parsing`'s README. The
-rest is `FieldGrammar` running `Parsec` value parsers over field contents,
-which both implementations do identically. A faster field parser does not make
-`.cabal` parsing meaningfully faster; the value layer would have to move too.
+On the 200 largest cabal files in the cabal repository (1.8 MB), end to end,
+`Cabal-syntax` takes about 490 ms and this package 340 to 370 ms. On the
+latest revision of every sixth package of the Hackage index (3,278 files,
+9.0 MB), which is closer to what a build tool reads, it is about 1.6 s
+against 0.95 s.
+
+On their own values the parsers of `Flat.Values` are 20 to 40 times faster
+than the Parsec ones: 9 ms against 335 ms for the `build-depends` of that
+index sample, and 9 ms against 180 ms for its module lists.
+
+The field layer is under a tenth of the total on either side; how its speed
+compares with `Cabal-syntax`'s is measured in `latti-parsing`'s README. What
+remains is `FieldGrammar` running `Parsec` value parsers over the other
+fields, which both implementations do identically.
 
 ## platform-forks
 

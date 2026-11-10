@@ -7,8 +7,9 @@ description:
     old-syntax desugaring, section classification, conditional trees, common
     stanzas, and the post-parse checks.
 
-    The field grammars themselves come from @Cabal-syntax@ and are used
-    unchanged; this package only reimplements the plumbing around them.
+    The field grammars themselves come from @Cabal-syntax@; this package
+    reimplements the plumbing around them, and the value parsers of
+    @build-depends@ and the module lists.
 
 license:       BSD-3-Clause
 license-file:  LICENSE
@@ -33,6 +34,7 @@ library
         Distribution.PackageDescription.Flat.Convert
         Distribution.PackageDescription.Flat.OldSyntax
         Distribution.PackageDescription.Flat.Sections
+        Distribution.PackageDescription.Flat.Values
     build-depends:
         , base          >=4.17 && <5
         , bytestring    >=0.11 && <0.13

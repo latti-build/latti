@@ -8,7 +8,8 @@
 -- that reads its fields with this repository's parser, @latti-parsing@, instead of
 -- @Cabal-syntax@'s, and reimplements everything between the field list and the
 -- finished package description. The field grammars themselves come from
--- @Cabal-syntax@ and are used exactly as they are.
+-- @Cabal-syntax@; a few fields have value parsers of this package's own
+-- ("Distribution.PackageDescription.Flat.Values").
 --
 -- The pipeline, which the original interleaves and this module does not:
 --
