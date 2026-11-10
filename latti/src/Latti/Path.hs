@@ -25,8 +25,8 @@ module Latti.Path (
     resolve,
 ) where
 
-import Data.List (isPrefixOf)
-import System.FilePath (hasDrive, isAbsolute, isPathSeparator, joinPath, normalise, splitDirectories, (</>))
+import Data.List (intercalate, isPrefixOf)
+import System.FilePath (hasDrive, hasTrailingPathSeparator, isAbsolute, isPathSeparator, joinPath, normalise, pathSeparator, splitDirectories)
 
 -- | A path below some directory: no segment is empty, @.@ or @..@.
 newtype RelPath = RelPath [String]
@@ -100,4 +100,14 @@ infixl 5 />
 -- root's directory normalised gives the path normalised: a 'RelPath''s
 -- segments are, so nothing is normalised again.
 resolve :: (root -> FilePath) -> Rooted root -> FilePath
-resolve layout (Rooted root (RelPath parts)) = foldl (</>) (layout root) parts
+resolve layout (Rooted root (RelPath parts)) = case parts of
+    [] -> base
+    _
+        | null base -> joined
+        | hasTrailingPathSeparator base -> base ++ joined
+        | otherwise -> base ++ pathSeparator : joined
+  where
+    -- What folding '</>' over the segments gives, without walking the
+    -- path built so far once per segment: a segment is never absolute.
+    base = layout root
+    joined = intercalate [pathSeparator] parts

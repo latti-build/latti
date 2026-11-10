@@ -1119,9 +1119,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
 
 -- | A GHC invocation, through a response file when the compiler reads
 -- one, with the RTS options outside it as Cabal passes them. The
--- command's paths are relative to the package directory, where GHC
--- runs, or absolute; the run's are absolute, as every path of the graph
--- is here.
+-- command's paths are absolute and normalised, as every path of the
+-- graph is here; the caller makes them so.
 --
 -- The unit's own arguments for GHC come last, after the command's
 -- options, as Cabal's 'programInvocation' puts them: a dependency's @-w@
@@ -1141,7 +1140,7 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
   where
     ghc = programOf ghcProgram progdb
     unitArgs = map textArg (filter (/= "-hide-all-packages") (programOverrideArgs ghc))
-    args = map (fmap (normalise . (ctxSourceDir </>))) command ++ unitArgs
+    args = command ++ unitArgs
     (rtsArgs, otherArgs) = splitRTSArgsBy argText args
     responseFiles = case compilerCompatVersion GHC ctxCompiler of
         Just version -> version >= mkVersion [9, 4]
@@ -1357,7 +1356,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
         setupDbCaches = concat [[db </> "package.cache", dbStamp db] | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot]
         compileEdge =
-            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (ghcArgs ctxCompiler ctxPlatform (setupCompileOptions options buildType deps)))])
+            (edge "ghc" ("ghc setup: " ++ what) [setupExe] [setupScript] [Exec (ghcRun ctx (useProgramDb options) (map (fmap (normalise . (ctxSourceDir </>))) (ghcArgs ctxCompiler ctxPlatform (setupCompileOptions options buildType deps))))])
                 { edgeImplicitInputs = macros : setupDbCaches ++ [setupHooksFile | buildType == Hooks]
                 , edgeOrderOnly = ctxOrderOnly
                 }

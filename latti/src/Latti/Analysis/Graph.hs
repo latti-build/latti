@@ -222,7 +222,14 @@ checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyIn
                 }
         inputsRead = Set.fromList [resolve layout (artifactPath i) | i <- explicitInputs ++ implicitInputs]
         outputsWritten = Set.fromList [resolve layout (outputPath o) | o <- outputs]
-        twice = [o | (i, o) <- zip [0 :: Int ..] outputs, Map.member (outputId o) bound || outputId o `elem` map outputId (take i outputs)]
+        -- Each output bound before, or earlier in this action: a set of
+        -- the ones seen, since a compile writes hundreds.
+        twice = go Set.empty outputs
+          where
+            go _ [] = []
+            go seen (o : os)
+                | Map.member (outputId o) bound || Set.member (outputId o) seen = o : go seen os
+                | otherwise = go (Set.insert (outputId o) seen) os
     mapM_ (failWith . BoundTwice . outputPath) twice
     mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub (map normalise reading), not (Set.member f inputsRead)]
     mapM_ (\f -> failWith (NotAnOutput f (map outputPath outputs))) [f | f <- ordNub (map normalise writing), not (Set.member f outputsWritten)]

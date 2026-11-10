@@ -35,6 +35,15 @@ windows = os == "mingw32"
 top :: FilePath
 top = if windows then "C:\\p" else "/p"
 
+-- | Roots with and without a trailing separator, the file system's root
+-- and the empty directory, under which a path resolves.
+bases :: [FilePath]
+bases = [top, top </> "src", top ++ "/", "/", "", "a"] ++ if windows then ["C:\\", "C:\\a\\"] else []
+
+-- | Relative paths of no, one and several segments.
+rels :: [FilePath]
+rels = [".", "a", "a/b", "a/b/c.hs", "a/./b/"]
+
 segmentsOf :: FilePath -> Either PathError [String]
 segmentsOf = fmap segments . relPath
 
@@ -51,6 +60,10 @@ cases =
     , Case "joined" (fmap segments ((<>) <$> relPath "a/b" <*> relPath "c")) (Right ["a", "b", "c"])
     , Case "resolved" (resolve (const top) (Rooted () (either (error . show) id (relPath "src/A.hs")))) (top </> "src" </> "A.hs")
     , Case "the root resolved" (resolve (const top) (Rooted () mempty)) top
+    , Case
+        "resolved as folding </>, below every kind of root"
+        [resolve (const base) (Rooted () (either (error . show) id (relPath rel))) | base <- bases, rel <- rels]
+        [foldl (</>) base (either (error . show) segments (relPath rel)) | base <- bases, rel <- rels]
     , Case "below a directory" (segments <$> relPathUnder top (top </> "src" </> "A.hs")) (Just ["src", "A.hs"])
     , Case "the directory itself, below it" (segments <$> relPathUnder top top) (Just [])
     , Case "not below a directory" (segments <$> relPathUnder (top </> "src") (top </> "test" </> "A.hs")) Nothing
