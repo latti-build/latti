@@ -132,16 +132,22 @@ monitors.
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
-  takes about 1.5 s, most of it planning. In order, measuring after
-  each:
+  takes about 0.7 s, most of it planning, with no part of it above a
+  sixth. In order, measuring after each, by allocation as well as by
+  time, which varies more:
+  - "Rooted paths in the rest of `Latti.*`" of the graph constructor,
+    below: a path rooted once, where the analysis makes it, and encoded
+    once for the engine, in place of a `String` rooted, resolved and
+    encoded again. A sixth.
   - Lattice's own construction of the configured target graph in place
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
-    `LocalBuildInfo` and program database: a fifth. From the analysis
+    `LocalBuildInfo` and program database: a twentieth for the
+    `LocalBuildInfo`, a tenth for the elaboration. From the analysis
     towards the planner, each step leaving the exports byte-identical:
     - Lattice's own configured unit, made from the resolved plan and
       the package model (piece 12), in place of
-      `ElaboratedConfiguredPackage` and `ProjectPlanning`'s elaboration. Whether the unit ids stay exactly as they are is
-      decided before it starts.
+      `ElaboratedConfiguredPackage` and `ProjectPlanning`'s
+      elaboration. The unit ids stay exactly as they are.
   - If planning still costs more than the target: planning in the
     engine (`DESIGN.md` §8, deferred).
 
@@ -198,8 +204,10 @@ a finding to explain, not to accept.
   engine's suite over a toy graph shows the error.
 - [ ] **Rooted paths in the rest of `Latti.*`** (CLAUDE.md, "Paths carry
   their root"). The analysis makes rooted paths itself, in place of
-  `componentNodes` rooting each step's path where it enters, from the
-  unit's own roots (`rootStepPath`), and `rootGraph` rooting every path
+  `componentNodes` rooting where it enters each path of a step that the
+  constructor is given, from the unit's own roots (`rootStepPath`), and
+  making the others absolute (`stepFilePath`), and of `rootGraph`
+  rooting every path
   of the graph for the Ninja export by the deepest root it lies under
   (`rootIn`), because Cabal's code names the unit's build directory
   relative to the package, like its sources. The inventory (`Latti.Analysis.Sources`)
