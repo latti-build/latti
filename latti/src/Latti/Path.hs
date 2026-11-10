@@ -14,6 +14,7 @@ module Latti.Path (
     RelPath,
     PathError (..),
     relPath,
+    isPlain,
     relPathUnder,
     segments,
     dropSegments,
@@ -51,6 +52,9 @@ data PathError
 -- @.@ segments and trailing separators are dropped.
 relPath :: FilePath -> Either PathError RelPath
 relPath path
+    -- Nearly every path is spelled as a relative path is rendered, and
+    -- its segments are then read off in one pass.
+    | Just plainParts <- plainSegments path = Right (RelPath plainParts)
     -- On Windows a drive (@C:foo@) or a leading separator (@\\foo@) is
     -- rooted elsewhere too, though neither is absolute.
     | isAbsolute path || hasDrive path || any isPathSeparator (take 1 path) = Left (Absolute path)
@@ -58,6 +62,43 @@ relPath path
     | otherwise = Right (RelPath parts)
   where
     parts = filter (`notElem` ["", "."]) (splitDirectories path)
+
+-- | Whether a relative path is spelled as 'renderRelPath' spells one:
+-- its segments joined by the platform's separator, none of them empty,
+-- @.@ or @..@, and no drive. Such a path is its own normal form.
+isPlain :: FilePath -> Bool
+isPlain = segment
+  where
+    -- At the start of a segment.
+    segment s = case s of
+        [] -> False
+        '.' : rest -> case rest of
+            [] -> False
+            '.' : rest' -> case rest' of
+                [] -> False
+                c : _ | isPathSeparator c -> False
+                _ -> within rest'
+            c : _ | isPathSeparator c -> False
+            _ -> within rest
+        c : rest
+            | isPathSeparator c || c == ':' -> False
+            | otherwise -> within rest
+    within s = case s of
+        [] -> True
+        c : rest
+            | c == pathSeparator -> segment rest
+            | isPathSeparator c || c == ':' -> False
+            | otherwise -> within rest
+
+-- | The segments of a path that 'isPlain', and nothing for any other.
+plainSegments :: FilePath -> Maybe [String]
+plainSegments path
+    | isPlain path = Just (split path)
+    | otherwise = Nothing
+  where
+    split s = case break (== pathSeparator) s of
+        (seg, []) -> [seg]
+        (seg, _ : rest) -> seg : split rest
 
 -- | The path below the directory, when it is the directory or under it,
 -- segment by segment as both are spelled: for a path that comes from

@@ -101,8 +101,7 @@ newtype Analysis root n a = Analysis (State (St root n) a)
     deriving (Functor, Applicative, Monad)
 
 data St root n = St
-    { stLayout :: Layout root
-    , stNext :: !Int
+    { stNext :: !Int
     , stDeclared :: [Output root]
     -- ^ The latest first.
     , stBound :: Map Int Int
@@ -136,10 +135,10 @@ data AnalysisError root
       SourceUnderOutputs (Rooted root) root
     | -- | A file an action's command says it reads that is not one of
       -- its inputs: the file, resolved, and the action's outputs.
-      NotAnInput FilePath [Rooted root]
+      NotAnInput (Rooted root) [Rooted root]
     | -- | A file an action's command says it writes that is not one of
       -- its outputs: the file, resolved, and the action's outputs.
-      NotAnOutput FilePath [Rooted root]
+      NotAnOutput (Rooted root) [Rooted root]
     deriving (Eq, Show)
 
 -- | Run an analysis: its result and its nodes, in the order they were
@@ -150,16 +149,19 @@ runAnalysis layout (Analysis m) =
         [] -> Right (a, reverse (stNodes st))
         errors -> Left errors
   where
-    (a, st) = runState m St{stLayout = layout, stNext = 0, stDeclared = [], stBound = Map.empty, stSources = [], stNodes = [], stErrors = []}
+    (a, st) = runState m St{stNext = 0, stDeclared = [], stBound = Map.empty, stSources = [], stNodes = [], stErrors = []}
     declared = reverse (stDeclared st)
     unbound = [NotBound outputPath | Output{outputId, outputPath} <- declared, not (Map.member outputId (stBound st))]
     -- Every root that owns an output, against every source, on disk: a
     -- source rooted elsewhere may still name a place under an owner.
-    owners = Set.toList (Set.fromList (map (rootedRoot . outputPath) declared))
+    -- Each root that owns outputs, with its directory's segments, split
+    -- once for every source it is tested against.
+    owners = [(owner, splitDirectories (normalise (layout owner))) | owner <- Set.toList (Set.fromList (map (rootedRoot . outputPath) declared))]
     misplaced =
         [ SourceUnderOutputs path owner
         | path <- ordNub (reverse (stSources st))
-        , owner : _ <- [filter (\o -> normalise (layout o) `isUnder` resolve layout path) owners]
+        , let segs = splitDirectories (resolve layout path)
+        , owner : _ <- [[o | (o, dir) <- owners, dir `isPrefixOf` segs]]
         ]
 
 -- | Declare an output below the root that owns it.
@@ -199,15 +201,15 @@ data Outputs root = Outputs
     }
 
 -- | Make an action, binding its outputs.
-action :: Inputs root -> Outputs root -> n -> Analysis root n ()
+action :: Ord root => Inputs root -> Outputs root -> n -> Analysis root n ()
 action = checkedAction [] []
 
 -- | Make an action whose command says it reads these files and writes
--- these, absolute: each must be one of its explicit or implicit inputs,
--- or outputs.
-checkedAction :: [FilePath] -> [FilePath] -> Inputs root -> Outputs root -> n -> Analysis root n ()
+-- these: each must be one of its explicit or implicit inputs, or
+-- outputs, by its rooted path. Two paths under different roots are
+-- different files to the constructor, wherever a layout puts them.
+checkedAction :: Ord root => [Rooted root] -> [Rooted root] -> Inputs root -> Outputs root -> n -> Analysis root n ()
 checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyInputs, dyndepInput} Outputs{explicitOutputs, implicitOutputs} payload = Analysis $ do
-    layout <- gets stLayout
     bound <- gets stBound
     let outputs = explicitOutputs ++ implicitOutputs
         node =
@@ -220,8 +222,8 @@ checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyIn
                 , nodeDyndep = artifactPath <$> dyndepInput
                 , nodePayload = payload
                 }
-        inputsRead = Set.fromList [resolve layout (artifactPath i) | i <- explicitInputs ++ implicitInputs]
-        outputsWritten = Set.fromList [resolve layout (outputPath o) | o <- outputs]
+        inputsRead = Set.fromList [artifactPath i | i <- explicitInputs ++ implicitInputs]
+        outputsWritten = Set.fromList (map outputPath outputs)
         -- Each output bound before, or earlier in this action: a set of
         -- the ones seen, since a compile writes hundreds.
         twice = go Set.empty outputs
@@ -231,8 +233,8 @@ checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyIn
                 | Map.member (outputId o) bound || Set.member (outputId o) seen = o : go seen os
                 | otherwise = go (Set.insert (outputId o) seen) os
     mapM_ (failWith . BoundTwice . outputPath) twice
-    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub (map normalise reading), not (Set.member f inputsRead)]
-    mapM_ (\f -> failWith (NotAnOutput f (map outputPath outputs))) [f | f <- ordNub (map normalise writing), not (Set.member f outputsWritten)]
+    mapM_ (\f -> failWith (NotAnInput f (map outputPath outputs))) [f | f <- ordNub reading, not (Set.member f inputsRead)]
+    mapM_ (\f -> failWith (NotAnOutput f (map outputPath outputs))) [f | f <- ordNub writing, not (Set.member f outputsWritten)]
     modify' $ \st ->
         st
             { stBound = foldr (\o -> Map.insertWith (+) (outputId o) 1) (stBound st) outputs
@@ -246,15 +248,11 @@ renderAnalysisError layout e = case e of
     NotBound p -> "no action writes the declared output " ++ resolve layout p
     BoundTwice p -> "more than one action writes " ++ resolve layout p
     SourceUnderOutputs p owner -> "the source " ++ resolve layout p ++ " is under " ++ layout owner ++ ", which holds outputs: no action declares it"
-    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " reads " ++ f ++ ", which is not one of its inputs"
-    NotAnOutput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " writes " ++ f ++ ", which is not one of its outputs"
+    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " reads " ++ resolve layout f ++ ", which is not one of its inputs"
+    NotAnOutput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " writes " ++ resolve layout f ++ ", which is not one of its outputs"
 
 failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}
-
--- | Whether the path is the directory or under it.
-isUnder :: FilePath -> FilePath -> Bool
-isUnder dir path = splitDirectories dir `isPrefixOf` splitDirectories path
 
 ordNub :: Ord a => [a] -> [a]
 ordNub = go Set.empty

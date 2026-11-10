@@ -76,7 +76,7 @@ import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, path
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
-import Latti.Path (RelPath, Rooted (..), dropSegments, relPath, renderRelPath, resolve, segments)
+import Latti.Path (RelPath, Rooted (..), dropSegments, isPlain, relPath, renderRelPath, resolve, segments)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
@@ -120,14 +120,14 @@ import Control.Monad.State.Strict (StateT, evalStateT, get, gets, modify', put)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import qualified Data.ByteString.Lazy as LBS
-import Data.List (dropWhileEnd, isPrefixOf, stripPrefix)
+import Data.List (dropWhileEnd, isPrefixOf, sortOn, stripPrefix)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
-import System.FilePath (dropTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
+import System.FilePath (dropTrailingPathSeparator, hasTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
 
@@ -337,10 +337,12 @@ data Program p
 -- compiler's installation), the whole path. The edges are made from
 -- absolute paths, and 'rootGraph' roots each by the deepest root it lies
 -- under ('rootIn'), at that one place, for the export: the build takes
--- them absolute, and has no use for their roots. A component's steps are
--- rooted by the same rule where they enter its unit's analysis, from the
--- unit's own roots ('rootStepPath'), for the constructor's checks, and
--- resolved again. Making the unit edges through
+-- them absolute, and has no use for their roots. Of a component's steps,
+-- the paths the constructor is given (an output, an artifact, a file a
+-- command reads or writes) are rooted by the same rule where they enter
+-- its unit's analysis, from the unit's own roots ('rootStepPath'), and
+-- resolved for the edge; the others, most of a command's arguments, are
+-- only made absolute ('stepFilePath'). Making the unit edges through
 -- the constructor, and rooted paths in the analysis itself, are the items
 -- "The units through it" and "Rooted paths in the rest of @Latti.*@" of
 -- PLAN.md, "Before M0: the graph constructor".
@@ -356,6 +358,12 @@ data Root
 data Roots = Roots
     { rootsLayout :: Map Root FilePath
     , rootsByDirectory :: Directories
+    , rootsUnder :: [(FilePath, Directories)]
+    -- ^ The build directory and the project, the deeper first: each as
+    -- the layout has it, with a separator, and its directory of the
+    -- trie. Nearly every path of a plan is under one of them, spelled
+    -- plainly, and is rooted from there without being normalised
+    -- ('rootIn').
     }
 
 -- | The roots by their directories' segments, a segment a level: the
@@ -371,10 +379,24 @@ data Directories = Directories (Maybe Root) (Map FilePath Directories)
 rootsFrom :: [(Root, FilePath)] -> Roots
 rootsFrom dirs =
     Roots
-        { rootsLayout = Map.fromList [(root, directory dir) | (root, dir) <- dirs]
-        , rootsByDirectory = foldl (\t (root, dir) -> insert root (splitDirectories (directory dir)) t) (Directories Nothing Map.empty) dirs
+        { rootsLayout = layout
+        , rootsByDirectory = trie
+        , rootsUnder =
+            sortOn
+                (negate . length . fst)
+                [ (dir ++ [pathSeparator], below)
+                | root <- [BuildDir, Project]
+                , Just dir <- [Map.lookup root layout]
+                , not (hasTrailingPathSeparator dir)
+                , Just below <- [descend trie (splitDirectories dir)]
+                ]
         }
   where
+    layout = Map.fromList [(root, directory dir) | (root, dir) <- dirs]
+    trie = foldl (\t (root, dir) -> insert root (splitDirectories (directory dir)) t) (Directories Nothing Map.empty) dirs
+    descend d segs = case segs of
+        [] -> Just d
+        seg : rest | Directories _ below <- d -> Map.lookup seg below >>= \d' -> descend d' rest
     directory = dropTrailingPathSeparator . normalise
     insert root segs (Directories here below) = case segs of
         [] -> Directories (Just (fromMaybe root here)) below
@@ -397,8 +419,20 @@ graphLayout = rootLayout . graphRoots
 -- | An absolute path under the deepest root it lies under, without
 -- climbing; the whole path, 'Unrooted' and normalised, under none.
 rootIn :: Roots -> FilePath -> Rooted Root
-rootIn Roots{rootsByDirectory = Directories _ top} path =
-    case [Rooted root rel | (root, rest) <- under top (splitDirectories normalised) [], Right rel <- [relPath (joinPath rest)]] of
+rootIn Roots{rootsByDirectory = Directories _ top, rootsUnder} path
+    -- A path spelled plainly under the build directory or the project is
+    -- normalised already, and every root it lies under is at or below
+    -- that directory.
+    | rooted : _ <-
+        [ rooted
+        | (prefix, below) <- rootsUnder
+        , Just rest <- [stripPrefix prefix path]
+        , isPlain rest
+        , Right rel <- [relPath rest]
+        , Just rooted <- [rootBelow below rel]
+        ] =
+        rooted
+    | otherwise = case [Rooted root rel | (root, rest) <- under top (splitDirectories normalised) [], Right rel <- [relPath (joinPath rest)]] of
         rooted : _ -> rooted
         [] -> Rooted (Unrooted normalised) mempty
   where
@@ -531,6 +565,10 @@ data Context = Context
     , ctxUnitPrefix :: FilePath
     -- ^ The unit's directory as the layout has it, with a separator: the
     -- prefix of an absolute path of its steps under it.
+    , ctxSourcePrefix :: Maybe FilePath
+    -- ^ The directory of the unit's sources as the layout has it, with a
+    -- separator, when a root is at it: what a relative path of its steps
+    -- is below ('stepFilePath').
     }
 
 -- | A unit's edges.
@@ -590,6 +628,9 @@ unitGraph logger root roots env settings plan provs plugin done unit build@UnitB
                 , ctxRoots = roots
                 , ctxSourceRoots = directoryAt roots (getSymbolicPath unitWorkDir)
                 , ctxUnitPrefix = rootLayout roots (UnitDir (installedUnitId unit)) ++ [pathSeparator]
+                , ctxSourcePrefix = case directoryAt roots (getSymbolicPath unitWorkDir) of
+                    Just (Directories (Just sourceRoot) _) -> Just (rootLayout roots sourceRoot ++ [pathSeparator])
+                    _ -> Nothing
                 }
     (edges, outputs, tests) <- case unitSetup of
         InLibrary -> inLibraryGraph logger env settings plan provs ctx build
@@ -900,6 +941,18 @@ rootStepPath ctx@Context{ctxSourceDir, ctxSourceRoots, ctxUnitPrefix, ctxUnit} p
         rooted
     | otherwise = rootAt ctx (ctxSourceDir </> path)
 
+-- | Where a path of a component's steps is, absolute: what resolving it
+-- rooted ('rootStepPath') gives. Nearly every such path is already
+-- spelled as a resolved path is, under the unit's directory or relative
+-- to its sources, and those are told by one pass over the path, without
+-- rooting it: a command's arguments are most of the paths of a plan, and
+-- nothing asks for their roots.
+stepFilePath :: Context -> FilePath -> FilePath
+stepFilePath ctx@Context{ctxUnitPrefix, ctxSourcePrefix} path
+    | Just rest <- stripPrefix ctxUnitPrefix path, isPlain rest = path
+    | Just prefix <- ctxSourcePrefix, isPlain path = prefix ++ path
+    | otherwise = resolve (unitLayout ctx) (rootStepPath ctx path)
+
 -- | A unit's analysis: the constructor, with what the unit declared so
 -- far by path, since the inherited steps name what they read by path.
 type UnitAnalysis = StateT Declared (G.Analysis Root (Edge FilePath))
@@ -974,15 +1027,15 @@ artifactAt ctx path = do
 componentNodes :: Context -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
 componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatform, ctxSourceDir} lbi target ComponentSources{sourcesFound} actions = do
     -- Every output, declared.
-    declared <- for steps $ \step -> (,) step <$> declarePaths (actionOutputs step)
+    declared <- for steps $ \step -> (,) step <$> declarePaths (map cabalPath (actionOutputs step))
     let outputsOf p = [G.output o | (step, os) <- declared, p step, o <- os]
         autogenOutputs = outputsOf (\s -> case s of Autogen{} -> True; _ -> False)
         preprocessOutputs = outputsOf (\s -> case s of Preprocess{} -> True; CopyFile{copyFileTo} | isBootCopy copyFileTo -> True; _ -> False)
         compileOutputs = outputsOf (\s -> case s of Compile{} -> True; _ -> False)
         extraOutputs = outputsOf (\s -> case s of CompileExtra{} -> True; _ -> False)
-    found <- mapM (art . cabalPath . getSymbolicPath) sourcesFound
-    implicit <- mapM (art . rootAt ctx) ctxImplicit
-    orderOnly <- mapM (art . rootAt ctx) ctxOrderOnly
+    found <- mapM (art . getSymbolicPath) sourcesFound
+    implicit <- mapM (artifactAt ctx . rootAt ctx) ctxImplicit
+    orderOnly <- mapM (artifactAt ctx . rootAt ctx) ctxOrderOnly
     let compileInputs = ordNub (found ++ preprocessOutputs ++ autogenOutputs)
         ins = G.noInputs
         dyndepOf = case [o | (Depend{}, o : _) <- declared] of
@@ -1088,22 +1141,24 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     progdb = withPrograms lbi
     cname = showComponentName (componentLocalName (targetCLBI target))
     what = prettyShow (packageId ctxUnit) ++ " " ++ cname
-    -- The steps, their paths rooted where they enter: Cabal's code names
-    -- a path relative to the package directory, or absolute.
-    steps = map (fmap cabalPath . actionStep) actions
+    -- The steps, their paths as Cabal's code names them: relative to
+    -- the package directory, or absolute. A path is rooted where the
+    -- constructor is given it, as an output or an artifact
+    -- ('cabalPath'), and made absolute where a command or a file system
+    -- step holds it ('r').
+    steps = map actionStep actions
     cabalPath = rootStepPath ctx
-    -- A path in a command, which is absolute here.
-    r = resolve (unitLayout ctx)
+    r = stepFilePath ctx
     isBootCopy p = ".hs-boot" `isSuffixOfPath` r p
     isSuffixOfPath suffix p = reverse suffix `isPrefixOf` reverse p
 
     -- An action, whose commands' input and output files must be among
     -- its inputs and outputs.
-    node e i o = lift (G.checkedAction (argInputs args) (argOutputs args) i o e)
+    node e i o = lift (G.checkedAction (map cabalPath (argInputs args)) (map cabalPath (argOutputs args)) i o e)
       where
         args = concat [runArguments ++ fromMaybe [] runResponseFile | Exec Run{runArguments, runResponseFile} <- edgeCommands e]
 
-    art = artifactAt ctx
+    art = artifactAt ctx . cabalPath
 
     -- @strip@ over the step's output, in place, as the edge's last
     -- command, when the step asks for it and the platform strips such a
@@ -1117,8 +1172,8 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- A path in a description: a source's below the package's sources,
     -- or its file name, since a description is in the export and the
     -- export holds no absolute path.
-    shortName :: Rooted Root -> String
-    shortName p = case p of
+    shortName :: FilePath -> String
+    shortName p = case cabalPath p of
         Rooted Sources{} rel -> renderRelPath rel
         _ -> takeFileName (r p)
     wayName w = case w of

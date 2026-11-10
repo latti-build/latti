@@ -64,10 +64,6 @@ node payload outputs inputs =
         , nodePayload = payload
         }
 
--- | Where a path is, as a command names it.
-file :: Root -> FilePath -> FilePath
-file root = resolve layout . at root
-
 cases :: [Case]
 cases =
     [ Case
@@ -161,7 +157,7 @@ cases =
             obj <- declare (at Library "x.o")
             exe <- declare (at Unit "bin/u")
             action noInputs (Outputs [obj] []) "cc"
-            checkedAction [file Project "src/Main.hs", file Library "x.o"] [file Unit "bin/u"] noInputs{explicitInputs = [main'], implicitInputs = [output obj]} (Outputs [exe] []) "link"
+            checkedAction [at Project "src/Main.hs", at Library "x.o"] [at Unit "bin/u"] noInputs{explicitInputs = [main'], implicitInputs = [output obj]} (Outputs [exe] []) "link"
         )
         ( Right
             [ node "cc" [at Library "x.o"] []
@@ -175,31 +171,31 @@ cases =
             dyndep <- declare (at Unit "x.dyndep")
             exe <- declare (at Unit "bin/u")
             action noInputs (Outputs [dyndep] []) "depend"
-            checkedAction [file Project "src/Main.hs", file Project "src/Other.hs", file Unit "x.dyndep"] [] noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
+            checkedAction [at Project "src/Main.hs", at Project "src/Other.hs", at Unit "x.dyndep"] [] noInputs{explicitInputs = [main'], orderOnlyInputs = [output dyndep]} (Outputs [exe] []) "link"
         )
         ( Left
-            [ NotAnInput (file Project "src/Other.hs") [at Unit "bin/u"]
-            , NotAnInput (file Unit "x.dyndep") [at Unit "bin/u"]
+            [ NotAnInput (at Project "src/Other.hs") [at Unit "bin/u"]
+            , NotAnInput (at Unit "x.dyndep") [at Unit "bin/u"]
             ]
         )
     , Case
         "a command writing a file that is not an output"
         ( run $ do
             exe <- declare (at Unit "bin/u")
-            checkedAction [] [file Unit "bin/u", file Unit "bin/u.map"] noInputs (Outputs [exe] []) "link"
+            checkedAction [] [at Unit "bin/u", at Unit "bin/u.map"] noInputs (Outputs [exe] []) "link"
         )
-        (Left [NotAnOutput (file Unit "bin/u.map") [at Unit "bin/u"]])
+        (Left [NotAnOutput (at Unit "bin/u.map") [at Unit "bin/u"]])
     , Case
         "every error, in the order met, the end-of-run checks last"
         ( run $ do
             _ <- declare (at Library "A.o")
             stale <- source (at Unit "B.o")
             exe <- declare (at Unit "bin/u")
-            checkedAction [file Project "src/Main.hs"] [] noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
+            checkedAction [at Project "src/Main.hs"] [] noInputs{explicitInputs = [stale]} (Outputs [exe, exe] []) "link"
         )
         ( Left
             [ BoundTwice (at Unit "bin/u")
-            , NotAnInput (file Project "src/Main.hs") [at Unit "bin/u", at Unit "bin/u"]
+            , NotAnInput (at Project "src/Main.hs") [at Unit "bin/u", at Unit "bin/u"]
             , NotBound (at Library "A.o")
             , SourceUnderOutputs (at Unit "B.o") Unit
             ]
