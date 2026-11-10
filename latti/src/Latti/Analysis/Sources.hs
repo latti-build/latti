@@ -33,7 +33,7 @@ import Distribution.CabalSpecVersion (CabalSpecVersion (..))
 import Distribution.ModuleName (ModuleName)
 import Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
-import Distribution.Simple.Build (AutogenFile (..), addExtraOtherModules, addSrcDir, benchmarkExeV10asExe, builtinAutogenFiles, generateCode, testSuiteExeV10AsExe)
+import Distribution.Simple.Build (addExtraOtherModules, addSrcDir, benchmarkExeV10asExe, generateCode, testSuiteExeV10AsExe)
 import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.GHC.Build.Utils (exeMainModuleName, isHaskell)
 import Distribution.Simple.Glob (matchDirFileGlob)
@@ -44,7 +44,6 @@ import Distribution.Types.TargetInfo (TargetInfo (..))
 import Distribution.Utils.Path
 
 import qualified Data.ByteString.Char8 as BS8
-import qualified Data.Map as Map
 import qualified Distribution.ModuleName as ModuleName
 import Data.Char (isAlphaNum, isSpace)
 import Data.List (intercalate)
@@ -139,8 +138,10 @@ buildTargetDirOf lbi clbi = coerceSymbolicPath (componentBuildDir lbi clbi)
 -- a library, foreign library or executable module with no source at all,
 -- or a main file that is nowhere, is an error here; a test suite's or
 -- benchmark's missing module is left for the compiler to report.
-inventory :: Logger -> Bool -> LocalBuildInfo -> TargetInfo -> IO ComponentSources
-inventory logger fromTarball lbi target0 = do
+-- The generated modules, which the autogen action writes, are not looked
+-- for.
+inventory :: Logger -> Bool -> [ModuleName] -> LocalBuildInfo -> TargetInfo -> IO ComponentSources
+inventory logger fromTarball generatedModules lbi target0 = do
     -- The component as built: a test suite or a benchmark is an
     -- executable, with the modules its code generators write.
     comp0 <- case targetComponent target0 of
@@ -326,8 +327,7 @@ inventory logger fromTarball lbi target0 = do
 
     -- The generated modules are written by the autogen action, after
     -- this inventory, into a directory it does not search.
-    autogenModulePaths =
-        [ModuleName.toFilePath m | AutogenModule m _ <- Map.keys (builtinAutogenFiles pkg lbi clbi)]
+    autogenModulePaths = map ModuleName.toFilePath generatedModules
 
     -- The modules of an executable-like component, less the main module
     -- when it is listed among them.

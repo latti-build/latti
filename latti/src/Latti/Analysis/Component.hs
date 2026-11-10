@@ -32,7 +32,7 @@ import Latti.Cmd (outputArg, pathArg, textArg)
 import Latti.Plugin (pluginModule, pluginPackage)
 
 import Distribution.PackageDescription as PD
-import Distribution.Simple.Build (builtinAutogenFiles)
+import Distribution.Simple.Build (AutogenFile, AutogenFileContents)
 import Distribution.Simple.BuildPaths (autogenComponentModulesDir)
 import qualified Distribution.ModuleName as ModuleName
 import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
@@ -52,7 +52,6 @@ import Distribution.Types.TargetInfo (TargetInfo (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Path
 
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
 import Distribution.Utils.NubList (fromNubListR)
 import System.FilePath (dropExtension, isAbsolute, joinPath, normalise, replaceExtension, splitDirectories, takeExtension)
@@ -81,12 +80,14 @@ componentActions ::
     -- component of the unit does, so a unit copies them once
     Maybe Discovery ->
     -- ^ For a workspace unit, what its compiles are given
+    [(AutogenFile, AutogenFileContents)] ->
+    -- ^ The files its autogen action writes ("Latti.Analysis.Autogen")
     TargetInfo ->
     -- ^ The component as the plan has it
     LocalBuildInfo ->
     ComponentSources ->
     Either CabalException [Action FilePath]
-componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
+componentActions numJobs distPref copyDataFiles discovery generated target0 lbi ComponentSources{sourcesComponent = comp, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
@@ -280,7 +281,7 @@ componentActions numJobs distPref copyDataFiles discovery target0 lbi ComponentS
     let steps =
             concat
                 [ depend
-                , [Autogen{autogenFiles = [(file, path autogenDir FilePath.</> autogenFileName file, contents) | (file, contents) <- Map.assocs (builtinAutogenFiles pkg lbi clbi)]}]
+                , [Autogen{autogenFiles = [(file, path autogenDir FilePath.</> autogenFileName file, contents) | (file, contents) <- generated]}]
                 , preprocess
                 , map (strip . ghcStep) (compile ++ extras ++ link)
                 , installIncludes

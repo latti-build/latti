@@ -331,6 +331,7 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 | `Latti.Cmd` | a command's arguments as values (`DESIGN.md` §8, commands are values; Buck2's `cmd_args`): an argument is text and paths, each path tagged as an input, an output, or a path the program is only told, spelled by the renderer; `Run`'s arguments are these. The vendored `renderGhcOptions` is `ghcArgs` rendered, `ghcArgs` emitting a piece wherever Cabal's code interpreted a path. Its suite is `cmd` |
 | `Latti.Analysis.Graph` | the graph constructor: an analysis declares each output as a rooted path under its owner and binds it by making the action that writes it, and an action reads `Artifact`s, which only a declared output or a source yields; running it gives the nodes with their rooted paths and every error it met (an output unbound or bound twice, a source under an output directory, a file a command says it reads or writes that is not among the action's inputs or outputs, `checkedAction`). Nothing of Cabal in it. Its suite is `graph` |
 | `Latti.Path` | paths that carry their root (`DESIGN.md` §8): a `RelPath` that is never absolute and never climbs, and a `Rooted` path, a root value and a `RelPath`, resolved to a `FilePath` against a layout only at the boundary. Lattice's own, in place of Cabal's `SymbolicPath`, whose root is a type, since latti's roots are per unit. The graph constructor and the export (`Latti.Export`, `Latti.Export.Ninja`) use it; the rest of `Latti.*` holds `FilePath`s (`PLAN.md`, "Before M0: the graph constructor", "Rooted paths in the rest of `Latti.*`"). Its suite is `path` |
+| `Latti.Analysis.Autogen` | the files a component's autogen action writes (`DESIGN.md` §8): `Paths_<pkg>.hs`, `PackageInfo_<pkg>.hs`, `cabal_macros.h` and an empty `.hsig` per Backpack requirement, rendered with Cabal's templates from the unit's plan node, not from a `LocalBuildInfo`. What Cabal reads off Backpack's configured component, the component's id, the units it depends on and its requirements, is read off the node, which the planner's linking filled: a definite unit's includes with its instantiation substituted, then what fills its holes; an indefinite unit's includes as the units they abstract, then its signature-only includes; for a whole-package unit (older than `cabal-version: 1.8`), the main library of every package it depends on |
 | `Latti.Analysis.Component` | `componentActions`, the list of one component's actions from the unit's projected `LocalBuildInfo` and the inventory: what Cabal's `buildComponent` and `GHC.build` decided, as a value. A pure function. It turns the vendored code's `GhcStep`s into commands, and adds what a workspace unit's compiles are given (`Discovery`): the module graph's step, the interface dumps, the C compiler's dependency file |
 | `Latti.Invocation` | a program invocation as data: the configured program, its arguments, and the ones that go through a response file. Cabal's `ProgramInvocation` carries an `IO` predicate, so an action does not hold one. Also `EnvValue`, what a program needs in one variable of its environment (set, prepend to a search path, append words), resolved against the live environment when it runs and rendered as shell syntax by the export |
 | `Latti.Export` | the action graph of a whole plan as data: `planGraph` gives every unit its edges (with absolute paths, which the build and the JSON export take as they are; `rootGraph` roots them for the Ninja export, `Latti.Path`: the project, the build directory, a unit's directory, a package's sources, or a file of the machine whole), each with its outputs, inputs (explicit, implicit, order-only) and commands, in Ninja's vocabulary. In-library units: the configure script (run at export time too, so its `.buildinfo` is in the actions), one edge per component action with the file edges between them (made by `componentNodes` in the graph constructor, `Latti.Analysis.Graph`, one analysis per unit, the edges being artifacts, from the steps' commands, the steps' paths rooted where they enter) (a compile reads the sources the inventory found, the preprocessed and generated modules and the dependencies' `package.cache`; a link reads every object; a strip is a command of the edge that wrote its target), the registration (the `${pkgroot}` record written, then `ghc-pkg recache`), the test runs. Setup units: the Setup executable's compile and one stamped edge per phase. A workspace unit's component has a discovery edge (`DESIGN.md` §11; made by `Latti.Analysis.Component`, as steps), with the first compile's flags and `-include-cpp-deps`: the dependency plugin (`Latti.Plugin`, `DESIGN.md` §10) on a dynamic GHC 9.12, whose JSON it also writes, and `ghc -M` on any other GHC. Its makefile becomes the dyndep file of its compiles (the modules' sources and CPP includes) by a `MakefileDyndep` command, a `sh` script in the Ninja export; its compiles dump their interfaces (`-ddump-hi -ddump-to-file`) for the Template Haskell files the build reads after them; a C or C++ source writes the C compiler's dependency file (`-MD -MF -MT`), which the export names only for a package at the root, where Ninja can read its paths. A registration also writes the db's stamp (`package.db.stamp`), which a dependent reads with the `package.cache`: the cache is the same when only the library's objects or interfaces changed, which would cut a dependent's compiles and link off from them. Per package from a repository: the fetch of the tarball and of the revision's `.cabal` file, each checked against its hash, and the unpack, which declares the sources the package's edges read as its outputs |
@@ -358,8 +359,8 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 The import closure of the modules above in Cabal 3.18.1.0 is 145 of its 147
 modules, about 53,000 lines, plus all 51 modules of cabal-install-solver
 3.18.1.0, about 8,000 lines: the solver links Cabal too, so it comes along
-for its types to agree with the builder's. latti has 89 modules under
-Cabal's module names, about 21,900 lines, in their original formatting
+for its types to agree with the builder's. latti has 88 modules under
+Cabal's module names, about 21,600 lines, in their original formatting
 (`GHC.Build.Steps` among them is latti's), and 15 modules of `cabal-install-solver`, about 1,200 lines: the
 types the plan is made of, since PubGrub resolves in place of the modular
 solver. The `Cabal` and `cabal-install-solver` packages are not in the build
@@ -396,14 +397,22 @@ plan.
   (`PreBuildComponentInputs`); `GHC.buildLib`, `buildExe` and `buildFLib`;
   `Distribution.Simple.ShowBuildInfo` and the `build-info.json` dump, which
   `latti plan` replaces (`DESIGN.md` §13). What stays of `Build` is the
-  autogenerated files, the test code generators and the views of a test
-  suite or benchmark as an executable; there is no internal package db,
+  type of the autogenerated files, the test code generators and the views
+  of a test suite or benchmark as an executable; there is no internal package db,
   every unit having its own. `GHC.Build.Modules`, `ExtraSources` and
   `Link` keep their option computation and not their spawns: each is a
   pure function to a list of steps, `GHC.Build.Steps.GhcStep`, which
   `Latti.Analysis.Component` turns into `Latti.Action` steps holding
   commands; `GhcOptions` gains `ghcOptCcArgs` and `ghcOptCxxArgs`, C
   compiler options with path pieces, for the dependency file;
+- the autogenerated files' generators, which read a `LocalBuildInfo`:
+  `Build.builtinAutogenFiles`, `PathsModule.generatePathsModule`,
+  `PackageInfoModule` and `Macros.generateCabalMacrosHeader`.
+  `Latti.Analysis.Autogen` writes the files from the unit's plan node
+  with the same templates (`Build.Macros.Z`, `PathsModule.Z`,
+  `PackageInfoModule.Z`); `Build.Macros` keeps the version macros of a
+  Setup's `setup_macros.h`, and `Build.PathsModule` the name of a
+  `Paths_<pkg>` directory's environment variable;
 - the preprocessor driver: `PreProcess`'s
   `preprocessComponent`, `preprocessFile`, `preprocessExtras` and the
   `PreProcessor` record of closures, with `ppOrdering` (never anything
@@ -488,13 +497,13 @@ sources latti's constraints come from: the project file, a target, a
 package's flags and enabled stanzas, and profiled dynamic libraries.
 `Latti.Solve` holds locked packages itself, not through constraints.
 
-**Changed in Cabal:** `Build.Macros` defines `TOOL_VERSION_` and
-`MIN_TOOL_VERSION_` macros in `cabal_macros.h` for the GHC installation's
-programs and the tools the component declares, not for every configured
-program: Cabal's header also records the C compiler, `pkg-config` and
-`strip` found on the PATH, which no package declares and which made the
-export differ between machines (`DESIGN.md` §8). No package in latti's
-closure tests those macros.
+**Changed in Cabal:** `cabal_macros.h`, which `Latti.Analysis.Autogen`
+writes, defines `TOOL_VERSION_` and `MIN_TOOL_VERSION_` macros for the
+GHC installation's programs and the tools the component declares, not
+for every configured program: Cabal's header also records the C
+compiler, `pkg-config` and `strip` found on the PATH, which no package
+declares and which made the export differ between machines (`DESIGN.md`
+§8). No package in latti's closure tests those macros.
 
 **Unchanged:** everything else, including the Backpack modules, the program
 database, `GHC` (less its three `build*` entry points and its installs),
@@ -655,7 +664,7 @@ to its kind and to what latti has in its place.
 | `UnpackedPackage.compileSetupExecutable`, `updateSetupScript`, `compileSetupScript` | setup compile | `SetupExecutable` in the unit record names the build type, the Cabal version and the packages; the compile is the export's `ghc setup` edge, over `setupCompileOptions` |
 | `UnpackedPackage.runSetupExecutable`, `SetupFlags`, `SetupCompat` | setup phase | one step per phase in the unit record, holding its flags and arguments; the export's `setup` edges, with `setupCommandArgs` and `setupEnvironment` |
 | `InLibrary.build`, `Build.build_setupHooks`, `buildComponent`, `preBuildComponent` | the component action list | `Latti.Analysis.Component.componentActions`, a list of `Latti.Action` steps; the build runs the export's edges of those steps |
-| `Build.builtinAutogenFiles`, `PathsModule`, `PackageInfoModule`, `Macros` | autogen | the `Autogen` step holds the files' contents, a pure function of the plan; a `write` edge per file writes it |
+| `Build.builtinAutogenFiles`, `PathsModule`, `PackageInfoModule`, `Macros` | autogen | `Latti.Analysis.Autogen` makes the files from the unit's plan node, its dependencies' nodes and the versions of its programs, with Cabal's templates; the `Autogen` step holds their contents, and a `write` edge per file writes it |
 | `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | not in latti: an in-library unit is one component, or a pre-1.8 package whose executables cannot depend on its library or its build tools |
 | `PreProcess.preprocessComponent`, `preprocessFile`, `ppHsc2hs`, `ppC2hs`, `ppAlex`, `ppHappy`, `ppCpp` | preprocess | one `Preprocess` step per source, its `Invocation` from `preprocessorInvocation`, and a `CopyFile` step for the hs-boot; the suffix lookup is the inventory's (`Latti.Analysis.Sources`) |
 | `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | preprocess | `hsc2hs`'s C file is a declared output of the `Preprocess` step when the source has a `#def`; `c2hs`'s always is, written empty if c2hs wrote none, so no step looks for the C files after preprocessing |

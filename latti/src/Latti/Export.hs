@@ -68,6 +68,7 @@ import Distribution.Client.Utils (readMaybe)
 import Latti.Action
 import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
+import Latti.Analysis.Autogen (generatedFiles, generatedModules)
 import Latti.Analysis.Component (Discovery (..), componentActions)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
 import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, textArg)
@@ -771,6 +772,8 @@ inLibraryGraph
         -- holds no absolute path (DESIGN.md §13). The build's bakes them
         -- absolute (§17); @<pkg>_datadir@ overrides both.
         let lbiExport = withInstallDirTemplates (fmap (toPathTemplate . relativeToRoot ctxRoot . fromPathTemplate)) lbi
+            pathsDirs = fmap (relativeToRoot ctxRoot) (unitInstallDirs unit)
+            toolVersions = Map.fromList [(programId prog, v) | prog <- configuredPrograms progdb, Just v <- [programVersion prog]]
 
         -- The components, in build order.
         components <- case unitBuildStep of
@@ -790,10 +793,13 @@ inLibraryGraph
                                     }
                         | otherwise = Nothing
                 for (zip (True : repeat False) targets) $ \(first, target) -> do
-                    sources <- inventory logger (not ctxLocal) lbi target
+                    generated <-
+                        either die' return $
+                            generatedFiles env plan unit toolVersions pathsDirs (componentName (targetComponent target))
+                    sources <- inventory logger (not ctxLocal) (generatedModules generated) lbi target
                     actions <-
                         either dieWithException return $
-                            componentActions numJobs distPref first discovery target lbiExport sources
+                            componentActions numJobs distPref first discovery generated target lbiExport sources
                     return (target, sources, actions)
 
         -- The analysis: the configure script's known outputs, the

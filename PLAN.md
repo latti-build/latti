@@ -138,9 +138,6 @@ monitors.
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
     `LocalBuildInfo` and program database: a fifth. From the analysis
     towards the planner, each step leaving the exports byte-identical:
-    - The generated modules and header (`Paths_*`, `PackageInfo_*`,
-      `cabal_macros.h`) written from the unit by Lattice's code, not by
-      Cabal's `builtinAutogenFiles` over a `LocalBuildInfo`.
     - A component's GHC options made from the unit and its
       dependencies' providers, not by Cabal's option code over a
       `LocalBuildInfo`; an in-library unit then has none.
