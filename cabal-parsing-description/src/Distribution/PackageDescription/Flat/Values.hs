@@ -1,7 +1,8 @@
 {-# LANGUAGE BangPatterns #-}
 
 -- | Value parsers of this package's own, for the fields where most of the
--- bytes of a @.cabal@ file are: @build-depends@ and the module lists.
+-- bytes of a @.cabal@ file are: @build-depends@, the module lists, the
+-- extension lists and the option lists.
 --
 -- @Cabal-syntax@ parses a field's value with Parsec, one 'Char' at a time,
 -- through parsers that are polymorphic in the parsing monad. The parsers here
@@ -18,11 +19,13 @@
 -- nothing left to report, and on 'Nothing' the caller hands the field to
 -- @Cabal-syntax@, which then produces the value, the warning or the error.
 -- What falls outside the subset: anything not ASCII, quoted elements,
--- @-any@ and @-none@, version sets, version tags, @pkg:{a,b}@, and every
--- construct newer than the file's @cabal-version@.
+-- @-any@ and @-none@, version sets, version tags, @pkg:{a,b}@, a lone @--@
+-- among options, and every construct newer than the file's @cabal-version@.
 module Distribution.PackageDescription.Flat.Values
   ( dependencies
   , moduleNames
+  , extensions
+  , options
   ) where
 
 import qualified Data.ByteString as B
@@ -41,6 +44,7 @@ import Distribution.Types.UnqualComponentName (mkUnqualComponentName)
 import Distribution.Types.Version (Version, mkVersion)
 import Distribution.Types.VersionRange
 import Distribution.Utils.ShortText (unsafeFromUTF8BS)
+import Language.Haskell.Extension (Extension, classifyExtension)
 
 -- | The outcome of one parser: nothing, or a value and the offset after it.
 data R a = No | Yes !Int a
@@ -259,45 +263,54 @@ version s = go []
         c = at s i
 
 -------------------------------------------------------------------------------
--- Module lists
+-- Lists with optional commas
 -------------------------------------------------------------------------------
 
--- | A list of module names, as @exposed-modules@ and @other-modules@ have
--- it: separated by white space, or each from the next by a comma.
+-- | A list whose elements are separated by white space, or each from the
+-- next by a comma.
 --
 -- @Cabal-syntax@ also accepts a mixture before @cabal-version: 3.0@ and a
 -- leading or trailing comma from it; neither is common, and both are left to
 -- it.
-moduleNames :: B.ByteString -> Maybe [ModuleName]
-moduleNames s = start (spaces s 0)
+spacedOrCommaed :: (B.ByteString -> Int -> R a) -> B.ByteString -> Maybe [a]
+spacedOrCommaed element s = start (spaces s 0)
   where
     n = B.length s
 
     start i
       | i >= n = Just []
-      | otherwise = case moduleName s i of
+      | otherwise = case element s i of
           No -> Nothing
-          Yes j m
-            | k >= n -> Just [m]
-            | at s k == 44 -> commas (spaces s (k + 1)) [m]
-            | otherwise -> blanks k [m]
+          Yes j x
+            | k >= n -> Just [x]
+            | at s k == 44 -> commas (spaces s (k + 1)) [x]
+            | otherwise -> blanks k [x]
             where
               k = spaces s j
 
     blanks i acc
       | i >= n = Just (reverse acc)
-      | otherwise = case moduleName s i of
+      | otherwise = case element s i of
           No -> Nothing
-          Yes j m -> blanks (spaces s j) (m : acc)
+          Yes j x -> blanks (spaces s j) (x : acc)
 
-    commas i acc = case moduleName s i of
+    commas i acc = case element s i of
       No -> Nothing
-      Yes j m
-        | k >= n -> Just (reverse (m : acc))
-        | at s k == 44 -> commas (spaces s (k + 1)) (m : acc)
+      Yes j x
+        | k >= n -> Just (reverse (x : acc))
+        | at s k == 44 -> commas (spaces s (k + 1)) (x : acc)
         | otherwise -> Nothing
         where
           k = spaces s j
+
+-------------------------------------------------------------------------------
+-- Module lists
+-------------------------------------------------------------------------------
+
+-- | A list of module names, as @exposed-modules@ and @other-modules@ have
+-- it.
+moduleNames :: B.ByteString -> Maybe [ModuleName]
+moduleNames = spacedOrCommaed moduleName
 
 -- | Dot-separated components, each an upper-case letter followed by letters,
 -- digits, underscores and primes.
@@ -316,3 +329,54 @@ moduleName s i0 = component i0
       | otherwise = Yes i (fromString (B8.unpack (slice s i0 i)))
       where
         c = at s i
+
+-------------------------------------------------------------------------------
+-- Extension lists
+-------------------------------------------------------------------------------
+
+-- | A list of language extensions, as @default-extensions@ and
+-- @other-extensions@ have it. A name @Cabal-syntax@ does not know is an
+-- extension too, an unknown one, and not an error.
+extensions :: B.ByteString -> Maybe [Extension]
+extensions = spacedOrCommaed extension
+  where
+    extension s i0 = go i0
+      where
+        go !i
+          | isAlphaNum8 c = go (i + 1)
+          | i == i0 = No
+          -- Letters and digits outside ASCII are part of a name too.
+          | c >= 128 = No
+          | otherwise = Yes i (classifyExtension (B8.unpack (slice s i0 i)))
+          where
+            c = at s i
+
+-------------------------------------------------------------------------------
+-- Option lists
+-------------------------------------------------------------------------------
+
+-- | A list of options, as @ghc-options@ and its like have it: words separated
+-- by white space, a comma being part of a word.
+--
+-- A word that starts with a double quote is a Haskell string to
+-- @Cabal-syntax@, and a lone @--@ is warned about, since there are no
+-- end-of-line comments. Outside ASCII there is white space this parser does
+-- not know.
+options :: B.ByteString -> Maybe [String]
+options s
+  | B.any (>= 128) s = Nothing
+  | otherwise = go (spaces s 0) []
+  where
+    n = B.length s
+
+    go i acc
+      | i >= n = Just (reverse acc)
+      | at s i == 34 = Nothing
+      | j - i == 2 && at s i == 45 && at s (i + 1) == 45 = Nothing
+      | otherwise = go (spaces s j) (B8.unpack (slice s i j) : acc)
+      where
+        j = wordEnd i
+
+    wordEnd !i
+      | i >= n || isSpace8 (at s i) = i
+      | otherwise = wordEnd (i + 1)

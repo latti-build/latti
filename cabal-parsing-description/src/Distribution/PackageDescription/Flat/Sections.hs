@@ -34,6 +34,7 @@ import Data.Maybe (catMaybes)
 import Data.Traversable (for)
 
 import Distribution.CabalSpecVersion
+import Distribution.Compiler (PerCompilerFlavor (..))
 import Distribution.Compat.Lens (over)
 import Distribution.Compat.Newtype (unpack)
 import Distribution.FieldGrammar
@@ -58,7 +59,7 @@ import qualified Distribution.Types.BuildInfo.Lens as L
 import Distribution.Utils.Generic (fromUTF8BS)
 
 import Distribution.PackageDescription.Flat.Condition (parseCondition)
-import Distribution.PackageDescription.Flat.Values (dependencies, moduleNames)
+import qualified Distribution.PackageDescription.Flat.Values as Values
 
 -------------------------------------------------------------------------------
 -- Stanzas
@@ -376,13 +377,29 @@ data OwnField a
 -- | The fields of every component.
 ownBuildInfoFields :: L.HasBuildInfo a => [OwnField a]
 ownBuildInfoFields =
-  [ OwnField "build-depends" dependencies (\ds -> over L.targetBuildDepends (++ ds))
-  , OwnField "other-modules" (const moduleNames) (\ms -> over L.otherModules (++ ms))
+  [ OwnField "build-depends" Values.dependencies (\ds -> over L.targetBuildDepends (++ ds))
+  , OwnField "other-modules" (const Values.moduleNames) (\ms -> over L.otherModules (++ ms))
+  , OwnField "default-extensions" (since CabalSpecV1_10 Values.extensions) (\es -> over L.defaultExtensions (++ es))
+  , OwnField "other-extensions" (since CabalSpecV1_10 Values.extensions) (\es -> over L.otherExtensions (++ es))
+  , OwnField "ghc-options" (const Values.options) (\os -> over L.options (ghc os))
+  , OwnField "ghc-prof-options" (const Values.options) (\os -> over L.profOptions (ghc os))
+  , OwnField "ghc-shared-options" (const Values.options) (\os -> over L.sharedOptions (ghc os))
+  , OwnField "cpp-options" (const Values.options) (\os -> over L.cppOptions (++ os))
+  , OwnField "cc-options" (const Values.options) (\os -> over L.ccOptions (++ os))
+  , OwnField "ld-options" (const Values.options) (\os -> over L.ldOptions (++ os))
   ]
+  where
+    -- Below the version a field appeared in, the grammar warns about it;
+    -- that is the grammar's to do.
+    since v parse specVer
+      | specVer >= v = parse
+      | otherwise = const Nothing
+
+    ghc os (PerCompilerFlavor g ghcjs) = PerCompilerFlavor (g ++ os) ghcjs
 
 ownLibraryFields :: [OwnField Library]
 ownLibraryFields =
-  OwnField "exposed-modules" (const moduleNames) (\ms lib -> lib{exposedModules = exposedModules lib ++ ms})
+  OwnField "exposed-modules" (const Values.moduleNames) (\ms lib -> lib{exposedModules = exposedModules lib ++ ms})
     : ownBuildInfoFields
 
 -- | Take out of a stanza body the fields this package parses itself, and

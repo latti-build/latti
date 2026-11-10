@@ -892,16 +892,19 @@ confines each:
      about 4% of a stanza body (latest revision of every sixth
      package, index of 2026-11-10). There is no hot spot to fix upstream:
      the cost is the engine.
-   - **Implemented.** `build-depends`, `exposed-modules` and
-     `other-modules` are parsed from the bytes, into `Cabal-syntax`'s
-     types, 20 to 40 times faster than the Parsec parsers and 1.7 times
-     faster end to end on the same sample. Each parser takes the syntax
+   - **Implemented.** `build-depends`, the module lists, the extension
+     lists and the option lists are parsed from the bytes, into
+     `Cabal-syntax`'s types, 20 to 40 times faster than the Parsec
+     parsers and 1.9 times faster end to end on the same sample. Each parser takes the syntax
      that means the same at the file's `cabal-version` and raises no
      warning, and leaves the rest to `Cabal-syntax`'s grammar, so the
      result is identical on every revision in the index.
-   - **Planned.** The other fields Lattice acts on follow, in order of
-     the bytes they hold, each with the differential against
-     `Cabal-syntax` at zero. A field Lattice does not act on (`license`,
+   - **Planned.** The other fields Lattice acts on follow, each with the
+     differential against `Cabal-syntax` at zero. No field left holds
+     many bytes: what remains is the header grammar, each stanza's
+     grammar walking all of its fields, and Parsec over many small
+     values, so the next gain is in owning the stanza tables, not in
+     more value parsers beside `Cabal-syntax`'s grammar. A field Lattice does not act on (`license`,
      `tested-with`, the descriptive ones) is kept as raw text and never
      parsed. Where Lattice's own parser and `Cabal-syntax` disagree,
      accepting more than cabal is never a problem; accepting less, or

@@ -9,7 +9,7 @@ description:
 
     The field grammars themselves come from @Cabal-syntax@; this package
     reimplements the plumbing around them, and the value parsers of
-    @build-depends@ and the module lists.
+    the fields that hold most of a file's bytes.
 
 license:       BSD-3-Clause
 license-file:  LICENSE
