@@ -55,6 +55,7 @@ import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, 
 import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
 import Latti.Export
+import Latti.Export.Json (commandToJ, discoveredToJ)
 import Latti.Invocation (EnvValue, resolveEnvironment)
 import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause, logWarn)
 import Latti.Console (Console, closeWindow, consoleEnv, openWindow, printAbove, suspended, windowLine)
@@ -66,6 +67,7 @@ import Latti.Tarball (extractTarGzFile)
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Distribution.Client.FetchUtils (checkFetched, fetchPackage)
 import Distribution.Client.HashValue (readFileHashValue, showHashValue)
+import qualified Distribution.Client.Utils.Json as J
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
@@ -80,6 +82,7 @@ import Control.Concurrent.MVar
 import Control.Exception (SomeException, bracket, throwIO)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (for_)
@@ -201,6 +204,7 @@ edgeRules :: Runtime -> Rules EdgeKey (Edge FilePath)
 edgeRules rt =
     Rules
         { ruleKey = edgeKey
+        , ruleCommand = edgeCommandDigest
         , ruleInputs = \e -> edgeInputs e ++ edgeImplicitInputs e ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt)
         , ruleOrderOnly = edgeOrderOnly
         , ruleOutputs = \e -> edgeOutputs e ++ edgeImplicitOutputs e
@@ -209,6 +213,21 @@ edgeRules rt =
         , ruleRun = runEdge rt
         , ruleDiscovered = discoveredInputs
         }
+
+-- | What an edge does, for its trace (DESIGN.md §11, "Self-tracking"):
+-- its commands, with their directories, environments and the bytes a
+-- 'Write' writes, what it writes and where it says what it read, as the
+-- JSON export spells them. A change to any of them runs the edge again.
+-- The files it reads are not here: the trace holds their digests.
+edgeCommandDigest :: Edge FilePath -> Digest
+edgeCommandDigest Edge{edgeCommands, edgeOutputs, edgeImplicitOutputs, edgeDiscovered} =
+    hashLazyBytes . BB.toLazyByteString . J.encodeToBuilder $
+        J.object
+            [ "commands" J..= map commandToJ edgeCommands
+            , "outputs" J..= map J.String edgeOutputs
+            , "implicit-outputs" J..= map J.String edgeImplicitOutputs
+            , "discovered" J..= map discoveredToJ edgeDiscovered
+            ]
 
 -- | The engine's graph: every unit's edges and the helpers' (the
 -- dependency plugin's). The fetch and unpack edges are left out (above).
@@ -724,6 +743,7 @@ checkGraph Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = en
 showReason :: FilePath -> Reason -> String
 showReason root reason = case reason of
     NeverBuilt -> "first build"
+    CommandChanged -> "its command changed"
     InputChanged p -> "file " ++ rel p ++ " changed"
     InputAdded p -> "file " ++ rel p ++ " added"
     InputRemoved p -> "file " ++ rel p ++ " removed"

@@ -18,10 +18,10 @@ Six modules, one step each.
 | module | what it does |
 |---|---|
 | `Latti.Engine.Path` | The engine's path: a normalised `FilePath` as its UTF-8 in one byte array, so that the maps keyed by paths compare with `memcmp`. Paths enter as `FilePath` through `Rules` and become `Path` once, when the graph is made. |
-| `Latti.Engine.Rules` | What the engine asks of an action: key, inputs, order-only inputs, outputs, the edge file it reads first, how to run it, what it discovered it read. The graph: actions by key and the producer of every output path. Refuses duplicate keys, two writers of one path, static cycles. |
+| `Latti.Engine.Rules` | What the engine asks of an action: key, a digest of its command, inputs, order-only inputs, outputs, the edge file it reads first, how to run it, what it discovered it read. The graph: actions by key and the producer of every output path. Refuses duplicate keys, two writers of one path, static cycles. |
 | `Latti.Engine.Digest` | SHA-256 digests; the digests of files on disk through a cache keyed by modification time and size. |
-| `Latti.Engine.Trace` | A trace per run: input digests, discovered-input digests, output digests. Up to eight per key. The database, CBOR on disk, written to a temporary name and renamed. |
-| `Latti.Engine.Rebuilder` | Does the action have to run? The two-step lookup: the traces with these inputs, then one whose discovered files and outputs are still what it recorded. Names the first difference. |
+| `Latti.Engine.Trace` | A trace per run: the command's digest, input digests, discovered-input digests, output digests. Up to eight per key. The database, CBOR on disk, written to a temporary name and renamed. |
+| `Latti.Engine.Rebuilder` | Does the action have to run? The two-step lookup: the traces with this command and these inputs, then one whose discovered files and outputs are still what it recorded. Names the first difference. |
 | `Latti.Engine.Scheduler` | `build`: demand claims a key or waits for whoever did, inputs are fetched concurrently, the edge file is the one sequential step, a semaphore bounds running actions, failure is a value. `check`: the dry run. |
 
 Edges are paths. An action names what it reads; the graph says who writes

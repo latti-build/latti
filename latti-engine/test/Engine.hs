@@ -10,9 +10,10 @@
 -- not recorded; without keep-going, a failure stops actions that have not
 -- started, and with it they run; a discovered input reruns its action; a
 -- deleted output is
--- rebuilt; an order-only input is awaited but not traced; and the dry run
--- says what the build would do. Then the graph's refusals, and the
--- engine's path type.
+-- rebuilt; an order-only input is awaited but not traced; the dry run
+-- says what the build would do; and a changed command reruns its action
+-- and nothing whose inputs it left alone. Then the graph's refusals, and
+-- the engine's path type.
 module Main (main) where
 
 import Control.Concurrent.MVar
@@ -60,6 +61,7 @@ data Op
     | -- | Wait until @bad@ has failed, then concat: an action already
       -- running when a failure stops the build.
       Gate
+    deriving (Show)
 
 -- | A log of what ran, in order, and how often.
 -- The gate is opened when @bad@ is reported failed.
@@ -69,6 +71,7 @@ rules :: Runs -> Rules String Toy
 rules Runs{runOrder, runCounts, runGate} =
     Rules
         { ruleKey = toyKey
+        , ruleCommand = hashString . show . toyOp
         , ruleInputs = toyInputs
         , ruleOrderOnly = toyOrderOnly
         , ruleOutputs = toyOutputs
@@ -246,6 +249,7 @@ cases =
     , deletedOutput
     , missingSource
     , dryRun
+    , commandChanged
     ]
 
 -- | Everything runs once; dependencies run before dependents, including
@@ -443,6 +447,34 @@ dryRun w = do
         "dry run"
         [ ("good keys current", all (\k -> Map.lookup k statuses == Just Current) good)
         , ("bad never built", Map.lookup "bad" statuses == Just (Stale NeverBuilt))
+        ]
+
+-- | cat's command changes and nothing it reads does: the dry run says so,
+-- and the build reruns cat and nothing else, ord reading cat.txt only as
+-- an order-only input. Changed back, cat runs again, its output on disk
+-- not the one its earlier trace recorded.
+commandChanged :: World -> IO Bool
+commandChanged w@World{wDir, wRules} = do
+    let upperCat t = if toyKey t == "cat" then t{toyOp = Upper} else t
+    g' <- either (\e -> fail ("graph: " ++ show e)) return (graph wRules (map upperCat (toys wDir)))
+    let w' = w{wGraph = g'}
+    statuses <- checkWorld w' good
+    (result, ran) <- buildWorld w' good
+    reasons <- reasonsOf w'
+    a <- readFile' (wDir </> "a.txt")
+    b <- readFile' (wDir </> "b.txt")
+    changed <- readFile' (wDir </> "cat.txt")
+    (_, ranBack) <- buildWorld w good
+    back <- readFile' (wDir </> "cat.txt")
+    checkAll
+        "command changed"
+        [ ("dry run says so", Map.lookup "cat" statuses == Just (Stale CommandChanged))
+        , ("only cat ran, ran " ++ show ran, ran == ["cat"])
+        , ("for its command", Map.lookup "cat" reasons == Just CommandChanged)
+        , ("ord fresh", outcomeIs result "ord" isFresh)
+        , ("cat.txt by the new command", changed == map toUpper a)
+        , ("changed back, only cat ran, ran " ++ show ranBack, ranBack == ["cat"])
+        , ("cat.txt by the old command", back == a ++ b)
         ]
 
 -- | The graph refuses two producers of one path and a static cycle.

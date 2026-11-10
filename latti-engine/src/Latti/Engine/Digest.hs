@@ -15,6 +15,7 @@ module Latti.Engine.Digest (
     Digest,
     digestHex,
     hashBytes,
+    hashLazyBytes,
     hashString,
     hashDigests,
     hashFile,
@@ -36,6 +37,7 @@ import qualified Crypto.Hash.SHA256 as SHA256
 import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as Builder
+import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Short as SBS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -62,6 +64,9 @@ digestHex (Digest d) = concatMap hex (SBS.unpack d)
 
 hashBytes :: BS.ByteString -> Digest
 hashBytes = Digest . SBS.toShort . SHA256.hash
+
+hashLazyBytes :: LBS.ByteString -> Digest
+hashLazyBytes = Digest . SBS.toShort . SHA256.hashlazy
 
 -- | The digest of a string's UTF-8 encoding.
 hashString :: String -> Digest

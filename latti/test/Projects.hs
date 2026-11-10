@@ -4,7 +4,9 @@
 -- is that a second run is "Up to date". The first build writes @latti.lock@;
 -- later steps run with @--locked@, so they plan from the lock without
 -- solving, and a second run being "Up to date" shows the plan from the lock
--- has the solver's unit ids. Then @with-split@ gains a dependency and a
+-- has the solver's unit ids. A module added to @with-split@'s library
+-- must reach its registration record, though the unit id does not hash
+-- the modules. Then @with-split@ gains a dependency and a
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
 -- @latti lock@ must solve around the lock, moving only what it has to. The
 -- scratch cache keeps its package
@@ -52,6 +54,8 @@ data Step
       ColdLock
     | -- | Replace the one occurrence of a text in a project file.
       Edit FilePath String String
+    | -- | Write a new file of the project.
+      Write FilePath String
     | -- | Set the @index-state:@ of @latti.lock@, as a hand-edited lock would.
       SetIndexState String
     | -- | Run @latti@ with these arguments; it must exit successfully, and
@@ -110,6 +114,14 @@ projects =
           Edit "app/Main.hs" "parts \"a,b\"" "parts \"a,b,c\""
         , Runs ["--locked", "with-split"] ExitSuccess "a b c\n"
         , Latti ["test", "--locked"]
+        , -- A module added to the library, which the unit id does not
+          -- hash: the library's registration record must name it, or the
+          -- executable that imports it does not find it.
+          Write "src/Extra.hs" "module Extra (extra) where\n\nextra :: String\nextra = \"extra\"\n"
+        , Edit "with-split.cabal" "exposed-modules: WithSplit" "exposed-modules: WithSplit, Extra"
+        , Edit "app/Main.hs" "import WithSplit\n" "import Extra\nimport WithSplit\n"
+        , Edit "app/Main.hs" "(parts \"a,b,c\"))\n" "(parts \"a,b,c\"))\n    putStrLn extra\n"
+        , Runs ["--locked", "with-split"] ExitSuccess "a b c\nextra\n"
         , ColdLock
         , Edit "with-split.cabal" "build-depends: base, split\n" "build-depends: base, split, splitmix\n"
         , Fails
@@ -312,6 +324,9 @@ runStep latti cache dir step = case step of
                 writeFile path (before ++ new ++ drop (length old) after)
                 report ("edit " ++ file) True ""
             Nothing -> report ("edit " ++ file) False (show old ++ " not found")
+    Write file text -> do
+        writeFile (dir </> file) text
+        report ("write " ++ file) True ""
     SetIndexState ts -> do
         let path = dir </> "latti.lock"
             set line

@@ -6,8 +6,9 @@
 --
 -- The engine is generic in the action type @a@ and its key @k@. It never
 -- looks inside an action; everything it needs is a function in 'Rules':
--- the paths an action reads and writes, the edge file it reads before it
--- runs, how to run it, and what it discovered it read while running. The
+-- a digest of its command, the paths an action reads and writes, the edge
+-- file it reads before it runs, how to run it, and what it discovered it
+-- read while running. The
 -- graph is the actions and the producer of every output path; edges are
 -- paths, so a dependent names what it reads and the graph says who writes
 -- it (§8).
@@ -34,12 +35,18 @@ import Data.Maybe (mapMaybe, maybeToList)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
+import Latti.Engine.Digest (Digest)
 import Latti.Engine.Path
 
 -- | How the engine handles one kind of action. @k@ is the stable key of
 -- DESIGN.md §8; @a@ the action.
 data Rules k a = Rules
     { ruleKey :: a -> k
+    , ruleCommand :: a -> Digest
+    -- ^ A digest of what it does: its command, and anything else of the
+    -- action that decides what it writes but is not a file it reads. A
+    -- trace of another command does not match, so a change to the
+    -- command alone runs the action again.
     , ruleInputs :: a -> [FilePath]
     -- ^ The paths it reads, known before it runs. Each is an output of
     -- another action or a source file; its digest goes into the trace.

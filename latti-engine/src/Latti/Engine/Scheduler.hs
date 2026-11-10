@@ -198,8 +198,9 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                 Left f -> finish (Left f)
                 Right added -> do
                     let inputs = Map.fromList [(p, d) | (p, Right d) <- statics ++ added]
+                        command = ruleCommand rules a
                     traces <- readTVarIO envTraces
-                    verdict <- verify envFiles traces k inputs
+                    verdict <- verify envFiles traces k command inputs
                     case verdict of
                         UpToDate outs -> do
                             report Fresh
@@ -220,7 +221,7 @@ runTask env@Env{envConfig, envRules = rules, envGraph, envOutcomes, envTraces, e
                                 Just (Left e) -> finish (Left (ActionFailed e))
                                 Just (Right ()) -> do
                                     discovered <- map fromFilePath <$> ruleDiscovered rules a
-                                    recorded <- recordRun envFiles inputs pathsOutputs discovered
+                                    recorded <- recordRun envFiles command inputs pathsOutputs discovered
                                     case recorded of
                                         Left missing -> finish (Left (OutputNotWritten missing))
                                         Right trace -> do
@@ -317,7 +318,7 @@ check rules g Database{databaseTraces, databaseFiles} targets = do
                                             zip statics (rights staticsD)
                                                 ++ zip discovery (rights discoveryD)
                                                 ++ zip added (rights addedD)
-                                verdict <- verify files databaseTraces k inputs
+                                verdict <- verify files databaseTraces k (ruleCommand rules a) inputs
                                 return $ case verdict of
                                     UpToDate outs -> (Current, Just outs)
                                     Rebuild reason -> (Stale reason, Nothing)

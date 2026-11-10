@@ -1755,12 +1755,12 @@ Lattice is **cloud Shake**:
   `.o` and their dynamic twins. The engine keys the action, not the
   file, and maps each output to its one producer, which is the paper's
   `multi` partition.
-- **Partial.** Self-tracking: every run plans again from the `.cabal`
+- **Implemented.** Self-tracking: every run plans again from the `.cabal`
   files, the project file, the lock and the toolchain (§8), and what they
   decide reaches each action through its command and its inputs, which
   name its output (the action digest of §9). A change to any of them
-  rebuilds what it changes and nothing else. Built: planning again every
-  run. Missing: the command in the action's identity (§17).
+  rebuilds what it changes and nothing else (§17 says what the `latti`
+  package keys a trace by).
 - **Implemented.** Resolution keeps one value between runs, `latti.lock`
   (§5), and every run plans from it.
 - **Implemented.** The module graph is recorded as a value the build
@@ -3011,16 +3011,13 @@ and `latti/README.md` lists every difference from cabal-install.
   Lattice's own construction of the configured target graph (§8) in
   place of `ProjectPlanning`'s (`PLAN.md`, "A no-op plan in a few hundred
   milliseconds").
-- **An action's trace is keyed by its first output and holds no digest
-  of its command** (§9, §11). A trace records the digests of the files an
-  action reads and writes, so a change to the command alone is seen only
-  where it also changes a path, as a unit's configuration does through
-  the unit id, which hashes it and names the unit's directory. A
-  workspace library's registration record is written by such a command
-  and the unit id does not hash the module list, so a module added to
-  the library is missing from its record, and a component that imports
-  it fails, until the record is deleted. Replaced by the action digest
-  of the store (§9).
+- **An action's trace is keyed by its first output** (§9, §11), not by
+  its action digest. The trace holds a digest of the action's command,
+  its outputs and where it says what it read, beside the digests of the
+  files it reads and writes, so a change to the command alone runs it
+  again; but the traces are the project's, kept under its build
+  directory by output path, and no other project can use them. Replaced
+  by the action digest of the store (§9).
 - **HTTP goes through cabal-install's transports**
   (`Distribution.Client.HttpUtils`: `curl`, `wget` or `powershell` on
   `PATH`, then plain HTTP), against §5. Replacing it is a plank like any

@@ -122,19 +122,6 @@ monitors.
 
 - [ ] **The rest of a test run.** The package log of a test run and the
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
-- [ ] **The command in the action's identity** (`DESIGN.md` §11,
-  "Self-tracking"; the departure is in §17). A trace records a digest of
-  the action's command beside the digests of its files, and a trace
-  whose command differs does not match, so the action runs again. The
-  engine takes the digest from the rule, so it stays generic in the
-  action type; `Latti.Build` digests each edge's commands with their
-  directories, environments and the bytes a `Write` command writes. The
-  trace stays keyed by the edge's first output: this is the part of the
-  action digest (§9) a local build needs, not the store's key. The
-  traces' format changes, so every action runs once after it. Done when
-  a test that changes only an action's command sees it run again, and
-  a module added to a workspace library is in its registration record
-  on the next `latti build`.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
   takes 1.3 s, about seven tenths of it planning. Lattice's own

@@ -10,6 +10,8 @@
 -- elsewhere.
 module Latti.Export.Json (
     encodeGraph,
+    commandToJ,
+    discoveredToJ,
 ) where
 
 import Latti.Analysis (unitSteps)
@@ -69,15 +71,16 @@ edgeToJ Edge{..} =
             ++ ["dyndep" J..= J.String file | Just file <- [edgeDyndep]]
             ++ ["discovered" J..= map discoveredToJ edgeDiscovered | not (null edgeDiscovered)]
             ++ ["reads-source-tree" J..= True | edgeReadsSourceTree]
-  where
-    discoveredToJ d = case d of
-        Depfile file dir -> J.object ["depfile" J..= J.String file, "directory" J..= J.String dir]
-        InterfaceDumps{..} ->
-            J.object
-                [ "interface-dumps" J..= J.String dumpsDirectory
-                , "makefile" J..= J.String dumpsMakefile
-                , "directory" J..= J.String dumpsRunDirectory
-                ]
+
+discoveredToJ :: Discovered FilePath -> J.Value
+discoveredToJ d = case d of
+    Depfile file dir -> J.object ["depfile" J..= J.String file, "directory" J..= J.String dir]
+    InterfaceDumps{..} ->
+        J.object
+            [ "interface-dumps" J..= J.String dumpsDirectory
+            , "makefile" J..= J.String dumpsMakefile
+            , "directory" J..= J.String dumpsRunDirectory
+            ]
 
 commandToJ :: Command FilePath -> J.Value
 commandToJ c = case c of

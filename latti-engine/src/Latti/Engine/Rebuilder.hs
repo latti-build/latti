@@ -25,6 +25,8 @@ import Latti.Engine.Trace
 data Reason
     = -- | No trace at all.
       NeverBuilt
+    | -- | Against the most recent trace: the command differs.
+      CommandChanged
     | -- | Against the most recent trace: an input's digest differs.
       InputChanged Path
     | InputAdded Path
@@ -46,13 +48,16 @@ data Verdict
       UpToDate (Map Path Digest)
     | Rebuild Reason
 
--- | The two-step lookup of §11: the traces with these inputs, then among
--- them one whose discovered files and outputs are still what it recorded.
-verify :: Ord k => FileDigests -> Traces k -> k -> Map Path Digest -> IO Verdict
-verify files traces k inputs = case tracesFor k traces of
+-- | The two-step lookup of §11: the traces with this command and these
+-- inputs, then among them one whose discovered files and outputs are
+-- still what it recorded.
+verify :: Ord k => FileDigests -> Traces k -> k -> Digest -> Map Path Digest -> IO Verdict
+verify files traces k command inputs = case tracesFor k traces of
     [] -> return (Rebuild NeverBuilt)
-    all'@(latest : _) -> case filter ((== inputs) . traceInputs) all' of
-        [] -> return (Rebuild (inputsDiff (traceInputs latest) inputs))
+    all'@(latest : _) -> case filter (\t -> traceCommand t == command && traceInputs t == inputs) all' of
+        []
+            | traceCommand latest /= command -> return (Rebuild CommandChanged)
+            | otherwise -> return (Rebuild (inputsDiff (traceInputs latest) inputs))
         candidates -> firstValid Nothing candidates
   where
     -- The reason reported is the first candidate's, the most recent one.
@@ -94,8 +99,8 @@ inputsDiff old new = case (added, removed, changed) of
 -- | After an action ran: its trace, or the output it did not write. The
 -- outputs are hashed afresh; a discovered file that does not exist is left
 -- out, since the action read nothing from it.
-recordRun :: FileDigests -> Map Path Digest -> [Path] -> [Path] -> IO (Either Path Trace)
-recordRun files inputs outputs discovered = do
+recordRun :: FileDigests -> Digest -> Map Path Digest -> [Path] -> [Path] -> IO (Either Path Trace)
+recordRun files command inputs outputs discovered = do
     outs <- mapM (\p -> fmap (p,) <$> fileDigestAfterWrite files p) outputs
     case [p | (p, Nothing) <- zip outputs outs] of
         missing : _ -> return (Left missing)
@@ -104,7 +109,8 @@ recordRun files inputs outputs discovered = do
             return $
                 Right
                     Trace
-                        { traceInputs = inputs
+                        { traceCommand = command
+                        , traceInputs = inputs
                         , traceDiscovered = Map.fromList [x | Just x <- disc]
                         , traceOutputs = Map.fromList [x | Just x <- outs]
                         }

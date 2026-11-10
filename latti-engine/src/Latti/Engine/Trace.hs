@@ -7,9 +7,10 @@
 -- | Constructive traces (DESIGN.md §11), and the database that keeps them
 -- and the file digests between runs.
 --
--- A trace records one run of an action: the digests of the inputs it was
--- given, the digests of the inputs it discovered while running, and the
--- digests of what it wrote. A later run with the same inputs, whose
+-- A trace records one run of an action: the digest of its command, the
+-- digests of the inputs it was given, the digests of the inputs it
+-- discovered while running, and the digests of what it wrote. A later run
+-- with the same command and the same inputs, whose
 -- discovered files still have the same digests, and whose outputs are
 -- still on disk with the same digests, need not run again: that is the
 -- two-step lookup of §11, as Buck2's dep files and ccache's direct mode
@@ -49,7 +50,9 @@ import Latti.Engine.Path (Path)
 
 -- | One run of an action.
 data Trace = Trace
-    { traceInputs :: Map Path Digest
+    { traceCommand :: Digest
+    -- ^ What the action did ('Latti.Engine.Rules.ruleCommand').
+    , traceInputs :: Map Path Digest
     -- ^ The static inputs, the edge file and the inputs it added.
     , traceDiscovered :: Map Path Digest
     -- ^ What the action reported it read, after running.
@@ -73,14 +76,14 @@ tracesFor k (Traces m) = Map.findWithDefault [] k m
 tracesPerKey :: Int
 tracesPerKey = 8
 
--- | Record a run. It replaces an earlier trace with the same inputs and the
--- same discovered files, since that one's outputs are what the run just
--- overwrote.
+-- | Record a run. It replaces an earlier trace with the same command, the
+-- same inputs and the same discovered files, since that one's outputs are
+-- what the run just overwrote.
 recordTrace :: Ord k => k -> Trace -> Traces k -> Traces k
 recordTrace k t (Traces m) = Traces (Map.insert k (take tracesPerKey (t : filter (not . same) old)) m)
   where
     old = Map.findWithDefault [] k m
-    same t' = traceInputs t' == traceInputs t && Map.keys (traceDiscovered t') == Map.keys (traceDiscovered t)
+    same t' = traceCommand t' == traceCommand t && traceInputs t' == traceInputs t && Map.keys (traceDiscovered t') == Map.keys (traceDiscovered t)
 
 -------------------------------------------------------------------------------
 -- The database
@@ -99,7 +102,7 @@ emptyDatabase = Database emptyTraces Map.empty
 -- | Bumped when the encoding changes; a database of another version is
 -- dropped, which costs one rebuild.
 databaseFormat :: Word32
-databaseFormat = 2
+databaseFormat = 3
 
 -- | Read the database. A missing file is an empty database; a file that
 -- does not decode, or decodes to another format, is 'Left', and the caller
