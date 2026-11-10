@@ -6,6 +6,5 @@ curl = curl
 cxx = g++
 ghc = ghc
 ghc_pkg = ghc-pkg
-hsc2hs = hsc2hs
 sh = sh
 tar = tar

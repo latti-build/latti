@@ -1457,8 +1457,10 @@ Per unit, after its components:
   `pkg-config` queries.
 - *Planning queries*, answered before the graph is built and recorded as
   plan fields: the main file and whether it is Haskell or C; which module
-  has a preprocessor source, and which has an `.hs-boot`; which programs
-  the unit's search path yields; whether an `extra-lib-dirs` entry exists;
+  has a preprocessor source, and which has an `.hs-boot`; where a
+  `build-tools` entry the plan does not build is on the search path (a
+  build tool the plan builds is at the path the plan gives it, built or
+  not); whether an `extra-lib-dirs` entry exists;
   the `data-files` globs and the `install-includes` lookups.
 - *The rebuilder's traces* (§11). These wrap a node; none is inside one.
 - *The executor's bookkeeping*: `plan.json`, build logs, and the creation

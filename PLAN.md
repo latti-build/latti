@@ -130,10 +130,6 @@ monitors.
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
     `LocalBuildInfo` and program database: a fifth. From the analysis
     towards the planner, each step leaving the exports byte-identical:
-    - A unit's programs are the build environment's, configured once
-      per plan, with the unit's build tools at the paths the plan builds
-      them to: no search of the `PATH` and no program run per unit
-      (`DESIGN.md` §8, "there is no configure step").
     - The generated modules and header (`Paths_*`, `PackageInfo_*`,
       `cabal_macros.h`) written from the unit by Lattice's code, not by
       Cabal's `builtinAutogenFiles` over a `LocalBuildInfo`.

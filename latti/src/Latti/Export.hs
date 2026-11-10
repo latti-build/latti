@@ -465,12 +465,11 @@ planGraph logger root dist env settings plan builds = do
                     ++ [(BuildDir, dist), (Project, root)]
     -- Dependencies first: a unit's edges read the data files its build
     -- tools' units copy, which it finds in their graphs (@done@).
-    programs <- newProgramDbCache
     unitGraphs <-
         reverse . snd
             <$> foldM
                 ( \(done, gs) (unit, build) -> do
-                    g <- unitGraph logger root roots env settings plan provs plugin programs done unit build
+                    g <- unitGraph logger root roots env settings plan provs plugin done unit build
                     return (Map.insert (installedUnitId unit) g done, g : gs)
                 )
                 (Map.empty, [])
@@ -541,14 +540,12 @@ unitGraph ::
     ConcreteInstallPlan ->
     Providers ->
     Maybe Plugin ->
-    -- | The programs configured for the units before this one.
-    ProgramDbCache ->
     -- | The graphs of the units before this one, by unit id.
     Map UnitId (UnitGraph FilePath) ->
     ConcreteUnit ->
     UnitBuild ->
     IO (UnitGraph FilePath)
-unitGraph logger root roots env settings plan provs plugin programs done unit build@UnitBuild{..} = do
+unitGraph logger root roots env settings plan provs plugin done unit build@UnitBuild{..} = do
     let -- A build tool the plan builds: its executable, and the data
         -- files its unit copies, which the tool reads through its
         -- @<pkg>_datadir@ variable.
@@ -592,7 +589,7 @@ unitGraph logger root roots env settings plan provs plugin programs done unit bu
                 , ctxUnitPrefix = rootLayout roots (UnitDir (installedUnitId unit)) ++ [pathSeparator]
                 }
     (edges, outputs, tests) <- case unitSetup of
-        InLibrary -> inLibraryGraph logger env settings plan provs programs ctx build
+        InLibrary -> inLibraryGraph logger env settings plan provs ctx build
         SetupExecutable{} -> setupGraph env settings plan ctx build
     return
         UnitGraph
@@ -716,7 +713,6 @@ inLibraryGraph ::
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Providers ->
-    ProgramDbCache ->
     Context ->
     UnitBuild ->
     IO ([Edge FilePath], [FilePath], [FilePath])
@@ -726,12 +722,11 @@ inLibraryGraph
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
     plan
     provs
-    programs
     ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxWorkDir, ctxLocal, ctxImplicit, ctxOrderOnly, ctxPlugin}
     UnitBuild{unitDistDir, unitConfigure, unitBuildStep, unitRegister, unitTest} = do
-        -- The programs: the build tools the plan builds are promised at
-        -- their paths, built or not.
-        progdb <- unitProgramDb logger programs env unit (unitExeDependencies plan unit)
+        -- The programs: the build tools the plan builds at their paths,
+        -- built or not.
+        progdb <- unitProgramDb logger env unit (unitExeDependencies plan unit)
         index <- either (die' . render) return (dependencyIndex provs plan unit)
         lbi0 <-
             runLogProgress logger $
