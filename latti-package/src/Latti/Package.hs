@@ -467,14 +467,15 @@ data BuildInfo = BuildInfo
 -- | Blocks join as cabal joins them, field by field: options, libraries
 -- and some dependencies append; module, source and directory lists and
 -- @build-depends@ drop what they already hold, the first of each kept;
--- the later @default-language@ wins. That is when two blocks join, and
+-- the later @default-language@ wins. A dependency is held already if
+-- cabal's form of it is (see 'cabalForm'). That is when two blocks join, and
 -- not within one: a field that names a module twice keeps both until its
 -- block meets another.
 instance Semigroup BuildFields where
   a <> b =
     BuildFields
       { buildable = buildable a && buildable b
-      , buildDepends = nub buildDepends
+      , buildDepends = distinctOn dependencyForm (buildDepends a ++ buildDepends b)
       , buildToolDepends = append buildToolDepends
       , pkgconfigDepends = append pkgconfigDepends
       , mixins = append mixins
@@ -522,12 +523,42 @@ instance Semigroup BuildFields where
 
 -- | The list without the later of two equal elements.
 distinct :: Ord a => [a] -> [a]
-distinct = go Set.empty
+distinct = distinctOn id
+
+-- | The list without the later of two elements with one key.
+distinctOn :: Ord k => (a -> k) -> [a] -> [a]
+distinctOn key = go Set.empty
   where
     go _ [] = []
     go seen (x : xs)
-      | x `Set.member` seen = go seen xs
-      | otherwise = x : go (Set.insert x seen) xs
+      | k `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert k seen) xs
+      where
+        k = key x
+
+-- | A dependency as cabal tells it from another when it joins blocks.
+dependencyForm :: Dependency -> Dependency
+dependencyForm (Dependency name range libs) = Dependency name (cabalForm range) libs
+
+-- | A range in the form @Cabal-syntax@ keeps it, which has no @-any@,
+-- @-none@ or @.*@: it reads @foo@ and @foo -any@ as @foo >= 0@, and
+-- @foo == 1.4.*@ as @foo >= 1.4 && < 1.5@. cabal's join compares
+-- dependencies in that form, so @time >= 1.4 && < 1.5@ and
+-- @time == 1.4.*@ are one dependency to it (@haxl-facebook@ 0.1.0.0 has
+-- both); the model keeps each range as written, and compares in cabal's
+-- form where it joins.
+cabalForm :: VersionRange -> VersionRange
+cabalForm range = case range of
+  AnyVersion -> OrLaterVersion (Version [0])
+  NoVersion -> EarlierVersion (Version [0])
+  WithinVersion v@(Version ds) -> IntersectVersionRanges (OrLaterVersion v) (EarlierVersion (Version (wildcardUpper ds)))
+  UnionVersionRanges x y -> UnionVersionRanges (cabalForm x) (cabalForm y)
+  IntersectVersionRanges x y -> IntersectVersionRanges (cabalForm x) (cabalForm y)
+  _ -> range
+  where
+    wildcardUpper ds = case ds of
+      [] -> [1]
+      _ -> init ds ++ [last ds + 1]
 
 instance Monoid BuildFields where
   mempty =
