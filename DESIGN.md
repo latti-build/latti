@@ -3399,12 +3399,15 @@ and `latti/README.md` lists every difference from cabal-install.
   plan built rather than one assembled view; nothing holds a lease on
   it, since nothing collects; there is no `--with`, and no
   `dependencies:` (§4).
-- **Planning takes more than a second** (§8). A no-op `latti build` of
-  this repository (93 packages pinned from Hackage and 6 workspace
-  packages, index state 2026-11-09T09:46:15Z) takes about 1.4 s and
-  allocates 2.9 GB, a third of the time in the
-  garbage collector; a larger allocation area makes it slower. By
-  allocation, three-fifths is making the action graph, a tenth
+- **A no-op build takes most of a second, most of it planning** (§8).
+  In this repository (93 packages pinned from Hackage and 6 workspace
+  packages, index state 2026-11-09T09:46:15Z), a no-op build of one
+  executable, `latti build latti:exe:latti`, takes about 0.7 s and
+  allocates 1.3 GB; of one package, `latti build latti`, 0.8 s and
+  1.6 GB; and of every workspace component, `latti build`, 1.4 s and
+  2.6 GB. A third of the time is in the garbage collector, and a
+  larger allocation area makes it slower. By allocation, for every
+  workspace component, three-fifths is making the action graph, a tenth
   resolving and elaborating the plan (a fortieth reading the pinned
   `.cabal` files into the package model), and a quarter the dry run,
   the engine's graph and its traces. No part of the action graph

@@ -123,11 +123,13 @@ monitors.
 - [ ] **The rest of a test run.** The package log of a test run and the
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
-  the departure is in §17). A no-op `latti build` of this repository
-  takes about 1.4 s and allocates 2.9 GB, most of it planning, with no
-  part of it above a tenth. Each of these is measured after it lands,
-  by allocation as well as by time, which varies more; the share is of
-  a no-op build's allocation:
+  the departure is in §17). In this repository a no-op build takes
+  about 0.7 s and 1.3 GB for `latti build latti:exe:latti`, and 1.4 s
+  and 2.6 GB for `latti build`, every workspace component; most of it
+  is planning, with no part of it above a tenth. Each of these is
+  measured after it lands, with both commands, by allocation as well as
+  by time, which varies more; the share is of the allocation of a no-op
+  `latti build`:
   - Reading the pinned `.cabal` files: a fortieth, the package model
     parsing them. Storing the model in the derived index (`DESIGN.md`
     §16, item 18) parses none.
