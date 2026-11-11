@@ -167,12 +167,8 @@ import Distribution.System
 import Distribution.Types.AnnotatedId
 import Distribution.Types.ComponentInclude
 import Distribution.Types.ComponentName
-import Distribution.Types.DependencySatisfaction (
-    DependencySatisfaction (..),
- )
 import Distribution.Types.LibraryName
 import qualified Distribution.Types.LocalBuildConfig as LBC
-import Distribution.Types.PkgconfigDependency
 import Distribution.Types.UnqualComponentName
 
 import Distribution.Backpack
@@ -184,11 +180,15 @@ import Distribution.Backpack.ModuleShape
 
 import Distribution.Simple.Utils
 import Latti.Logger (Logger, logDebug, logInfo)
+import qualified Latti.Package as Model
+import qualified Latti.Package.Configure as Model (Validation (..))
+import Latti.Package.Solver (cabalFlagName)
+import Latti.PackageDescription (ConfiguredPackage, configuredPkgconfigDepends, environmentFor, renderConfigureError, toPackageDescription)
+import qualified Latti.PackageDescription as Model (configurePackage)
 import Distribution.Version
 
 import qualified Distribution.InstalledPackageInfo as IPI
 import qualified Distribution.PackageDescription as PD
-import qualified Distribution.PackageDescription.Configuration as PD
 import qualified Distribution.Simple.Configure as Cabal
 import qualified Distribution.Simple.GHC as GHC
 import qualified Distribution.Simple.LocalBuildInfo as Cabal
@@ -1316,6 +1316,7 @@ solvedPackage
     pkg@( SolverPackage
                 SourcePackage
                     { srcpkgPackageId = pkgid
+                    , srcpkgModel = model
                     , srcpkgDescription = gdesc
                     , srcpkgSource = srcloc
                     , srcpkgDescrOverride = descOverride
@@ -1327,6 +1328,7 @@ solvedPackage
             ) =
         SolvedPackage
             { solvedPkgId = pkgid
+            , solvedModel = model
             , solvedGPkgDescription = gdesc
             , solvedDescriptionOverride = descOverride
             , solvedSourceLocation = srcloc
@@ -1335,8 +1337,8 @@ solvedPackage
             , solvedFlagAssignment = flags
             , solvedFlagDefaults =
                 PD.mkFlagAssignment
-                    [ (PD.flagName flag, PD.flagDefault flag)
-                    | flag <- PD.genPackageFlags gdesc
+                    [ (cabalFlagName (Model.flagName flag), Model.flagDefault flag)
+                    | flag <- Model.packageFlags model
                     ]
             , solvedStanzasAvailable = stanzas
             }
@@ -1366,16 +1368,38 @@ normaliseProgramArgs compilerProgDb pkgDesc = Map.mapMaybeWithKey lookupFilter
     getVersion :: Program -> Maybe Version
     getVersion p = lookupProgram p knownProgramDb >>= programVersion
 
+-- | The package model of a solved package configured for its flag
+-- assignment and the plan's platform and compiler (DESIGN.md §2): every
+-- component, buildable or not. What the second layer is made from.
+configureModel :: ElaborationContext -> SolvedPackage -> LogProgress ConfiguredPackage
+configureModel ctx SolvedPackage{solvedModel, solvedFlagAssignment} =
+    case Model.configurePackage env solvedModel of
+        Model.Success configured -> return configured
+        Model.Failure errs ->
+            dieProgress $
+                hang
+                    (text "The package cannot be configured for this platform and compiler:")
+                    4
+                    (vcat (map (text . renderConfigureError) (toList errs)))
+  where
+    env =
+        environmentFor
+            (pkgConfigPlatform (ectxShared ctx))
+            (compilerId (ectxCompiler ctx))
+            solvedFlagAssignment
+            solvedModel
+
 -- | The second layer of a plan node: the project configuration applied to
--- one solved package. The solver's dependencies are consulted once, to
--- choose the Setup CLI version. Also returns the warnings to emit for the
--- package.
+-- one solved package, whose model is configured. The solver's
+-- dependencies are consulted once, to choose the Setup CLI version. Also
+-- returns the warnings to emit for the package.
 configurePackage ::
     ElaborationContext ->
     SolverPackage PackageLocation ->
     SolvedPackage ->
+    ConfiguredPackage ->
     (PackageConfiguration, LogProgress ())
-configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
+configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} cfgConfigured =
     (PackageConfiguration{..}, wayWarnings ctx pkgid >> buildOptionsAdjustmentWarnings)
   where
     pkgid = solvedPkgId
@@ -1397,16 +1421,9 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
                 buildOptionsRaw
                 cfgBuildOptions
 
-    cfgPkgDescription = case PD.finalizePD
-        solvedFlagAssignment
-        cfgEnabledSpec
-        (const Satisfied)
-        (pkgConfigPlatform (ectxShared ctx))
-        (compilerInfo compiler)
-        []
-        solvedGPkgDescription of
-        Right (desc, _) -> desc
-        Left _ -> error "Failed to finalizePD in configurePackage"
+    -- What @finalizePD@ makes of the file, for the inherited code. Every
+    -- component is in it, enabled or not; the readers ask 'cfgEnabledSpec'.
+    cfgPkgDescription = toPackageDescription cfgConfigured
 
     cfgEnabledSpec = enableStanzas solvedStanzasAvailable
 
@@ -1415,8 +1432,8 @@ configurePackage ctx (SolverPackage _ _ _ deps0 _) SolvedPackage{..} =
         -- NB: even if a package stanza is requested, if the package
         -- doesn't actually have any of that stanza we omit it from
         -- the request.
-        TestStanzas -> listToMaybe [v | v <- toList tests, _ <- PD.testSuites cfgPkgDescription]
-        BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- PD.benchmarks cfgPkgDescription]
+        TestStanzas -> listToMaybe [v | v <- toList tests, _ <- Model.packageTestSuites solvedModel]
+        BenchStanzas -> listToMaybe [v | v <- toList benchmarks, _ <- Model.packageBenchmarks solvedModel]
       where
         tests, benchmarks :: Maybe Bool
         tests = optMaybe packageConfigTests
@@ -1626,8 +1643,20 @@ elaboratePackage ::
     (SolverId -> [ElaboratedPlanPackage]) ->
     SolverPackage PackageLocation ->
     LogProgress [ElaboratedConfiguredPackage]
-elaboratePackage ctx mapDep spkg =
-    case mkComponentsGraph (cfgEnabledSpec cfg) pd of
+elaboratePackage ctx mapDep spkg = do
+    -- The first two layers of every node of this package. They do not
+    -- depend on the components, so they are computed once here.
+    configured <- configureModel ctx src
+    let (cfg, elaborationWarnings) = configurePackage ctx spkg src configured
+        pelab =
+            PackageElaboration
+                { pelabContext = ctx
+                , pelabSolver = spkg
+                , pelabSolved = src
+                , pelabConfig = cfg
+                , pelabMapDep = mapDep
+                }
+    case mkComponentsGraph (cfgEnabledSpec cfg) (cfgPkgDescription cfg) of
         Right g -> do
             let src_comps = componentsGraphToList g
             infoProgress $
@@ -1640,7 +1669,7 @@ elaboratePackage ctx mapDep spkg =
                     (elaborateComponent pelab)
                     (Map.empty, Map.empty)
                     (map fst src_comps)
-            case NE.nonEmpty (notPerComponentReasons ctx pd src_comps) of
+            case NE.nonEmpty (notPerComponentReasons ctx (solvedModel src) src_comps) of
                 Nothing -> do
                     elaborationWarnings
                     return comps
@@ -1655,20 +1684,7 @@ elaboratePackage ctx mapDep spkg =
                     4
                     (vcat (map (text . componentNameStanza) cns))
   where
-    -- The first two layers of every node of this package. They do not
-    -- depend on the components, so they are computed once here.
     src = solvedPackage ctx spkg
-    (cfg, elaborationWarnings) = configurePackage ctx spkg src
-    pd = cfgPkgDescription cfg
-
-    pelab =
-        PackageElaboration
-            { pelabContext = ctx
-            , pelabSolver = spkg
-            , pelabSolved = src
-            , pelabConfig = cfg
-            , pelabMapDep = mapDep
-            }
 
     -- Sometimes a package may make use of features which are only
     -- supported in per-package mode.  If this is the case, we should
@@ -1687,10 +1703,10 @@ elaboratePackage ctx mapDep spkg =
 -- empty.
 notPerComponentReasons ::
     ElaborationContext ->
-    PD.PackageDescription ->
+    Model.Package ->
     [(Cabal.Component, [ComponentName])] ->
     [NotPerComponentReason]
-notPerComponentReasons ctx pd g =
+notPerComponentReasons ctx model g =
     cuz_buildtype ++ cuz_spec ++ cuz_length ++ cuz_flag
   where
     -- Custom and Hooks are not implemented. Implementing
@@ -1700,25 +1716,29 @@ notPerComponentReasons ctx pd g =
     -- Once you've implemented this, swap it for the code below.
     -- (See #9986 for more information about this task.)
     cuz_buildtype =
-        case PD.buildType pd of
+        case Model.packageBuildType model of
             -- A Configure package builds in-library, per component, like
             -- a Simple one (DESIGN.md §3). The units of its main library
             -- and its executables each run the configure script first,
             -- where §3 runs it once per package (§17).
-            PD.Configure -> []
-            PD.Custom -> [CuzBuildType CuzCustomBuildType]
-            PD.Make -> error "build-type: Make is no longer supported"
-            PD.Simple -> []
+            Model.Configure -> []
+            Model.Custom -> [CuzBuildType CuzCustomBuildType]
+            Model.Make -> error "build-type: Make is no longer supported"
+            Model.Simple -> []
             -- TODO: remove the following, once we make Setup a separate
             -- component (task tracked at #9986).
-            PD.Hooks -> [CuzBuildType CuzHooksBuildType]
+            Model.Hooks -> [CuzBuildType CuzHooksBuildType]
 
     -- cabal-format versions prior to 1.8 have different build-depends semantics
     -- for now it's easier to just fallback to legacy-mode when specVersion < 1.8
     -- see, https://github.com/haskell/cabal/issues/4121
+    -- The version is cabal's reading of the digits, which takes
+    -- @cabal-version: >= 1.7@ for 1.8.
     cuz_spec
-        | PD.specVersion pd >= CabalSpecV1_8 = []
+        | cabalSpecFromVersionDigits digits >= Just CabalSpecV1_8 = []
         | otherwise = [CuzCabalSpecVersion]
+      where
+        Model.SpecVersion digits = Model.packageSpecVersion model
     -- In the odd corner case that a package has no components at all
     -- then keep it as a whole package, since otherwise it turns into
     -- 0 component graph nodes and effectively vanishes. We want to
@@ -1742,7 +1762,7 @@ notPerComponentReasons ctx pd g =
 -- have to add dependencies on this from all other components
 setupComponent :: PackageElaboration -> Maybe ElaboratedComponent
 setupComponent pelab
-    | PD.buildType (pelabPkgDescription pelab) `elem` [PD.Custom, PD.Hooks] =
+    | Model.packageBuildType (solvedModel (pelabSolved pelab)) `elem` [Model.Custom, Model.Hooks] =
         Just ElaboratedComponent{..}
     | otherwise = Nothing
   where
@@ -1926,9 +1946,7 @@ elaborateComponent pelab (cc_map, lc_map) comp =
                 )
                 (ectxPkgConfigDb ctx >>= \db -> pkgConfigDbPkgVersion db pn)
           )
-        | PkgconfigDependency pn _ <-
-            PD.pkgconfigDepends
-                (Cabal.componentBuildInfo comp)
+        | pn <- configuredPkgconfigDepends (cfgConfigured (pelabConfig pelab)) cname
         ]
 
 -- | Given a 'SolverId' referencing a dependency on a library, return

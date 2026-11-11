@@ -25,6 +25,8 @@ module Latti.PackageDescription (
     configurePackage,
     environmentFor,
     configuredDescription,
+    renderConfigureError,
+    configuredPkgconfigDepends,
 
     -- * Cabal's description
     toPackageDescription,
@@ -58,6 +60,7 @@ import Distribution.Pretty (prettyShow)
 import qualified Distribution.SPDX as SPDX
 import Distribution.System (Platform (..))
 import qualified Distribution.Types.Benchmark as C
+import qualified Distribution.Types.ComponentName as C
 import qualified Distribution.Types.BenchmarkInterface as C
 import qualified Distribution.Types.BenchmarkType as C
 import qualified Distribution.Types.BuildInfo as C
@@ -180,21 +183,46 @@ configuredDescription :: Platform -> CompilerId -> FlagAssignment -> Package -> 
 configuredDescription platform compiler assignment pkg =
     case configurePackage (environmentFor platform compiler assignment pkg) pkg of
         Success cp -> Right (toPackageDescription cp)
-        Failure errors -> Left (intercalate "\n" (map configureError (NonEmpty.toList errors)))
+        Failure errors -> Left (intercalate "\n" (map renderConfigureError (NonEmpty.toList errors)))
 
--- | Why a component cannot be configured, with the stanza it is in.
-configureError :: (ComponentKind, ConfigureError) -> String
-configureError (kind, e) =
-    stanza ++ ": " ++ case e of
-        UnassignedFlag (FlagName f) -> "a condition names the flag " ++ string f ++ ", which the package does not declare"
-        MainOutsidePackage file -> "main-is: " ++ renderSourceFile file ++ " is outside the package from every source directory"
+-- | What is wrong with a component, in cabal's words for the component:
+-- @executable foo: main-is ../foo.hs is outside the package@.
+renderConfigureError :: (ComponentKind, ConfigureError) -> String
+renderConfigureError (kind, e) = stanza ++ ": " ++ problem
   where
     stanza = case kind of
         Library MainLibrary -> "library"
-        Library (SubLibrary (ComponentName n)) -> "library " ++ string n
-        Executable (ComponentName n) -> "executable " ++ string n
-        TestSuite (ComponentName n) -> "test-suite " ++ string n
-        Benchmark (ComponentName n) -> "benchmark " ++ string n
+        Library (SubLibrary n) -> "library " ++ name n
+        Executable n -> "executable " ++ name n
+        TestSuite n -> "test-suite " ++ name n
+        Benchmark n -> "benchmark " ++ name n
+    name (ComponentName n) = string n
+    problem = case e of
+        UnassignedFlag (FlagName f) -> "a condition names the flag " ++ string f ++ ", which the package does not declare"
+        MainOutsidePackage f -> "main-is: " ++ renderSourceFile f ++ " is outside the package from every source directory"
+
+-- | The @pkgconfig-depends@ names of a component configured, by cabal's
+-- name for the component, in order: what @finalizePD@'s description has
+-- in the component's 'C.pkgconfigDepends'. A foreign library, which the
+-- model does not hold, has none.
+configuredPkgconfigDepends :: ConfiguredPackage -> C.ComponentName -> [C.PkgconfigName]
+configuredPkgconfigDepends cp cname =
+    [ C.mkPkgconfigName (string n)
+    | Just fs <- [fields]
+    , PkgconfigDependency n _ <- pkgconfigDepends fs
+    ]
+  where
+    fields = case cname of
+        C.CLibName C.LMainLibName -> build <$> configuredLibrary cp
+        C.CLibName (C.LSubLibName n) -> byName n (configuredSublibraries cp)
+        C.CFLibName _ -> Nothing
+        C.CExeName n -> byName n (configuredExecutables cp)
+        C.CTestName n -> byName n (configuredTestSuites cp)
+        C.CBenchName n -> byName n (configuredBenchmarks cp)
+    build :: Configured a -> BuildFields
+    build = componentBuildFields . configuredComponent
+    byName :: C.UnqualComponentName -> [(ComponentName, Configured a)] -> Maybe BuildFields
+    byName n cs = build <$> lookup n [(componentName m, c) | (m, c) <- cs]
 
 -------------------------------------------------------------------------------
 -- Cabal's description

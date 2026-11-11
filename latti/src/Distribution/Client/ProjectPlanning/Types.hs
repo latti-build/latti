@@ -123,6 +123,9 @@ import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.PkgconfigVersion
 import Distribution.Version
 
+import qualified Latti.Package as Model
+import Latti.PackageDescription (ConfiguredPackage)
+
 import qualified Data.ByteString.Lazy as LBS
 import Data.Foldable (fold)
 import qualified Data.List.NonEmpty as NE
@@ -198,9 +201,13 @@ data ElaboratedSharedConfig = ElaboratedSharedConfig
 -- It is the first layer attached to a plan node, and it never changes.
 data SolvedPackage = SolvedPackage
     { solvedPkgId :: PackageId
+    , solvedModel :: Model.Package
+    -- ^ The package model (DESIGN.md §2), before the flag assignment is
+    -- applied: what the plan node is made from.
     , solvedGPkgDescription :: Cabal.GenericPackageDescription
-    -- ^ The 'GenericPackageDescription' as parsed, before the flag
-    -- assignment is applied. Used to report errors and warnings.
+    -- ^ @Cabal-syntax@'s description of the same file, lazy, for the lock's
+    -- readers in "Latti.Locking" until they read the model. Nothing in the
+    -- planner reads it.
     , solvedDescriptionOverride :: Maybe CabalFileText
     -- ^ The @.cabal@ file from the index that overrides the one in the
     -- tarball, if any.
@@ -235,9 +242,14 @@ data SolvedPackage = SolvedPackage
 -- changed afterwards. Everything the unit hash reads, other than the
 -- dependencies, lives here; see @packageHashConfigInputs@.
 data PackageConfiguration = PackageConfiguration
-    { cfgPkgDescription :: Cabal.PackageDescription
-    -- ^ The description with the flag assignment and the enabled stanzas
-    -- applied, for this platform and compiler.
+    { cfgConfigured :: ConfiguredPackage
+    -- ^ Every component of the package model configured for the flag
+    -- assignment, this platform and this compiler.
+    , cfgPkgDescription :: Cabal.PackageDescription
+    -- ^ 'cfgConfigured' as the description @finalizePD@ makes, for the
+    -- inherited code that reads one: Cabal's Backpack configure, the
+    -- @LocalBuildInfo@ of "Latti.Provider", and the unit hash's program
+    -- arguments. Rendered once per package and shared by its units.
     , cfgEnabledSpec :: ComponentRequestedSpec
     -- ^ Another way of phrasing 'solvedStanzasAvailable'.
     , cfgStanzasRequested :: OptionalStanzaMap (Maybe Bool)
