@@ -127,9 +127,11 @@ monitors.
   about 0.7 s and 1.3 GB for `latti build latti:exe:latti`, and 1.4 s
   and 2.6 GB for `latti build`, every workspace component; most of it
   is planning, with no part of it above a tenth. Each of these is
-  measured after it lands, with both commands, by allocation as well as
-  by time, which varies more; the share is of the allocation of a no-op
-  `latti build`:
+  measured after it lands, with both commands, per phase, by
+  instructions (`perf stat -e instructions:u`) and by allocation: over
+  ten runs a no-op `latti build` takes from 1.2 s to 2.0 s here, and its
+  instructions vary by a hundredth of a percent. The share is of the
+  allocation of a no-op `latti build`:
   - Reading the pinned `.cabal` files: a fortieth, the package model
     parsing them. Storing the model in the derived index (`DESIGN.md`
     §16, item 18) parses none.
@@ -151,8 +153,38 @@ monitors.
     below: a fifteenth, the resolving of each rooted path to a
     `String`. It waits for the store's relocatability, which decides
     the engine's keys.
-  - If planning still costs more than the target: planning in the
-    engine (`DESIGN.md` §8, deferred).
+  - The engine's no-op check, a quarter: reading the traces, a
+    twentieth; making the engine's graph, a twelfth; checking it, a
+    tenth. Planning aside, a no-op of `latti:exe:latti` computes about
+    0.2 s in the engine, and of the workspace about 0.5 s; Ninja parses
+    the bootstrap export, loads its log and stats its files in about
+    50 ms. Each its own commit:
+    - Each file stamped once a run, with one call: `fileDigest` reads a
+      file's modification time and its size apart, and remembers
+      neither, 18,406 stats over 9,848 paths for `latti:exe:latti`,
+      where Ninja makes 4,305.
+    - Commands digested without rendering each as a `String`: a
+      twenty-fifth.
+    - The graph in the engine's `Path` from the analysis on, in place of
+      `FilePath`s converted for the engine every run.
+    - Each path stored once in the traces: paths are 11.6 MB of their
+      17 MB, of which 1.0 MB distinct.
+
+    What remains is the walk of each component's source directories for
+    its inputs, 484 directory reads and 1,072 stats for
+    `latti:exe:latti`.
+  - Why a no-op `latti build` once probed the toolchain again, rewriting
+    `.latti/cache/toolchain` and opening about 5,400 files instead of
+    about 290. The memo is probed again when any directory on `PATH`
+    changes; which stamp changed is not known.
+  - If planning still costs more than the target once these land:
+    planning in the engine (`DESIGN.md` §8, deferred), proposed with a
+    measured number, the engine's check run from a stored graph in
+    `Path` form with its command digests, in a process that plans
+    nothing. Its key covers what planning reads, the planner's lookups
+    of module files included: 6,155 for `latti:exe:latti`, 5,394 of
+    which find nothing. A graph stored with `String` paths is not the
+    remedy: decoding it costs a fifth to a third of planning it.
 
 ### Before M0: the dependency plugin in `latti/`
 
