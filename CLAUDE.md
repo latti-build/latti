@@ -215,6 +215,11 @@ sh bootstrap/export-diff.sh OLD NEW   # two latti executables write the same exp
 cabal run solver-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 cabal run solver-differential -- ../cabal
 
+# the package model as Cabal's PackageDescription against finalizePD (Latti.PackageDescription)
+cabal run description-differential -- --lock latti.lock --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar latti/test/projects
+cabal run description-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+cabal run description-differential -- ../cabal
+
 # GenericPackageDescription differential test
 cd cabal-parsing-description
 cabal run gpd-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar

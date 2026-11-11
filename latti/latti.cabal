@@ -67,6 +67,7 @@ library
         Latti.Namespace
         Latti.Orchestration
         Latti.Package.Solver
+        Latti.PackageDescription
         Latti.Path
         Latti.Plan
         Latti.Plugin
@@ -224,8 +225,8 @@ library
       , base >=4.20 && <5
       , Cabal-syntax ^>=3.18
       , latti-parsing
-      , cabal-parsing-description
       , latti-package
+      , cabal-parsing-description
       , latti-hackage
       , latti-engine
       , async      >= 2.0      && < 2.3
@@ -288,6 +289,29 @@ executable latti-projects
       , directory
       , filepath
       , process
+
+-- The package model rendered as Cabal's description (Latti.PackageDescription)
+-- against finalizePD over Cabal-syntax's reading, for every .cabal file of a
+-- corpus: a lock's pinned packages from the Hackage index, the whole index,
+-- or files and directories. Needs the corpus, so it is run by hand
+-- (`cabal run description-differential`), not by `cabal test`.
+executable description-differential
+    import:           warnings
+    hs-source-dirs:   test
+    main-is:          DescriptionDiff.hs
+    default-language: GHC2021
+    ghc-options:      -O1 -rtsopts
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , deepseq
+      , directory
+      , filepath
+      , Cabal-syntax
+      , cabal-parsing-description
+      , latti-package
+      , latti
 
 -- The project-file reader, case by case.
 test-suite projectfile

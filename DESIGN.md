@@ -147,9 +147,11 @@ own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for every field of the table below, with each
 component's fields in guarded blocks, the configuring of a component, a
 Configure package's `.buildinfo` and the unknown-field warning; `latti`
-has the conversion at the solver's boundary. Not built: its two
-readers, resolution and the analysis of a configured unit; §17 says
-what the `latti` package reads instead. It reads every revision in the Hackage
+has the conversion at the solver's boundary, and renders a configured
+package as the description `finalizePD` makes, for the inherited code
+(§17). Not built: its two readers, resolution and the analysis of a
+configured unit; §17 says what the `latti` package reads instead. It
+reads every revision in the Hackage
 index (2026-11-09) as `Cabal-syntax` does, but 43 of the 57 that
 `Cabal-syntax` patches before reading and 3 that the path rule refuses,
 configures every component of them as cabal does on four platforms and
@@ -3190,7 +3192,27 @@ and `latti/README.md` lists every difference from cabal-install.
   types, and the solver reads `pubgrub-cabal`'s reduction of the
   description, not the model's conversion (`Latti.Package.Solver`),
   which nothing calls yet. Replaced with the configured unit of
-  Lattice's own (`PLAN.md`), whose analysis reads the model.
+  Lattice's own (`PLAN.md`), whose analysis reads the model. The inherited code that
+  stays past that (Cabal's Backpack configure, the `LocalBuildInfo` of
+  `Latti.Provider`) is to read a `PackageDescription` that
+  `Latti.PackageDescription` renders from a package the model
+  configures; nothing calls it yet. `description-differential` compares
+  it with `finalizePD`'s on every field the model holds, over the
+  packages this repository pins, every revision in the index
+  (2026-11-09) and the cabal repository, on four platforms and
+  compilers and with each automatic flag flipped. No file disagrees;
+  they differ only where the model's form is not cabal's. A path cabal
+  keeps as written (`src/`, `./src`) is rendered in the model's form:
+  7,382 revisions, and `alex` and `hsc2hs` among the pinned packages,
+  whose export already writes `-isrc` and `data/AlexTemplate.hs`. A
+  value one block repeats, which cabal keeps when no other block holds,
+  the model never keeps: 876 revisions. The ranges of a
+  dependency named in nested blocks are intersected in cabal's order but
+  not its nesting: 18 revisions. And the fields the model does not hold
+  are left at their defaults; of those a reader acts on, the index has
+  a main library's `exposed: False` in 706 revisions, a `build-tools`
+  entry naming no executable in 998, `other-extensions` in 20,622 and a
+  `detailed-0.9` test suite in 491.
 - **Part of the graph is built by hand** (§8). A component's nodes are
   made by the constructor (`Latti.Analysis.Graph`), but from steps that
   name their paths, which become artifacts where they enter (the output
