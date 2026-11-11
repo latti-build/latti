@@ -32,7 +32,6 @@ module Latti.Package.Solver
 
 import qualified Data.ByteString.Short as SBS
 import qualified Data.List.NonEmpty as NonEmpty
-import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
 import qualified Distribution.Compat.NonEmptySet as NES
@@ -82,10 +81,10 @@ toStoredRelease pkg =
     , srManual = [cabalFlagName (flagName f) | f <- packageFlags pkg, flagManual f]
     , srLibrary = tree libNode joinLibNodes . map buildFields <$> packageLibrary pkg
     , srOthers =
-        map other (Map.elems (packageSublibraries pkg))
-          ++ map other (Map.elems (packageExecutables pkg))
-    , srTests = map other (Map.elems (packageTestSuites pkg))
-    , srBenchmarks = map other (Map.elems (packageBenchmarks pkg))
+        map (other . snd) (packageSublibraries pkg)
+          ++ map (other . snd) (packageExecutables pkg)
+    , srTests = map (other . snd) (packageTestSuites pkg)
+    , srBenchmarks = map (other . snd) (packageBenchmarks pkg)
     , srSetup = maybe [] (map cabalDependency) (packageSetupDepends pkg)
     }
   where

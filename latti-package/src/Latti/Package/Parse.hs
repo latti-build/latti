@@ -102,8 +102,8 @@ parsePackage input = case Fields.readFields' input of
       , byName [(n, tree) | StanzaTestSuite n tree <- stanzas]
       , byName [(n, tree) | StanzaBenchmark n tree <- stanzas]
       )
-    byName :: (Eq a, Monoid a) => [(ComponentName, Tree a)] -> Map.Map ComponentName [Guarded (Component a)]
-    byName trees = Map.fromList [(n, blocks tree) | (n, tree) <- trees]
+    byName :: (Eq a, Monoid a) => [(ComponentName, Tree a)] -> [(ComponentName, [Guarded (Component a)])]
+    byName trees = [(n, blocks tree) | (n, tree) <- trees]
 
     assemble spec name version buildType dataFiles dataDir' (stanzas, library, sublibraries, executables', testSuites, benchmarks) =
       ownComponents
@@ -131,7 +131,7 @@ parsePackage input = case Fields.readFields' input of
         setup = listToMaybe (reverse [deps | StanzaSetup deps <- stanzas])
         (ownDependency, ownComponents)
           | spec >= SpecVersion [3, 4] = (\dep -> [dep], id)
-          | otherwise = ownSublibraries name (Map.keysSet sublibraries)
+          | otherwise = ownSublibraries name (Set.fromList (map fst sublibraries))
 
 -- | One main library, and one component of a kind with one name: two
 -- are an error, as @cabal check@ makes them, reported once for each name.
@@ -200,7 +200,7 @@ parseBuildInfo pkg input = case Fields.readFields' input of
       Scope
         { scopeSpec = latestSpec
         , scopeSelf = self
-        , scopeExecutables = Set.fromList [n | ComponentName n <- Map.keys (packageExecutables pkg)]
+        , scopeExecutables = Set.fromList [n | (ComponentName n, _) <- packageExecutables pkg]
         }
 
 -------------------------------------------------------------------------------

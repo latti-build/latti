@@ -11,7 +11,8 @@ parsePackage :: ByteString -> Validation (NonEmpty String) Package
 A `Package` is what a `.cabal` file says of the fields Lattice acts on.
 Common stanzas are expanded into the components that import them, and a
 file older than sections is given them. Components are by kind and
-name, and two of one kind with one name are an error. Each component is
+name, in the order of the file, as cabal keeps them, and two of one
+kind with one name are an error. Each component is
 a list of guarded blocks, each with the conjunction of the conditions
 on its path in the file, and each a `Component a`: the fields of the
 component's kind `a` (`LibraryFields`, `ExecutableFields`,

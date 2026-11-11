@@ -256,7 +256,7 @@ compareConfigured gpd pkg = go environments
             | all (isMain . snd) errors -> pure (mainRule, [show k ++ ": " ++ show e])
             | otherwise -> pure ("NOT CONFIGURED BY THE MODEL", label : [show k' ++ ": " ++ show e' | (k', e') <- take 4 errors, not (isMain e')])
           []
-            | Map.fromList expected == Map.fromList [(k, fs) | (k, Success fs) <- actual] -> go rest
+            | expected == [(k, fs) | (k, Success fs) <- actual] -> go rest
             | otherwise ->
                 pure
                   ( "CONFIGURED DIFFERENTLY"
@@ -277,10 +277,10 @@ compareConfigured gpd pkg = go environments
     modelConfigured env =
       concat
         [ [(Library MainLibrary, configured env bs) | Just bs <- [packageLibrary pkg]]
-        , [(Library (SubLibrary n), configured env bs) | (n, bs) <- Map.toList (packageSublibraries pkg)]
-        , [(Executable n, configured env bs) | (n, bs) <- Map.toList (packageExecutables pkg)]
-        , [(TestSuite n, configured env bs) | (n, bs) <- Map.toList (packageTestSuites pkg)]
-        , [(Benchmark n, configured env bs) | (n, bs) <- Map.toList (packageBenchmarks pkg)]
+        , [(Library (SubLibrary n), configured env bs) | (n, bs) <- packageSublibraries pkg]
+        , [(Executable n, configured env bs) | (n, bs) <- packageExecutables pkg]
+        , [(TestSuite n, configured env bs) | (n, bs) <- packageTestSuites pkg]
+        , [(Benchmark n, configured env bs) | (n, bs) <- packageBenchmarks pkg]
         ]
     configured :: (ComponentFields a, Named a) => Environment -> [Guarded (Component a)] -> Validation (NonEmpty.NonEmpty ConfigureError) [(String, String)]
     configured env bs = withFields form <$> configure env bs
@@ -404,10 +404,10 @@ shownBlocks :: Package -> [(ComponentKind, [String])]
 shownBlocks p =
   concat
     [ [(Library MainLibrary, map show bs) | Just bs <- [packageLibrary p]]
-    , [(Library (SubLibrary n), map show bs) | (n, bs) <- Map.toList (packageSublibraries p)]
-    , [(Executable n, map show bs) | (n, bs) <- Map.toList (packageExecutables p)]
-    , [(TestSuite n, map show bs) | (n, bs) <- Map.toList (packageTestSuites p)]
-    , [(Benchmark n, map show bs) | (n, bs) <- Map.toList (packageBenchmarks p)]
+    , [(Library (SubLibrary n), map show bs) | (n, bs) <- packageSublibraries p]
+    , [(Executable n, map show bs) | (n, bs) <- packageExecutables p]
+    , [(TestSuite n, map show bs) | (n, bs) <- packageTestSuites p]
+    , [(Benchmark n, map show bs) | (n, bs) <- packageBenchmarks p]
     ]
 
 -------------------------------------------------------------------------------
@@ -424,10 +424,10 @@ normalise :: Package -> Package
 normalise pkg =
   pkg
     { packageLibrary = map block <$> packageLibrary pkg
-    , packageSublibraries = map block <$> packageSublibraries pkg
-    , packageExecutables = map block <$> packageExecutables pkg
-    , packageTestSuites = map block <$> packageTestSuites pkg
-    , packageBenchmarks = map block <$> packageBenchmarks pkg
+    , packageSublibraries = map (fmap (map block)) (packageSublibraries pkg)
+    , packageExecutables = map (fmap (map block)) (packageExecutables pkg)
+    , packageTestSuites = map (fmap (map block)) (packageTestSuites pkg)
+    , packageBenchmarks = map (fmap (map block)) (packageBenchmarks pkg)
     , packageSetupDepends = fmap (map dependencyForm) (packageSetupDepends pkg)
     }
   where
@@ -496,10 +496,10 @@ project gpd =
     , packageSetupDepends = map dependency . C.setupDepends <$> C.setupBuildInfo pd
     , packageFlags = [FlagDeclaration (FlagName (text (C.unFlagName (C.flagName f)))) (C.flagDefault f) (C.flagManual f) | f <- C.genPackageFlags gpd]
     , packageLibrary = cabalBlocks <$> cabalLibrary cabal
-    , packageSublibraries = cabalBlocks <$> cabalSublibraries cabal
-    , packageExecutables = cabalBlocks <$> cabalExecutables cabal
-    , packageTestSuites = cabalBlocks <$> cabalTestSuites cabal
-    , packageBenchmarks = cabalBlocks <$> cabalBenchmarks cabal
+    , packageSublibraries = map (fmap cabalBlocks) (cabalSublibraries cabal)
+    , packageExecutables = map (fmap cabalBlocks) (cabalExecutables cabal)
+    , packageTestSuites = map (fmap cabalBlocks) (cabalTestSuites cabal)
+    , packageBenchmarks = map (fmap cabalBlocks) (cabalBenchmarks cabal)
     , packageDataFiles = map source (C.dataFiles pd)
     , packageDataDir = source (C.dataDir pd)
     }
@@ -515,14 +515,14 @@ data Cabal a = Cabal
   , cabalJoined :: (C.ConfVar -> Either C.ConfVar Bool) -> Component a
   }
 
--- | The components of cabal's description, by kind and name. Of two with
--- one name the model refuses the file.
+-- | The components of cabal's description, by kind and name, in the
+-- order of the file. Of two with one name the model refuses the file.
 data CabalComponents = CabalComponents
   { cabalLibrary :: Maybe (Cabal LibraryFields)
-  , cabalSublibraries :: Map.Map ComponentName (Cabal LibraryFields)
-  , cabalExecutables :: Map.Map ComponentName (Cabal ExecutableFields)
-  , cabalTestSuites :: Map.Map ComponentName (Cabal TestFields)
-  , cabalBenchmarks :: Map.Map ComponentName (Cabal TestFields)
+  , cabalSublibraries :: [(ComponentName, Cabal LibraryFields)]
+  , cabalExecutables :: [(ComponentName, Cabal ExecutableFields)]
+  , cabalTestSuites :: [(ComponentName, Cabal TestFields)]
+  , cabalBenchmarks :: [(ComponentName, Cabal TestFields)]
   }
 
 -- | Each component cabal joins for an environment, by its kind, with the
@@ -531,10 +531,10 @@ cabalConfigured :: CabalComponents -> [(ComponentKind, (C.ConfVar -> Either C.Co
 cabalConfigured cs =
   concat
     [ [(Library MainLibrary, joined c) | Just c <- [cabalLibrary cs]]
-    , [(Library (SubLibrary n), joined c) | (n, c) <- Map.toList (cabalSublibraries cs)]
-    , [(Executable n, joined c) | (n, c) <- Map.toList (cabalExecutables cs)]
-    , [(TestSuite n, joined c) | (n, c) <- Map.toList (cabalTestSuites cs)]
-    , [(Benchmark n, joined c) | (n, c) <- Map.toList (cabalBenchmarks cs)]
+    , [(Library (SubLibrary n), joined c) | (n, c) <- cabalSublibraries cs]
+    , [(Executable n, joined c) | (n, c) <- cabalExecutables cs]
+    , [(TestSuite n, joined c) | (n, c) <- cabalTestSuites cs]
+    , [(Benchmark n, joined c) | (n, c) <- cabalBenchmarks cs]
     ]
   where
     joined :: Named a => Cabal a -> (C.ConfVar -> Either C.ConfVar Bool) -> ([(String, String)], BuildFields)
@@ -551,8 +551,8 @@ cabalComponents gpd =
     }
   where
     pd = C.packageDescription gpd
-    byName :: (Eq k, Monoid k, Monoid a) => (a -> Component k) -> [(C.UnqualComponentName, C.CondTree C.ConfVar a)] -> Map.Map ComponentName (Cabal k)
-    byName f ts = Map.fromList [(componentName n, component f t) | (n, t) <- ts]
+    byName :: (Eq k, Monoid k, Monoid a) => (a -> Component k) -> [(C.UnqualComponentName, C.CondTree C.ConfVar a)] -> [(ComponentName, Cabal k)]
+    byName f ts = [(componentName n, component f t) | (n, t) <- ts]
     component :: (Eq k, Monoid k, Monoid a) => (a -> Component k) -> C.CondTree C.ConfVar a -> Cabal k
     component f t = Cabal (blocksOf f t) (\env -> f (mempty <> simplifyCondTree env t))
     fieldsOf :: L.HasBuildInfo a => a -> BuildFields
@@ -752,10 +752,10 @@ compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes))
         , packageSetupDepends = Nothing
         , packageFlags = []
         , packageLibrary = Nothing
-        , packageSublibraries = Map.empty
-        , packageExecutables = Map.empty
-        , packageTestSuites = Map.empty
-        , packageBenchmarks = Map.empty
+        , packageSublibraries = []
+        , packageExecutables = []
+        , packageTestSuites = []
+        , packageBenchmarks = []
         , packageDataFiles = []
         , packageDataDir = PackagePath []
         }

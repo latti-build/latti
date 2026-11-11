@@ -66,8 +66,6 @@ module Latti.Package
   ) where
 
 import Data.ByteString.Short (ShortByteString)
-import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -221,10 +219,13 @@ data Package = Package
   -- ^ The @setup-depends@ of the @custom-setup@ stanza, if there is one.
   , packageFlags :: [FlagDeclaration]
   , packageLibrary :: Maybe [Guarded (Component LibraryFields)]
-  , packageSublibraries :: Map ComponentName [Guarded (Component LibraryFields)]
-  , packageExecutables :: Map ComponentName [Guarded (Component ExecutableFields)]
-  , packageTestSuites :: Map ComponentName [Guarded (Component TestFields)]
-  , packageBenchmarks :: Map ComponentName [Guarded (Component TestFields)]
+  , packageSublibraries :: [(ComponentName, [Guarded (Component LibraryFields)])]
+  -- ^ By name, in the order of the file, as are the components of every
+  -- kind: cabal keeps that order, and readers that list a package's
+  -- components see it.
+  , packageExecutables :: [(ComponentName, [Guarded (Component ExecutableFields)])]
+  , packageTestSuites :: [(ComponentName, [Guarded (Component TestFields)])]
+  , packageBenchmarks :: [(ComponentName, [Guarded (Component TestFields)])]
   , packageDataFiles :: [PackagePath]
   -- ^ Globs, below the data directory.
   , packageDataDir :: PackagePath
@@ -245,8 +246,8 @@ components pkg =
     , kind Benchmark (packageBenchmarks pkg)
     ]
   where
-    kind :: (ComponentName -> ComponentKind) -> Map ComponentName [Guarded (Component a)] -> [(ComponentKind, [Guarded BuildFields])]
-    kind f m = [(f n, build bs) | (n, bs) <- Map.toList m]
+    kind :: (ComponentName -> ComponentKind) -> [(ComponentName, [Guarded (Component a)])] -> [(ComponentKind, [Guarded BuildFields])]
+    kind f m = [(f n, build bs) | (n, bs) <- m]
     build bs = [Guarded c (componentBuildFields x) | Guarded c x <- bs]
 
 -- | The package with every component's build fields changed alike.
@@ -254,12 +255,14 @@ mapBuildFields :: (BuildFields -> BuildFields) -> Package -> Package
 mapBuildFields f pkg =
   pkg
     { packageLibrary = map block <$> packageLibrary pkg
-    , packageSublibraries = map block <$> packageSublibraries pkg
-    , packageExecutables = map block <$> packageExecutables pkg
-    , packageTestSuites = map block <$> packageTestSuites pkg
-    , packageBenchmarks = map block <$> packageBenchmarks pkg
+    , packageSublibraries = blocks (packageSublibraries pkg)
+    , packageExecutables = blocks (packageExecutables pkg)
+    , packageTestSuites = blocks (packageTestSuites pkg)
+    , packageBenchmarks = blocks (packageBenchmarks pkg)
     }
   where
+    blocks :: [(ComponentName, [Guarded (Component a)])] -> [(ComponentName, [Guarded (Component a)])]
+    blocks = map (fmap (map block))
     block :: Guarded (Component a) -> Guarded (Component a)
     block (Guarded c x) = Guarded c x{componentBuildFields = f (componentBuildFields x)}
 

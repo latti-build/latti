@@ -170,7 +170,8 @@ follows Buck2 for the two stages, which §8 already has, and cargo for the
 narrowing.
 
 - **Two values.** A *package*, as the file says it: identity, flags, and
-  components by kind and name, each a list of guarded blocks. A block
+  components by kind and name, in the order of the file, each a list of
+  guarded blocks. A block
   holds the fields of the component's kind (a library's modules and
   visibility, an executable's `main-is`, a test suite's or benchmark's
   `type` and `main-is`) and the *build fields* every component has; a
