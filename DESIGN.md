@@ -145,12 +145,14 @@ dead in practice, and (initially) foreign libraries.
 **Partial.** Lattice reads a `.cabal` file into a package model of its
 own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for every field of the table below, with each
-component's fields in guarded blocks. Not built: a Configure package's
-`.buildinfo`, the configuring of a component and the conversion at the
-solver's boundary. It reads every
-revision in the Hackage index (2026-11-09) as `Cabal-syntax` does, but
-43 of the 57 that `Cabal-syntax` patches before reading and 3 that the
-path rule refuses (*Evidence*, below).
+component's fields in guarded blocks, the configuring of a component, a
+Configure package's `.buildinfo` and the unknown-field warning. Not
+built: the conversion at the solver's boundary. It reads every revision
+in the Hackage index (2026-11-09) as `Cabal-syntax` does, but 43 of the
+57 that `Cabal-syntax` patches before reading and 3 that the path rule
+refuses, and configures every component of them as cabal does on four
+platforms and compilers, but the 5 whose `main-is` is outside the
+package (*Evidence*, below).
 §17 says what the `latti` package reads instead.
 
 cabal has one type for every reader, `GenericPackageDescription`: the
@@ -181,7 +183,9 @@ narrowing.
   each the same way. Blocks join as cabal joins them, field by field:
   most lists append, some (`build-depends`, the lists of modules other
   than a library's, sources, headers, frameworks and extensions, the
-  directories) drop what they already hold, the later
+  directories) drop what they already hold (a dependency compared in
+  cabal's form of its range, where `foo`, `foo -any` and `foo >= 0` are
+  one, and so are `== 1.4.*` and `>= 1.4 && < 1.5`), the later
   `default-language`, `main-is` and `type` win (but a `type` cabal does
   not know over one it knows), and a sublibrary is public if a block
   says so. The first is what resolution and the lock read (§5); the
@@ -366,8 +370,8 @@ the toolchain's C compiler and its flags as `CC`, `CFLAGS`, `CXX` and
 `CXXFLAGS`, `--host` when cross-compiling, the flag assignment as
 `CABAL_FLAG_*` variables, the include and library directories of the
 dependency closure taken from the providers (§8), and `extra-prog-path` on
-`PATH`. Its output is `<package>.buildinfo`, read with `Cabal-syntax`'s
-parser through `cabal-parsing-description` (§7) and merged into the main
+`PATH`. Its output is `<package>.buildinfo`, read into build fields of
+the package model (§2) and merged into the main
 library and the executables only, as Cabal's merge does; test suites and
 benchmarks are unaffected. The action runs once per package, not once per
 component, and needs `sh` on the search path, on Windows too (§14).
@@ -377,7 +381,9 @@ main library and the executables; the `configure` fixture and `network`
 in latti's own closure build this way. Missing: the script runs once per
 unit, the main library's and each executable's, rather than once per
 package, and also while the graph is made; it is not given the closure's
-include and library directories; and the `.buildinfo` reaches dependents
+include and library directories; the `.buildinfo` is read through
+`cabal-parsing-description`, not into the package model, which nothing
+in `latti` reads yet (§2); and it reaches dependents
 through the registered record only, not through the provider (§8; §17).
 
 The provider of a Configure unit carries the `.buildinfo` artifact (§8):

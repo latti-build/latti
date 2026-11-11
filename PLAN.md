@@ -96,17 +96,12 @@ Where part of a piece exists, the item says so and lists what is left.
   `latti-projects` runs there ("The Windows export").
 - [ ] **12. The package model.** (`DESIGN.md` §2, §7.) `latti-package`
   has the types and the parser for every field of the model, with each
-  component's fields in guarded blocks;
-  `model-differential` compares it with the same projection of
-  `Cabal-syntax`'s `GenericPackageDescription`. Each of these lands
-  with that differential at zero over the index:
-  - the configuring of a component, tested against cabal's own
-    flattening of the description, with `main-is` joined with the
-    source directories under the path rule;
-  - a Configure package's `.buildinfo`;
-  - the unknown-field warning for a workspace package;
-  - the conversion to the solver's types, and then its first reader,
-    Lattice's own configured unit (§3, the executor).
+  component's fields in guarded blocks, the configuring of a component,
+  a Configure package's `.buildinfo` and the unknown-field warning;
+  `model-differential` compares each with `Cabal-syntax`'s reading, at
+  zero over the index. Nothing in `latti` reads it yet. Left: the
+  conversion to the solver's types, and then its first reader, Lattice's
+  own configured unit (§3, the executor).
 
 ## 3. Milestones
 

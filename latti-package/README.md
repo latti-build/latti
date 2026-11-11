@@ -68,23 +68,35 @@ configured.
 
 `model-differential`, in `cabal-parsing-description`, reads every file
 with both and compares the model with the same projection of
-`Cabal-syntax`'s `GenericPackageDescription`.
+`Cabal-syntax`'s `GenericPackageDescription`, the unknown-field warning
+with cabal's, and every component configured by both. With
+`--buildinfo` it reads each file's library and executables laid out as
+a `.buildinfo`, with both.
 
 ```console
 $ cd cabal-parsing-description
 $ cabal run model-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 
+  configured: main-is outside the package: 5
   patched by Cabal-syntax, read as written by the model: 17
   patched by Cabal-syntax, refused by the model: 26
   refused by the model's path rule: 3
-  same: 202201
+  same: 202092
+  same, and both warn about a field cabal does not know: 104
 
 $ cabal run model-differential -- ../../cabal
 
   refused by Cabal-syntax, read by the model: 154
   refused by both: 119
   refused by the model's path rule: 37
-  same: 6770
+  same: 6755
+  same, and both warn about a field cabal does not know: 15
+
+$ cabal run model-differential -- --buildinfo --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+
+  refused by Cabal-syntax, read by the model: 24648
+  refused by both: 642
+  same: 176957
 ```
 
 Every file `Cabal-syntax` reads as published, the model reads the same,
@@ -93,6 +105,19 @@ parser takes what any `cabal-version` allows, so a file is not refused
 for a construct newer than the version it declares. A field newer than
 the file's `cabal-version` is ignored, as cabal ignores it; without
 that, 589 revisions of the index would differ.
+
+The model warns about a field whose name no section of cabal's has;
+cabal warns about one its section does not have. Both warn about the
+same fields once cabal's are narrowed to names no section has, and to
+names not starting with `x-`.
+
+Configuring refuses a `main-is` outside the package from every source
+directory, under the path rule: the benchmark of `hledger` 0.24 to
+0.25.1, at `../tools/simplebench.hs`.
+
+Of the `.buildinfo` files the test makes from the index, `Cabal-syntax`
+refuses 24,648 that the model reads, which is accepting more than cabal
+(`DESIGN.md` §7); every one both read, they read the same.
 
 The path rule refuses three old revisions of the index (`HsJudy` 0.1,
 `crypto-cipher-types` 0.0.1, `haskell-tools-refactor` 0.2.0.0). In the
@@ -129,9 +154,15 @@ conditionals gives it a `type` cabal knows, and a type it does not know
 counts as none; so in a file cabal reads, such a type is only in a
 block after one it knows, and the test reaches it there.
 
-Blocks are compared one by one, not joined. The model joins blocks as
-cabal does, with two differences. A path is told from another in the
-model's form, so `src` and `src/` in two blocks are one directory. And
+Blocks are compared one by one, and then joined: each component is
+configured by the model and by cabal's walk of its conditional tree, on
+four platforms and compilers, with the default flags and with every
+flag negated. The model joins blocks as cabal does, comparing a
+dependency in cabal's form of its range, where `foo -any` is
+`foo >= 0` and `foo == 1.4.*` is `foo >= 1.4 && < 1.5`, with two
+differences. A path is told from another in the model's form, so `src`
+and `src/` in two blocks are one directory, and the test drops repeated
+paths from both before comparing. And
 `extensions` is part of `default-extensions` within a block, so a file
 that has both in different blocks joins them in another order than
 cabal's, which keeps the two apart until it passes both to the
