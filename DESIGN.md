@@ -149,14 +149,16 @@ component's fields in guarded blocks, the configuring of a component, a
 Configure package's `.buildinfo` and the unknown-field warning; `latti`
 reads every source package into it, warning about a workspace package's
 unknown fields, relaxes it for `allow-newer:`, has the conversion at the
-solver's boundary, renders a configured
-package as the description `finalizePD` makes, for the inherited code
-(§17), and reads a Configure package's `.buildinfo` for the configure
-action (§3). Resolution and the lock read it (§5): the solver reads a
-release's conversion where the derived index has no stored form (§7),
-and a package's namespaces and its edges are read from the package
-configured. Not built: its other reader, the analysis of a configured
-unit; §17 says what the `latti` package reads instead. It
+solver's boundary, configures with it every package of the plan and
+makes the plan's units from the configured package, rendered as the
+description `finalizePD` makes for the inherited code (§17), and reads
+a Configure package's `.buildinfo` for the configure action (§3).
+Resolution and the lock read it (§5): the solver reads a release's
+conversion where the derived index has no stored form (§7), and a
+package's namespaces and its edges are read from the package
+configured. Not built: an analysis of a configured unit that reads the
+configured component rather than that description; §17 says what the
+`latti` package reads instead. It
 reads every revision in the Hackage
 index (2026-11-09) as `Cabal-syntax` does, but 44 of the 57 that
 `Cabal-syntax` patches before reading and 3 that the path rule refuses,
@@ -1165,7 +1167,7 @@ confines each:
      parsers of its own over the bytes. `latti-package` has it for
      every field of §2's table (§2 says what is missing), at under a
      third of the time of `cabal-parsing-description`'s full
-     description; nothing reads it yet. No field left to
+     description; the planner reads it, resolution not yet (§17). No field left to
      `Cabal-syntax` holds many bytes: what remains of the time is its
      header grammar, each stanza's grammar walking all of its fields,
      and Parsec over many small values, so the gain is in the tables,
@@ -3217,33 +3219,39 @@ and `latti/README.md` lists every difference from cabal-install.
   from source as a Setup dependency under the project's build directory,
   not in a store (§7, §9). Replaced plank by plank, starting with the
   per-module build of workspace packages (M0, M1).
-- **Its planner reads `Cabal-syntax`'s package description, not the
-  package model** (§2, §7). A source package carries both
-  (`Latti.Package.Read`): a workspace package's errors and its warning
-  are the model's, and its description, a `GenericPackageDescription`
-  from `cabal-parsing-description` with every field parsed, is parsed
-  when a reader asks, without warnings, and is an error then if
-  `Cabal-syntax` cannot read a file the model reads; a release of the
-  index has its model parsed when read, a pinned one as the index by
-  version reads it, and one the model cannot read is a release with no
-  component, as cabal makes of a file of a newer `cabal-version`;
-  `allow-newer:` and `allow-older:` relax both (`Latti.Relax`).
-  Resolution and reading the lock read the model: the solver reads its
-  conversion (`Latti.Package.Solver`) where the derived index has no
-  stored form, and the derived index holds `pubgrub-cabal`'s reduction
-  of `Cabal-syntax`'s reading (§7, §16 item 18); a package's namespaces,
-  the plan built from a resolution or a lock, and the plan's check read
-  the package as the model configures it, rendered by
-  `Latti.PackageDescription`. The planner (`ProjectPlanning`) and the
-  inherited build code read the description, and so does writing the
-  lock, which takes a package's revision and automatic flags from the
-  plan's nodes (`Latti.Locking`). The lock and the plan name
-  `Cabal-syntax`'s types. Replaced with the configured unit of
-  Lattice's own (`PLAN.md`), whose analysis reads the model. The inherited code that
-  stays past that (Cabal's Backpack configure, the `LocalBuildInfo` of
-  `Latti.Provider`) is to read a `PackageDescription` that
-  `Latti.PackageDescription` renders from a package the model
-  configures. `description-differential` compares
+- **The planner reads the model through a rendered description, and
+  writing the lock reads `Cabal-syntax`'s** (§2, §7). A source package
+  carries both (`Latti.Package.Read`): a workspace package's errors and
+  its warning are the model's, and its description, a
+  `GenericPackageDescription` from `cabal-parsing-description` with every
+  field parsed, is parsed when a reader asks, without warnings, and is an
+  error then if `Cabal-syntax` cannot read a file the model reads; a
+  release of the index has its model parsed when read, a pinned one as
+  the index by version reads it, and one the model cannot read is a
+  release with no component, as cabal makes of a file of a newer
+  `cabal-version`; `allow-newer:` and `allow-older:` relax both
+  (`Latti.Relax`). Resolution and reading the lock read the model: the
+  solver reads its conversion (`Latti.Package.Solver`) where the derived
+  index has no stored form, and the derived index holds `pubgrub-cabal`'s
+  reduction of `Cabal-syntax`'s reading (§7, §16 item 18); a package's
+  namespaces, the plan built from a resolution or a lock, and the plan's
+  check read the package as the model configures it, rendered by
+  `Latti.PackageDescription`. The planner configures each package of the
+  plan for the solver's flags, the platform and the compiler, a package
+  the model cannot configure being a planning error, and reads the build
+  type, the `cabal-version`, whether there are test suites or benchmarks
+  and a component's `pkgconfig-depends` from the configured package. The
+  rest of the planner (the component graph, Cabal's Backpack configure,
+  the program arguments the unit id hashes) and everything after it (the
+  `LocalBuildInfo` of `Latti.Provider`, the analysis, the exports) read
+  the `PackageDescription` rendered from the configured package, once per
+  package. Writing the lock takes a package's revision and automatic
+  flags from the description through the plan's nodes (`Latti.Locking`).
+  The lock and the plan name `Cabal-syntax`'s types. Replaced with the
+  configured unit of Lattice's own (`PLAN.md`), whose analysis reads the
+  model. The inherited code that stays past that (Cabal's Backpack
+  configure, the `LocalBuildInfo` of `Latti.Provider`) reads the rendered
+  description. `description-differential` compares
   it with `finalizePD`'s on every field the model holds, over the
   packages this repository pins, every revision in the index
   (2026-11-09) and the cabal repository, on four platforms and
