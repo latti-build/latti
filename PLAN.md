@@ -94,23 +94,6 @@ Where part of a piece exists, the item says so and lists what is left.
   settles), and the Windows CI that builds with latti: CI builds and runs
   `cabal test all` on Windows, but neither the bootstrap nor
   `latti-projects` runs there ("The Windows export").
-- [ ] **12. The package model.** (`DESIGN.md` §2, §7.) `latti-package`
-  has the types and the parser for every field of the model, with each
-  component's fields in guarded blocks, the configuring of a component,
-  a Configure package's `.buildinfo` and the unknown-field warning;
-  `model-differential` compares each with `Cabal-syntax`'s reading, at
-  zero over the index. `latti` has its conversion to the solver's types
-  (`Latti.Package.Solver`), which `solver-differential` compares with
-  `pubgrub-cabal`'s reduction of `Cabal-syntax`'s reading, at zero over
-  the index. Resolution and reading the lock read the model: the solver
-  reads its conversion where the derived index has no stored form, and
-  a package's namespaces and edges are read from it configured
-  (`Latti.PackageDescription`), through which the configure action also
-  reads a Configure package's `.buildinfo`. Left: Lattice's own
-  configured unit (§3, the executor), which the planner and the lock
-  written from its plan read in place of the description; and the
-  derived index's stored form (`DESIGN.md` §16, item 18), which is
-  `toStored` of `Cabal-syntax`'s reading.
 
 ## 3. Milestones
 
@@ -141,24 +124,29 @@ monitors.
   `hpc markup` report, which cabal-install's test phase wrote, as edges.
 - [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
   the departure is in §17). A no-op `latti build` of this repository
-  takes about 0.65 s, most of it planning, with no part of it above an
-  eighth. Each of these is measured after it lands, by allocation as
-  well as by time, which varies more; the share is of a no-op build's
-  allocation:
-  - Reading the pinned `.cabal` files: an eighth. The package model
-    (piece 12) parses less of each, and storing it in the derived index
-    (`DESIGN.md` §16, item 18) parses none.
+  takes about 1.4 s and allocates 2.9 GB, most of it planning, with no
+  part of it above a tenth. Each of these is measured after it lands,
+  by allocation as well as by time, which varies more; the share is of
+  a no-op build's allocation:
+  - Reading the pinned `.cabal` files: a fortieth, the package model
+    parsing them. Storing the model in the derived index (`DESIGN.md`
+    §16, item 18) parses none.
   - Lattice's own construction of the configured target graph in place
     of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
-    `LocalBuildInfo` and program database: a twentieth for the
-    `LocalBuildInfo`, a tenth for the elaboration. From the analysis
-    towards the planner, each step leaving the exports byte-identical:
+    `LocalBuildInfo` and program database: a twelfth for the
+    `LocalBuildInfo`, a tenth for resolving and elaborating. From the
+    analysis towards the planner, each step leaving the exports
+    byte-identical:
     - Lattice's own configured unit, made from the resolved plan and
-      the package model (piece 12), in place of
-      `ElaboratedConfiguredPackage` and `ProjectPlanning`'s
-      elaboration. The unit ids stay exactly as they are.
+      the configured package model, in place of
+      `ElaboratedConfiguredPackage`: the planner configures every
+      package with the model, but still builds each node with
+      `ProjectPlanning`'s elaboration (the component graph, Cabal's
+      Backpack configure and linking) over the `PackageDescription`
+      rendered from it (`DESIGN.md` §17). The unit ids stay exactly as
+      they are.
   - "Rooted paths in the rest of `Latti.*`" of the graph constructor,
-    below: a twentieth, the resolving of each rooted path to a
+    below: a fifteenth, the resolving of each rooted path to a
     `String`. It waits for the store's relocatability, which decides
     the engine's keys.
   - If planning still costs more than the target: planning in the

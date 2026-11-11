@@ -74,16 +74,22 @@ this repository:
 - Lattice builds `.cabal` packages **without using the Cabal library**,
   meaning the `Cabal` build library and `Setup.hs`. The parsers here exist for
   that reason.
-- **`Cabal-syntax` is used in exactly one place**, `cabal-parsing-description`,
+- **`Cabal-syntax` parses in exactly one place**, `cabal-parsing-description`,
   for the field grammars and the `GenericPackageDescription` type. Do not
   spread that dependency. The package takes the value parsers over field
   by field, each with the differential at zero; a field Lattice does not
   act on is never parsed, and accepting more than cabal is never a problem
   (`DESIGN.md` §7). Lattice's package model is its own (partial,
   `DESIGN.md` §2): the fields Lattice acts on, not a
-  `GenericPackageDescription`. The `latti/` prototype
-  (`DESIGN.md` §17) and `latti-hackage`, for types only (`DESIGN.md` §7),
-  are the documented exceptions; they do not license others.
+  `GenericPackageDescription`, and `latti` reads every `.cabal` file it
+  plans with by it. `latti-hackage` uses `Cabal-syntax` for types only
+  (`DESIGN.md` §7). The `latti/` prototype (`DESIGN.md` §17) uses it for
+  the types of the solver, the lock and the plan, and for the
+  `PackageDescription` it renders from the model for its inherited Cabal
+  code; its library and executable hide `Cabal-syntax`'s `.cabal` parser
+  (`mixins`), and only its sublibrary `cabal-reduce`, for the derived
+  index, depends on `cabal-parsing-description`. These are the documented
+  exceptions; they do not license others.
 - The **`Cabal` library may appear as source in the store**, as a dependency
   of Setup executables for Custom packages (and Hooks packages until
   `latti-hooks` exists) and of `latti-hooks` itself. Lattice never links it.
@@ -137,11 +143,11 @@ root). `differential/` has its own `cabal.project`.
 |---|---|
 | `latti-parsing/` | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to `[Field Position]`. A single-pass reimplementation of `Cabal-syntax`'s field layer on vendored `flatparse`-style combinators. Depends only on GHC boot libraries. `GRAMMAR.md` is the specification. |
 | `cabal-parsing-description/` | Everything from `[Field Position]` to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s `FieldGrammar`, with value parsers of its own for the largest fields. |
-| `latti-package/` | Lattice's package model (`DESIGN.md` §2): what a `.cabal` file says of the fields Lattice acts on, with each component's build fields in guarded blocks, and its parser over `latti-parsing`'s fields. Depends only on GHC boot libraries; its oracle is `model-differential` in `cabal-parsing-description`, against the same projection of `Cabal-syntax`'s description. Its conversion to the solver's types is in `latti` (`Latti.Package.Solver`), with `solver-differential` as its oracle. |
+| `latti-package/` | Lattice's package model (`DESIGN.md` §2): what a `.cabal` file says of the fields Lattice acts on, with each component's build fields in guarded blocks, and its parser over `latti-parsing`'s fields. Depends only on GHC boot libraries; its oracle is `model-differential` in `cabal-parsing-description`, against the same projection of `Cabal-syntax`'s description. `latti` reads every `.cabal` file it plans with by it; its conversion to the solver's types (`Latti.Package.Solver`, oracle `solver-differential`) and its rendering as Cabal's `PackageDescription` (`Latti.PackageDescription`, oracle `description-differential`) are in `latti`. |
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `run`, `plan`, `lock`, `update`): cabal-install's `ProjectPlanning` with the rest of cabal-install cut away, its builds run through `latti-engine`, a reader for a subset of `cabal.project`, and `cabal-parsing-description` for every `.cabal` file. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
+| `latti/` | Prototype `latti` (`build`, `test`, `run`, `plan`, `lock`, `update`): cabal-install's `ProjectPlanning` with the rest of cabal-install cut away, its builds run through `latti-engine`, a reader for a subset of `cabal.project`, and the package model (`latti-package`) for every `.cabal` file it plans with, rendered as Cabal's `PackageDescription` for the inherited code. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only, with its `.cabal` parser hidden. Its sublibrary `cabal-reduce` is the derived index's reading through `cabal-parsing-description`, the one `.cabal` parse by `Cabal-syntax` in `latti`. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
 
 Each package but `differential/` has a README that explains what changed
 relative to the original and why; `differential/cabal.project` says how to

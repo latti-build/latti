@@ -124,10 +124,16 @@ globs, URLs and quoted entries in `packages:`. This follows `DESIGN.md` §4.
 There are no conditionals, no `import:`, no `cabal.project.local` or
 `.freeze`, and no `~/.config/cabal/config`.
 
-**`.cabal` files.** Parsed by `cabal-parsing-description`
-(`Distribution.PackageDescription.Flat`). That covers workspace packages and every
-entry of the Hackage index. On all of Hackage it produces the same
-`GenericPackageDescription` as `Cabal-syntax`.
+**`.cabal` files.** Read into Lattice's package model by `latti-package`
+(`Latti.Package.Read`, `DESIGN.md` §2): workspace packages, every entry
+of the Hackage index and a Configure package's `.buildinfo`. The library
+and the executable hide `Cabal-syntax`'s parser of a `.cabal` file
+(`mixins: Cabal-syntax hiding (Distribution.PackageDescription.Parsec)`)
+and do not depend on `cabal-parsing-description`, so the compiler holds
+every reader to the model. The one exception is the derived index, which
+`latti update` extends with `pubgrub-cabal`'s reduction of
+`cabal-parsing-description`'s reading, in a library of its own,
+`latti:cabal-reduce` (`Latti.DerivedIndex.Reduce`).
 
 **Directories.**
 
@@ -151,9 +157,9 @@ toStoredRelease :: Package -> StoredRelease
 
 The solver reads it (`Latti.Solve`) for a release the derived index has
 no stored form of, such as a workspace package or a release
-`allow-newer:` or `allow-older:` relaxed. The derived index stores `toStored` of the
-`GenericPackageDescription` (`Latti.DerivedIndex`, `DESIGN.md` §16 item
-18).
+`allow-newer:` or `allow-older:` relaxed. The derived index stores `toStored` of
+`cabal-parsing-description`'s reading (`Latti.DerivedIndex.Reduce`,
+`DESIGN.md` §16 item 18).
 
 The trees it makes are not the file's. A component's unconditional
 blocks are its root, and every other block is a branch under its guard,
@@ -310,14 +316,14 @@ differences are deliberate:
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
-cabal-install is 90 modules and about 45,000 lines. latti keeps 36 of them
+cabal-install is 90 modules and about 45,000 lines. latti keeps 35 of them
 under their cabal-install module names, plus one split out of
-`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 37 modules, about 12,900
+`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 36 modules, about 12,500
 lines. They are not kept diffable against upstream (`DESIGN.md` §17): the
 planner's node type and its elaboration are restructured, and the plan is
 split from the build environment, see [The plan node](#the-plan-node).
-latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
-11,000 lines, `app/` and `test/`.
+latti adds about 18,800 lines of its own: the 49 `Latti.*` modules of the
+library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 
 **Removed:**
 
@@ -386,10 +392,10 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 
 | module | change |
 |---|---|
-| `ProjectConfig` | reads latti's project file; local and by-name packages only; `defaultProjectConfig` replaces the global config file. A workspace package's `.cabal` file is read into the package model (`Latti.Package.Read`), whose errors are the error and whose unknown-field warning is the only warning; its `GenericPackageDescription` is parsed when a reader asks for it, without warnings, and is a `CabalFileParseError` then if `Cabal-syntax` cannot read the file |
+| `ProjectConfig` | reads latti's project file; local and by-name packages only; `defaultProjectConfig` replaces the global config file. A workspace package's `.cabal` file is read into the package model (`Latti.Package.Read`), whose errors are the error and whose unknown-field warning is the only warning; no `GenericPackageDescription` is made of it |
 | `ProjectConfig.Types` | fields for removed features dropped |
-| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders are in `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over its `GenericPackageDescription`, which the planner does not read: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, Backpack's configure and the unit hash's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), from the versions it pins alone (`Latti.IndexByVersion`), solves around it when it does not fit, or solves when there is none, reading the whole index only to solve; elaboration takes the source hashes from the lock and looks up only the rest; `solverParams`, in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
-| `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model alike (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite, kept beside `relaxPackageDeps` |
+| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders are in `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over a `GenericPackageDescription`, which no plan node carries: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, Backpack's configure and the unit hash's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), from the versions it pins alone (`Latti.IndexByVersion`), solves around it when it does not fit, or solves when there is none, reading the whole index only to solve; elaboration takes the source hashes from the lock and looks up only the rest; `solverParams`, in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
+| `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
 | `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning caches nothing but the toolchain (`Latti.Toolchain`); the project file, the `.cabal` files, the index (with a lock, the pinned versions) and the plan are read and computed every run |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | the engine runs the export's edges (`Latti.Build`). `ProjectBuilding`, `PackageFileMonitor` and `SourceFiles` are **removed**, and with them `Client.SrcDist` and `Simple.SrcDist`, the repl phase and the running installed package index that `ProjectBuilding` keeps in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration); the unpacking is `Latti.Build.unpackSources`, the build's outcomes (`ProjectBuilding.Types`, `Types.BuildResults`) are `Latti.Build`'s, and a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `ProjectPlanOutput` keeps `plan.json` only; `UnpackedPackage` keeps `unitProgramDb` (the environment's programs with the unit's build tools at the paths the plan gives them; nothing searched but a `build-tools` entry the plan does not build) and the Setup executable's options (`SetupScriptOptions`, its compile options, command line and environment), which the export reads, and runs nothing. Both run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; neither imports `DistDirLayout`: a unit's build and source directories are fields of the concrete unit, and `plan.json`'s path is passed in |
 | `InLibrary` | `configureAction` and `componentTargets`, for the export. `configureAction` is the configure action of a Configure unit: Cabal's `runConfigureScript`, then the `.buildinfo`, read by `Latti.PackageDescription`, merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do. No configure step, no hooks, and no build phase: `Latti.Analysis.Component` lists a component's actions, and Cabal's `build_setupHooks` and `buildComponent` are not kept. Nothing is carried between components: Cabal registers each library of a per-package build into an internal package db and puts the package's own build tools on the path, which no in-library unit needs (a unit is one component, or a pre-1.8 package) |
@@ -401,20 +407,19 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 | `PackageHash` | one unit id form on every platform, `<package id>[-<component>]-<16 hex digits>` (`DESIGN.md` §8), where cabal-install has three: the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS; `pkgconfig-depends` are hashed by name, without the system library's version |
 | `DistDirLayout` | imports and directory names only |
 | `Errors` | the constructors latti throws |
-| `IndexUtils`, `Types.SourcePackageDb` | imports and directory names; and the tar block of each release's entry at the index state, which `packageListFromCache` reads and cabal-install's `mkAvailablePackage` drops, is kept per repository in `SourcePackageDb`'s `packageBlocks`, for the derived index (`Latti.DerivedIndex`); the index cache reader and its types are exported for `latti update`, and the reading of one `.cabal` file at its block (`readIndexEntry`) and the checks of an index state against the newest entry (`checkRepoIndexState`) for `Latti.IndexByVersion`. A release's package model is made from the bytes of its entry (`Latti.Package.Read`), and its description, by `readIndexEntry` too, is parsed when it is read |
+| `IndexUtils`, `Types.SourcePackageDb` | imports and directory names; and the tar block of each release's entry at the index state, which `packageListFromCache` reads and cabal-install's `mkAvailablePackage` drops, is kept per repository in `SourcePackageDb`'s `packageBlocks`, for the derived index (`Latti.DerivedIndex`); the index cache reader and its types are exported for `latti update`, and the reading of one `.cabal` file at its block (`readIndexEntry`) and the checks of an index state against the newest entry (`checkRepoIndexState`) for `Latti.IndexByVersion`. A release's package model is made from the bytes of its entry (`Latti.Package.Read`) when it is read; no `GenericPackageDescription` is made of it. A `file+noindex` repository keeps the files the model reads, where cabal-install keeps those `Cabal-syntax` reads |
 
 **New:**
 
 | module | what |
 |---|---|
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
-| `Latti.BuildTools` | the legacy `build-tools` field, rewritten once as a description is parsed (`IndexUtils`, `ProjectConfig`): an entry that names one of the package's executables or one of the eight known tools moves to `build-tool-depends`; what stays is a program found on the PATH |
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
-| `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks. A plan node carries `Cabal-syntax`'s description and not the package model, so a package's revision and automatic flags are read from the description there (`DESIGN.md` §17) |
+| `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks. A package's revision and automatic flags are read from the package model the plan node carries |
 | `Latti.LockedPlan` | the solver's plan built from a resolution, a lock's or `Latti.Solve`'s, without solving, with edges recovered from the package model of each pinned release, configured for its flags (`Latti.PackageDescription`), and a pin checked against the model's revision: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so a Custom package's Setup gets the compiler's Cabal, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs) |
 | `Latti.Solve` | resolution with PubGrub (`pubgrub-cabal`, `DESIGN.md` §5), for the host platform: one solve for the main plan and one per namespace that needs it, each release read as the derived index stores it or else as its package model converts (`Latti.Package.Solver`), and a package's namespaces from its model configured (`Latti.PackageDescription`), the answer a resolution that `Latti.LockedPlan` turns into the plan; `resolveAroundLock`, for a lock that does not fit, holds every locked package and releases only those in the solver's conflict sets |
 | `Latti.Package.Read` | where a source package gets its package model (`DESIGN.md` §2): a release of an index from its entry's bytes, parsed when read (a pinned one when `Latti.IndexByVersion` reads it), and a placeholder with no component, as cabal makes of a file of a newer `cabal-version`, for a file the model cannot read; a workspace package from its file, every error the model finds thrown as one error naming the file, and a field that is no field of cabal's warned about |
-| `Latti.Relax` | `allow-newer:` and `allow-older:` over the package model, as `Dependency` relaxes the description: without `^`, the range's last interval loses its upper bound or its first its lower one, in cabal's intervals; with `^`, each `^>=` becomes `>=` or `<` its major bound, the rest as written. Its suite, `relax`, compares it with cabal's relaxation, as cabal's intervals, for every bound and form over every range of a set of shapes (every comparison and constant, and every union and intersection of two of them, over nine versions; every range of three over three versions, nested either way) and every `build-depends` and `setup-depends` range of the packages `latti.lock` pins (`test/relax-ranges.txt`): 106,467 ranges, no disagreement |
+| `Latti.Relax` | `allow-newer:` and `allow-older:` over the package model, as cabal-install's `relaxPackageDeps` relaxes the description: without `^`, the range's last interval loses its upper bound or its first its lower one, in cabal's intervals; with `^`, each `^>=` becomes `>=` or `<` its major bound, the rest as written. Its suite, `relax`, compares it with cabal's relaxation, as cabal's intervals, for every bound and form over every range of a set of shapes (every comparison and constant, and every union and intersection of two of them, over nine versions; every range of three over three versions, nested either way) and every `build-depends` and `setup-depends` range of the packages `latti.lock` pins (`test/relax-ranges.txt`): 106,467 ranges, no disagreement |
 | `Latti.PackageDescription` | the package model (`latti-package`, `DESIGN.md` §2) configured for one flag assignment, platform and compiler, every component of every kind, and rendered as the `PackageDescription` `finalizePD` makes of the same file, for resolution, the lock and the check of a plan (`configuredDescription`), which read a package configured; and a Configure package's `.buildinfo`, read by the model and rendered as the `HookedBuildInfo` Cabal's merge takes, for `InLibrary.configureAction`. The one place besides its check, `description-differential`, that turns the model into `Cabal-syntax`'s description. The planner configures every package of the plan through it and reads a component's `pkgconfig-depends` from the configured package |
 | `Latti.Namespace` | the namespaces of a plan (`DESIGN.md` §5): the main plan, and each distinct set of setup dependencies or of build tools; the one place the solver and the lock reader compute a package's namespaces, and their spelling in the lock's `for:` |
 | `Latti.Component` | a component in the target syntax, for `Latti.Targets` and for every message that names one |
@@ -449,7 +454,7 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 | `Latti.Run` | `latti run`: what the program is, what to build for it, the GHC package environment, the PATH and data-dir variables, and the spawned program's exit status (`DESIGN.md` §13) |
 | `Latti.Update` | the secure-repository branch of `CmdUpdate`; it then extends the derived index (`Latti.DerivedIndex`) and makes the index by version current (`Latti.IndexByVersion`) |
 | `Latti.IndexByVersion` | with a lock, planning reads the pinned versions only (`DESIGN.md` §5), where cabal-install reads the whole index cache: every version in the index with the tar block and timestamp of each revision, sorted by version in `01-index.by-version` beside the cache, so that a lookup is a binary search over bytes and decodes nothing else. Made from the cache by `latti update`, or by the first planning that finds it missing or made from another cache (its format version and the sizes of the tarball and the cache, recorded in it). A version is taken at its newest revision at the lock's index state, so the pin check sees what reading the whole index would; without the file, or for a repository that is not a secure remote one, planning reads the whole index. Its suite is `indexbyversion`, which cuts the file at every length |
-| `Latti.DerivedIndex` | the derived index (`latti-hackage`) as latti uses it: `latti update` extends a repository's store with every `.cabal` revision in its index cache, parsing on every processor, unless the store's format version and the sizes of the tarball, the cache and the store's index, recorded beside the store (`derived-index.source`), say it is already current; a solve reads a release's stored form, by the block `IndexUtils` kept, instead of parsing its description, except for a release `allow-newer` or `allow-older` may rewrite |
+| `Latti.DerivedIndex` | the derived index (`latti-hackage`) as latti uses it: `latti update` extends a repository's store with every `.cabal` revision in its index cache, parsing on every processor, unless the store's format version and the sizes of the tarball, the cache and the store's index, recorded beside the store (`derived-index.source`), say it is already current; a solve reads a release's stored form, by the block `IndexUtils` kept, instead of reading its model, except for a release `allow-newer` or `allow-older` may rewrite. What it stores of a revision is `Latti.DerivedIndex.Reduce`'s, in the library `latti:cabal-reduce`: `pubgrub-cabal`'s `toStored` of `cabal-parsing-description`'s reading, the one place latti parses a `.cabal` file with `Cabal-syntax` (`DESIGN.md` §16 item 18) |
 | `Latti.Tarball` | unpacking a source tarball: cabal-install's `Tar.extractTarGzFile`, from `Compat.Tar`, for `tar` 0.7 only, and `GZipUtils.maybeDecompress` |
 | `Latti.ResponseFile` | Cabal's `Program.ResponseFile`: a program's arguments written to a file and their escaping, for the build and the Ninja export |
 | `Latti.Version` | the version of the running `latti`, in place of cabal-install's `Version`: the `--version` output (with the compiler and platform latti was built with), the HTTP user agent and `plan.json` |
@@ -460,8 +465,8 @@ latti adds about 13,200 lines of its own: the 37 `Latti.*` modules, about
 The import closure of the modules above in Cabal 3.18.1.0 is 145 of its 147
 modules, about 53,000 lines, plus all 51 modules of cabal-install-solver
 3.18.1.0, about 8,000 lines: the solver links Cabal too, so it comes along
-for its types to agree with the builder's. latti has 84 modules under
-Cabal's module names, about 20,400 lines, in their original formatting,
+for its types to agree with the builder's. latti has 83 modules under
+Cabal's module names, about 20,100 lines, in their original formatting,
 and 15 modules of `cabal-install-solver`, about 1,200 lines: the
 types the plan is made of, since PubGrub resolves in place of the modular
 solver. The `Cabal` and `cabal-install-solver` packages are not in the build
@@ -548,9 +553,9 @@ plan.
   legacy `build-tools` entries again, and not against the same
   executables: the lock's edges and the tools namespace against none, as
   cabal's modular solver does, the configured components and pubgrub
-  against all of them. `Latti.BuildTools` translates them once, as a
-  description is parsed, and every reader takes `build-tool-depends` as it
-  stands. On the Hackage index no package has an executable named like one
+  against all of them. The package model translates them once, as it
+  reads the file (`latti-package`), and every reader takes
+  `build-tool-depends` as it stands. On the Hackage index no package has an executable named like one
   of the known tools in a package of another name, the one case where the
   two answers differ;
 - the configure phase of `Distribution.Simple.Configure`:
@@ -602,9 +607,9 @@ resolves with PubGrub (`DESIGN.md` §5). The
 sources latti's constraints come from: the project file, a target, a
 package's flags and enabled stanzas, and profiled dynamic libraries.
 `Latti.Solve` holds locked packages itself, not through constraints.
-`SourcePackage` carries the package model (`srcpkgModel`) beside the
-description, both lazy; resolution, reading the lock and the planner
-read the model, and writing the lock the description (`DESIGN.md` §17).
+`SourcePackage` carries the package model (`srcpkgModel`), lazy, in place
+of the description; resolution, the lock and the planner read it
+(`DESIGN.md` §17).
 
 **Changed in Cabal:** `cabal_macros.h`, which `Latti.Analysis.Autogen`
 writes, defines `TOOL_VERSION_` and `MIN_TOOL_VERSION_` macros for the
@@ -682,7 +687,9 @@ No module in latti imports a `Distribution.Compat` module, with two
 exceptions: `Distribution.Compat.CharParsing`, because latti's `Parsec`
 instances are written with the `CharParsing` class methods and `Cabal-syntax`
 exports them from nowhere else, and `Distribution.Compat.Lens`, which
-`Latti.BuildTools` and its suite import from `Cabal-syntax`. latti builds with one GHC, so the
+`DesugarBuildTools`, the rewrite of `build-tools` that
+`description-differential` applies to `Cabal-syntax`'s description, and
+its suite import. latti builds with one GHC, so the
 compatibility layer has nothing to smooth over; what it carries is
 explicit:
 
@@ -794,9 +801,10 @@ to its kind and to what latti has in its place.
 Each of these is run, not inferred, on Linux with GHC 9.12.
 
 - `cabal build all` from the repository root builds with zero warnings,
-  and `cabal test latti` passes its seven suites: `projectfile` (91
-  cases), `lock` (63), `buildtools` (8), `depfile` (14), `cmd` (8),
-  `path` (17) and `graph` (13).
+  and `cabal test latti` passes its nine suites: `projectfile` (91
+  cases), `lock` (70), `buildtools` (8), `depfile` (14), `cmd` (8),
+  `path` (18), `graph` (12), `indexbyversion` (336) and `relax`
+  (106,467 ranges).
 - `cabal run solver-differential` over every revision of the Hackage
   index and over the cabal repository finds no file whose converted
   model the solver reads differently from `Cabal-syntax`'s description
