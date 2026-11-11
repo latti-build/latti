@@ -184,7 +184,11 @@ automatically. When the plan, the lock or the exporter changes, `mise run
 bootstrap-export` rewrites the export and it is committed; `mise run
 bootstrap-check` is CI's fixpoint check, that the bootstrapped `latti`
 writes the committed export back unchanged. `mise run bootstrap-cabal`
-builds it with cabal, for a machine without an export.
+builds it with cabal, for a machine without an export. A change that must
+not change any export is checked with `mise run export-diff -- OLD NEW`
+(`bootstrap/export-diff.sh`): the two `latti` executables must write
+byte-identical JSON and Ninja plans for the repository and every project
+under `latti/test/projects`, offline, from a copy of latti's cache.
 
 ```console
 # from the repository root: latti-parsing, cabal-parsing-description, latti-package, latti-hackage, latti-engine, latti
@@ -205,6 +209,7 @@ cabal test latti
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- update   # latti's own index, never cabal's
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
 cabal run latti-projects         # end-to-end: builds latti/test/projects from an empty .latti
+sh bootstrap/export-diff.sh OLD NEW   # two latti executables write the same exports (about a minute)
 
 # the package model at the solver's boundary (DESIGN.md §2), from the repository root
 cabal run solver-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar

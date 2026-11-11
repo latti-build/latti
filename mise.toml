@@ -30,6 +30,11 @@ description = "Build latti from the export and check it writes the same export b
 dir = "{{config_root}}"
 run = "sh bootstrap/check.sh"
 
+[tasks.export-diff]
+description = "Check that two latti executables export the same plans: mise run export-diff -- OLD NEW"
+dir = "{{config_root}}"
+run = "sh bootstrap/export-diff.sh"
+
 # With the system cabal, for a machine without an export.
 [tasks.bootstrap-cabal]
 description = "Build latti with the system cabal and install it into .local/bin"
