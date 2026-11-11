@@ -23,11 +23,13 @@ import Data.IORef
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath (takeDirectory, (</>))
+import Text.Read (readMaybe)
 
 import Distribution.Compiler (AbiTag (NoAbiTag), CompilerFlavor (GHC), CompilerId (..), PerCompilerFlavor (..), unknownCompilerInfo)
 import Distribution.Package (PackageIdentifier (..), unPackageName)
@@ -315,10 +317,25 @@ describe pd =
     , ("setup-depends", show (C.setupBuildInfo pd))
     , ("data-files", show (C.dataFiles pd))
     , ("data-dir", show (C.dataDir pd))
+    , ("license", show (C.licenseRaw pd))
+    , ("copyright", show (C.copyright pd))
+    , ("maintainer", show (C.maintainer pd))
+    , ("author", show (C.author pd))
+    , ("stability", show (C.stability pd))
+    , ("homepage", show (C.homepage pd))
+    , ("package-url", show (C.pkgUrl pd))
+    , ("synopsis", show (C.synopsis pd))
+    , ("description", show (C.description pd))
+    , ("category", show (C.category pd))
+    , -- As its readers read it: the lock and the Ninja export as an
+      -- integer, the plan JSON as a floating-point number.
+      ("x-revision", show (revision :: Int, revision :: Double))
     , ("components", show (map C.componentName (C.pkgComponents pd)))
     ]
         ++ concatMap component (C.pkgComponents pd)
   where
+    revision :: Read a => Num a => a
+    revision = fromMaybe 0 (readMaybe =<< lookup "x-revision" (C.customFieldsPD pd))
     component c =
         [(prettyShow (C.componentName c) ++ " " ++ n, v) | (n, v) <- own c ++ buildInfo (C.componentBuildInfo c)]
     own c = case c of
@@ -328,8 +345,8 @@ describe pd =
             , ("reexported-modules", show (C.reexportedModules lib))
             , ("signatures", show (C.signatures lib))
             , ("visibility", show (C.libVisibility lib))
+            , ("exposed", show (C.libExposed lib))
             ]
-                ++ [("exposed", show (C.libExposed lib)) | C.libName lib /= C.LMainLibName]
         C.CExe exe -> [("name", show (C.exeName exe)), ("main-is", show (C.modulePath exe))]
         C.CTest t -> [("name", show (C.testName t)), ("type", show (testInterface (C.testInterface t)))]
         C.CBench b -> [("name", show (C.benchmarkName b)), ("type", show (C.benchmarkInterface b))]
@@ -342,6 +359,9 @@ describe pd =
     buildInfo bi =
         [ ("buildable", show (C.buildable bi))
         , ("build-tool-depends", show (C.buildToolDepends bi))
+        , -- What the legacy field names that is no executable: what
+          -- Latti.BuildTools leaves there.
+          ("build-tools", show (C.buildTools bi))
         , ("cpp-options", show (C.cppOptions bi))
         , ("asm-options", show (C.asmOptions bi))
         , ("cmm-options", show (C.cmmOptions bi))
@@ -396,7 +416,7 @@ unheld :: C.PackageDescription -> [String]
 unheld pd =
     concat
         [ ["foreign-library" | not (null (C.foreignLibs pd))]
-        , ["exposed: False, of the main library" | Just lib <- [C.library pd], not (C.libExposed lib)]
+        , ["x- fields of the package, but x-revision" | any ((/= "x-revision") . fst) (C.customFieldsPD pd)]
         , ["scope: private" | any ((/= C.ExecutablePublic) . C.exeScope) (C.executables pd)]
         , ["code-generators" | any (not . null . C.testCodeGenerators) (C.testSuites pd)]
         , ["test-module, of a detailed-0.9 test suite" | any (isDetailed . C.testInterface) (C.testSuites pd)]
@@ -407,8 +427,7 @@ unheld pd =
         C.TestSuiteLibV09{} -> True
         _ -> False
     buildFields =
-        [ ("build-tools naming no executable", not . null . C.buildTools)
-        , ("other-languages", not . null . C.otherLanguages)
+        [ ("other-languages", not . null . C.otherLanguages)
         , ("other-extensions", not . null . C.otherExtensions)
         , ("js-sources", not . null . C.jsSources)
         , ("jspp-options", not . null . C.jsppOptions)

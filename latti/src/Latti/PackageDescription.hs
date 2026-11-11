@@ -39,11 +39,14 @@ import qualified Data.Map.Strict as Map
 import Data.String (fromString)
 import qualified Data.Set as Set
 
-import Distribution.CabalSpecVersion (cabalSpecFromVersionDigits)
+import Distribution.CabalSpecVersion (CabalSpecVersion, cabalSpecFromVersionDigits)
 import Distribution.Compiler (CompilerId (..), PerCompilerFlavor (..))
 import qualified Distribution.Compat.NonEmptySet as NES
-import Distribution.Parsec (simpleParsec)
+import qualified Distribution.License as CL
+import Distribution.Parsec (Parsec, parsec, runParsecParser', simpleParsec)
+import Distribution.Parsec.FieldLineStream (fieldLineStreamFromBS)
 import Distribution.Pretty (prettyShow)
+import qualified Distribution.SPDX as SPDX
 import Distribution.System (Platform (..))
 import qualified Distribution.Types.Benchmark as C
 import qualified Distribution.Types.BenchmarkInterface as C
@@ -57,6 +60,7 @@ import qualified Distribution.Types.Executable as C
 import qualified Distribution.Types.ExecutableScope as C
 import Distribution.Types.Flag (FlagAssignment, lookupFlagAssignment, mkFlagName)
 import qualified Distribution.Types.IncludeRenaming as C
+import qualified Distribution.Types.LegacyExeDependency as C
 import qualified Distribution.Types.Library as C
 import qualified Distribution.Types.LibraryName as C
 import qualified Distribution.Types.LibraryVisibility as C
@@ -77,6 +81,7 @@ import qualified Distribution.Types.TestType as C
 import qualified Distribution.Types.UnqualComponentName as C
 import Distribution.Utils.Generic (fromUTF8BS)
 import Distribution.Utils.Path (SymbolicPathX, unsafeMakeSymbolicPath)
+import Distribution.Utils.ShortText (ShortText, toShortText)
 import qualified Distribution.Version as C
 import qualified Distribution.ModuleName as C (ModuleName)
 import Language.Haskell.Extension (classifyExtension, classifyLanguage)
@@ -161,22 +166,32 @@ environmentFor (Platform arch os) (CompilerId flavor compilerVersion) assignment
 -- environment, on every field the model holds.
 --
 -- The fields the model does not hold are left as
--- 'C.emptyPackageDescription' has them: the descriptive fields of the
--- package (@synopsis@, @description@, @license@ and @license-files@,
--- @copyright@, @author@, @maintainer@, @stability@, @homepage@,
--- @package-url@, @bug-reports@, @category@, @tested-with@,
--- @source-repository@, @extra-source-files@, @extra-doc-files@,
--- @extra-tmp-files@, @extra-files@ and the @x-@ fields, @x-revision@ among
--- them); a main library's @exposed@, which is true; an executable's
+-- 'C.emptyPackageDescription' has them: of the package, @license-files@,
+-- @bug-reports@, @tested-with@, @source-repository@,
+-- @extra-source-files@, @extra-doc-files@, @extra-tmp-files@,
+-- @extra-files@ and the @x-@ fields but @x-revision@; an executable's
 -- @scope@, which is public; a test suite's @code-generators@; the
 -- @foreign-library@ stanzas; and of the build fields, @other-languages@,
 -- @other-extensions@, @js-sources@, @jspp-options@, the options of other
--- compilers and the @x-@ fields. A legacy @build-tools@ entry that names no
--- executable is not in the model (@DESIGN.md@ §2), so 'C.buildTools' is
--- empty.
+-- compilers and the @x-@ fields.
 --
 -- How the model's values become cabal's:
 --
+-- * The descriptive fields are the model's text, which is cabal's.
+-- * @license@ is the model's text read by @Cabal-syntax@'s parser at the
+--   file's @cabal-version@, as an SPDX expression or as one of cabal's own
+--   names, as the model says; a file without one is SPDX @NONE@, as cabal
+--   has it. Text the parser refuses, in a file cabal refuses, is an
+--   unknown licence of that name.
+-- * @x-revision@ is in 'C.customFieldsPD' as a decimal number, where the
+--   revision is not 0: its readers read the first @x-revision@ as a number
+--   and take 0 without one, and the model reads a decimal value, the only
+--   kind Hackage writes, as they do. A value they read otherwise
+--   (@0x10@, @1.5@) is 0 to the model.
+-- * A legacy @build-tools@ entry that names no executable is in
+--   'C.buildTools', in the order of the file: cabal's description with its
+--   @build-tools@ desugared ("Latti.BuildTools"), as latti reads it, keeps
+--   only those there.
 -- * @build-type@ is the model's, which has cabal's default rules applied,
 --   so 'C.buildType' gives what it gives for the file.
 -- * @build-depends@ is joined as @finalizePD@ joins it, not as the model
@@ -202,7 +217,7 @@ environmentFor (Platform arch os) (CompilerId flavor compilerVersion) assignment
 toPackageDescription :: ConfiguredPackage -> C.PackageDescription
 toPackageDescription cp =
     C.emptyPackageDescription
-        { C.specVersion = fromMaybe (error ("cabal-version " ++ show spec)) (cabalSpecFromVersionDigits digits)
+        { C.specVersion = cabalSpec
         , C.package = C.PackageIdentifier (packageName' (packageName pkg)) (version (packageVersion pkg))
         , C.buildTypeRaw = Just (buildType (packageBuildType pkg))
         , C.setupBuildInfo = (\deps -> C.SetupBuildInfo (map dependency deps) False) <$> packageSetupDepends pkg
@@ -213,10 +228,22 @@ toPackageDescription cp =
         , C.benchmarks = [benchmark n c | (n, c) <- configuredBenchmarks cp]
         , C.dataFiles = map packagePath' (packageDataFiles pkg)
         , C.dataDir = packagePath' (packageDataDir pkg)
+        , C.licenseRaw = licenseRaw cabalSpec (packageLicense pkg)
+        , C.copyright = shortText (packageCopyright pkg)
+        , C.maintainer = shortText (packageMaintainer pkg)
+        , C.author = shortText (packageAuthor pkg)
+        , C.stability = shortText (packageStability pkg)
+        , C.homepage = shortText (packageHomepage pkg)
+        , C.pkgUrl = shortText (packageUrl pkg)
+        , C.synopsis = shortText (packageSynopsis pkg)
+        , C.description = shortText (packageDescription pkg)
+        , C.category = shortText (packageCategory pkg)
+        , C.customFieldsPD = [("x-revision", show (packageRevision pkg)) | packageRevision pkg /= 0]
         }
   where
     pkg = configuredPackage cp
     spec@(SpecVersion digits) = packageSpecVersion pkg
+    cabalSpec = fromMaybe (error ("cabal-version " ++ show spec)) (cabalSpecFromVersionDigits digits)
     buildInfo' = buildInfo spec
 
     library name (Configured (Component fs build) blocks) =
@@ -225,10 +252,8 @@ toPackageDescription cp =
             , C.exposedModules = map moduleName (exposedModules fs)
             , C.reexportedModules = [C.ModuleReexport (packageName' <$> p) (moduleName m) (moduleName m') | ModuleReexport p m m' <- reexportedModules fs]
             , C.signatures = map moduleName (signatures fs)
-            , -- The main library is exposed unless its @exposed@ field says
-              -- otherwise, which the model does not hold; a sublibrary
-              -- never is.
-              C.libExposed = name == C.LMainLibName
+            , -- @finalizePD@ makes no sublibrary exposed.
+              C.libExposed = name == C.LMainLibName && exposed fs
             , C.libVisibility = case (name, visibility fs) of
                 (C.LMainLibName, _) -> C.LibraryVisibilityPublic
                 (_, Public) -> C.LibraryVisibilityPublic
@@ -279,6 +304,7 @@ buildInfo spec fs blocks =
     C.emptyBuildInfo
         { C.buildable = buildable fs
         , C.buildToolDepends = [C.ExeDependency (packageName' p) (componentName e) (versionRange r) | ExeDependency p e r <- buildToolDepends fs]
+        , C.buildTools = [C.LegacyExeDependency (string n) (versionRange r) | ProgramDependency n r <- buildToolPrograms fs]
         , C.cppOptions = map string (cppOptions fs)
         , C.asmOptions = map string (asmOptions fs)
         , C.cmmOptions = map string (cmmOptions fs)
@@ -328,6 +354,18 @@ buildInfo spec fs blocks =
         DefaultRenaming -> C.DefaultRenaming
         ModuleRenaming rns -> C.ModuleRenaming [(moduleName a, moduleName b) | (a, b) <- rns]
         HidingRenaming ms -> C.HidingRenaming (map moduleName ms)
+
+-- | A licence as cabal reads the model's text for a file of this
+-- @cabal-version@.
+licenseRaw :: CabalSpecVersion -> Maybe License -> Either SPDX.License CL.License
+licenseRaw spec l = case l of
+    Nothing -> Left SPDX.NONE
+    Just (SPDXLicense t) -> either (const (unknown t)) Left (parse t)
+    Just (LegacyLicense t) -> either (const (unknown t)) Right (parse t)
+  where
+    parse :: Parsec a => ShortByteString -> Either String a
+    parse t = first show (runParsecParser' spec parsec "<license>" (fieldLineStreamFromBS (SBS.fromShort t)))
+    unknown = Right . CL.UnknownLicense . string
 
 -- | A @pkg-config@ range as cabal holds it for a file of this
 -- @cabal-version@: before 3.0 cabal reads a version range and keeps its
@@ -431,6 +469,10 @@ renderPackagePath (PackagePath segments) = case segments of
 -- @/@.
 renderSourceFile :: SourceFile -> FilePath
 renderSourceFile (SourceFile up segments) = intercalate "/" (replicate up ".." ++ map string segments)
+
+-- | Free text as cabal holds it.
+shortText :: ShortByteString -> ShortText
+shortText = toShortText . string
 
 -- | Bytes of the file as cabal decodes them.
 string :: ShortByteString -> String

@@ -3234,11 +3234,17 @@ and `latti/README.md` lists every difference from cabal-install.
   value one block repeats, which cabal keeps when no other block holds,
   the model never keeps: 876 revisions. The ranges of a
   dependency named in nested blocks are intersected in cabal's order but
-  not its nesting: 18 revisions. And the fields the model does not hold
-  are left at their defaults; of those a reader acts on, the index has
-  a main library's `exposed: False` in 706 revisions, a `build-tools`
-  entry naming no executable in 998, `other-extensions` in 20,622 and a
-  `detailed-0.9` test suite in 491.
+  not its nesting: 18 revisions. The descriptive fields, the licence (as
+  `Cabal-syntax`'s parser reads the model's text at the file's
+  `cabal-version`), `x-revision` (as the lock, the plan JSON and the
+  Ninja export read it), a main library's `exposed` and the `build-tools`
+  entries naming no executable are compared with the rest. The fields
+  the model does not hold are left at their defaults; of those a reader
+  acts on, the index has `other-extensions` in 20,622 revisions,
+  `js-sources` in 140, a test suite's `code-generators` in 2 and a
+  `foreign-library` in 72. A `detailed-0.9` test suite (491) is rendered
+  unsupported, which its one reader refuses as it refuses the suite
+  itself.
 - **Part of the graph is built by hand** (§8). A component's nodes are
   made by the constructor (`Latti.Analysis.Graph`), but from steps that
   name their paths, which become artifacts where they enter (the output
