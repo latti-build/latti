@@ -22,13 +22,14 @@ module Latti.Package.Parse
   ( parsePackage
   ) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Applicative ((<|>))
+import Control.Monad (foldM, guard, unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
 import Data.List (partition)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Set as Set
 
 import Latti.Fields.Field (Field (..), FieldLine (..), Name (..), SectionArg (..))
@@ -36,7 +37,7 @@ import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position)
 import Latti.Package
 import Latti.Package.Condition (parseCondition)
-import Latti.Package.Path (PathError, packagePath, searchDir)
+import Latti.Package.Path (PathError, packagePath, searchDir, sourceFile)
 import Latti.Package.Value
 
 -- | The package a @.cabal@ file describes, or what is wrong with the file.
@@ -59,6 +60,10 @@ parsePackage input = do
       (ownDependency, ownComponent)
         | spec >= SpecVersion [3, 4] = (\dep -> [dep], id)
         | otherwise = ownSublibraries name components
+  dataFiles <- concat <$> traverse (sources "data-files") [fieldValue ls | Field (Name _ "data-files") ls <- header]
+  dataDir <- case lastValue "data-dir" header of
+    Just value | not (B.null (trimmed value)) -> single "data-dir" value >>= \p -> either (outside "data-dir" p) Right (packagePath p)
+    _ -> Right (PackagePath [])
   buildType <- case lastValue "build-type" header of
     Just value -> maybe (Left ("malformed build-type: " ++ B8.unpack value)) Right (buildTypeValue value)
     Nothing
@@ -73,6 +78,8 @@ parsePackage input = do
       , packageSetupDepends = fmap (concatMap ownDependency) setup
       , packageFlags = [flag | StanzaFlag flag <- stanzas]
       , packageComponents = map ownComponent components
+      , packageDataFiles = dataFiles
+      , packageDataDir = dataDir
       }
   where
     isField Field{} = True
@@ -263,14 +270,14 @@ parseStanzas scope = go Map.empty
             then go commons rest
             else do
               key <- stanzaName args
-              tree <- stanzaTree scope commons False body
+              tree <- stanzaTree scope commons Nothing body
               when (Map.member key commons) $ Left ("duplicate common stanza: " ++ B8.unpack key)
               go (Map.insert key tree commons) rest
-      | name == "library" && null args = component (Library MainLibrary) True
-      | name == "library" = named (Library . SubLibrary) True
-      | name == "executable" = named Executable False
-      | name == "test-suite" = named TestSuite False
-      | name == "benchmark" = named Benchmark False
+      | name == "library" && null args = component (Library MainLibrary)
+      | name == "library" = named (Library . SubLibrary)
+      | name == "executable" = named Executable
+      | name == "test-suite" = named TestSuite
+      | name == "benchmark" = named Benchmark
       | name == "flag" = do
           key <- stanzaName args
           flag <- flagDeclaration key body
@@ -282,11 +289,11 @@ parseStanzas scope = go Map.empty
       -- source-repository; any other is no section of cabal's.
       | otherwise = go commons rest
       where
-        named kind library = do
+        named kind = do
           key <- stanzaName args
-          component (kind (ComponentName (SBS.toShort key))) library
-        component kind library = do
-          tree <- stanzaTree scope commons library body
+          component (kind (ComponentName (SBS.toShort key)))
+        component kind = do
+          tree <- stanzaTree scope commons (Just kind) body
           (StanzaComponent kind tree :) <$> go commons rest
 
 -- | The one argument that names a stanza.
@@ -313,9 +320,10 @@ flagDeclaration key body = do
 -- | A component's or a common stanza's body as a tree, with the common
 -- stanzas it imports merged in. An @import@ counts at the top of the
 -- stanza, and from @cabal-version: 3.0@ at the top of each conditional's
--- body; anywhere else cabal drops it, and so does this.
-stanzaTree :: Scope -> Commons -> Bool -> [Field Position] -> Either String Tree
-stanzaTree scope commons library body0 = do
+-- body; anywhere else cabal drops it, and so does this. A common stanza,
+-- of no kind, has no component fields.
+stanzaTree :: Scope -> Commons -> Maybe ComponentKind -> [Field Position] -> Either String Tree
+stanzaTree scope commons kind body0 = do
   (body, imported) <- takeImports body0
   merge imported <$> node body
   where
@@ -343,7 +351,7 @@ stanzaTree scope commons library body0 = do
     node fields0 = do
       (fields, imported) <-
         if nestedImports then takeImports fields0 else Right (filter (not . isImport) fields0, [])
-      here <- buildFields scope library [(n, fieldValue ls) | Field (Name _ n) ls <- fields]
+      here <- buildFields scope kind [(n, fieldValue ls) | Field (Name _ n) ls <- fields]
       branches <- concat <$> traverse conditionals (sectionRuns fields)
       Right (merge imported (Tree here branches))
 
@@ -385,27 +393,73 @@ sectionRuns = filter (not . null) . go []
       Field{} : rest -> reverse run : go [] rest
       Section (Name _ name) args body : rest -> go ((name, args, body) : run) rest
 
--- | The build fields among a body's fields. A field given more than once
--- adds up, in order, but @buildable@ and @default-language@, of which
--- cabal reads the last only; an empty @default-language@ names none. A
+-- | The build fields among a body's fields, and those of its component's
+-- kind. A field given more than once adds up, in order, but the singular
+-- ones, of which cabal reads the last only, an empty one naming none. A
 -- field the model does not have is skipped, and so is a field the file's
 -- @cabal-version@ does not have yet, as cabal skips it.
+--
+-- A test suite's or a benchmark's interface is the @type@ given, or else
+-- from @cabal-version: 3.8@ @exitcode-stdio-1.0@ where a @main-is@ is,
+-- or else a test suite's @detailed-0.9@ where a @test-module@ is. Its
+-- @main-is@ is read for @exitcode-stdio-1.0@, which needs one, and is
+-- dropped for any other, as cabal drops it.
 --
 -- Three legacy fields join their successors in a block, wherever each
 -- was written: the tools of @build-tools@ after those of
 -- @build-tool-depends@, the directories of @hs-source-dir@ after those of
 -- @hs-source-dirs@, and the extensions of @extensions@ before those of
 -- @default-extensions@.
-buildFields :: Scope -> Bool -> [(B.ByteString, B.ByteString)] -> Either String BuildFields
-buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} library fields = do
-  (fs, legacy, tools) <- foldM add (mempty, mempty, []) (lastOfSingular fields)
-  Right
+buildFields :: Scope -> Maybe ComponentKind -> [(B.ByteString, B.ByteString)] -> Either String BuildFields
+buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} kind fields0 = do
+  (fs, legacy, tools) <- foldM add (mempty, mempty, []) fields
+  ofKind
     fs
       { buildToolDepends = buildToolDepends fs ++ mapMaybe tool tools
       , hsSourceDirs = hsSourceDirs fs ++ hsSourceDirs legacy
       , defaultExtensions = defaultExtensions legacy ++ defaultExtensions fs
       }
   where
+    fields = lastOfSingular (filter available fields0)
+    available (name, _) = case Map.lookup name availableSince of
+      Just v -> spec >= SpecVersion v
+      Nothing -> True
+
+    library = case kind of
+      Just (Library _) -> True
+      _ -> False
+
+    -- The singular field's value, if it is given and not empty.
+    given name = case [v | (n, v) <- fields, n == name, not (B.null (trimmed v))] of
+      [] -> Nothing
+      vs -> Just (last vs)
+
+    ofKind fs = case kind of
+      Just (Library (SubLibrary _)) -> case given "visibility" of
+        Nothing -> Right fs
+        Just v -> (\x -> fs{visibility = x}) <$> parsed "visibility" v visibilityValue
+      Just (Executable _) -> (\m -> fs{mainIs = m}) <$> traverse mainFile (given "main-is")
+      Just (TestSuite _) -> run [("exitcode-stdio", [1, 0], ExitcodeStdio), ("detailed", [0, 9], Detailed)] (isJust (given "test-module"))
+      Just (Benchmark _) -> run [("exitcode-stdio", [1, 0], ExitcodeStdio)] False
+      _ -> Right fs
+      where
+        run known testModule = do
+          written <- traverse (\v -> interfaceOf known <$> parsed "type" v interfaceValue) (given "type")
+          let main = given "main-is"
+              inferred =
+                written
+                  <|> (ExitcodeStdio <$ (guard (spec >= SpecVersion [3, 8]) >> main))
+                  <|> (Detailed <$ guard testModule)
+          case inferred of
+            Just ExitcodeStdio -> case main of
+              Nothing -> Left "main-is is required for the exitcode-stdio-1.0 type"
+              Just m -> (\f -> fs{interface = inferred, mainIs = Just f}) <$> mainFile m
+            _ -> Right fs{interface = inferred}
+        interfaceOf known (n, Version v) = case [i | (n', v', i) <- known, n' == n, v' == v] of
+          i : _ -> i
+          [] -> OtherInterface n (Version v)
+        mainFile v = single "main-is" v >>= \p -> either (outside "main-is" p) Right (sourceFile p)
+
     -- A legacy tool is one of the package's own executables, or one of
     -- the tools known to be the executable of a package of its name.
     tool (t, range)
@@ -417,11 +471,12 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
     lastOfSingular fs = case fs of
       [] -> []
       f@(n, _) : rest
-        | n `elem` ["buildable", "default-language"] && any ((== n) . fst) rest -> lastOfSingular rest
+        | n `elem` singular && any ((== n) . fst) rest -> lastOfSingular rest
         | otherwise -> f : lastOfSingular rest
 
+    singular = ["buildable", "default-language", "main-is", "type", "test-module", "visibility"]
+
     add (fs, legacy, tools) (name, value)
-      | Just v <- Map.lookup name availableSince, spec < SpecVersion v = Right (fs, legacy, tools)
       | name == "build-tools" = do
           ts <- parsed name value legacyTools
           Right (fs, legacy, tools ++ ts)
@@ -442,6 +497,8 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
       "mixins" -> (\xs -> fs{mixins = mixins fs ++ xs}) <$> parse mixinList
       -- Modules and sources
       "exposed-modules" | library -> (\xs -> fs{exposedModules = exposedModules fs ++ xs}) <$> parse moduleNames
+      "reexported-modules" | library -> (\xs -> fs{reexportedModules = reexportedModules fs ++ xs}) <$> parse moduleReexports
+      "signatures" | library -> (\xs -> fs{signatures = signatures fs ++ xs}) <$> parse moduleNames
       "other-modules" -> (\xs -> fs{otherModules = otherModules fs ++ xs}) <$> parse moduleNames
       "autogen-modules" -> (\xs -> fs{autogenModules = autogenModules fs ++ xs}) <$> parse moduleNames
       "virtual-modules" -> (\xs -> fs{virtualModules = virtualModules fs ++ xs}) <$> parse moduleNames
@@ -495,9 +552,10 @@ availableSince :: Map.Map B.ByteString [Int]
 availableSince =
   Map.fromList
     [ ("default-language", [1, 10]), ("default-extensions", [1, 10])
-    , ("mixins", [2, 0]), ("autogen-modules", [2, 0])
+    , ("mixins", [2, 0]), ("autogen-modules", [2, 0]), ("signatures", [2, 0])
     , ("cxx-options", [2, 2]), ("cxx-sources", [2, 2]), ("virtual-modules", [2, 2])
     , ("asm-options", [3, 0]), ("asm-sources", [3, 0]), ("cmm-options", [3, 0]), ("cmm-sources", [3, 0])
+    , ("visibility", [3, 0])
     , ("autogen-includes", [3, 0]), ("extra-dynamic-library-flavours", [3, 0])
     , ("hsc2hs-options", [3, 6])
     , ("extra-libraries-static", [3, 8]), ("extra-lib-dirs-static", [3, 8])
@@ -514,6 +572,13 @@ sources name value = parsed name value tokenList >>= traverse (\p -> either (out
 -- | Search directories, each the package's or the system's.
 directories :: B.ByteString -> B.ByteString -> Either String [SearchDir]
 directories name value = parsed name value tokenList >>= traverse (\p -> either (outside name p) Right (searchDir p))
+
+-- | A value that is one path, a Haskell string or a run of anything but
+-- white space and commas.
+single :: B.ByteString -> B.ByteString -> Either String B.ByteString
+single name value = case tokenList value of
+  Just [p] -> Right p
+  _ -> Left ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)
 
 outside :: B.ByteString -> B.ByteString -> PathError -> Either String a
 outside name p _ = Left (B8.unpack name ++ ": " ++ B8.unpack p ++ " is outside the package")

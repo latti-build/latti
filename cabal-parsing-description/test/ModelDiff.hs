@@ -41,7 +41,7 @@ import qualified Distribution.Version as C
 
 import Latti.Package
 import Latti.Package.Parse (parsePackage)
-import Latti.Package.Path (packagePath, searchDir)
+import Latti.Package.Path (packagePath, searchDir, sourceFile)
 
 main :: IO ()
 main = do
@@ -108,6 +108,8 @@ difference a b
   | packageBuildType a /= packageBuildType b = ["build-type: " ++ show (packageBuildType a) ++ " /= " ++ show (packageBuildType b)]
   | packageSetupDepends a /= packageSetupDepends b = ["setup-depends: " ++ show (packageSetupDepends a), "           /= " ++ show (packageSetupDepends b)]
   | packageFlags a /= packageFlags b = ["flags: " ++ show (packageFlags a), "    /= " ++ show (packageFlags b)]
+  | packageDataFiles a /= packageDataFiles b = ["data-files: " ++ show (packageDataFiles a), "         /= " ++ show (packageDataFiles b)]
+  | packageDataDir a /= packageDataDir b = ["data-dir: " ++ show (packageDataDir a) ++ " /= " ++ show (packageDataDir b)]
   | map componentKind (packageComponents a) /= map componentKind (packageComponents b) =
       ["components: " ++ show (map componentKind (packageComponents a)), "         /= " ++ show (map componentKind (packageComponents b))]
   | otherwise =
@@ -201,23 +203,64 @@ project gpd =
     , packageFlags = [FlagDeclaration (FlagName (text (C.unFlagName (C.flagName f)))) (C.flagDefault f) (C.flagManual f) | f <- C.genPackageFlags gpd]
     , packageComponents =
         concat
-          [ [Component (Library MainLibrary) (blocksOf libraryFields t) | Just t <- [C.condLibrary gpd]]
-          , [Component (Library (SubLibrary (componentName n))) (blocksOf libraryFields t) | (n, t) <- C.condSubLibraries gpd]
-          , [Component (Executable (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condExecutables gpd]
-          , [Component (TestSuite (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condTestSuites gpd]
-          , [Component (Benchmark (componentName n)) (blocksOf fieldsOf t) | (n, t) <- C.condBenchmarks gpd]
+          [ [Component (Library MainLibrary) (blocksOf (libraryFields False) t) | Just t <- [C.condLibrary gpd]]
+          , [Component (Library (SubLibrary (componentName n))) (blocksOf (libraryFields True) t) | (n, t) <- C.condSubLibraries gpd]
+          , [Component (Executable (componentName n)) (blocksOf executableFields t) | (n, t) <- C.condExecutables gpd]
+          , [Component (TestSuite (componentName n)) (blocksOf testSuiteFields t) | (n, t) <- C.condTestSuites gpd]
+          , [Component (Benchmark (componentName n)) (blocksOf benchmarkFields t) | (n, t) <- C.condBenchmarks gpd]
           ]
+    , packageDataFiles = map source (C.dataFiles pd)
+    , packageDataDir = source (C.dataDir pd)
     }
   where
     pd = C.packageDescription gpd
     fieldsOf :: L.HasBuildInfo a => a -> BuildFields
     fieldsOf = buildInfoFields (C.pkgName (C.package pd)) (map fst (C.condExecutables gpd))
-    libraryFields lib = (fieldsOf lib){exposedModules = map moduleName (C.exposedModules lib)}
+    -- The main library's visibility is not a field; the model leaves it
+    -- private there.
+    libraryFields sub lib =
+      (fieldsOf lib)
+        { exposedModules = map moduleName (C.exposedModules lib)
+        , reexportedModules = [ModuleReexport (packageNameOf <$> p) (moduleName m) (moduleName n) | C.ModuleReexport p m n <- C.reexportedModules lib]
+        , signatures = map moduleName (C.signatures lib)
+        , visibility = if sub && C.libVisibility lib == C.LibraryVisibilityPublic then Public else Private
+        }
+    executableFields exe = (fieldsOf exe){mainIs = mainFile (C.modulePath exe)}
+    testSuiteFields t = case C.testInterface t of
+      C.TestSuiteExeV10 _ f -> (fieldsOf t){interface = Just ExitcodeStdio, mainIs = mainFile f}
+      C.TestSuiteLibV09 _ _ -> (fieldsOf t){interface = Just Detailed}
+      C.TestSuiteUnsupported tt -> (fieldsOf t){interface = other (prettyShow tt)}
+    benchmarkFields b = case C.benchmarkInterface b of
+      C.BenchmarkExeV10 _ f -> (fieldsOf b){interface = Just ExitcodeStdio, mainIs = mainFile f}
+      C.BenchmarkUnsupported bt -> (fieldsOf b){interface = other (prettyShow bt)}
+    -- A type cabal does not know, as it prints it; no type at all is
+    -- cabal's empty one, which prints as a dash and an empty version.
+    other printed = case break (== '-') (reverse printed) of
+      (_, "") -> Nothing
+      (_, "-") -> Nothing
+      (v, _ : n) -> Just (OtherInterface (text (reverse n)) (Version (map read (splitOn '.' (reverse v)))))
+    splitOn c xs = case break (== c) xs of
+      (a, []) -> [a]
+      (a, _ : rest) -> a : splitOn c rest
+    mainFile :: SymbolicPathX k from to -> Maybe SourceFile
+    mainFile p = case getSymbolicPath p of
+      "" -> Nothing
+      f -> Just (either (const (SourceFile 0 ["<absolute>"])) id (sourceFile (toUTF8BS f)))
+
+-- | cabal keeps a path as written; it is given the model's form by the
+-- model's own rule, so what is compared is how each was split out.
+source :: SymbolicPathX k from to -> PackagePath
+source p = either (const (PackagePath ["<outside the package>"])) id (packagePath (toUTF8BS (getSymbolicPath p)))
 
 buildInfoFields :: L.HasBuildInfo a => C.PackageName -> [C.UnqualComponentName] -> a -> BuildFields
 buildInfoFields self executables a =
   BuildFields
     { buildable = C.buildable bi
+    , mainIs = Nothing
+    , interface = Nothing
+    , visibility = Private
+    , reexportedModules = []
+    , signatures = []
     , buildDepends = map dependency (C.targetBuildDepends bi)
     , buildToolDepends =
         [ExeDependency (packageNameOf n) (componentName e) (versionRange r) | C.ExeDependency n e r <- C.buildToolDepends bi]
@@ -264,10 +307,6 @@ buildInfoFields self executables a =
   where
     bi = view L.buildInfo a
     ghc f = case f bi of PerCompilerFlavor xs _ -> map text xs
-    -- cabal keeps a path as written; it is given the model's form by the
-    -- model's own rule, so what is compared is how each was split out.
-    source :: SymbolicPathX k from to -> PackagePath
-    source p = either (const (PackagePath ["<outside the package>"])) id (packagePath (toUTF8BS (getSymbolicPath p)))
     directory :: SymbolicPathX k from to -> SearchDir
     directory p = either (const (PackageDir (PackagePath ["<outside the package>"]))) id (searchDir (toUTF8BS (getSymbolicPath p)))
     -- Lattice's own rule for the legacy field (Latti.BuildTools).

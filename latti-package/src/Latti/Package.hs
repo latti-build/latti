@@ -20,6 +20,7 @@ module Latti.Package
 
     -- * Paths
   , PackagePath (..)
+  , SourceFile (..)
   , SearchDir (..)
 
     -- * Versions
@@ -47,6 +48,9 @@ module Latti.Package
   , FlagDeclaration (..)
   , Component (..)
   , ComponentKind (..)
+  , Visibility (..)
+  , Interface (..)
+  , ModuleReexport (..)
   , BuildFields (..)
   ) where
 
@@ -83,6 +87,14 @@ newtype Extension = Extension ShortByteString
 -- the package. No segments is the package's directory itself. It carries
 -- no separator; a file may spell one with @/@ or @\\@.
 newtype PackagePath = PackagePath [ShortByteString]
+  deriving (Eq, Ord, Show)
+
+-- | A file below a source directory, as @main-is@ names it: the number
+-- of @..@ it starts with, climbing out of the directory, and the segments
+-- below that, none empty, @.@ or @..@. It is never absolute. Joined with
+-- one of the component's source directories it is a path of the package,
+-- or climbs out of the package.
+data SourceFile = SourceFile Int [ShortByteString]
   deriving (Eq, Ord, Show)
 
 -- | A directory the C compiler or the linker searches: one of the
@@ -197,6 +209,10 @@ data Package = Package
   , packageFlags :: [FlagDeclaration]
   , packageComponents :: [Component]
   -- ^ In the order of the file.
+  , packageDataFiles :: [PackagePath]
+  -- ^ Globs, below the data directory.
+  , packageDataDir :: PackagePath
+  -- ^ The package's directory itself when the file names none.
   }
   deriving (Eq, Show)
 
@@ -226,6 +242,28 @@ data ComponentKind
   | Benchmark ComponentName
   deriving (Eq, Ord, Show)
 
+-- | Whether a sublibrary may be depended on from other packages.
+data Visibility = Private | Public
+  deriving (Eq, Ord, Show)
+
+-- | How a test suite or a benchmark is run, as its @type@ says. Lattice
+-- runs @exitcode-stdio-1.0@ only (DESIGN.md §2).
+data Interface
+  = -- | @exitcode-stdio-1.0@: a program whose exit code is the result.
+    ExitcodeStdio
+  | -- | @detailed-0.9@, of a test suite: a library cabal's test runner
+    -- calls.
+    Detailed
+  | -- | A type cabal does not know for the component: its name, in lower
+    -- case, and its version.
+    OtherInterface ShortByteString Version
+  deriving (Eq, Ord, Show)
+
+-- | A module of a library's dependencies that the library exposes: from
+-- the package named, or from any, and under the second name.
+data ModuleReexport = ModuleReexport (Maybe PackageName) ModuleName ModuleName
+  deriving (Eq, Ord, Show)
+
 -- | The fields of a component that say how it is built.
 --
 -- A field that holds below a @cabal-version@ only is empty in a file
@@ -234,6 +272,21 @@ data ComponentKind
 -- is passed on as it is.
 data BuildFields = BuildFields
   { buildable :: Bool
+  , -- Of the component's kind
+    mainIs :: Maybe SourceFile
+  -- ^ Of an executable, and of a test suite or a benchmark whose
+  -- interface is 'ExitcodeStdio': the file of its @Main@ module.
+  , interface :: Maybe Interface
+  -- ^ Of a test suite or a benchmark: the @type@ it gives, or the one
+  -- cabal infers from @main-is@ from @cabal-version: 3.8@ and from
+  -- @test-module@.
+  , visibility :: Visibility
+  -- ^ Of a sublibrary: 'Public' if a block says so. The main library is
+  -- public, and this is 'Private' there.
+  , reexportedModules :: [ModuleReexport]
+  -- ^ Of a library only.
+  , signatures :: [ModuleName]
+  -- ^ Of a library only.
   , -- Dependencies
     buildDepends :: [Dependency]
   , buildToolDepends :: [ExeDependency]
@@ -293,13 +346,22 @@ data BuildFields = BuildFields
 -- | Blocks join as cabal joins them, field by field: options, libraries
 -- and some dependencies append; module, source and directory lists and
 -- @build-depends@ drop what they already hold, the first of each kept;
--- the later @default-language@ wins. That is when two blocks join, and
--- not within one: a field that names a module twice keeps both until its
+-- the later @default-language@ and @main-is@ win, and so does the later
+-- interface, but for one cabal does not know after another; a sublibrary
+-- is public if a block says so. That is when two blocks join, and not
+-- within one: a field that names a module twice keeps both until its
 -- block meets another.
 instance Semigroup BuildFields where
   a <> b =
     BuildFields
       { buildable = buildable a && buildable b
+      , mainIs = later mainIs
+      , interface = case (interface a, interface b) of
+          (Just x, Just OtherInterface{}) -> Just x
+          (x, y) -> maybe x Just y
+      , visibility = max (visibility a) (visibility b)
+      , reexportedModules = append reexportedModules
+      , signatures = append signatures
       , buildDepends = nub buildDepends
       , buildToolDepends = append buildToolDepends
       , pkgconfigDepends = append pkgconfigDepends
@@ -317,7 +379,7 @@ instance Semigroup BuildFields where
       , includes = nub includes
       , installIncludes = nub installIncludes
       , autogenIncludes = nub autogenIncludes
-      , defaultLanguage = maybe (defaultLanguage a) Just (defaultLanguage b)
+      , defaultLanguage = later defaultLanguage
       , defaultExtensions = nub defaultExtensions
       , ghcOptions = append ghcOptions
       , ghcProfOptions = append ghcProfOptions
@@ -346,6 +408,8 @@ instance Semigroup BuildFields where
       append f = f a ++ f b
       nub :: Ord x => (BuildFields -> [x]) -> [x]
       nub f = distinct (f a ++ f b)
+      later :: (BuildFields -> Maybe x) -> Maybe x
+      later f = maybe (f a) Just (f b)
 
 -- | The list without the later of two equal elements.
 distinct :: Ord a => [a] -> [a]
@@ -360,6 +424,11 @@ instance Monoid BuildFields where
   mempty =
     BuildFields
       { buildable = True
+      , mainIs = Nothing
+      , interface = Nothing
+      , visibility = Private
+      , reexportedModules = []
+      , signatures = []
       , buildDepends = []
       , buildToolDepends = []
       , pkgconfigDepends = []

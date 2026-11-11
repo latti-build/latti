@@ -10,13 +10,14 @@
 module Latti.Package.Path
   ( PathError (..)
   , packagePath
+  , sourceFile
   , searchDir
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Short as SBS
 
-import Latti.Package (PackagePath (..), SearchDir (..))
+import Latti.Package (PackagePath (..), SearchDir (..), SourceFile (..))
 
 data PathError
   = -- | Rooted elsewhere: at the root of a file system or a drive.
@@ -42,6 +43,24 @@ packagePath s
             _ : up -> Right up
             [] -> Left Climbs
         | otherwise -> Right (p : below)
+
+-- | A file below a source directory, from its spelling, as 'packagePath'
+-- reads it but for a @..@ with none before it, which climbs out of the
+-- directory and is counted. Whether the file is below the package depends
+-- on the directory it is joined with.
+sourceFile :: B.ByteString -> Either PathError SourceFile
+sourceFile s
+  | absolute s = Left Absolute
+  | otherwise =
+      let (up, below) = foldl step (0, []) (B.splitWith separator s)
+       in Right (SourceFile up (map SBS.toShort (reverse below)))
+  where
+    step (up, below) p
+      | B.null p || p == "." = (up, below)
+      | p == ".." = case below of
+          _ : rest -> (up, rest)
+          [] -> (up + 1 :: Int, [])
+      | otherwise = (up, p : below)
 
 -- | A search directory: a system directory when it is absolute, kept as
 -- written, and one of the package otherwise.

@@ -15,6 +15,9 @@ module Latti.Package.Value
   , mixinList
   , buildTypeValue
   , moduleNames
+  , moduleReexports
+  , interfaceValue
+  , visibilityValue
   , tokens
   , tokenList
   , optionList
@@ -307,15 +310,15 @@ moduleNames s = go (separators s 0) []
 
     go i acc
       | i >= n = Just (reverse acc)
-      | at s i == 34 = case moduleName (i + 1) (i + 1) of
+      | at s i == 34 = case nameEnd (i + 1) (i + 1) of
           Just j | at s j == 34 -> go (separators s (j + 1)) (ModuleName (short s (i + 1) j) : acc)
           _ -> Nothing
-      | otherwise = case moduleName i i of
+      | otherwise = case nameEnd i i of
           Just j -> go (separators s j) (ModuleName (short s i j) : acc)
           Nothing -> Nothing
 
-    moduleName i0 !i
-      | alphaNum s i || c == 95 || c == 39 || c == 46 = moduleName i0 (i + 1)
+    nameEnd i0 !i
+      | alphaNum s i || c == 95 || c == 39 || c == 46 = nameEnd i0 (i + 1)
       | i == i0 = Nothing
       | otherwise = Just i
       where
@@ -750,14 +753,70 @@ renaming s i
       | at s j == 41 = Just (j + 1, reverse acc)
       | otherwise = Nothing
 
-    moduleAt i0 = go i0
+    moduleAt j = case moduleName s j of
+      Yes k m -> Just (k, m)
+      No -> Nothing
+
+-- | A module name, dotted: letters, digits, underscores and quotes.
+moduleName :: B.ByteString -> Int -> R ModuleName
+moduleName s i0 = go i0
+  where
+    go !j
+      | alphaNum s j || c == 95 || c == 39 || c == 46 = go (j + 1)
+      | j == i0 = No
+      | otherwise = Yes j (ModuleName (short s i0 j))
       where
-        go !j
-          | alphaNum s j || c == 95 || c == 39 || c == 46 = go (j + 1)
-          | j == i0 = Nothing
-          | otherwise = Just (j, ModuleName (short s i0 j))
-          where
-            c = at s j
+        c = at s j
+
+-- | @reexported-modules@: a comma-separated list of modules, each
+-- @Module@ or @package:Module@, and either followed by @as Other@.
+moduleReexports :: B.ByteString -> Maybe [ModuleReexport]
+moduleReexports = commaList $ \s i ->
+  let (package, k) = case name s i of
+        Yes j p | at s j == 58 -> (Just (PackageName p), j + 1)
+        _ -> (Nothing, i)
+   in case moduleName s k of
+        No -> No
+        Yes j original ->
+          let q = spaces s j
+           in case moduleName s (spaces s (q + 2)) of
+                Yes e new | "as" `B.isPrefixOf` B.drop q s -> Yes e (ModuleReexport package original new)
+                _ -> Yes j (ModuleReexport package original original)
+
+-------------------------------------------------------------------------------
+-- Components
+-------------------------------------------------------------------------------
+
+-- | A test suite's or a benchmark's @type@: words of letters and digits,
+-- each with a letter, joined by dashes, and a dash and a version after
+-- them. The name comes in lower case.
+interfaceValue :: B.ByteString -> Maybe (SBS.ShortByteString, Version)
+interfaceValue = whole $ \s i0 ->
+  let go i
+        | j > i && at s j == 45 && not (B.all isDigit8 (slice s i j)) = go (j + 1)
+        | otherwise = i
+        where
+          j = word i
+      word !i
+        | alphaNum s i = word (i + 1)
+        | otherwise = i
+      k = go i0
+   in if k == i0
+        then No
+        else case version s k of
+          No -> No
+          Yes e v -> Yes e (SBS.toShort (B8.map lower (slice s i0 (k - 1))), v)
+  where
+    lower c
+      | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
+      | otherwise = c
+
+-- | A sublibrary's @visibility@.
+visibilityValue :: B.ByteString -> Maybe Visibility
+visibilityValue s = case trimmed s of
+  "public" -> Just Public
+  "private" -> Just Private
+  _ -> Nothing
 
 -------------------------------------------------------------------------------
 -- The build type

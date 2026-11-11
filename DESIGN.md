@@ -144,12 +144,10 @@ dead in practice, and (initially) foreign libraries.
 
 **Partial.** Lattice reads a `.cabal` file into a package model of its
 own: the fields Lattice acts on, and nothing else. `latti-package` has
-the model and its parser for a package's name, version and
-`cabal-version`, its `build-type` and `setup-depends`, its flags, its
-components with their guarded blocks, and every build field of the
-table below. Not built: the component fields of the table, `data-files`
-and `data-dir`, a Configure package's `.buildinfo`, the configuring of
-a component and the conversion at the solver's boundary. It reads every
+the model and its parser for every field of the table below, with each
+component's fields in guarded blocks. Not built: a Configure package's
+`.buildinfo`, the configuring of a component and the conversion at the
+solver's boundary. It reads every
 revision in the Hackage index (2026-11-09) as `Cabal-syntax` does, but
 43 of the 57 that `Cabal-syntax` patches before reading and 3 that the
 path rule refuses (*Evidence*, below).
@@ -174,8 +172,10 @@ narrowing.
   before them, then its conditionals, each the same way. Blocks join as
   cabal joins them, field by field: most lists append, some
   (`build-depends`, the lists of modules, sources, headers, frameworks
-  and extensions, the directories) drop what they already hold, and the
-  later `default-language` wins. The first is what resolution and the lock
+  and extensions, the directories) drop what they already hold, the
+  later `default-language`, `main-is` and `type` win (but a `type`
+  cabal does not know over one it knows), and a sublibrary is public if
+  a block says so. The first is what resolution and the lock
   read (§5); the
   second is what the analysis of a configured unit reads (§8).
 - **Membership.** A field is in the model if and only if Lattice's code
@@ -207,7 +207,10 @@ narrowing.
   `hs-source-dir` is `hs-source-dirs`; a field newer than the file's
   `cabal-version` is ignored, as cabal ignores it; a dependency on the
   package's own sublibrary by package name is rewritten; a test suite's
-  `type` is inferred where the specification allows leaving it out.
+  or benchmark's `type` is inferred where the specification allows
+  leaving it out (from `main-is` from 3.8, from a test suite's
+  `test-module`), and its `main-is` is dropped where the type is not
+  `exitcode-stdio-1.0`, as cabal drops it.
   `cabal-version` stays in the model as data, for Setup mode (§3).
 - **Values.** Package, component, flag and module names are distinct
   types over short byte strings; an option is text, not a `String`. A
@@ -216,11 +219,14 @@ narrowing.
   an extension are names, which Lattice turns into `-X` flags: there is
   no table of known extensions to fall behind the compiler's, and a name
   GHC does not know is GHC's error.
-- **Paths.** A path to a source of the package is relative to the
-  package, never absolute and never climbing out of it (`hs-source-dirs`,
-  the source lists, `main-is`, `data-files`, `data-dir`); it is a rooted
-  path (§8) whose root is the package. Anything else is an error that
-  names the field. A path reads the same on every platform: `/` and `\`
+- **Paths.** A path to a source of the package is below the package,
+  never absolute and never climbing out of it (`hs-source-dirs`, the
+  source lists, `data-dir`, and `data-files` below `data-dir`); it is a
+  rooted path (§8) whose root is the package. Anything else is an error
+  that names the field. `main-is` is below one of the component's source
+  directories and may climb out of that directory but not out of the
+  package, which is checked where the component is configured and the
+  two are joined. A path reads the same on every platform: `/` and `\`
   both separate, and `..` takes away the segment before it, so
   `src/../src` is `src` and only a `..` with nothing before it climbs.
   `includes` and `install-includes` are header names, looked up along
@@ -265,6 +271,13 @@ Over every revision in the same index, 3 climb out of the package, all
 old versions, and the model refuses them: `HsJudy` 0.1 (`include-dirs:
 ../judy/…`), `crypto-cipher-types` 0.0.1 (`hs-source-dirs: ../tests`)
 and `haskell-tools-refactor` 0.2.0.0 (`hs-source-dirs: ../../test`).
+
+A `main-is` climbs out of its source directory in 287 revisions of 16
+packages, the latest version of 8 among them: `wai-app-static` 3.1.9.1
+has `hs-source-dirs: test` and `main-is: ../tests.hs`. Joined with the
+source directories, all but 5 are below the package; those 5, `hledger`
+0.24 to 0.25.1, name a benchmark at `../tools/simplebench.hs` from the
+package's own directory.
 
 - *Rejected:* `Cabal-syntax`'s table of patches for published files it
   could not otherwise read (a field name without its dash, a `\DEL`
@@ -1057,9 +1070,9 @@ confines each:
    - **Partial.** The parser of the package model (§2): Lattice's own
      table of fields for each stanza, which makes the model from the
      field tree and parses the model's fields and no others, with value
-     parsers of its own over the bytes. `latti-package` has it for the
-     package, its flags and every build field (§2 says what is missing),
-     at a quarter of the time of `cabal-parsing-description`'s full
+     parsers of its own over the bytes. `latti-package` has it for
+     every field of §2's table (§2 says what is missing), at a quarter
+     of the time of `cabal-parsing-description`'s full
      description; nothing reads it yet. No field left to
      `Cabal-syntax` holds many bytes: what remains of the time is its
      header grammar, each stanza's grammar walking all of its fields,

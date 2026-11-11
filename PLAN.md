@@ -95,16 +95,14 @@ Where part of a piece exists, the item says so and lists what is left.
   `cabal test all` on Windows, but neither the bootstrap nor
   `latti-projects` runs there ("The Windows export").
 - [ ] **12. The package model.** (`DESIGN.md` §2, §7.) `latti-package`
-  has the types and the parser for the package's identity, its build
-  type and flags, its components' guarded blocks and every build field;
+  has the types and the parser for every field of the model, with each
+  component's fields in guarded blocks;
   `model-differential` compares it with the same projection of
   `Cabal-syntax`'s `GenericPackageDescription`. Each of these lands
   with that differential at zero over the index:
-  - `main-is`, a test suite's `type`, `reexported-modules`,
-    `signatures`, a library's visibility, `data-files` and `data-dir`,
-    each ignored below the `cabal-version` cabal ignores it below;
   - the configuring of a component, tested against cabal's own
-    flattening of the description;
+    flattening of the description, with `main-is` joined with the
+    source directories under the path rule;
   - a Configure package's `.buildinfo`;
   - the unknown-field warning for a workspace package;
   - the conversion to the solver's types, and then its first reader,
