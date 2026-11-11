@@ -66,6 +66,7 @@ library
         Latti.Logger
         Latti.Namespace
         Latti.Orchestration
+        Latti.Package.Solver
         Latti.Path
         Latti.Plan
         Latti.Plugin
@@ -224,6 +225,7 @@ library
       , Cabal-syntax ^>=3.18
       , latti-parsing
       , cabal-parsing-description
+      , latti-package
       , latti-hackage
       , latti-engine
       , async      >= 2.0      && < 2.3
@@ -389,3 +391,27 @@ test-suite lock
       , containers
       , Cabal-syntax
       , latti
+
+-- The package model at the solver's boundary (DESIGN.md §2): every .cabal
+-- file of a corpus read by latti-package and converted with
+-- Latti.Package.Solver, and read by Cabal-syntax and reduced with
+-- pubgrub-cabal's toStored, compared by what the solver reads. Takes the
+-- index tarball (--tar FILE) or files and directories; run by hand.
+executable solver-differential
+    import:           warnings
+    hs-source-dirs:   test
+    main-is:          SolverDiff.hs
+    default-language: GHC2021
+    ghc-options:      -O1 -rtsopts
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , directory
+      , filepath
+      , tar
+      , Cabal-syntax
+      , cabal-parsing-description
+      , latti
+      , latti-package
+      , pubgrub-cabal

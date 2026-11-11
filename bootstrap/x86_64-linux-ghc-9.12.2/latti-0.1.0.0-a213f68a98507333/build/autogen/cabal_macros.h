@@ -190,6 +190,16 @@
   (major1) == 0 && (major2) <  1 || \
   (major1) == 0 && (major2) == 1 && (minor) <= 0)
 #endif /* MIN_VERSION_latti_hackage */
+/* package latti-package-0.1.0.0 */
+#ifndef VERSION_latti_package
+#define VERSION_latti_package "0.1.0.0"
+#endif /* VERSION_latti_package */
+#ifndef MIN_VERSION_latti_package
+#define MIN_VERSION_latti_package(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  1 || \
+  (major1) == 0 && (major2) == 1 && (minor) <= 0)
+#endif /* MIN_VERSION_latti_package */
 /* package latti-parsing-0.1.0.0 */
 #ifndef VERSION_latti_parsing
 #define VERSION_latti_parsing "0.1.0.0"
@@ -423,10 +433,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-5f4207825e58131f"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-a213f68a98507333"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-5f4207825e58131f"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-a213f68a98507333"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"
