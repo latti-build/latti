@@ -43,24 +43,19 @@ import qualified Data.ByteString.Lazy as LBS
 import Control.Monad (foldM)
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import System.Directory (doesFileExist)
 import System.FilePath (isRelative, makeRelative, normalise, splitDirectories, (</>))
-import Text.Read (readMaybe)
 
 import Distribution.Package (Package (..))
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (compilerId)
 import Distribution.Types.Flag (
     FlagAssignment,
-    PackageFlag (..),
     mkFlagAssignment,
     showFlagAssignment,
     unFlagAssignment,
  )
-import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
-import Distribution.Types.PackageDescription (PackageDescription (..))
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Utils.Generic (writeFileAtomic)
 
@@ -78,8 +73,9 @@ import Distribution.Client.ProjectPlanning.Types (
     ElaboratedConfiguredPackage,
     ElaboratedInstallPlan,
     ElaboratedSharedConfig (..),
+    SolvedPackage (..),
     elabFlagAssignment,
-    elabGPkgDescription,
+    elabPackage,
     elabPkgDescriptionOverride,
     elabPkgSourceHash,
     elabPkgSourceLocation,
@@ -89,6 +85,8 @@ import Distribution.Client.Types.Repo (repoName)
 import Distribution.Client.Types.RepoName (RepoName (..))
 
 import Latti.Lock
+import qualified Latti.Package as Model
+import Latti.Package.Solver (cabalFlagName)
 import Latti.Namespace (Namespace (..), Namespaces, renderNamespace)
 
 -- | The lock's file name, in the project root.
@@ -249,22 +247,10 @@ lockedSource root elab = case elabPkgSourceLocation elab of
         | otherwise = Left ("cannot lock " ++ prettyShow (packageId elab) ++ ": unknown repository " ++ unRepoName (repoName repo))
 
 -- | The metadata revision of a planned package's @.cabal@ file, from the
--- @x-revision@ field Hackage adds to a revised file. A file without it is
--- revision 0.
---
--- This and 'automaticFlags' are what the lock reads of a planned
--- package's file. A plan node carries @Cabal-syntax@'s description of it,
--- not the package model ("Distribution.Client.ProjectPlanning.Types"), so
--- they read the description, as the model reads the same fields
--- ('Latti.Package.packageRevision', 'Latti.Package.packageFlags').
+-- @x-revision@ field Hackage adds to a revised file, as the package model
+-- reads it. A file without it is revision 0.
 revisionOf :: ElaboratedConfiguredPackage -> Int
-revisionOf =
-    fromMaybe 0
-        . (readMaybe =<<)
-        . lookup "x-revision"
-        . customFieldsPD
-        . packageDescription
-        . elabGPkgDescription
+revisionOf = Model.packageRevision . solvedModel . elabPackage
 
 -- | The flags the solver chose: the assignment restricted to the flags the
 -- package declares automatic. Manual flags are not the resolution's choice.
@@ -276,7 +262,11 @@ automaticFlags elab =
         , name `elem` automatic
         ]
   where
-    automatic = [flagName f | f <- genPackageFlags (elabGPkgDescription elab), not (flagManual f)]
+    automatic =
+        [ cabalFlagName (Model.flagName f)
+        | f <- Model.packageFlags (solvedModel (elabPackage elab))
+        , not (Model.flagManual f)
+        ]
 
 -- | A workspace package's directory, relative to the project root, with @/@ as
 -- the separator on every platform and @.@ for the root itself.

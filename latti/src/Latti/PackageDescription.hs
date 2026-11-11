@@ -255,9 +255,11 @@ configuredPkgconfigDepends cp cname =
 --   kind Hackage writes, as they do. A value they read otherwise
 --   (@0x10@, @1.5@) is 0 to the model.
 -- * A legacy @build-tools@ entry that names no executable is in
---   'C.buildTools', in the order of the file: cabal's description with its
---   @build-tools@ desugared ("Latti.BuildTools"), as latti reads it, keeps
---   only those there.
+--   'C.buildTools', in the order of the file; one that names an executable
+--   is in 'C.buildToolDepends', after the field's own entries, as cabal's
+--   @getAllToolDependencies@ orders them. That is cabal's description with
+--   each entry desugared once, against every executable the package
+--   declares (@description-differential@ compares it so).
 -- * @build-type@ is the model's, which has cabal's default rules applied,
 --   so 'C.buildType' gives what it gives for the file.
 -- * @build-depends@ is joined as @finalizePD@ joins it, not as the model

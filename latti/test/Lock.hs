@@ -373,8 +373,6 @@ pinCases =
         SourcePackage
             { srcpkgPackageId = pid
             , srcpkgModel = placeholder pid
-            , -- The check reads the model; the description is never parsed.
-              srcpkgDescription = error "checkPin read the description"
             , srcpkgSource = RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") pid
             , srcpkgDescrOverride = Just (LB8.pack "abc")
             }

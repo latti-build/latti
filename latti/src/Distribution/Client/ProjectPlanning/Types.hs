@@ -24,7 +24,6 @@ module Distribution.Client.ProjectPlanning.Types (
 
     -- * Flattened views of a plan node
     elabPkgSourceId,
-    elabGPkgDescription,
     elabPkgDescriptionOverride,
     elabPkgSourceLocation,
     elabPkgSourceHash,
@@ -204,10 +203,6 @@ data SolvedPackage = SolvedPackage
     , solvedModel :: Model.Package
     -- ^ The package model (DESIGN.md §2), before the flag assignment is
     -- applied: what the plan node is made from.
-    , solvedGPkgDescription :: Cabal.GenericPackageDescription
-    -- ^ @Cabal-syntax@'s description of the same file, lazy, for the lock's
-    -- readers in "Latti.Locking" until they read the model. Nothing in the
-    -- planner reads it.
     , solvedDescriptionOverride :: Maybe CabalFileText
     -- ^ The @.cabal@ file from the index that overrides the one in the
     -- tarball, if any.
@@ -417,9 +412,6 @@ onTargets f elab = elab{elabTargets = f (elabTargets elab)}
 
 elabPkgSourceId :: ElaboratedConfiguredPackage -> PackageId
 elabPkgSourceId = solvedPkgId . elabPackage
-
-elabGPkgDescription :: ElaboratedConfiguredPackage -> Cabal.GenericPackageDescription
-elabGPkgDescription = solvedGPkgDescription . elabPackage
 
 elabPkgDescriptionOverride :: ElaboratedConfiguredPackage -> Maybe CabalFileText
 elabPkgDescriptionOverride = solvedDescriptionOverride . elabPackage

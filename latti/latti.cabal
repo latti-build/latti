@@ -47,7 +47,6 @@ library
         Latti.Analysis.Sources
         Latti.Analysis.UnitOptions
         Latti.Build
-        Latti.BuildTools
         Latti.Cmd
         Latti.Component
         Latti.ConcretePlan
@@ -88,7 +87,6 @@ library
         Distribution.Client.Dependency
         Distribution.Client.DistDirLayout
         Distribution.Client.Errors
-        Distribution.Client.Errors.Parser
         Distribution.Client.FetchUtils
         Distribution.Client.GlobalFlags
         Distribution.Client.HashValue
@@ -227,7 +225,7 @@ library
       , Cabal-syntax ^>=3.18
       , latti-parsing
       , latti-package
-      , cabal-parsing-description
+      , latti:cabal-reduce
       , latti-hackage
       , latti-engine
       , async      >= 2.0      && < 2.3
@@ -259,8 +257,27 @@ library
       , safe-exceptions >= 0.1.7.0 && < 0.2
       , lipstick ^>= 0.1
       , terminal-size >= 0.3.4 && < 0.4
+    -- latti reads a .cabal file with the package model (latti-package), and
+    -- Cabal-syntax only for its types and value parsers: the module that
+    -- parses a .cabal or .buildinfo file into a description is hidden.
+    mixins:
+        Cabal-syntax hiding (Distribution.PackageDescription.Parsec)
     if os(windows)
       build-depends: Win32 >= 2.4.0.0 && < 2.15
+
+-- The derived index's reading of a .cabal revision (Latti.DerivedIndex.Reduce):
+-- the one place latti parses a .cabal file with Cabal-syntax, kept out of the
+-- main library so that nothing else can (DESIGN.md §7).
+library cabal-reduce
+    import:           warnings
+    hs-source-dirs:   reduce
+    default-language: Haskell2010
+    exposed-modules:  Latti.DerivedIndex.Reduce
+    build-depends:
+      , base
+      , bytestring
+      , cabal-parsing-description
+      , pubgrub-cabal
 
 executable latti
     import:           warnings
@@ -273,6 +290,8 @@ executable latti
       , Cabal-syntax
       , latti
       , lipstick
+    mixins:
+        Cabal-syntax hiding (Distribution.PackageDescription.Parsec)
 
 -- End to end: builds each project under test/projects with the latti
 -- executable from an empty build directory, and checks that a second run is
@@ -300,6 +319,7 @@ executable description-differential
     import:           warnings
     hs-source-dirs:   test
     main-is:          DescriptionDiff.hs
+    other-modules:    DesugarBuildTools
     default-language: GHC2021
     ghc-options:      -O1 -rtsopts
     build-depends:
@@ -326,19 +346,20 @@ test-suite projectfile
       , bytestring
       , latti
 
--- The rewrite of legacy build-tools, case by case.
+-- The rewrite of legacy build-tools over Cabal-syntax's description that
+-- description-differential takes as latti's reading, case by case.
 test-suite buildtools
     import:           warnings
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          BuildTools.hs
+    other-modules:    DesugarBuildTools
     default-language: GHC2021
     build-depends:
       , base
       , bytestring
       , Cabal-syntax
       , cabal-parsing-description
-      , latti
 
 -- What GHC and the C compiler say a build read: dependency files, the
 -- makefile of ghc -M, interface dumps, case by case.

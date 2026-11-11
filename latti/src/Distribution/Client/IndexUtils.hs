@@ -64,27 +64,19 @@ import Distribution.Client.Types.Repo
 import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
-import Latti.BuildTools (desugarBuildTools)
-import Latti.Package.Read (indexPackage)
+import qualified Latti.Package as Model
+import Latti.Package.Parse (Validation (..), parsePackage)
+import Latti.Package.Read (PackageFileError (..), indexPackage, modelPackageId)
 import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
- )
-import Distribution.Client.ProjectConfig (
-    CabalFileParseError,
-    readSourcePackageCabalFile',
  )
 import Distribution.Package (
     Package (..),
     PackageId,
     PackageIdentifier (..),
     packageName,
- )
-import Distribution.PackageDescription (
-    GenericPackageDescription (..),
-    PackageDescription (..),
-    emptyPackageDescription,
  )
 import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Configure (
@@ -101,17 +93,9 @@ import Distribution.Simple.Utils (
 import Distribution.Types.Dependency
 import Distribution.Types.PackageName (PackageName)
 import Distribution.Version (
-    Version,
     VersionRange,
     intersectVersionRanges,
-    mkVersion,
  )
-
-import Distribution.PackageDescription.Flat (
-    parseGenericPackageDescription,
-    parseGenericPackageDescriptionMaybe,
- )
-import qualified Distribution.PackageDescription.Flat as PackageDesc.Parse
 
 import Distribution.Solver.Types.PackageIndex (PackageIndex)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
@@ -402,11 +386,10 @@ readRepoIndex logger repoCtxt repo idxState =
         checkRepoIndexState logger repo idxState (isiHeadTime isi)
         pure ret
   where
-    mkAvailablePackage (NormalPackage pkgid pkgdesc pkgtxt _) =
+    mkAvailablePackage (NormalPackage pkgid model pkgtxt _) =
         SourcePackage
             { srcpkgPackageId = pkgid
-            , srcpkgModel = indexPackage pkgid (BS.toStrict pkgtxt)
-            , srcpkgDescription = pkgdesc
+            , srcpkgModel = model
             , srcpkgSource = RepoTarballPackage repo pkgid
             , srcpkgDescrOverride = Just pkgtxt
             }
@@ -493,10 +476,10 @@ localNoIndex _ = False
 -- Reading the index file
 --
 
--- | An index entry: a package, with its @.cabal@ file and the block of the
--- index tarball it came from.
+-- | An index entry: a package, its package model and its @.cabal@ file,
+-- and the block of the index tarball it came from.
 data PackageEntry
-    = NormalPackage PackageId GenericPackageDescription ByteString BlockNo
+    = NormalPackage PackageId Model.Package ByteString BlockNo
 
 
 ------------------------------------------------------------------------
@@ -695,8 +678,9 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
                     return Nothing
             Just pkgid | cabalPath `Set.member` contentSet -> do
                 contents <- BSS.readFile (localDir </> cabalPath)
-                for (parseGenericPackageDescriptionMaybe contents) $ \gpd ->
-                    return (CacheGPD (desugarBuildTools gpd) contents)
+                return $ case parsePackage contents of
+                    Success model -> Just (CachePackage model contents)
+                    Failure _ -> Nothing
               where
                 cabalPath = prettyShow pkgid ++ ".cabal"
             Just pkgId -> do
@@ -717,18 +701,18 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
                     Just ce -> return (Just ce)
                     Nothing -> dieWithException $ CannotReadCabalFile expectFilename tarFile
 
-    let (prefs, gpds) =
+    let (prefs, models) =
             partitionEithers $
                 map
                     ( \case
                         NoIndexCachePreference deps -> Left deps
-                        CacheGPD gpd _ -> Right gpd
+                        CachePackage model _ -> Right model
                     )
                     entries
 
     logDebug logger $ "Entries in file+noindex repository " ++ unRepoName name
-    for_ gpds $ \gpd ->
-        logDebug logger $ "- " ++ prettyShow (package $ Distribution.PackageDescription.packageDescription gpd)
+    for_ models $ \model ->
+        logDebug logger $ "- " ++ prettyShow (modelPackageId model)
     unless (null prefs) $ do
         logDebug logger $ "Preferred versions in file+noindex repository " ++ unRepoName name
         for_ (concat prefs) $ \pref ->
@@ -774,26 +758,15 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
                     else case Tar.entryContent entry of
                         Tar.NormalFile contents _fileSize -> do
                             let bytes = BS.toStrict contents
-                            maybePackageDescription ::
-                                Either CabalFileParseError GenericPackageDescription <-
-                                -- Warnings while parsing `.cabal` files are only shown in
-                                -- verbose mode because people are allowed to upload packages
-                                -- with warnings to Hackage (and we may _add_ warnings by
-                                -- shipping new versions of Cabal). You probably don't care
-                                -- if there's a warning in some random package in your
-                                -- transitive dependency tree, as long as it's not causing
-                                -- issues. If it is causing issues, you can add `-v` to see
-                                -- the warnings!
-                                try $ readSourcePackageCabalFile' (logDebug logger) expectFilename bytes
-                            case maybePackageDescription of
-                                Left exception -> do
-                                    -- Here we show the _failure_ to parse the `.cabal` file as
+                            case parsePackage bytes of
+                                Failure errors -> do
+                                    -- Here we show the _failure_ to read the `.cabal` file as
                                     -- a warning. This will impact which versions/packages are
                                     -- available in your index, so users should know!
-                                    logWarn logger $ "In " <> tarFile <> ": " <> displayException exception
+                                    logWarn logger $ "In " <> tarFile <> ": " <> displayException (PackageFileError expectFilename errors)
                                     pure Nothing
-                                Right genericPackageDescription ->
-                                    pure $ Just $ CacheGPD genericPackageDescription bytes
+                                Success model ->
+                                    pure $ Just $ CachePackage model bytes
                         _ -> pure Nothing
 -- | Read package data from a repository.
 -- Throws IOException if any arise while accessing the index
@@ -850,9 +823,8 @@ packageNoIndexFromCache mkPkg cache = do
     packageListFromNoIndexCache = foldr go mempty (noIndexCacheEntries cache)
 
     go :: NoIndexCacheEntry -> ([pkg], [Dependency]) -> ([pkg], [Dependency])
-    go (CacheGPD gpd bs) (pkgs, prefs) =
-        let pkgId = package $ Distribution.PackageDescription.packageDescription gpd
-         in (mkPkg (NormalPackage pkgId gpd (BS.fromStrict bs) 0) : pkgs, prefs)
+    go (CachePackage model bs) (pkgs, prefs) =
+        (mkPkg (NormalPackage (modelPackageId model) model (BS.fromStrict bs) 0) : pkgs, prefs)
     go (NoIndexCachePreference deps) (pkgs, prefs) =
         (pkgs, deps ++ prefs)
 
@@ -880,60 +852,21 @@ packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty mempty cacheEntri
         -- The magic here is that we use lazy IO to read the .cabal file
         -- from the index tarball if it turns out that we need it.
         -- Most of the time we only need the package id.
-        ~(pkg, pkgtxt) <- unsafeInterleaveIO (readIndexEntry hnd pkgid blockno)
+        pkgtxt <- unsafeInterleaveIO (readIndexEntry hnd blockno)
 
-        let srcpkg = mkPkg (NormalPackage pkgid pkg pkgtxt blockno)
+        let srcpkg = mkPkg (NormalPackage pkgid (indexPackage pkgid (BS.toStrict pkgtxt)) pkgtxt blockno)
         accum (Map.insert pkgid srcpkg srcpkgs) prefs (Map.insert pkgid blockno blocks) entries
     accum srcpkgs prefs blocks (CachePreference pref@(Dependency pn _ _) _ _ : entries) =
         accum srcpkgs (Map.insert pn pref prefs) blocks entries
 
--- | One release's @.cabal@ file, at its block in the index tarball: its
--- description and its bytes. A file of a newer spec version than this
--- parser reads is a placeholder that names it, as cabal-install's is. The
--- bytes are read here; the description is parsed when it is read, and a
--- file it cannot read at all is an error then.
-readIndexEntry :: Handle -> PackageIdentifier -> BlockNo -> IO (GenericPackageDescription, ByteString)
-readIndexEntry hnd pkgid blockno = do
-    pkgtxt <- getEntryContent
-    return (readPackageDescription pkgtxt, pkgtxt)
-  where
-    getEntryContent :: IO ByteString
-    getEntryContent = do
-        entry <- Tar.hReadEntry hnd blockno
-        case Tar.entryContent entry of
-            Tar.NormalFile content _size -> return content
-            _ -> interror "unexpected tar entry type"
-
-    readPackageDescription :: ByteString -> GenericPackageDescription
-    readPackageDescription content =
-        case snd $ PackageDesc.Parse.runParseResult $ parseGenericPackageDescription $ BS.toStrict content of
-            Right gpd -> desugarBuildTools gpd
-            Left (Just specVer, _) | specVer >= mkVersion [2, 2] -> dummyPackageDescription specVer
-            Left _ -> throw (InternalError "failed to parse .cabal file")
-
-    dummyPackageDescription :: Version -> GenericPackageDescription
-    dummyPackageDescription specVer =
-        GenericPackageDescription
-            { packageDescription =
-                emptyPackageDescription
-                    { package = pkgid
-                    , synopsis = dummySynopsis
-                    }
-            , gpdScannedVersion = Just specVer -- tells index scanner to skip this file.
-            , genPackageFlags = []
-            , condLibrary = Nothing
-            , condSubLibraries = []
-            , condForeignLibs = []
-            , condExecutables = []
-            , condTestSuites = []
-            , condBenchmarks = []
-            }
-
-    dummySynopsis = "<could not be parsed due to unsupported CABAL spec-version>"
-
-    interror :: String -> IO a
-    interror msg =
-        dieWithException $ InternalError msg
+-- | One release's @.cabal@ file, at its block in the index tarball. Its
+-- package model is 'indexPackage' of the bytes.
+readIndexEntry :: Handle -> BlockNo -> IO ByteString
+readIndexEntry hnd blockno = do
+    entry <- Tar.hReadEntry hnd blockno
+    case Tar.entryContent entry of
+        Tar.NormalFile content _size -> return content
+        _ -> dieWithException $ InternalError "unexpected tar entry type"
 
 ------------------------------------------------------------------------
 -- Index cache data structure --
@@ -1110,7 +1043,7 @@ data IndexCacheEntry
     deriving (Eq, Generic, Show)
 
 data NoIndexCacheEntry
-    = CacheGPD GenericPackageDescription !BSS.ByteString
+    = CachePackage Model.Package !BSS.ByteString
     | NoIndexCachePreference [Dependency]
     deriving (Eq, Generic, Show)
 
@@ -1136,7 +1069,7 @@ instance Structured NoIndexCache
 
 -- | We need to save only .cabal file contents
 instance Binary NoIndexCacheEntry where
-    put (CacheGPD _ bs) = do
+    put (CachePackage _ bs) = do
         put (0 :: Word8)
         put bs
     put (NoIndexCachePreference dep) = do
@@ -1148,9 +1081,9 @@ instance Binary NoIndexCacheEntry where
         case t of
             0 -> do
                 bs <- get
-                case parseGenericPackageDescriptionMaybe bs of
-                    Just gpd -> return (CacheGPD (desugarBuildTools gpd) bs)
-                    Nothing -> fail "Failed to parse GPD"
+                case parsePackage bs of
+                    Success model -> return (CachePackage model bs)
+                    Failure _ -> fail "Failed to parse the .cabal file"
             1 -> do
                 NoIndexCachePreference <$> get
             _ -> fail "Failed to parse NoIndexCacheEntry"

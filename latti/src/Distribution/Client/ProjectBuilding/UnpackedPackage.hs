@@ -86,9 +86,9 @@ import Latti.Analysis
 -- package are applied, and the unit's path is prepended: those
 -- executables' directories, then @extra-prog-path@, for a program that
 -- runs another. Nothing is searched for or run here but what the
--- package requires and the plan does not build: what "Latti.BuildTools"
--- left in @build-tools@, a program on the PATH, which must be found, or
--- the build fails here.
+-- package requires and the plan does not build: what the package model
+-- leaves in @build-tools@ (a legacy entry that names no executable), a
+-- program on the PATH, which must be found, or the build fails here.
 --
 -- The programs run with the environment latti has. cabal-install also
 -- puts the unit's path and the data directories of the plan's inplace
@@ -110,7 +110,7 @@ unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = 
 
     -- Cabal's configure required these; 'requiredBuildTools' in
     -- 'Distribution.Simple.Configure.configurePackage'. What is left in
-    -- @build-tools@ after "Latti.BuildTools" is a program on the PATH.
+    -- @build-tools@ in the package model's reading is a program on the PATH.
     requiredBuildTools :: [LegacyExeDependency]
     requiredBuildTools = do
         bi <- PD.enabledBuildInfos pkgDescr (elabEnabledSpec pkg)

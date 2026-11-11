@@ -78,7 +78,6 @@ import Distribution.Package (
     packageName,
  )
 import qualified Distribution.PackageDescription as PD
-import qualified Distribution.PackageDescription.Configuration as PD
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as InstalledPackageIndex
 import Distribution.System (
@@ -208,36 +207,14 @@ removeBounds relKind relDeps params =
     sourcePkgIndex' :: PackageIndex.PackageIndex (SourcePackage PackageLocation)
     sourcePkgIndex' = relaxDeps <$> depResolverSourcePkgIndex params
 
-    -- The model and the description are relaxed alike, so that they stay
-    -- in step: the solver reads one and readers the other.
     relaxDeps :: SourcePackage PackageLocation -> SourcePackage PackageLocation
     relaxDeps srcPkg =
-        srcPkg
-            { srcpkgModel = relaxModelDeps relKind relDeps (srcpkgPackageId srcPkg) (srcpkgModel srcPkg)
-            , srcpkgDescription = relaxPackageDeps relKind relDeps (srcpkgPackageId srcPkg) (srcpkgDescription srcPkg)
-            }
+        srcPkg{srcpkgModel = relaxModelDeps relKind relDeps (srcpkgPackageId srcPkg) (srcpkgModel srcPkg)}
 
--- | Relax the dependencies of this package if needed.
---
--- Helper function used by 'removeBounds'
-relaxPackageDeps ::
-    RelaxKind ->
-    RelaxDeps ->
-    PackageId ->
-    PD.GenericPackageDescription ->
-    PD.GenericPackageDescription
-relaxPackageDeps _ rd _ gpd | not (isRelaxDeps rd) = gpd -- subsumed by no-op case in 'removeBounds'
-relaxPackageDeps relKind rd pid gpd = PD.transformAllBuildDepends relax gpd
-  where
-    relaxFor = relaxation rd pid
-    relax :: Dependency -> Dependency
-    relax d@(Dependency depName verRange cs) = case relaxFor depName of
-        Just relMod -> Dependency depName (removeBound relKind relMod verRange) cs
-        Nothing -> d
-
--- | 'relaxPackageDeps' over the package model ("Latti.Relax").
+-- | Relax the dependencies of this release's model if needed
+-- ("Latti.Relax"), as cabal-install relaxes its description.
 relaxModelDeps :: RelaxKind -> RelaxDeps -> PackageId -> Model.Package -> Model.Package
-relaxModelDeps _ rd _ pkg | not (isRelaxDeps rd) = pkg
+relaxModelDeps _ rd _ pkg | not (isRelaxDeps rd) = pkg -- subsumed by no-op case in 'removeBounds'
 relaxModelDeps relKind rd pid pkg = Relax.relaxDependencies bound (fmap form . relaxFor . cabalPackageName) pkg
   where
     relaxFor = relaxation rd pid
@@ -276,12 +253,12 @@ relaxation (RelaxDepsSome depsToRelax0) thisPkgId = relaxSome
             Just relMod
         | otherwise = Map.lookup (RelaxDepSubjectPkg depName) depsToRelax
 
--- | Whether 'relaxPackageDeps' may rewrite the description of this release:
+-- | Whether 'relaxModelDeps' may rewrite the dependencies of this release:
 -- under @all@, under an entry not scoped to a package, or under one scoped to
 -- this package or this release. Whether the release depends on the entry's
--- subject is not looked at, since that needs its description, so an answer of
+-- subject is not looked at, since that needs its model, so an answer of
 -- 'True' may be a rewrite that changes nothing. The derived index
--- ("Latti.DerivedIndex") holds the descriptions as their authors wrote them,
+-- ("Latti.DerivedIndex") holds the dependencies as their authors wrote them,
 -- and answers only where this is 'False'.
 relaxesPackage :: RelaxDeps -> PackageId -> Bool
 relaxesPackage rd _ | not (isRelaxDeps rd) = False
@@ -292,13 +269,6 @@ relaxesPackage (RelaxDepsSome deps) pid = any inScope deps
         RelaxDepScopeAll -> True
         RelaxDepScopePackage p0 -> p0 == packageName pid
         RelaxDepScopePackageId p0 -> p0 == pid
-
--- | Internal helper for 'relaxPackageDeps'
-removeBound :: RelaxKind -> RelaxDepMod -> VersionRange -> VersionRange
-removeBound RelaxLower RelaxDepModNone = removeLowerBound
-removeBound RelaxUpper RelaxDepModNone = removeUpperBound
-removeBound RelaxLower RelaxDepModCaret = transformCaretLower
-removeBound RelaxUpper RelaxDepModCaret = transformCaretUpper
 
 -- | A basic solver policy on which all others are built: the constraints
 -- the package specifiers carry, and the specific source packages among

@@ -109,8 +109,9 @@ setupNamespace configured = case setupBuildInfo configured of
 -- | The namespace a package's build tools are resolved in: the tools of
 -- its components that are buildable and enabled once it is configured
 -- (the description given, and the components requested), less its own
--- executables. Legacy @build-tools@ are among them, rewritten as the
--- description was read ("Latti.BuildTools"). 'Nothing' when there are none.
+-- executables. Legacy @build-tools@ are among them, as the package model
+-- reads them: an entry that names an executable is in
+-- @build-tool-depends@. 'Nothing' when there are none.
 toolsNamespace :: PackageDescription -> ComponentRequestedSpec -> Maybe Namespace
 toolsNamespace configured enabled =
     case tools of

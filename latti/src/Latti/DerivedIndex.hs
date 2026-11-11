@@ -6,10 +6,12 @@
 -- its index cache lists, so the store holds each revision for good and any
 -- index state a lock pins finds its releases there. A solve then reads a
 -- release's stored form instead of parsing its @.cabal@, where the store has
--- it and the description the solver would otherwise read is the index's own.
+-- it and the dependencies the solver would otherwise read are the index's
+-- own.
 --
 -- The store is a cache: an update that cannot extend it warns and goes on, and
--- a solve that finds nothing there parses the @.cabal@ file.
+-- a solve that finds nothing there reads the release's package model
+-- ("Latti.Package.Solver").
 module Latti.DerivedIndex (
     extendDerivedIndex,
     StoredLookup (..),
@@ -36,7 +38,6 @@ import Text.Printf (printf)
 
 import qualified Codec.Archive.Tar as Tar
 import qualified Codec.Archive.Tar.Index as Tar
-import Distribution.PackageDescription.Flat (parseGenericPackageDescriptionMaybe)
 import Distribution.Types.PackageId (PackageIdentifier (..))
 
 import Distribution.Client.IndexUtils (Cache (..), Index (..), IndexCacheEntry (..), cacheFile, indexFile, readIndexCache)
@@ -46,7 +47,8 @@ import Distribution.Client.Types.SourcePackageDb (SourcePackageDb (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Latti.Hackage.Store (StorePaths (..), StoreReader (..), extendStore, openStore, storeFormatVersion, storePaths)
 import Latti.Logger (Logger, logInfo, logWarn)
-import PubGrub.Cabal.Flatten (StoredRelease, toStored)
+import Latti.DerivedIndex.Reduce (reduce)
+import PubGrub.Cabal.Flatten (StoredRelease)
 
 -- | Extend the derived index beside a repository's index tarball with every
 -- @.cabal@ revision the index cache lists, parsing on every processor.
@@ -124,12 +126,6 @@ entryBytes h blk = do
         Tar.NormalFile content _ -> BL.toStrict content
         _ -> BS.empty
 
--- | Parsed as the index reader parses it ("Distribution.Client.IndexUtils"),
--- and reduced. A file that does not parse is left out of the store, and the
--- solve that needs it gets what the index reader makes of it.
-reduce :: BS.ByteString -> Maybe StoredRelease
-reduce = fmap toStored . parseGenericPackageDescriptionMaybe
-
 -- | Run with a capability per processor, as the extension parses in parallel,
 -- and put the count back afterwards.
 onEveryProcessor :: IO a -> IO a
@@ -149,7 +145,7 @@ data StoredLookup = StoredLookup
 -- | Look releases up in each repository's derived index, by the block of the
 -- revision the source package database holds.
 --
--- The predicate says which releases may have had their descriptions rewritten
+-- The predicate says which releases may have had their dependencies rewritten
 -- after the index was read: @allow-newer@ and @allow-older@ relax bounds
 -- (@Distribution.Client.Dependency.relaxesPackage@), and a stored release has
 -- the bounds its author wrote. Those are never looked up. A package given

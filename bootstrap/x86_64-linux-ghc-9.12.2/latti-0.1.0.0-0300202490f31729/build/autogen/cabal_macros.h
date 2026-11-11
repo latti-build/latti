@@ -90,16 +90,6 @@
   (major1) == 0 && (major2) <  12 || \
   (major1) == 0 && (major2) == 12 && (minor) <= 2)
 #endif /* MIN_VERSION_bytestring */
-/* package cabal-parsing-description-0.1.0.0 */
-#ifndef VERSION_cabal_parsing_description
-#define VERSION_cabal_parsing_description "0.1.0.0"
-#endif /* VERSION_cabal_parsing_description */
-#ifndef MIN_VERSION_cabal_parsing_description
-#define MIN_VERSION_cabal_parsing_description(major1,major2,minor) (\
-  (major1) <  0 || \
-  (major1) == 0 && (major2) <  1 || \
-  (major1) == 0 && (major2) == 1 && (minor) <= 0)
-#endif /* MIN_VERSION_cabal_parsing_description */
 /* package co-log-core-0.3.2.7 */
 #ifndef VERSION_co_log_core
 #define VERSION_co_log_core "0.3.2.7"
@@ -170,6 +160,16 @@
   (major1) == 0 && (major2) <  6 || \
   (major1) == 0 && (major2) == 6 && (minor) <= 4)
 #endif /* MIN_VERSION_hackage_security */
+/* package latti-0.1.0.0 */
+#ifndef VERSION_latti
+#define VERSION_latti "0.1.0.0"
+#endif /* VERSION_latti */
+#ifndef MIN_VERSION_latti
+#define MIN_VERSION_latti(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  1 || \
+  (major1) == 0 && (major2) == 1 && (minor) <= 0)
+#endif /* MIN_VERSION_latti */
 /* package latti-engine-0.1.0.0 */
 #ifndef VERSION_latti_engine
 #define VERSION_latti_engine "0.1.0.0"
@@ -433,10 +433,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-a213f68a98507333"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-0300202490f31729"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-a213f68a98507333"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-0300202490f31729"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

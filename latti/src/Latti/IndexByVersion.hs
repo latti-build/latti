@@ -306,16 +306,14 @@ pinnedSourcePackages logger repoCtxt totalState pids = do
                 _ <- evaluate (length chosen)
                 packages <- withBinaryFile (indexFile index) ReadMode $ \h ->
                     for chosen $ \(pid, blk) -> do
-                        (description, text) <- readIndexEntry h pid blk
+                        text <- readIndexEntry h blk
                         -- The model of a pinned release is read now, as
-                        -- the plan reads it; the description when a reader
-                        -- asks for it.
+                        -- the plan reads it.
                         model <- evaluate (indexPackage pid (BL.toStrict text))
                         pure
                             SourcePackage
                                 { srcpkgPackageId = pid
                                 , srcpkgModel = model
-                                , srcpkgDescription = description
                                 , srcpkgSource = RepoTarballPackage repo pid
                                 , srcpkgDescrOverride = Just text
                                 }

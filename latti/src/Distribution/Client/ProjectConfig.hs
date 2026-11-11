@@ -19,10 +19,6 @@
 --   are not supported.
 -- * A workspace package's @.cabal@ file is read into the package model
 --   ("Latti.Package.Read"), which reports its errors and its one warning.
---   Its 'GenericPackageDescription', for the readers that still take one,
---   is parsed when one asks, by this repository's own parser,
---   "Distribution.PackageDescription.Flat", which produces the same one as
---   @Cabal-syntax@'s on all of Hackage.
 module Distribution.Client.ProjectConfig (
     -- * Types for project config
     ProjectConfig (..),
@@ -39,9 +35,6 @@ module Distribution.Client.ProjectConfig (
     -- * Project config files
     readProjectConfig,
     defaultProjectConfig,
-    readSourcePackageCabalFile,
-    readSourcePackageCabalFile',
-    CabalFileParseError (..),
 
     -- * Packages within projects
     ProjectPackageLocation (..),
@@ -63,9 +56,8 @@ module Distribution.Client.ProjectConfig (
 
 ) where
 
-import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
+import Distribution.Parsec ( simpleParsec )
 import Distribution.Pretty (prettyShow)
-import Latti.BuildTools (desugarBuildTools)
 import Latti.Logger (Logger)
 import Latti.Package.Read (modelPackageId, readWorkspacePackage)
 
@@ -75,7 +67,6 @@ import Distribution.Client.DistDirLayout (
     ProjectRoot (..),
     defaultProjectFile,
  )
-import Distribution.Client.Errors.Parser
 import Distribution.Client.GlobalFlags (
     RepoContext (..),
     withRepoContext',
@@ -97,12 +88,7 @@ import Distribution.Client.UserConstraint (
 import Distribution.Client.Utils (
     determineNumJobs,
  )
-import Distribution.Fields.ParseResult
 import Distribution.Package
-import Distribution.PackageDescription.Flat (
-    parseGenericPackageDescription,
- )
-import Distribution.Parsec.Source
 import Distribution.Simple.Compiler (
     Compiler,
     CompilerFlavor (GHC),
@@ -137,9 +123,6 @@ import Distribution.Solver.Types.SourcePackage
 import Distribution.System (
     Platform,
  )
-import Distribution.Types.GenericPackageDescription (
-    GenericPackageDescription,
- )
 import Distribution.Types.PackageVersionConstraint (
     PackageVersionConstraint (..),
  )
@@ -166,7 +149,7 @@ import System.Directory (
  )
 import System.FilePath
 
-import Control.Exception (Exception (..), throw, throwIO)
+import Control.Exception (Exception (..), throwIO)
 import Control.Monad (unless)
 import Data.List (intercalate, sort)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -694,49 +677,9 @@ readSourcePackageLocalDirectory logger root dir cabalFile = do
             SourcePackage
                 { srcpkgPackageId = modelPackageId model
                 , srcpkgModel = model
-                , srcpkgDescription = readSourcePackageCabalFile cabalFile content
                 , srcpkgSource = LocalUnpackedPackage (root </> dir)
                 , srcpkgDescrOverride = Nothing
                 }
-
--- | A workspace package's description, as @Cabal-syntax@ reads it, with its
--- legacy @build-tools@ rewritten ("Latti.BuildTools"). The package model
--- is what reads the file and reports on it ("Latti.Package.Read"): this is
--- parsed only when a reader asks for it, with no warnings, and is a
--- 'CabalFileParseError' then if @Cabal-syntax@ cannot read a file the model
--- reads.
-readSourcePackageCabalFile ::
-    FilePath ->
-    BS.ByteString ->
-    GenericPackageDescription
-readSourcePackageCabalFile pkgfilename content =
-    case runParseResult (withSource (PCabalFile (pkgfilename, content)) $ parseGenericPackageDescription content) of
-        (_, Right pkg) -> desugarBuildTools pkg
-        (warnings, Left (mspecVersion, errors)) ->
-            throw $ CabalFileParseError pkgfilename content errors mspecVersion warnings
-
--- | A @.cabal@ file of a local repository without an index: its
--- description, its warnings given to the @warn@ function, and a
--- 'CabalFileParseError' if it cannot be read.
-readSourcePackageCabalFile' ::
-    (String -> IO ()) ->
-    FilePath ->
-    BS.ByteString ->
-    IO GenericPackageDescription
-readSourcePackageCabalFile' logWarnings pkgfilename content =
-    case runParseResult (withSource (PCabalFile (pkgfilename, content)) $ parseGenericPackageDescription content) of
-        (warnings, Right pkg) -> do
-            unless (null warnings) $
-                logWarnings (formatWarnings . map (fmap renderCabalFileSource) $ warnings)
-            return (desugarBuildTools pkg)
-        (warnings, Left (mspecVersion, errors)) ->
-            throwIO $ CabalFileParseError pkgfilename content errors mspecVersion warnings
-  where
-    formatWarnings warnings =
-        "The package description file "
-            ++ pkgfilename
-            ++ " has warnings: "
-            ++ unlines (map showPWarningWithSource warnings)
 
 ---------------------------------------------
 -- Checking configuration sanity

@@ -3,8 +3,8 @@
 -- | The check of "Latti.PackageDescription": every @.cabal@ file of a
 -- corpus configured by the package model and rendered as Cabal's
 -- 'PackageDescription', against what @finalizePD@ makes of
--- @Cabal-syntax@'s reading of the same file, as latti reads it (with the
--- legacy @build-tools@ rewritten, "Latti.BuildTools"), for several
+-- @Cabal-syntax@'s reading of the same file with the legacy @build-tools@
+-- rewritten as the model reads them ("DesugarBuildTools"), for several
 -- platforms, compilers and flag assignments. Every field the model holds
 -- is compared, in order: components, modules and dependencies.
 --
@@ -47,7 +47,7 @@ import Distribution.Utils.Generic (toUTF8BS)
 import Distribution.Utils.Path (SymbolicPathX, getSymbolicPath, unsafeMakeSymbolicPath)
 import qualified Distribution.Version as C
 
-import Latti.BuildTools (desugarBuildTools)
+import DesugarBuildTools (desugarBuildTools)
 import Latti.Lock (HackagePin (..), Lock (..), LockedPackage (..), LockedSource (..), parseLock, sha256)
 import Latti.Package
 import Latti.Package.Configure (ConfigureError (..), Validation (..))
@@ -360,7 +360,7 @@ describe pd =
         [ ("buildable", show (C.buildable bi))
         , ("build-tool-depends", show (C.buildToolDepends bi))
         , -- What the legacy field names that is no executable: what
-          -- Latti.BuildTools leaves there.
+          -- DesugarBuildTools leaves there.
           ("build-tools", show (C.buildTools bi))
         , ("cpp-options", show (C.cppOptions bi))
         , ("asm-options", show (C.asmOptions bi))

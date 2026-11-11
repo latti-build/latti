@@ -1,6 +1,7 @@
--- | Tests for "Latti.BuildTools": one case per way a legacy @build-tools@
--- entry is translated or kept, each a small @.cabal@ file parsed as latti
--- parses one. A case lists every 'BuildInfo' of the description, in the
+-- | Tests for "DesugarBuildTools", the rewrite description-differential
+-- applies to @Cabal-syntax@'s description to compare it with the package
+-- model's: one case per way a legacy @build-tools@ entry is translated or
+-- kept, each a small @.cabal@ file. A case lists every 'BuildInfo' of the description, in the
 -- order 'traverseBuildInfos' visits them (each component's tree, root
 -- first, then its branches), as its @build-tool-depends@ and @build-tools@
 -- after the rewrite.
@@ -14,7 +15,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.BuildInfo.Lens (traverseBuildInfos)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription)
-import Latti.BuildTools (desugarBuildTools)
+import DesugarBuildTools (desugarBuildTools)
 import System.Exit (exitFailure)
 
 main :: IO ()

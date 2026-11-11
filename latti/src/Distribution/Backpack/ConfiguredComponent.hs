@@ -221,7 +221,7 @@ toConfiguredComponent pkg_descr this_cid lib_dep_map exe_dep_map component = do
       , cn == CLibName LMainLibName
       ]
     -- We have to nub here, because 'buildToolDepends' may hold duplicates
-    -- once "Latti.BuildTools" has added @build-tools@ to it (see #4986).
+    -- once the package model has added @build-tools@ to it (see #4986).
     -- (NB: This is not needed for lib_deps,
     -- since those elaborate into includes, for which there explicitly
     -- may be multiple instances of a package)

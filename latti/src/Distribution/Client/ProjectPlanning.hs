@@ -369,7 +369,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
         -- ("Latti.IndexByVersion") finds them without reading the rest of
         -- the index. The plan is built from the source index the solver
         -- would have been given ('solverParams'), so that it holds the same
-        -- package descriptions (relaxed bounds). The whole index is read
+        -- package models (relaxed bounds). The whole index is read
         -- only to solve: with no lock, or around a lock that does not fit.
         --
         phaseRunSolver ::
@@ -1317,7 +1317,6 @@ solvedPackage
                 SourcePackage
                     { srcpkgPackageId = pkgid
                     , srcpkgModel = model
-                    , srcpkgDescription = gdesc
                     , srcpkgSource = srcloc
                     , srcpkgDescrOverride = descOverride
                     }
@@ -1329,7 +1328,6 @@ solvedPackage
         SolvedPackage
             { solvedPkgId = pkgid
             , solvedModel = model
-            , solvedGPkgDescription = gdesc
             , solvedDescriptionOverride = descOverride
             , solvedSourceLocation = srcloc
             , solvedSourceHash = Map.lookup pkgid (ectxSourceHashes ctx)

@@ -1,5 +1,6 @@
--- | The legacy @build-tools@ field, rewritten once, as a package
--- description enters latti.
+-- | The legacy @build-tools@ field of @Cabal-syntax@'s description,
+-- rewritten once, as the package model reads it ("Latti.Package"): what
+-- description-differential compares the model's rendering with.
 --
 -- @build-tools@ names a program; @build-tool-depends@ names an executable
 -- of a package. Cabal translates the one into the other wherever it reads
@@ -13,7 +14,7 @@
 -- * an entry that does not stays in 'buildTools', which from then on means
 --   only a program found on the @PATH@ at configure time, nothing to solve
 --   for or build.
-module Latti.BuildTools (
+module DesugarBuildTools (
     desugarBuildTools,
 ) where
 

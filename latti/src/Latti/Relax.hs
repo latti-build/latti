@@ -1,8 +1,8 @@
 -- | @allow-newer:@ and @allow-older:@ over the package model (DESIGN.md
 -- §4): a dependency's version range with its upper or its lower bound
--- dropped, as cabal-install drops it from @Cabal-syntax@'s description
--- ("Distribution.Client.Dependency", @relaxPackageDeps@), so that the
--- model and the description stay in step.
+-- dropped, as cabal-install's @relaxPackageDeps@ drops it from
+-- @Cabal-syntax@'s description, which the test suite @relax@ compares it
+-- with.
 --
 -- cabal drops a bound in one of two ways. An entry without @^@ drops the
 -- bound of the range's set of versions: the range is read as its
