@@ -20,6 +20,8 @@
 -- and no warnings.
 module Latti.Package.Parse
   ( parsePackage
+  , parseBuildInfo
+  , desugar
   ) where
 
 import Control.Applicative ((<|>))
@@ -103,6 +105,39 @@ lastValue name fields = listToMaybe (reverse [fieldValue ls | Field (Name _ n) l
 fieldValue :: [FieldLine ann] -> B.ByteString
 fieldValue [FieldLine _ line] = line
 fieldValue ls = B.intercalate "\n" [line | FieldLine _ line <- ls]
+
+-------------------------------------------------------------------------------
+-- A Configure package's .buildinfo
+-------------------------------------------------------------------------------
+
+-- | The @.buildinfo@ a Configure package's configure script writes
+-- (DESIGN.md §3), for that package. It is laid out as a file older than
+-- sections: the main library's build fields, then each @executable:@
+-- field starting an executable's, which run until the next. Every field
+-- of the latest @cabal-version@ is read, and nothing that is not a build
+-- field; a section is skipped, as cabal skips it.
+parseBuildInfo :: Package -> B.ByteString -> Either String BuildInfo
+parseBuildInfo pkg input = do
+  fields <- either (Left . show) (Right . fst) (Fields.readFields' input)
+  let (header, rest) = break isExecutable [(n, fieldValue ls) | Field (Name _ n) ls <- fields]
+  library <- if null header then Right Nothing else Just <$> buildFields scope Nothing header
+  BuildInfo library <$> executables rest
+  where
+    isExecutable (n, _) = n == "executable"
+    executables fields = case fields of
+      [] -> Right []
+      (_, value) : rest -> do
+        PackageName name <- maybe (Left ("malformed executable: " ++ B8.unpack value)) Right (packageNameValue value)
+        let (own, rest') = break isExecutable rest
+        fs <- buildFields scope Nothing own
+        ((ComponentName name, fs) :) <$> executables rest'
+    PackageName self = packageName pkg
+    scope =
+      Scope
+        { scopeSpec = latestSpec
+        , scopeSelf = self
+        , scopeExecutables = Set.fromList [n | Component (Executable (ComponentName n)) _ <- packageComponents pkg]
+        }
 
 -------------------------------------------------------------------------------
 -- Files without sections
@@ -205,6 +240,10 @@ specVersion input header = case scanned of
       UnionVersionRanges a b -> min (lowerBound a) (lowerBound b)
       IntersectVersionRanges a b -> max (lowerBound a) (lowerBound b)
     zero = Version [0]
+
+-- | The latest @cabal-version@ the parser knows.
+latestSpec :: SpecVersion
+latestSpec = SpecVersion [3, 18]
 
 -- | The version of the specification a @cabal-version@ stands for: the
 -- ones cabal names from 2.0, and below it the even minor version at or

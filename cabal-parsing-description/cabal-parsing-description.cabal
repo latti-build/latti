@@ -78,6 +78,7 @@ executable model-differential
         , directory
         , filepath
         , latti-package
+        , latti-parsing
 
 -- How often Hackage packages ask for incompatible things on different
 -- platforms or compilers: the evidence behind the lock decision in

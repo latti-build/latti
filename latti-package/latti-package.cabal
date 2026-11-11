@@ -26,8 +26,10 @@ library
     ghc-options:      -O2
     exposed-modules:
         Latti.Package
+        Latti.Package.Configure
         Latti.Package.Parse
         Latti.Package.Path
+        Latti.Package.Warning
     other-modules:
         Latti.Package.Condition
         Latti.Package.Value

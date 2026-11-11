@@ -52,6 +52,9 @@ module Latti.Package
   , Interface (..)
   , ModuleReexport (..)
   , BuildFields (..)
+
+    -- * A Configure package's @.buildinfo@
+  , BuildInfo (..)
   ) where
 
 import Data.ByteString.Short (ShortByteString)
@@ -340,6 +343,17 @@ data BuildFields = BuildFields
   , extraLibDirsStatic :: [SearchDir]
   , frameworks :: [ShortByteString]
   , extraFrameworkDirs :: [SearchDir]
+  }
+  deriving (Eq, Show)
+
+-- | What a Configure package's configure script writes,
+-- @<package>.buildinfo@ (DESIGN.md §3): build fields for the main library,
+-- and for executables by name. cabal joins them before a component's own,
+-- once that is configured, and to no other component.
+data BuildInfo = BuildInfo
+  { buildInfoLibrary :: Maybe BuildFields
+  , buildInfoExecutables :: [(ComponentName, BuildFields)]
+  -- ^ In the order of the file; an executable named twice has both.
   }
   deriving (Eq, Show)
 

@@ -10,13 +10,14 @@
 -- reads that the model refuses, or reads differently, is one.
 module Main (main) where
 
+import Control.Exception (ErrorCall (..), evaluate, try)
 import Control.Monad (forM_, unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Short as SBS
 import Data.IORef
-import Data.List (isInfixOf, isSuffixOf, sortOn)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sortOn, stripPrefix)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.Directory (doesDirectoryExist, listDirectory)
@@ -25,12 +26,17 @@ import System.Exit (exitFailure)
 import System.FilePath ((</>))
 
 import Distribution.CabalSpecVersion (cabalSpecToVersionDigits)
-import Distribution.Compiler (PerCompilerFlavor (..))
+import Distribution.Compiler (CompilerFlavor (GHC), PerCompilerFlavor (..))
 import qualified Distribution.Compat.NonEmptySet as NES
 import Distribution.Fields (ParseResult, runParseResult)
+import Distribution.FieldGrammar.Parsec (ParsecFieldGrammar, fieldGrammarKnownFieldList)
+import qualified Distribution.PackageDescription.FieldGrammar as G
+import Distribution.Parsec (PWarnType (PWTUnknownField), PWarning (..), PWarningWithSource (..))
+import qualified Distribution.Parsec.Position as CP
 import qualified Distribution.ModuleName as CM
 import qualified Distribution.PackageDescription as C
 import qualified Distribution.PackageDescription.Flat as Flat
+import Distribution.PackageDescription.Parsec (parseHookedBuildInfo)
 import Distribution.PackageDescription.Quirks (patchQuirks)
 import Distribution.Pretty (prettyShow)
 import qualified Distribution.Types.BuildInfo.Lens as L
@@ -38,26 +44,50 @@ import Distribution.Compat.Lens (view)
 import Distribution.Utils.Generic (toUTF8BS)
 import Distribution.Utils.Path (SymbolicPathX, getSymbolicPath)
 import qualified Distribution.Version as C
+import qualified Distribution.System as C
+import Distribution.Types.CondTree (simplifyCondTree)
 
 import Latti.Package
-import Latti.Package.Parse (parsePackage)
+import Latti.Fields.Field (Field (..), FieldLine (..), Name (..), SectionArg (..))
+import qualified Latti.Fields.Parser as Fields
+import Latti.Fields.Position (Position (..))
+import Latti.Package.Configure
+import Latti.Package.Parse (parseBuildInfo, parsePackage)
 import Latti.Package.Path (packagePath, searchDir, sourceFile)
+import Latti.Package.Warning (cabalFieldNames, unknownFields)
 
 main :: IO ()
 main = do
   args <- getArgs
-  entries <- case args of
-    ["--tar", f] -> tarEntries <$> BL.readFile f
-    [] -> putStrLn "usage: model-differential (--tar FILE | DIR-OR-FILE...)" >> exitFailure
-    roots -> do
-      files <- concat <$> mapM collect roots
+  unless (cabalFieldNames == knownFieldNames) $ do
+    putStrLn "the model's list of cabal's field names is not Cabal-syntax's:"
+    putStrLn ("  only the model's: " ++ show (Set.toList (cabalFieldNames `Set.difference` knownFieldNames)))
+    putStrLn ("  only Cabal-syntax's: " ++ show (Set.toList (knownFieldNames `Set.difference` cabalFieldNames)))
+    exitFailure
+  case args of
+    "--buildinfo" : rest -> do
+      entries <- case rest of
+        ["--tar", f] -> map (fmap asBuildInfo) . filter ((".cabal" `isSuffixOf`) . fst) . tarEntries <$> BL.readFile f
+        roots -> readAll ".buildinfo" roots
+      run (pure . compareBuildInfo) entries
+    ["--tar", f] -> run comparePackage . filter ((".cabal" `isSuffixOf`) . fst) . tarEntries =<< BL.readFile f
+    [] -> putStrLn "usage: model-differential [--buildinfo] (--tar FILE | DIR-OR-FILE...)" >> exitFailure
+    roots -> run comparePackage =<< readAll ".cabal" roots
+  where
+    readAll suffix roots = do
+      files <- concat <$> mapM (collect suffix) roots
       mapM (\f -> (,) f <$> B.readFile f) files
+
+-- | Each file compared, the disagreements shown, and a count of each
+-- verdict.
+run :: (B.ByteString -> IO (String, [String])) -> [(FilePath, B.ByteString)] -> IO ()
+run compareFile entries = do
   tally <- newIORef (Map.empty :: Map.Map String Int)
   shown <- newIORef (Map.empty :: Map.Map String Int)
-  forM_ [e | e@(n, _) <- entries, ".cabal" `isSuffixOf` n] $ \(name, bytes) -> do
-    let (verdict, detail) = compareOne bytes
+  forM_ entries $ \(name, bytes) -> do
+    (verdict, detail) <- compareFile bytes
     modifyIORef' tally (Map.insertWith (+) verdict 1)
-    when (verdict `elem` (pathRule : disagreements)) $ do
+    when (verdict `elem` (pathRule : mainRule : disagreements)) $ do
       n <- Map.findWithDefault 0 verdict <$> readIORef shown
       when (n < 12) $ do
         modifyIORef' shown (Map.insertWith (+) verdict 1)
@@ -68,36 +98,225 @@ main = do
   forM_ (Map.toList counts) $ \(v, n) -> putStrLn ("  " ++ v ++ ": " ++ show n)
   unless (all (`Map.notMember` counts) disagreements) exitFailure
 
+comparePackage :: B.ByteString -> IO (String, [String])
+comparePackage bytes =
+    case compareOne bytes of
+      (v, _, Just (gpd, pkg)) -> do
+        (v', d) <- compareConfigured gpd pkg
+        pure (if v' == "same" then v else v', d)
+      (v, d, Nothing) -> pure (v, d)
+
 disagreements :: [String]
-disagreements = ["DIFFERENT", "REFUSED BY THE MODEL"]
+disagreements = ["DIFFERENT", "REFUSED BY THE MODEL", "WARNED DIFFERENTLY", "CONFIGURED DIFFERENTLY", "NOT CONFIGURED BY THE MODEL"]
 
 -- | A file with a path to a source outside the package, which the model
 -- refuses by design (DESIGN.md §2): shown, and no disagreement.
 pathRule :: String
 pathRule = "refused by the model's path rule"
 
-compareOne :: B.ByteString -> (String, [String])
-compareOne bytes =
-  case (snd (runParseResult (Flat.parseGenericPackageDescription bytes :: ParseResult () C.GenericPackageDescription)), parsePackage bytes) of
+-- | A file whose @main-is@ is outside the package from every source
+-- directory, which configuring refuses (DESIGN.md §2): shown, and no
+-- disagreement.
+mainRule :: String
+mainRule = "configured: main-is outside the package"
+
+-- | The verdict, and both readings where they are the same, to configure.
+compareOne :: B.ByteString -> (String, [String], Maybe (C.GenericPackageDescription, Package))
+compareOne bytes = case compareRead bytes of
+  Left (v, d) -> (v, d, Nothing)
+  Right (warned, gpd, pkg) -> (if warned then warnedSame else "same", [], Just (gpd, pkg))
+
+-- | The same, and with a field no section of cabal's knows, which both
+-- warn about.
+warnedSame :: String
+warnedSame = "same, and both warn about a field cabal does not know"
+
+compareRead :: B.ByteString -> Either (String, [String]) (Bool, C.GenericPackageDescription, Package)
+compareRead bytes =
+  case (cabalResult, parsePackage bytes) of
     (Right gpd, Right pkg)
-      | expected == actual -> ("same", [])
+      | expected == actual, cabalUnknown == modelUnknown -> Right (not (null modelUnknown), gpd, pkg)
+      | expected == actual -> Left ("WARNED DIFFERENTLY", ["cabal: " ++ show cabalUnknown, "model: " ++ show modelUnknown])
       -- Read as written, and as cabal reads it once patched.
       | (True, patched) <- patchQuirks bytes
       , Right pkg' <- parsePackage patched
       , expected == normalise pkg' ->
-          ("patched by Cabal-syntax, read as written by the model", [])
-      | otherwise -> ("DIFFERENT", difference expected actual)
+          Left ("patched by Cabal-syntax, read as written by the model", [])
+      | otherwise -> Left ("DIFFERENT", difference expected actual)
       where
         expected = normalise (project gpd)
         actual = normalise pkg
+        -- cabal warns about a field its section does not know; the model
+        -- about one no section knows.
+        cabalUnknown =
+          [ (l, c, name)
+          | PWarning PWTUnknownField (CP.Position l c) msg <- map pwarning cabalWarnings
+          , Just quoted <- [stripPrefix "Unknown field: " msg]
+          , [(name, "")] <- [reads quoted]
+          , B8.pack name `Set.notMember` knownFieldNames
+          , not ("x-" `isPrefixOf` name)
+          ]
+        modelUnknown = case Fields.readFields bytes of
+          Left _ -> []
+          Right fields -> [(l, c, B8.unpack n) | Name (Position l c) n <- unknownFields fields]
     (Right _, Left err)
       -- A published file that Cabal-syntax reads only after patching it,
       -- by its checksum (Distribution.PackageDescription.Quirks).
-      | fst (patchQuirks bytes) -> ("patched by Cabal-syntax, refused by the model", [])
-      | "is outside the package" `isInfixOf` err -> (pathRule, [err])
-      | otherwise -> ("REFUSED BY THE MODEL", [take 300 err])
-    (Left _, Right _) -> ("refused by Cabal-syntax, read by the model", [])
-    (Left _, Left _) -> ("refused by both", [])
+      | fst (patchQuirks bytes) -> Left ("patched by Cabal-syntax, refused by the model", [])
+      | "is outside the package" `isInfixOf` err -> Left (pathRule, [err])
+      | otherwise -> Left ("REFUSED BY THE MODEL", [take 300 err])
+    (Left _, Right _) -> Left ("refused by Cabal-syntax, read by the model", [])
+    (Left _, Left _) -> Left ("refused by both", [])
+  where
+    (cabalWarnings, cabalResult) = runParseResult (Flat.parseGenericPackageDescription bytes :: ParseResult () C.GenericPackageDescription)
+
+-- | Every field name of Cabal-syntax's grammars, and @import@, which
+-- cabal reads outside them.
+knownFieldNames :: Set.Set B.ByteString
+knownFieldNames =
+  Set.fromList $
+    "import"
+      : concat
+        [ known G.packageDescriptionFieldGrammar
+        , known (G.libraryFieldGrammar C.LMainLibName)
+        , known (G.libraryFieldGrammar (C.LSubLibName n))
+        , known (G.foreignLibFieldGrammar n)
+        , known (G.executableFieldGrammar n)
+        , known G.testSuiteFieldGrammar
+        , known G.benchmarkFieldGrammar
+        , known (G.flagFieldGrammar (C.mkFlagName "x"))
+        , known (G.sourceRepoFieldGrammar C.RepoHead)
+        , known (G.setupBInfoFieldGrammar False)
+        , known G.buildInfoFieldGrammar
+        ]
+  where
+    n = C.mkUnqualComponentName "x"
+    known :: ParsecFieldGrammar s a -> [B.ByteString]
+    known = fieldGrammarKnownFieldList
+
+-------------------------------------------------------------------------------
+-- Configuring
+-------------------------------------------------------------------------------
+
+-- | Each component configured by the model and by cabal's walk of its
+-- conditional tree ('simplifyCondTree', the step of cabal's
+-- @finalizePD@ that picks the blocks), in each environment, with the
+-- source directory cabal fills in where none is named.
+--
+-- cabal refuses to join two blocks that give an executable different
+-- @main-is@ values; the model takes the later, and such a file is no
+-- disagreement.
+compareConfigured :: C.GenericPackageDescription -> Package -> IO (String, [String])
+compareConfigured gpd pkg = go environments
+  where
+    go [] = pure ("same", [])
+    go ((platform, compiler, negated) : rest) = do
+      let flags = (if negated then Map.map not else id) (defaultFlags pkg)
+          env =
+            Environment
+              { environmentOS = text (prettyShow os)
+              , environmentArch = text (prettyShow arch)
+              , environmentCompiler = "ghc"
+              , environmentCompilerVersion = version compiler
+              , environmentFlags = flags
+              }
+          C.Platform arch os = platform
+          cabalEnv v = case v of
+            C.OS o -> Right (o == os)
+            C.Arch a -> Right (a == arch)
+            C.Impl c r -> Right (c == GHC && compiler `C.withinRange` r)
+            C.PackageFlag f -> maybe (Left v) Right (Map.lookup (FlagName (text (C.unFlagName f))) flags)
+          expected = [(kind, samePaths (fill (normaliseFields spec (configured cabalEnv)))) | (kind, _, configured) <- cabalComponents gpd]
+          actual = [(componentKind c, samePaths . normaliseFields spec . configuredFields <$> configure env c) | c <- packageComponents pkg]
+          label = prettyShow platform ++ " " ++ prettyShow compiler ++ (if negated then " flags negated" else " default flags")
+      cabal <- try (evaluate (length (show expected)))
+      case cabal of
+        Left (ErrorCall e) -> pure ("configured: refused by cabal's join", [label, take 200 e])
+        Right _ -> case [(k, e) | (k, Left e) <- actual] of
+          (k, MainOutsidePackage f) : _ -> pure (mainRule, [show k ++ ": " ++ show f])
+          (k, e) : _ -> pure ("NOT CONFIGURED BY THE MODEL", [label, show k ++ ": " ++ show e])
+          []
+            | Map.fromList expected == Map.fromList [(k, fs) | (k, Right fs) <- actual] -> go rest
+            | otherwise ->
+                pure
+                  ( "CONFIGURED DIFFERENTLY"
+                  , label
+                      : take 6
+                        [ line
+                        | (k, Right m) <- actual
+                        , Just c <- [lookup k expected]
+                        , c /= m
+                        , line <- show k : fieldDifferences c m
+                        ]
+                  )
+    spec = packageSpecVersion pkg
+    -- cabal tells paths apart as written, the model in its form, where
+    -- @src@ and @src/@ are one (README): compared with repeats dropped.
+    samePaths fs =
+      fs
+        { hsSourceDirs = nubOrd (hsSourceDirs fs)
+        , cSources = nubOrd (cSources fs)
+        , cxxSources = nubOrd (cxxSources fs)
+        , asmSources = nubOrd (asmSources fs)
+        , cmmSources = nubOrd (cmmSources fs)
+        , includeDirs = nubOrd (includeDirs fs)
+        , extraLibDirs = nubOrd (extraLibDirs fs)
+        , extraLibDirsStatic = nubOrd (extraLibDirsStatic fs)
+        , extraFrameworkDirs = nubOrd (extraFrameworkDirs fs)
+        }
+    nubOrd :: Ord a => [a] -> [a]
+    nubOrd = step Set.empty
+      where
+        step _ [] = []
+        step seen (x : xs)
+          | x `Set.member` seen = step seen xs
+          | otherwise = x : step (Set.insert x seen) xs
+    fill fs
+      | null (hsSourceDirs fs) = fs{hsSourceDirs = [PackagePath []]}
+      | otherwise = fs
+
+-- | The fields in which two sets of build fields differ.
+fieldDifferences :: BuildFields -> BuildFields -> [String]
+fieldDifferences a b =
+  concat
+    [ ["  " ++ name ++ ": cabal " ++ take 400 (f a), "  " ++ replicate (length name) ' ' ++ "  model " ++ take 400 (f b)]
+    | (name, f) <- fields
+    , f a /= f b
+    ]
+  where
+    fields =
+      [ ("buildable", show . buildable), ("main-is", show . mainIs), ("type", show . interface)
+      , ("visibility", show . visibility), ("reexported-modules", show . reexportedModules)
+      , ("signatures", show . signatures), ("build-depends", show . buildDepends)
+      , ("build-tool-depends", show . buildToolDepends), ("pkgconfig-depends", show . pkgconfigDepends)
+      , ("mixins", show . mixins), ("exposed-modules", show . exposedModules)
+      , ("other-modules", show . otherModules), ("autogen-modules", show . autogenModules)
+      , ("virtual-modules", show . virtualModules), ("hs-source-dirs", show . hsSourceDirs)
+      , ("c-sources", show . cSources), ("cxx-sources", show . cxxSources), ("asm-sources", show . asmSources)
+      , ("cmm-sources", show . cmmSources), ("include-dirs", show . includeDirs), ("includes", show . includes)
+      , ("install-includes", show . installIncludes), ("autogen-includes", show . autogenIncludes)
+      , ("default-language", show . defaultLanguage), ("default-extensions", show . defaultExtensions)
+      , ("ghc-options", show . ghcOptions), ("ghc-prof-options", show . ghcProfOptions)
+      , ("ghc-shared-options", show . ghcSharedOptions), ("ghc-prof-shared-options", show . ghcProfSharedOptions)
+      , ("cpp-options", show . cppOptions), ("cc-options", show . ccOptions), ("cxx-options", show . cxxOptions)
+      , ("asm-options", show . asmOptions), ("cmm-options", show . cmmOptions), ("ld-options", show . ldOptions)
+      , ("hsc2hs-options", show . hsc2hsOptions), ("extra-libraries", show . extraLibraries)
+      , ("extra-libraries-static", show . extraLibrariesStatic), ("extra-ghci-libraries", show . extraGhciLibraries)
+      , ("extra-bundled-libraries", show . extraBundledLibraries), ("extra-library-flavours", show . extraLibraryFlavours)
+      , ("extra-dynamic-library-flavours", show . extraDynamicLibraryFlavours), ("extra-lib-dirs", show . extraLibDirs)
+      , ("extra-lib-dirs-static", show . extraLibDirsStatic), ("frameworks", show . frameworks)
+      , ("extra-framework-dirs", show . extraFrameworkDirs)
+      ]
+
+-- | The platforms and compilers configured for, and whether every flag
+-- is the opposite of its default.
+environments :: [(C.Platform, C.Version, Bool)]
+environments =
+  [ (C.Platform C.X86_64 C.Linux, C.mkVersion [9, 12, 2], False)
+  , (C.Platform C.X86_64 C.Windows, C.mkVersion [9, 6, 7], True)
+  , (C.Platform C.AArch64 C.OSX, C.mkVersion [8, 10, 7], False)
+  , (C.Platform C.I386 C.FreeBSD, C.mkVersion [7, 10, 3], True)
+  ]
 
 -- | Where two packages differ, shortly.
 difference :: Package -> Package -> [String]
@@ -138,11 +357,9 @@ normalise :: Package -> Package
 normalise pkg =
   pkg
     { packageComponents = map component (sortOn (rank . componentKind) (packageComponents pkg))
-    , packageSetupDepends = fmap (map dep) (packageSetupDepends pkg)
+    , packageSetupDepends = fmap (map dependencyForm) (packageSetupDepends pkg)
     }
   where
-    legacyPkgconfig = packageSpecVersion pkg < SpecVersion [3, 0]
-    dep (Dependency n r ls) = Dependency n (range r) ls
     rank :: ComponentKind -> Int
     rank kind = case kind of
       Library MainLibrary -> 0
@@ -150,13 +367,28 @@ normalise pkg =
       Executable _ -> 2
       TestSuite _ -> 3
       Benchmark _ -> 4
-    component c = c{componentBlocks = [Guarded (guard g) (fields fs) | Guarded g fs <- componentBlocks c]}
-    fields fs =
+    component c = c{componentBlocks = [Guarded (guard g) (normaliseFields (packageSpecVersion pkg) fs) | Guarded g fs <- componentBlocks c]}
+    guard c = case c of
+      Not x -> Not (guard x)
+      And x y -> And (guard x) (guard y)
+      Or x y -> Or (guard x) (guard y)
+      Impl comp r -> Impl comp (rangeForm r)
+      _ -> c
+
+dependencyForm :: Dependency -> Dependency
+dependencyForm (Dependency n r ls) = Dependency n (rangeForm r) ls
+
+-- | Build fields with what cabal does not keep taken out, for a file of
+-- this @cabal-version@.
+normaliseFields :: SpecVersion -> BuildFields -> BuildFields
+normaliseFields spec fs =
       fs
-        { buildDepends = map dep (buildDepends fs)
-        , buildToolDepends = [ExeDependency n e (range r) | ExeDependency n e r <- buildToolDepends fs]
+        { buildDepends = map dependencyForm (buildDepends fs)
+        , buildToolDepends = [ExeDependency n e (rangeForm r) | ExeDependency n e r <- buildToolDepends fs]
         , pkgconfigDepends = [PkgconfigDependency n (if legacyPkgconfig then intervals r else r) | PkgconfigDependency n r <- pkgconfigDepends fs]
         }
+  where
+    legacyPkgconfig = spec < SpecVersion [3, 0]
     intervals r = pkgconfigRange (C.versionRangeToPkgconfigVersionRange (cabalRange r))
     -- A range the model made from one of cabal's, back as cabal's.
     cabalRange r = case r of
@@ -169,19 +401,16 @@ normalise pkg =
       PcUnionVersionRanges x y -> C.unionVersionRanges (cabalRange x) (cabalRange y)
       PcIntersectVersionRanges x y -> C.intersectVersionRanges (cabalRange x) (cabalRange y)
     cabalVersion v = C.mkVersion (map (read . B8.unpack) (B8.split '.' (SBS.fromShort v)))
-    guard c = case c of
-      Not x -> Not (guard x)
-      And x y -> And (guard x) (guard y)
-      Or x y -> Or (guard x) (guard y)
-      Impl comp r -> Impl comp (range r)
-      _ -> c
-    range r = case r of
-      AnyVersion -> OrLaterVersion (Version [0])
-      NoVersion -> EarlierVersion (Version [0])
-      WithinVersion v@(Version ds) -> IntersectVersionRanges (OrLaterVersion v) (EarlierVersion (Version (init ds ++ [last ds + 1])))
-      UnionVersionRanges x y -> UnionVersionRanges (range x) (range y)
-      IntersectVersionRanges x y -> IntersectVersionRanges (range x) (range y)
-      _ -> r
+
+-- | A range in the form cabal keeps: without @-any@, @-none@ and @.*@.
+rangeForm :: VersionRange -> VersionRange
+rangeForm r = case r of
+  AnyVersion -> OrLaterVersion (Version [0])
+  NoVersion -> EarlierVersion (Version [0])
+  WithinVersion v@(Version ds) -> IntersectVersionRanges (OrLaterVersion v) (EarlierVersion (Version (init ds ++ [last ds + 1])))
+  UnionVersionRanges x y -> UnionVersionRanges (rangeForm x) (rangeForm y)
+  IntersectVersionRanges x y -> IntersectVersionRanges (rangeForm x) (rangeForm y)
+  _ -> r
 
 -------------------------------------------------------------------------------
 -- Cabal-syntax's description as the model
@@ -201,19 +430,29 @@ project gpd =
         C.Make -> Make
     , packageSetupDepends = map dependency . C.setupDepends <$> C.setupBuildInfo pd
     , packageFlags = [FlagDeclaration (FlagName (text (C.unFlagName (C.flagName f)))) (C.flagDefault f) (C.flagManual f) | f <- C.genPackageFlags gpd]
-    , packageComponents =
-        concat
-          [ [Component (Library MainLibrary) (blocksOf (libraryFields False) t) | Just t <- [C.condLibrary gpd]]
-          , [Component (Library (SubLibrary (componentName n))) (blocksOf (libraryFields True) t) | (n, t) <- C.condSubLibraries gpd]
-          , [Component (Executable (componentName n)) (blocksOf executableFields t) | (n, t) <- C.condExecutables gpd]
-          , [Component (TestSuite (componentName n)) (blocksOf testSuiteFields t) | (n, t) <- C.condTestSuites gpd]
-          , [Component (Benchmark (componentName n)) (blocksOf benchmarkFields t) | (n, t) <- C.condBenchmarks gpd]
-          ]
+    , packageComponents = [Component kind blocks | (kind, blocks, _) <- cabalComponents gpd]
     , packageDataFiles = map source (C.dataFiles pd)
     , packageDataDir = source (C.dataDir pd)
     }
   where
     pd = C.packageDescription gpd
+
+-- | Each component of cabal's description in the model's form: its kind,
+-- its blocks, and its build fields as cabal's walk of its conditional
+-- tree joins them, by cabal's own joins of its component types.
+cabalComponents :: C.GenericPackageDescription -> [(ComponentKind, [Guarded BuildFields], (C.ConfVar -> Either C.ConfVar Bool) -> BuildFields)]
+cabalComponents gpd =
+  concat
+    [ [component (Library MainLibrary) (libraryFields False) t | Just t <- [C.condLibrary gpd]]
+    , [component (Library (SubLibrary (componentName n))) (libraryFields True) t | (n, t) <- C.condSubLibraries gpd]
+    , [component (Executable (componentName n)) executableFields t | (n, t) <- C.condExecutables gpd]
+    , [component (TestSuite (componentName n)) testSuiteFields t | (n, t) <- C.condTestSuites gpd]
+    , [component (Benchmark (componentName n)) benchmarkFields t | (n, t) <- C.condBenchmarks gpd]
+    ]
+  where
+    pd = C.packageDescription gpd
+    component :: Monoid a => ComponentKind -> (a -> BuildFields) -> C.CondTree C.ConfVar a -> (ComponentKind, [Guarded BuildFields], (C.ConfVar -> Either C.ConfVar Bool) -> BuildFields)
+    component kind f t = (kind, blocksOf f t, \env -> f (mempty <> simplifyCondTree env t))
     fieldsOf :: L.HasBuildInfo a => a -> BuildFields
     fieldsOf = buildInfoFields (C.pkgName (C.package pd)) (map fst (C.condExecutables gpd))
     -- The main library's visibility is not a field; the model leaves it
@@ -387,6 +626,48 @@ text :: String -> SBS.ShortByteString
 text = SBS.toShort . toUTF8BS
 
 -------------------------------------------------------------------------------
+-- A Configure package's .buildinfo
+-------------------------------------------------------------------------------
+
+-- | A @.buildinfo@ read by the model and by @Cabal-syntax@'s
+-- 'parseHookedBuildInfo', for a package with no executables.
+compareBuildInfo :: B.ByteString -> (String, [String])
+compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes)), parseBuildInfo package bytes) of
+  (Right (lib, exes), Right info)
+    | expected == actual -> ("same", [])
+    | otherwise -> ("DIFFERENT", ["cabal: " ++ take 900 (show expected), "model: " ++ take 900 (show actual)])
+    where
+      fields = normaliseFields latest . buildInfoFields (C.mkPackageName "p") []
+      expected = (fields <$> lib, [(componentName n, fields bi) | (n, bi) <- exes])
+      actual = (normaliseFields latest <$> buildInfoLibrary info, [(n, normaliseFields latest fs) | (n, fs) <- buildInfoExecutables info])
+  (Right _, Left err)
+    | "is outside the package" `isInfixOf` err -> (pathRule, [err])
+    | otherwise -> ("REFUSED BY THE MODEL", [take 300 err])
+  (Left _, Right _) -> ("refused by Cabal-syntax, read by the model", [])
+  (Left _, Left _) -> ("refused by both", [])
+  where
+    latest = SpecVersion [3, 18]
+    package = Package (PackageName "p") (Version [0]) latest Configure Nothing [] [] [] (PackagePath [])
+
+-- | A package description as a @.buildinfo@: the fields of its main
+-- library, then each executable's after an @executable:@ field naming
+-- it. Each value goes on lines of its own, below its field's name.
+asBuildInfo :: B.ByteString -> B.ByteString
+asBuildInfo bytes = case Fields.readFields bytes of
+  Left _ -> B.empty
+  Right fields ->
+    B.concat $
+      concat [map render (plain body) | Section (Name _ "library") [] body <- fields]
+        ++ concat
+          [ render' "executable" [name] : map render (plain body)
+          | Section (Name _ "executable") [SecArgName _ name] body <- fields
+          ]
+  where
+    plain body = [(n, [l | FieldLine _ l <- ls]) | Field (Name _ n) ls <- body]
+    render (n, ls) = render' n ls
+    render' n ls = B.concat (n : ":" : concat [["\n  ", l] | l <- ls]) <> "\n"
+
+-------------------------------------------------------------------------------
 -- The corpus
 -------------------------------------------------------------------------------
 
@@ -412,13 +693,13 @@ tarEntries = go
         (body, _) = BL.splitAt (fromIntegral size) afterHeader
         rest = BL.drop padded afterHeader
 
-collect :: FilePath -> IO [FilePath]
-collect p = do
+collect :: String -> FilePath -> IO [FilePath]
+collect suffix p = do
   isDir <- doesDirectoryExist p
   if not isDir
-    then pure [p | ".cabal" `isSuffixOf` p]
+    then pure [p | suffix `isSuffixOf` p]
     else do
       entries <- listDirectory p
-      concat <$> mapM (collect . (p </>)) (filter (`notElem` skip) entries)
+      concat <$> mapM (collect suffix . (p </>)) (filter (`notElem` skip) entries)
   where
     skip = ["dist-newstyle", ".git", ".jj", "dist"]
