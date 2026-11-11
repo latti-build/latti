@@ -26,13 +26,16 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 
-import Distribution.CabalSpecVersion (cabalSpecToVersionDigits)
+import Distribution.CabalSpecVersion (cabalSpecFromVersionDigits, cabalSpecToVersionDigits)
 import Distribution.Compiler (CompilerFlavor (GHC), PerCompilerFlavor (..))
 import qualified Distribution.Compat.NonEmptySet as NES
 import Distribution.Fields (ParseResult, runParseResult)
 import Distribution.FieldGrammar.Parsec (ParsecFieldGrammar, fieldGrammarKnownFieldList)
 import qualified Distribution.PackageDescription.FieldGrammar as G
-import Distribution.Parsec (PWarnType (PWTUnknownField), PWarning (..), PWarningWithSource (..))
+import Distribution.Parsec (PWarnType (PWTUnknownField), PWarning (..), PWarningWithSource (..), Parsec, parsec, runParsecParser')
+import Distribution.Parsec.FieldLineStream (fieldLineStreamFromBS)
+import qualified Distribution.License as CL
+import qualified Distribution.SPDX as SPDX
 import qualified Distribution.Parsec.Position as CP
 import qualified Distribution.ModuleName as CM
 import qualified Distribution.PackageDescription as C
@@ -43,6 +46,8 @@ import Distribution.Pretty (prettyShow)
 import qualified Distribution.Types.BuildInfo.Lens as L
 import Distribution.Compat.Lens (view)
 import Distribution.Utils.Generic (toUTF8BS)
+import Distribution.Utils.ShortText (ShortText, fromShortText)
+import Text.Read (readMaybe)
 import Distribution.Utils.Path (SymbolicPathX, getSymbolicPath)
 import qualified Distribution.Version as C
 import qualified Distribution.System as C
@@ -142,17 +147,20 @@ compareRead :: B.ByteString -> Either (String, [String]) (Bool, C.GenericPackage
 compareRead bytes =
   case (cabalResult, parsePackage bytes) of
     (Right gpd, Success pkg)
-      | expected == actual, cabalUnknown == modelUnknown -> Right (not (null modelUnknown), gpd, pkg)
-      | expected == actual -> Left ("WARNED DIFFERENTLY", ["cabal: " ++ show cabalUnknown, "model: " ++ show modelUnknown])
+      | same pkg, cabalUnknown == modelUnknown -> Right (not (null modelUnknown), gpd, pkg)
+      | same pkg -> Left ("WARNED DIFFERENTLY", ["cabal: " ++ show cabalUnknown, "model: " ++ show modelUnknown])
       -- Read as written, and as cabal reads it once patched.
       | (True, patched) <- patchQuirks bytes
       , Success pkg' <- parsePackage patched
-      , expected == normalise pkg' ->
+      , same pkg' ->
           Left ("patched by Cabal-syntax, read as written by the model", [])
-      | otherwise -> Left ("DIFFERENT", difference expected actual)
+      | expected /= actual -> Left ("DIFFERENT", difference expected actual)
+      | otherwise -> Left ("DIFFERENT", ["license: cabal " ++ show (C.licenseRaw (C.packageDescription gpd)), "         model " ++ show (license pkg)])
       where
         expected = normalise (project gpd)
         actual = normalise pkg
+        -- The licence is compared as cabal reads the model's.
+        same p = expected == normalise p && license p == Right (C.licenseRaw (C.packageDescription gpd))
         -- cabal warns about a field its section does not know; the model
         -- about one no section knows.
         cabalUnknown =
@@ -329,7 +337,7 @@ class Named a where
 
 instance Named LibraryFields where
   named fs =
-    [ ("visibility", show (visibility fs)), ("exposed-modules", show (exposedModules fs))
+    [ ("visibility", show (visibility fs)), ("exposed", show (exposed fs)), ("exposed-modules", show (exposedModules fs))
     , ("reexported-modules", show (reexportedModules fs)), ("signatures", show (signatures fs))
     ]
 
@@ -344,7 +352,8 @@ instance Named BuildFields where
     where
       fields =
         [ ("buildable", show . buildable), ("build-depends", show . buildDepends)
-        , ("build-tool-depends", show . buildToolDepends), ("pkgconfig-depends", show . pkgconfigDepends)
+        , ("build-tool-depends", show . buildToolDepends), ("build-tools", show . buildToolPrograms)
+        , ("pkgconfig-depends", show . pkgconfigDepends)
         , ("mixins", show . mixins)
         , ("other-modules", show . otherModules), ("autogen-modules", show . autogenModules)
         , ("virtual-modules", show . virtualModules), ("hs-source-dirs", show . hsSourceDirs)
@@ -385,6 +394,9 @@ difference a b
   | packageFlags a /= packageFlags b = ["flags: " ++ show (packageFlags a), "    /= " ++ show (packageFlags b)]
   | packageDataFiles a /= packageDataFiles b = ["data-files: " ++ show (packageDataFiles a), "         /= " ++ show (packageDataFiles b)]
   | packageDataDir a /= packageDataDir b = ["data-dir: " ++ show (packageDataDir a) ++ " /= " ++ show (packageDataDir b)]
+  | packageRevision a /= packageRevision b = ["x-revision: " ++ show (packageRevision a) ++ " /= " ++ show (packageRevision b)]
+  | (f, x, y) : _ <- [(f, x, y) | (f, field) <- descriptive, let x = field a, let y = field b, x /= y] =
+      [f ++ ": cabal " ++ take 700 (show x), replicate (length f) ' ' ++ "  model " ++ take 700 (show y)]
   | map fst (shownBlocks a) /= map fst (shownBlocks b) =
       ["components: " ++ show (map fst (shownBlocks a)), "         /= " ++ show (map fst (shownBlocks b))]
   | otherwise =
@@ -398,6 +410,29 @@ difference a b
     blockDifference xs ys
       | length xs /= length ys = ["blocks: " ++ show (length xs) ++ " /= " ++ show (length ys), "  cabal: " ++ take 600 (show xs), "  model: " ++ take 600 (show ys)]
       | otherwise = take 2 (concat [["  cabal: " ++ take 700 x, "  model: " ++ take 700 y] | (x, y) <- zip xs ys, x /= y])
+
+-- | The descriptive fields, by name.
+descriptive :: [(String, Package -> SBS.ShortByteString)]
+descriptive =
+  [ ("synopsis", packageSynopsis), ("description", packageDescription), ("author", packageAuthor)
+  , ("maintainer", packageMaintainer), ("copyright", packageCopyright), ("stability", packageStability)
+  , ("homepage", packageHomepage), ("package-url", packageUrl), ("category", packageCategory)
+  ]
+
+-- | The model's licence as cabal reads it: an SPDX expression against the
+-- licence list of the package's @cabal-version@, or a name of cabal's
+-- own; and SPDX @NONE@ where there is none.
+license :: Package -> Either String (Either SPDX.License CL.License)
+license pkg = case packageLicense pkg of
+  Nothing -> Right (Left SPDX.NONE)
+  Just (SPDXLicense t) -> Left <$> parse t
+  Just (LegacyLicense t) -> Right <$> parse t
+  where
+    SpecVersion digits = packageSpecVersion pkg
+    parse :: Parsec a => SBS.ShortByteString -> Either String a
+    parse t = case cabalSpecFromVersionDigits digits of
+      Nothing -> Left ("no cabal-version " ++ show digits)
+      Just spec -> either (Left . show) Right (runParsecParser' spec parsec "<license>" (fieldLineStreamFromBS (SBS.fromShort t)))
 
 -- | Every component by its kind, with its blocks shown.
 shownBlocks :: Package -> [(ComponentKind, [String])]
@@ -415,7 +450,8 @@ shownBlocks p =
 -------------------------------------------------------------------------------
 
 -- | The model with what cabal does not keep taken out: a version range's
--- spelling.
+-- spelling, and a licence as written, which is compared as cabal reads it
+-- ('license').
 --
 -- Before @cabal-version: 3.0@ cabal reads a @pkg-config@ range as one of
 -- its own and keeps its intervals, not its operators; the model keeps
@@ -429,6 +465,7 @@ normalise pkg =
     , packageTestSuites = map (fmap (map block)) (packageTestSuites pkg)
     , packageBenchmarks = map (fmap (map block)) (packageBenchmarks pkg)
     , packageSetupDepends = fmap (map dependencyForm) (packageSetupDepends pkg)
+    , packageLicense = Nothing
     }
   where
     block :: Guarded (Component a) -> Guarded (Component a)
@@ -450,6 +487,7 @@ normaliseFields spec fs =
       fs
         { buildDepends = map dependencyForm (buildDepends fs)
         , buildToolDepends = [ExeDependency n e (rangeForm r) | ExeDependency n e r <- buildToolDepends fs]
+        , buildToolPrograms = [ProgramDependency n (rangeForm r) | ProgramDependency n r <- buildToolPrograms fs]
         , pkgconfigDepends = [PkgconfigDependency n (if legacyPkgconfig then intervals r else r) | PkgconfigDependency n r <- pkgconfigDepends fs]
         }
   where
@@ -502,10 +540,24 @@ project gpd =
     , packageBenchmarks = map (fmap cabalBlocks) (cabalBenchmarks cabal)
     , packageDataFiles = map source (C.dataFiles pd)
     , packageDataDir = source (C.dataDir pd)
+    , -- As latti's lock reads it (Latti.Locking.cabalRevision).
+      packageRevision = maybe 0 id (readMaybe =<< lookup "x-revision" (C.customFieldsPD pd))
+    , packageLicense = Nothing
+    , packageSynopsis = freeText (C.synopsis pd)
+    , packageDescription = freeText (C.description pd)
+    , packageAuthor = freeText (C.author pd)
+    , packageMaintainer = freeText (C.maintainer pd)
+    , packageCopyright = freeText (C.copyright pd)
+    , packageStability = freeText (C.stability pd)
+    , packageHomepage = freeText (C.homepage pd)
+    , packageUrl = freeText (C.pkgUrl pd)
+    , packageCategory = freeText (C.category pd)
     }
   where
     pd = C.packageDescription gpd
     cabal = cabalComponents gpd
+    freeText :: ShortText -> SBS.ShortByteString
+    freeText = text . fromShortText
 
 -- | A component of cabal's description in the model's form: its blocks,
 -- and the component as cabal's walk of its conditional tree joins them,
@@ -566,6 +618,7 @@ cabalComponents gpd =
           , reexportedModules = [ModuleReexport (packageNameOf <$> p) (moduleName m) (moduleName n) | C.ModuleReexport p m n <- C.reexportedModules lib]
           , signatures = map moduleName (C.signatures lib)
           , visibility = if sub && C.libVisibility lib == C.LibraryVisibilityPublic then Public else Private
+          , exposed = C.libExposed lib
           }
         (fieldsOf lib)
     executableFields exe = Component (ExecutableFields (mainFile (C.modulePath exe))) (fieldsOf exe)
@@ -603,6 +656,7 @@ buildInfoFields self executables a =
     , buildToolDepends =
         [ExeDependency (packageNameOf n) (componentName e) (versionRange r) | C.ExeDependency n e r <- C.buildToolDepends bi]
           ++ [d | C.LegacyExeDependency t r <- C.buildTools bi, Just d <- [legacyTool t (versionRange r)]]
+    , buildToolPrograms = [ProgramDependency (text t) (versionRange r) | C.LegacyExeDependency t r <- C.buildTools bi, Nothing <- [legacyTool t (versionRange r)]]
     , pkgconfigDepends = [PkgconfigDependency (text (C.unPkgconfigName n)) (pkgconfigRange r) | C.PkgconfigDependency n r <- C.pkgconfigDepends bi]
     , mixins = [Mixin (packageNameOf n) (library l) (renaming (C.includeProvidesRn i)) (renaming (C.includeRequiresRn i)) | C.Mixin n l i <- C.mixins bi]
     , otherModules = map moduleName (C.otherModules bi)
@@ -758,6 +812,17 @@ compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes))
         , packageBenchmarks = []
         , packageDataFiles = []
         , packageDataDir = PackagePath []
+        , packageRevision = 0
+        , packageLicense = Nothing
+        , packageSynopsis = SBS.empty
+        , packageDescription = SBS.empty
+        , packageAuthor = SBS.empty
+        , packageMaintainer = SBS.empty
+        , packageCopyright = SBS.empty
+        , packageStability = SBS.empty
+        , packageHomepage = SBS.empty
+        , packageUrl = SBS.empty
+        , packageCategory = SBS.empty
         }
 
 -- | A package description as a @.buildinfo@: the fields of its main

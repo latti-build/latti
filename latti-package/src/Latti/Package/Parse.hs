@@ -34,7 +34,8 @@ import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
 import Data.List (partition)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, listToMaybe, mapMaybe)
+import Data.Either (partitionEithers)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import qualified Data.Set as Set
 
 import Latti.Fields.Field (Field (..), FieldLine (..), Name (..), SectionArg (..))
@@ -42,6 +43,7 @@ import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position)
 import Latti.Package
 import Latti.Package.Condition (parseCondition)
+import Latti.Package.FreeText (freeText, trimSpace)
 import Latti.Package.Path (PathError, packagePath, searchDir, sourceFile)
 import Latti.Package.Validation
 import Latti.Package.Value
@@ -82,6 +84,7 @@ parsePackage input = case Fields.readFields' input of
                 <*> dataDir header
                 <*> (byKind <$> parseStanzas scope sections)
                 <* uniqueNames sections
+                <*> Success (describe spec header)
   where
     isField Field{} = True
     isField Section{} = False
@@ -105,8 +108,8 @@ parsePackage input = case Fields.readFields' input of
     byName :: (Eq a, Monoid a) => [(ComponentName, Tree a)] -> [(ComponentName, [Guarded (Component a)])]
     byName trees = [(n, blocks tree) | (n, tree) <- trees]
 
-    assemble spec name version buildType dataFiles dataDir' (stanzas, library, sublibraries, executables', testSuites, benchmarks) =
-      ownComponents
+    assemble spec name version buildType dataFiles dataDir' (stanzas, library, sublibraries, executables', testSuites, benchmarks) described =
+      ownComponents . described $
         Package
           { packageName = name
           , packageVersion = version
@@ -125,6 +128,17 @@ parsePackage input = case Fields.readFields' input of
           , packageBenchmarks = benchmarks
           , packageDataFiles = dataFiles
           , packageDataDir = dataDir'
+          , packageRevision = 0
+          , packageLicense = Nothing
+          , packageSynopsis = SBS.empty
+          , packageDescription = SBS.empty
+          , packageAuthor = SBS.empty
+          , packageMaintainer = SBS.empty
+          , packageCopyright = SBS.empty
+          , packageStability = SBS.empty
+          , packageHomepage = SBS.empty
+          , packageUrl = SBS.empty
+          , packageCategory = SBS.empty
           }
       where
         -- The last custom-setup stanza is the one cabal keeps.
@@ -132,6 +146,43 @@ parsePackage input = case Fields.readFields' input of
         (ownDependency, ownComponents)
           | spec >= SpecVersion [3, 4] = (\dep -> [dep], id)
           | otherwise = ownSublibraries name (Set.fromList (map fst sublibraries))
+
+-- | The package's revision, licence and descriptive fields, which no
+-- error can be in: cabal reads any value of a descriptive field, and the
+-- model keeps a @license@ as written.
+describe :: SpecVersion -> [Field Position] -> Package -> Package
+describe spec header pkg =
+  pkg
+    { packageRevision = maybe 0 revision (listToMaybe [fieldValue ls | Field (Name _ "x-revision") ls <- header])
+    , packageLicense = case lastValue "license" header of
+        Just value | not (B.null value) -> Just (license (SBS.toShort (trimSpace value)))
+        _ -> Nothing
+    , packageSynopsis = text "synopsis"
+    , packageDescription = text "description"
+    , packageAuthor = text "author"
+    , packageMaintainer = text "maintainer"
+    , packageCopyright = text "copyright"
+    , packageStability = text "stability"
+    , packageHomepage = text "homepage"
+    , packageUrl = text "package-url"
+    , packageCategory = text "category"
+    }
+  where
+    license
+      | spec >= SpecVersion [2, 2] = SPDXLicense
+      | otherwise = LegacyLicense
+    -- The last of the field, as cabal takes it.
+    text name = case reverse [(pos, ls) | Field (Name pos n) ls <- header, n == name] of
+      (pos, ls) : _ -> freeText spec pos ls
+      [] -> SBS.empty
+    -- cabal reads the revision with 'read', and takes 0 for a value it
+    -- cannot read: a decimal number, with a minus sign or not.
+    revision value = case B8.uncons (trimmed value) of
+      Just ('-', digits) -> maybe 0 negate (decimal digits)
+      _ -> fromMaybe 0 (decimal (trimmed value))
+    decimal digits
+      | not (B.null digits) && B.all (\c -> c >= 48 && c <= 57) digits = fst <$> B8.readInt digits
+      | otherwise = Nothing
 
 -- | One main library, and one component of a kind with one name: two
 -- are an error, as @cabal check@ makes them, reported once for each name.
@@ -547,7 +598,7 @@ held spec = lastOfSingular . filter available
       f@(n, _) : rest
         | n `elem` singular && any ((== n) . fst) rest -> lastOfSingular rest
         | otherwise -> f : lastOfSingular rest
-    singular = ["buildable", "default-language", "main-is", "type", "test-module", "visibility"]
+    singular = ["buildable", "default-language", "main-is", "type", "test-module", "visibility", "exposed"]
 
 -- | The singular field's value, if it is given and not empty.
 given :: B.ByteString -> [(B.ByteString, B.ByteString)] -> Maybe B.ByteString
@@ -555,7 +606,8 @@ given name fields = case [v | (n, v) <- fields, n == name, not (B.null (trimmed 
   [] -> Nothing
   vs -> Just (last vs)
 
--- | A library's fields: a sublibrary's visibility, and its modules.
+-- | A library's fields: a sublibrary's visibility, whether it is
+-- exposed, and its modules.
 libraryFields' :: LibraryName -> KindFields LibraryFields
 libraryFields' name fields =
   LibraryFields
@@ -563,6 +615,7 @@ libraryFields' name fields =
             (SubLibrary _, Just v) -> parsed "visibility" v visibilityValue
             _ -> Success Private
         )
+    <*> maybe (Success True) (\v -> parsed "exposed" v boolean) (given "exposed" fields)
     <*> every "exposed-modules" moduleNames
     <*> every "reexported-modules" moduleReexports
     <*> every "signatures" moduleNames
@@ -621,18 +674,21 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
   finish . foldl (\acc f -> f acc) (mempty, mempty, []) <$> traverse add fields
   where
     finish (fs, legacy, tools) =
-      fs
-        { buildToolDepends = buildToolDepends fs ++ mapMaybe tool tools
+      let (programs, known) = partitionEithers (map tool tools)
+       in fs
+        { buildToolDepends = buildToolDepends fs ++ known
+        , buildToolPrograms = programs
         , hsSourceDirs = hsSourceDirs fs ++ hsSourceDirs legacy
         , defaultExtensions = defaultExtensions legacy ++ defaultExtensions fs
         }
 
     -- A legacy tool is one of the package's own executables, or one of
-    -- the tools known to be the executable of a package of its name.
+    -- the tools known to be the executable of a package of its name, or
+    -- else a program on the search path.
     tool (t, range)
-      | t `Set.member` executables = Just (ExeDependency (PackageName self) (ComponentName t) range)
-      | t `elem` knownTools = Just (ExeDependency (PackageName t) (ComponentName t) range)
-      | otherwise = Nothing
+      | t `Set.member` executables = Right (ExeDependency (PackageName self) (ComponentName t) range)
+      | t `elem` knownTools = Right (ExeDependency (PackageName t) (ComponentName t) range)
+      | otherwise = Left (ProgramDependency t range)
     knownTools = ["hscolour", "haddock", "happy", "alex", "hsc2hs", "c2hs", "cpphs", "hspec-discover"]
 
     -- Each field as a change to what the fields before it gave: the build

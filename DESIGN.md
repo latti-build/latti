@@ -152,7 +152,7 @@ package as the description `finalizePD` makes, for the inherited code
 (§17). Not built: its two readers, resolution and the analysis of a
 configured unit; §17 says what the `latti` package reads instead. It
 reads every revision in the Hackage
-index (2026-11-09) as `Cabal-syntax` does, but 43 of the 57 that
+index (2026-11-09) as `Cabal-syntax` does, but 44 of the 57 that
 `Cabal-syntax` patches before reading and 3 that the path rule refuses,
 configures every component of them as cabal does on four platforms and
 compilers, but the 5 whose `main-is` is outside the package, and,
@@ -202,14 +202,21 @@ narrowing.
   Components of different kinds may share a name, since a target
   pattern can name the kind (§8).
 - **Membership.** A field is in the model if and only if Lattice's code
-  reads it. A field that is not is never parsed, and a field joins the
-  model when a feature first needs it.
+  reads it. Resolution and the lock read the identity, the flags and the
+  dependencies, and the lock the revision Hackage writes as `x-revision`
+  (§5); the analysis of a configured unit reads the components' fields
+  (§8); the registration record (§8) reads `license`, the descriptive
+  fields and a library's `exposed`, and `PackageInfo_<pkg>.hs` the
+  `synopsis`, `copyright` and `homepage`; the search path is where the
+  programs are that `build-tools` names and no package builds (§8,
+  *Planning queries*). A field that is not read is never parsed, and a
+  field joins the model when a feature first needs it.
 
   | | in the model | not in the model |
   |---|---|---|
-  | package | `name`, `version`, `cabal-version`, `build-type`, `setup-depends`, flags (name, default, manual), `data-files`, `data-dir` | the descriptive fields (`synopsis`, `description`, `license`, `author`, `maintainer`, `homepage`, `category`, …), `tested-with`, `source-repository`, `extra-source-files`, `extra-doc-files`, `license-files` |
-  | component | kind, name, a library's visibility, `exposed-modules`, `reexported-modules`, `signatures`, `main-is`, a test suite's or benchmark's `type` | `foreign-library` (§15), an executable's `scope` |
-  | build fields | `buildable`; `build-depends`, `build-tool-depends`, `pkgconfig-depends`, `mixins`; `other-modules`, `autogen-modules`, `virtual-modules`, `hs-source-dirs`; `default-language`, `default-extensions`; `ghc-options` and its profiling and shared variants; `cpp-options`, `cc-options`, `cxx-options`, `asm-options`, `cmm-options`, `ld-options`, `hsc2hs-options`; `c-sources`, `cxx-sources`, `asm-sources`, `cmm-sources`; `include-dirs`, `includes`, `install-includes`, `autogen-includes`; `extra-libraries`, `extra-lib-dirs` and their static variants, `extra-ghci-libraries`, `extra-bundled-libraries`, the library flavours; `frameworks`, `extra-framework-dirs` | `other-extensions` and `other-languages`, which cabal checks and never passes to the compiler; the options of other compilers; `js-sources`, `jspp-options`; `x-` fields |
+  | package | `name`, `version`, `cabal-version`, `build-type`, `setup-depends`, flags (name, default, manual), `data-files`, `data-dir`, `x-revision`, `license`, the descriptive fields (`synopsis`, `description`, `author`, `maintainer`, `copyright`, `stability`, `homepage`, `package-url`, `category`) | `bug-reports`, `tested-with`, `source-repository`, `extra-source-files`, `extra-doc-files`, `license-file`, `license-files`, any other `x-` field |
+  | component | kind, name, a library's visibility and `exposed`, `exposed-modules`, `reexported-modules`, `signatures`, `main-is`, a test suite's or benchmark's `type` | `foreign-library` (§15), an executable's `scope` |
+  | build fields | `buildable`; `build-depends`, `build-tool-depends`, `build-tools`, `pkgconfig-depends`, `mixins`; `other-modules`, `autogen-modules`, `virtual-modules`, `hs-source-dirs`; `default-language`, `default-extensions`; `ghc-options` and its profiling and shared variants; `cpp-options`, `cc-options`, `cxx-options`, `asm-options`, `cmm-options`, `ld-options`, `hsc2hs-options`; `c-sources`, `cxx-sources`, `asm-sources`, `cmm-sources`; `include-dirs`, `includes`, `install-includes`, `autogen-includes`; `extra-libraries`, `extra-lib-dirs` and their static variants, `extra-ghci-libraries`, `extra-bundled-libraries`, the library flavours; `frameworks`, `extra-framework-dirs` | `other-extensions` and `other-languages`, which cabal checks and never passes to the compiler; the options of other compilers; `js-sources`, `jspp-options`; `x-` fields |
 
   A Configure package's `.buildinfo` (§3) is build fields for the main
   library and for executables by name, read by the same table.
@@ -223,20 +230,32 @@ narrowing.
   systems and architectures keep cabal's aliases; a compiler is a name
   and a version range, and only `ghc` can hold.
 - **Normalised where it is read.** What depends on `cabal-version` is
-  settled by the parser, so no reader interprets a field by it: common
+  settled by the parser, so no reader interprets a field by it, but for
+  the SPDX license list a `license` expression is read against: common
   stanzas are expanded into the components that import them; files
-  older than 1.2, without sections, are given them; `build-tools` becomes
-  `build-tool-depends`, `extensions` joins `default-extensions`, and
-  `hs-source-dir` is `hs-source-dirs`; a field newer than the file's
-  `cabal-version` is ignored, as cabal ignores it; a dependency on the
-  package's own sublibrary by package name is rewritten; a test suite's
+  older than 1.2, without sections, are given them; a `build-tools`
+  entry that names one of the package's executables, or one of the few
+  tools known to be the executable of a package of that name, becomes
+  `build-tool-depends`, and any other is a program on the search path;
+  `extensions` joins `default-extensions`, and `hs-source-dir` is
+  `hs-source-dirs`; a field newer than the file's `cabal-version` is
+  ignored, as cabal ignores it; a descriptive field's lines are joined
+  as cabal joins them (from 3.0 each keeps its indentation beyond the
+  least, before it each is trimmed and a line of `.` is an empty one);
+  a `license` is an SPDX expression from 2.2 and one of cabal's own
+  names before; a dependency on the package's own sublibrary by package
+  name is rewritten; a test suite's
   or benchmark's `type` is inferred where the specification allows
   leaving it out (from `main-is` from 3.8, from a test suite's
   `test-module`), and its `main-is` is dropped where the type is not
   `exitcode-stdio-1.0`, as cabal drops it.
-  `cabal-version` stays in the model as data, for Setup mode (§3).
+  `cabal-version` stays in the model as data, for Setup mode (§3) and
+  for that license list.
 - **Values.** Package, component, flag and module names are distinct
   types over short byte strings; an option is text, not a `String`. A
+  descriptive field is UTF-8, as cabal reads it: a byte that starts no
+  well-formed UTF-8 sequence is U+FFFD. A `license` is kept as written
+  and read where the registration record is made, as cabal reads it. A
   version range is kept as written (`^>=` is not expanded), because
   `allow-newer:` (§4) relaxes by the form of the bound. A language and
   an extension are names, which Lattice turns into `-X` flags: there is
@@ -332,9 +351,10 @@ with a foreign library, of 10 packages, give the same without it.
 
 - *Rejected:* `Cabal-syntax`'s table of patches for published files it
   could not otherwise read (a field name without its dash, a `\DEL`
-  character, an operator glued to the next), applied by checksum. It
-  covers 57 old revisions of the index: the model refuses 26 and reads
-  the others as they were written, which for 17 is not what cabal reads
+  character, an operator glued to the next, an author in Latin-1),
+  applied by checksum. It covers 57 old revisions of the index: the
+  model refuses 26 and reads the others as they were written, which for
+  18 is not what cabal reads
   once it has patched them. It needs an MD5 and the patches carried for
   good.
 - *Rejected:* `Cabal-syntax`'s types as the model. They are what the
@@ -352,6 +372,10 @@ with a foreign library, of 10 packages, give the same without it.
 - *Rejected:* a condition on each field, as Buck2's `select()` is. A
   `.cabal` file guards blocks, and splitting them multiplies the
   conditions without a reader that wants them apart.
+- *Rejected:* reading `license` into the model. An SPDX expression is
+  read against the license list of the file's `cabal-version`, hundreds
+  of identifiers in each list, which only the registration record
+  needs; the model keeps the text and which of the two syntaxes it is.
 - *Rejected:* refusing absolute search directories. `pkgconfig-depends`
   is the better way to find a system library, and several of the 77
   offer it behind a flag, but the choice is the package's, and the cost
@@ -1133,8 +1157,8 @@ confines each:
      table of fields for each stanza, which makes the model from the
      field tree and parses the model's fields and no others, with value
      parsers of its own over the bytes. `latti-package` has it for
-     every field of §2's table (§2 says what is missing), at a quarter
-     of the time of `cabal-parsing-description`'s full
+     every field of §2's table (§2 says what is missing), at under a
+     third of the time of `cabal-parsing-description`'s full
      description; nothing reads it yet. No field left to
      `Cabal-syntax` holds many bytes: what remains of the time is its
      header grammar, each stanza's grammar walking all of its fields,
@@ -1293,8 +1317,9 @@ shape for a configured unit.
   library directories (static and dynamic), the library name, include
   directories, `extra-libraries`, linker and C options, frameworks, the
   data directory, and its dependencies' providers. It is the content of a
-  ghc-pkg registration record minus the ABI hash, which no dependent reads
-  (GHC takes ABI hashes from interface files).
+  ghc-pkg registration record minus the ABI hash, the package's license
+  and its descriptive fields (§2), which no dependent reads (GHC takes
+  ABI hashes from interface files).
 - A provider is computed before any action runs. For a unit Lattice
   builds, every field is a function of the target graph and the store
   layout: the directories come from the unit's store key (§9), the modules
@@ -1304,8 +1329,9 @@ shape for a configured unit.
   snapshot is part of the toolchain installation fingerprint (§10) and is
   immutable for the life of a plan; a dependent cannot tell a built
   provider from a pre-installed one.
-- The register action takes the unit's own provider as input and writes
-  the package db entry from it. The action does not produce the record;
+- The register action takes the unit's own provider, and the package's
+  license and descriptive fields, as input and writes the package db
+  entry from them. The action does not produce the record;
   the record produces the action.
 - The in-library build has no configure step. What cabal-install's
   `configure` does for a `Simple` package is either a re-derivation of

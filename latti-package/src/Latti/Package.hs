@@ -35,6 +35,7 @@ module Latti.Package
   , ExeDependency (..)
   , PkgconfigDependency (..)
   , PkgconfigVersionRange (..)
+  , ProgramDependency (..)
   , Mixin (..)
   , ModuleRenaming (..)
 
@@ -48,6 +49,7 @@ module Latti.Package
   , components
   , mapBuildFields
   , BuildType (..)
+  , License (..)
   , FlagDeclaration (..)
 
     -- * Components
@@ -169,6 +171,13 @@ data PkgconfigVersionRange
   | PcIntersectVersionRanges PkgconfigVersionRange PkgconfigVersionRange
   deriving (Eq, Ord, Show)
 
+-- | A program found on the search path, by its name, and the versions it
+-- may have: a legacy @build-tools@ entry that names none of the package's
+-- executables and no tool known to be the executable of a package. Nothing
+-- builds it; the build needs it where it is (DESIGN.md §8).
+data ProgramDependency = ProgramDependency ShortByteString VersionRange
+  deriving (Eq, Ord, Show)
+
 -- | A library brought into scope with its modules renamed or hidden: the
 -- package, its library, the modules it provides and those it requires.
 data Mixin = Mixin PackageName LibraryName ModuleRenaming ModuleRenaming
@@ -230,8 +239,42 @@ data Package = Package
   -- ^ Globs, below the data directory.
   , packageDataDir :: PackagePath
   -- ^ The package's directory itself when the file names none.
+  , packageRevision :: Int
+  -- ^ The metadata revision Hackage writes as @x-revision@, read as cabal
+  -- reads it: the first such field, a decimal number; 0 when there is
+  -- none or it is no number.
+  , packageLicense :: Maybe License
+  -- ^ The last @license@ field, if it has a value. A file without one is
+  -- SPDX @NONE@ to cabal, whatever its @cabal-version@.
+  , -- The descriptive fields, as cabal reads each: the last of the field,
+    -- and empty when there is none. A value on one line is as written; on
+    -- more, the lines are joined as cabal joins them at the file's
+    -- @cabal-version@. Each is UTF-8, a byte that starts no well-formed
+    -- sequence replaced by U+FFFD, as cabal's decoding replaces it.
+    packageSynopsis :: ShortByteString
+  , packageDescription :: ShortByteString
+  , packageAuthor :: ShortByteString
+  , packageMaintainer :: ShortByteString
+  , packageCopyright :: ShortByteString
+  , packageStability :: ShortByteString
+  , packageHomepage :: ShortByteString
+  , packageUrl :: ShortByteString
+  -- ^ @package-url@.
+  , packageCategory :: ShortByteString
   }
   deriving (Eq, Show)
+
+-- | A @license@ field as written, without the white space around it, and
+-- how cabal reads it, which the file's @cabal-version@ settles.
+data License
+  = -- | From @cabal-version: 2.2@: an SPDX license expression. Its
+    -- identifiers are those of the SPDX license list that @cabal-version@
+    -- names, so the package's 'SpecVersion' reads it.
+    SPDXLicense ShortByteString
+  | -- | Before it: one of cabal's own names, with a version or none
+    -- (@BSD3@, @GPL-2@), or a name cabal does not know.
+    LegacyLicense ShortByteString
+  deriving (Eq, Ord, Show)
 
 -- | Every component, by its kind, with the build fields of its blocks:
 -- what a reader that takes every component alike reads. The fields of
@@ -308,25 +351,30 @@ data LibraryFields = LibraryFields
   { visibility :: Visibility
   -- ^ Of a sublibrary: 'Public' if a block says so. The main library is
   -- public, and this is 'Private' there.
+  , exposed :: Bool
+  -- ^ Whether the library is registered exposed, its modules in scope
+  -- without a @-package@ flag naming it: unless a block says
+  -- @exposed: False@.
   , exposedModules :: [ModuleName]
   , reexportedModules :: [ModuleReexport]
   , signatures :: [ModuleName]
   }
   deriving (Eq, Show)
 
--- | Joined as cabal joins them: the lists append, and a sublibrary is
--- public if a block says so.
+-- | Joined as cabal joins them: the lists append, a sublibrary is public
+-- if a block says so, and a library is exposed unless one says otherwise.
 instance Semigroup LibraryFields where
   a <> b =
     LibraryFields
       { visibility = max (visibility a) (visibility b)
+      , exposed = exposed a && exposed b
       , exposedModules = exposedModules a ++ exposedModules b
       , reexportedModules = reexportedModules a ++ reexportedModules b
       , signatures = signatures a ++ signatures b
       }
 
 instance Monoid LibraryFields where
-  mempty = LibraryFields Private [] [] []
+  mempty = LibraryFields Private True [] [] []
 
 -- | The fields of an executable.
 newtype ExecutableFields = ExecutableFields
@@ -407,8 +455,10 @@ data BuildFields = BuildFields
   , buildToolDepends :: [ExeDependency]
   -- ^ With the tools the legacy @build-tools@ names, after them: one of
   -- the package's own executables, or one of the few tools known to be
-  -- the executable of a package of the same name. Any other name there
-  -- has no meaning and is dropped.
+  -- the executable of a package of the same name.
+  , buildToolPrograms :: [ProgramDependency]
+  -- ^ Any other name the legacy @build-tools@ gives: a program on the
+  -- search path.
   , pkgconfigDepends :: [PkgconfigDependency]
   , mixins :: [Mixin]
   , -- Modules and sources
@@ -480,6 +530,7 @@ instance Semigroup BuildFields where
       { buildable = buildable a && buildable b
       , buildDepends = distinctOn dependencyForm (buildDepends a ++ buildDepends b)
       , buildToolDepends = append buildToolDepends
+      , buildToolPrograms = append buildToolPrograms
       , pkgconfigDepends = append pkgconfigDepends
       , mixins = append mixins
       , otherModules = nub otherModules
@@ -569,6 +620,7 @@ instance Monoid BuildFields where
       { buildable = True
       , buildDepends = []
       , buildToolDepends = []
+      , buildToolPrograms = []
       , pkgconfigDepends = []
       , mixins = []
       , otherModules = []

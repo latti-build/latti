@@ -41,14 +41,34 @@ the package keeps to the boot libraries.
 
 Every field of `DESIGN.md` §2's table. Of the package: its name,
 version, `cabal-version` and `build-type`, the `setup-depends` of its
-`custom-setup` stanza, its flags, `data-files` and `data-dir`. Of its
-libraries, executables, test suites and benchmarks: a library's
-`exposed-modules`, `reexported-modules` and `signatures` and a
-sublibrary's `visibility`, an executable's `main-is`, a test suite's or
-benchmark's `type` and `main-is`, and every build field: dependencies,
-modules, sources and directories, languages and extensions, options,
-and libraries. The legacy `build-tools`, `hs-source-dir` and
-`extensions` join their successors.
+`custom-setup` stanza, its flags, `data-files` and `data-dir`, the
+revision Hackage writes as `x-revision`, its `license` and its
+descriptive fields (`synopsis`, `description`, `author`, `maintainer`,
+`copyright`, `stability`, `homepage`, `package-url`, `category`). Of
+its libraries, executables, test suites and benchmarks: a library's
+`exposed`, `exposed-modules`, `reexported-modules` and `signatures` and
+a sublibrary's `visibility`, an executable's `main-is`, a test suite's
+or benchmark's `type` and `main-is`, and every build field:
+dependencies, modules, sources and directories, languages and
+extensions, options, and libraries. The legacy `hs-source-dir` and
+`extensions` join their successors, and so does a legacy `build-tools`
+entry that names one of the package's executables or one of the few
+tools known to be the executable of a package of that name; any other
+is kept apart, as a program on the search path.
+
+A descriptive field is cabal's text, in UTF-8. Its lines are joined as
+cabal joins them for the file's `cabal-version`: from 3.0 each keeps
+its indentation beyond the least indented, and a blank line of the
+file is one of the text; before it each is trimmed of the white space
+Haskell's `isSpace` takes, Unicode's spaces included, and a line of `.`
+is an empty one. A byte that starts no well-formed UTF-8 sequence is
+U+FFFD, as cabal's decoding (`text`'s lenient one) makes it. A
+`license` is kept as written, with which syntax it is in: an SPDX
+expression from `cabal-version: 2.2`, one of cabal's own names before.
+Reading an SPDX expression needs the license list of the file's
+`cabal-version`, which the model does not carry; the registration
+record reads it. The revision is the first `x-revision`, read as a
+decimal number, and 0 without one, as cabal's `read` gives it.
 
 A test suite's or benchmark's `type` is what cabal makes of it: the one
 given, or from `cabal-version: 3.8` `exitcode-stdio-1.0` where a
@@ -79,10 +99,10 @@ $ cd cabal-parsing-description
 $ cabal run model-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
 
   configured: main-is outside the package: 5
-  patched by Cabal-syntax, read as written by the model: 17
+  patched by Cabal-syntax, read as written by the model: 18
   patched by Cabal-syntax, refused by the model: 26
   refused by the model's path rule: 3
-  same: 202092
+  same: 202091
   same, and both warn about a field cabal does not know: 104
 
 $ cabal run model-differential -- ../../cabal
@@ -131,17 +151,21 @@ parser tests, which `Cabal-syntax` reads as packages and whose
 `Cabal-syntax` reads 57 revisions only after patching the bytes, by
 checksum (`Distribution.PackageDescription.Quirks`): files with a field
 name without its dash, a `\DEL` character, an operator glued to the
-next. The model has no such table (`DESIGN.md` §2, *Rejected*): it
-refuses 26 of them and reads the others as they were written, which for
-17 is not what cabal reads. For those 17 the test also reads cabal's
-patched bytes with the model and requires cabal's description.
+next, an author in Latin-1. The model has no such table (`DESIGN.md`
+§2, *Rejected*): it refuses 26 of them and reads the others as they
+were written, which for 18 is not what cabal reads. For those 18 the
+test also reads cabal's patched bytes with the model and requires
+cabal's description.
 
-Two things are compared after a translation, because cabal does not keep
-what was written. A legacy `build-tools` entry is a build tool
-dependency in the model, by Lattice's own rule, which the test applies
-to cabal's side too. And before `cabal-version: 3.0` cabal keeps a
-`pkg-config` range as intervals, where the model keeps its operators;
-the test hands the model's range to cabal for the intervals.
+Three things are compared after a translation, because cabal does not
+keep what was written. A legacy `build-tools` entry is a build tool
+dependency or a program in the model, by Lattice's own rule, which the
+test applies to cabal's side too. Before `cabal-version: 3.0` cabal
+keeps a `pkg-config` range as intervals, where the model keeps its
+operators; the test hands the model's range to cabal for the intervals.
+And a `license` is compared as cabal's parser reads the model's text,
+at the file's `cabal-version`, with cabal's SPDX `NONE` where the model
+has none.
 
 A path is compared in the model's form: cabal keeps it as written, and
 the test gives it the model's form by the model's own rule. What is
@@ -179,7 +203,11 @@ solver's boundary").
 ## Is it faster?
 
 Over the latest version of every package in the index (19,663 files,
-54 MB), `parsePackage` takes 1.4 s, of which 0.79 s is `latti-parsing`'s
-field layer; `cabal-parsing-description`'s full
-`GenericPackageDescription` takes 5.3 s on the same files, in the same
-run.
+54 MB), `parsePackage` takes 1.64 s, of which 0.82 s is
+`latti-parsing`'s field layer; `cabal-parsing-description`'s full
+`GenericPackageDescription` takes 5.4 s on the same files, in the same
+run. The descriptive fields, the licence and the revision cost 0.13 s
+of it: the same parser without them takes 1.51 s. Each figure is the
+best of ten runs, each run forcing the whole model, on a machine with
+other work on it (load average 6), where the medians are 1.73 s and
+1.62 s.

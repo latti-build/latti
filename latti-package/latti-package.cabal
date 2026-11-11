@@ -36,6 +36,7 @@ library
         Latti.Package.Warning
     other-modules:
         Latti.Package.Condition
+        Latti.Package.FreeText
         Latti.Package.Validation
         Latti.Package.Value
     build-depends:
