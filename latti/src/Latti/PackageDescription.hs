@@ -3,7 +3,9 @@
 -- | Where the package model (@latti-package@, @DESIGN.md@ §2) becomes
 -- @Cabal-syntax@'s 'PackageDescription', for the inherited code that still
 -- reads one: Cabal's Backpack configure and the @LocalBuildInfo@ that
--- "Latti.Provider" projects.
+-- "Latti.Provider" projects. A Configure package's @.buildinfo@ is read
+-- by the model too, and becomes Cabal's 'C.HookedBuildInfo', which
+-- Cabal's merge adds to that description.
 --
 -- A package is configured for one environment, every component of every
 -- kind, and the configured package is rendered as the description
@@ -25,9 +27,13 @@ module Latti.PackageDescription (
     toPackageDescription,
     renderPackagePath,
     renderSourceFile,
+
+    -- * A Configure package's @.buildinfo@
+    readHookedBuildInfo,
 ) where
 
 import Data.Bifunctor (first)
+import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import Data.ByteString.Short (ShortByteString)
 import qualified Data.ByteString.Short as SBS
@@ -59,6 +65,7 @@ import qualified Distribution.Types.ExeDependency as C
 import qualified Distribution.Types.Executable as C
 import qualified Distribution.Types.ExecutableScope as C
 import Distribution.Types.Flag (FlagAssignment, lookupFlagAssignment, mkFlagName)
+import qualified Distribution.Types.HookedBuildInfo as C
 import qualified Distribution.Types.IncludeRenaming as C
 import qualified Distribution.Types.LegacyExeDependency as C
 import qualified Distribution.Types.Library as C
@@ -79,7 +86,7 @@ import qualified Distribution.Types.TestSuite as C
 import qualified Distribution.Types.TestSuiteInterface as C
 import qualified Distribution.Types.TestType as C
 import qualified Distribution.Types.UnqualComponentName as C
-import Distribution.Utils.Generic (fromUTF8BS)
+import Distribution.Utils.Generic (fromUTF8BS, toUTF8BS)
 import Distribution.Utils.Path (SymbolicPathX, unsafeMakeSymbolicPath)
 import Distribution.Utils.ShortText (ShortText, toShortText)
 import qualified Distribution.Version as C
@@ -88,6 +95,7 @@ import Language.Haskell.Extension (classifyExtension, classifyLanguage)
 
 import Latti.Package
 import Latti.Package.Configure
+import Latti.Package.Parse (latestSpec, parseBuildInfo)
 
 -- | Every component of a package, of every kind, configured for one
 -- environment, by kind and in the order of the file. A component that
@@ -244,7 +252,12 @@ toPackageDescription cp =
     pkg = configuredPackage cp
     spec@(SpecVersion digits) = packageSpecVersion pkg
     cabalSpec = fromMaybe (error ("cabal-version " ++ show spec)) (cabalSpecFromVersionDigits digits)
-    buildInfo' = buildInfo spec
+    -- In a component that is not buildable there are no dependencies.
+    buildInfo' build blocks =
+        buildInfo spec build $
+            if buildable build
+                then fromDepMap (foldl (<>) mempty [toDepMap (map dependency (buildDepends b)) | b <- blocks])
+                else []
 
     library name (Configured (Component fs build) blocks) =
         C.emptyLibrary
@@ -296,11 +309,11 @@ toPackageDescription cp =
             , C.benchmarkBuildInfo = buildInfo' build blocks
             }
 
--- | A component's build fields as cabal's 'C.BuildInfo', for a file of
--- this @cabal-version@: the fields joined, and the blocks that held, for
--- the dependencies.
-buildInfo :: SpecVersion -> BuildFields -> [BuildFields] -> C.BuildInfo
-buildInfo spec fs blocks =
+-- | Build fields as cabal's 'C.BuildInfo', for a file of this
+-- @cabal-version@, with these dependencies: how cabal joins them depends
+-- on where the fields come from.
+buildInfo :: SpecVersion -> BuildFields -> [C.Dependency] -> C.BuildInfo
+buildInfo spec fs depends =
     C.emptyBuildInfo
         { C.buildable = buildable fs
         , C.buildToolDepends = [C.ExeDependency (packageName' p) (componentName e) (versionRange r) | ExeDependency p e r <- buildToolDepends fs]
@@ -341,10 +354,7 @@ buildInfo spec fs blocks =
         , C.profOptions = ghc ghcProfOptions
         , C.sharedOptions = ghc ghcSharedOptions
         , C.profSharedOptions = ghc ghcProfSharedOptions
-        , C.targetBuildDepends =
-            if buildable fs
-                then fromDepMap (foldl (<>) mempty [toDepMap (map dependency (buildDepends b)) | b <- blocks])
-                else []
+        , C.targetBuildDepends = depends
         , C.mixins = map mixin (mixins fs)
         }
   where
@@ -366,6 +376,66 @@ licenseRaw spec l = case l of
     parse :: Parsec a => ShortByteString -> Either String a
     parse t = first show (runParsecParser' spec parsec "<license>" (fieldLineStreamFromBS (SBS.fromShort t)))
     unknown = Right . CL.UnknownLicense . string
+
+-------------------------------------------------------------------------------
+-- A Configure package's .buildinfo
+-------------------------------------------------------------------------------
+
+-- | A Configure package's @.buildinfo@ (@DESIGN.md@ §3), read by the
+-- model for the package this description is of, as the
+-- 'C.HookedBuildInfo' @Cabal-syntax@'s @parseHookedBuildInfo@ makes of
+-- it, on every field the model holds; or everything wrong with it.
+-- Cabal's @updatePackageDescription@ merges it into the main library and
+-- the executables.
+--
+-- Each block of fields is rendered as 'toPackageDescription' renders a
+-- component's, at the latest @cabal-version@, which is the one the file
+-- is read at, but for its @build-depends@: cabal keeps them as the file
+-- lists them, buildable or not, and joins them to the component's after
+-- @finalizePD@, so they are not joined by package name. Legacy
+-- @extensions@ are in 'C.defaultExtensions', as there, so where the
+-- component has legacy @extensions@ of its own, 'C.usedExtensions' of the
+-- merge lists the @.buildinfo@'s default extensions before the
+-- component's legacy ones, which cabal lists after them.
+readHookedBuildInfo :: C.PackageDescription -> B.ByteString -> Validation (NonEmpty String) C.HookedBuildInfo
+readHookedBuildInfo pd bytes = hooked <$> parseBuildInfo package bytes
+  where
+    hooked info =
+        ( fields <$> buildInfoLibrary info
+        , [(componentName n, fields fs) | (n, fs) <- buildInfoExecutables info]
+        )
+    fields fs = buildInfo latestSpec fs (map dependency (buildDepends fs))
+    -- The reading takes the package's name and its executables' names, for
+    -- a legacy @build-tools@ entry naming one of them, and nothing else of
+    -- it.
+    package =
+        Package
+            { packageName = PackageName (utf8 (C.unPackageName (C.pkgName (C.package pd))))
+            , packageVersion = Version []
+            , packageSpecVersion = latestSpec
+            , packageBuildType = Configure
+            , packageSetupDepends = Nothing
+            , packageFlags = []
+            , packageLibrary = Nothing
+            , packageSublibraries = []
+            , packageExecutables = [(ComponentName (utf8 (C.unUnqualComponentName (C.exeName e))), []) | e <- C.executables pd]
+            , packageTestSuites = []
+            , packageBenchmarks = []
+            , packageDataFiles = []
+            , packageDataDir = PackagePath []
+            , packageRevision = 0
+            , packageLicense = Nothing
+            , packageSynopsis = mempty
+            , packageDescription = mempty
+            , packageAuthor = mempty
+            , packageMaintainer = mempty
+            , packageCopyright = mempty
+            , packageStability = mempty
+            , packageHomepage = mempty
+            , packageUrl = mempty
+            , packageCategory = mempty
+            }
+    utf8 = SBS.toShort . toUTF8BS
 
 -- | A @pkg-config@ range as cabal holds it for a file of this
 -- @cabal-version@: before 3.0 cabal reads a version range and keeps its

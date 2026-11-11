@@ -178,7 +178,6 @@ library
         Distribution.Simple.InstallDirs
         Distribution.Simple.InstallDirs.Internal
         Distribution.Simple.LocalBuildInfo
-        Distribution.Simple.PackageDescription
         Distribution.Simple.PackageIndex
         Distribution.Simple.PreProcess
         Distribution.Simple.PreProcess.Types

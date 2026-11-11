@@ -147,9 +147,10 @@ own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for every field of the table below, with each
 component's fields in guarded blocks, the configuring of a component, a
 Configure package's `.buildinfo` and the unknown-field warning; `latti`
-has the conversion at the solver's boundary, and renders a configured
+has the conversion at the solver's boundary, renders a configured
 package as the description `finalizePD` makes, for the inherited code
-(§17). Not built: its two readers, resolution and the analysis of a
+(§17), and reads a Configure package's `.buildinfo` for the configure
+action (§3). Not built: its two readers, resolution and the analysis of a
 configured unit; §17 says what the `latti` package reads instead. It
 reads every revision in the Hackage
 index (2026-11-09) as `Cabal-syntax` does, but 44 of the 57 that
@@ -443,15 +444,15 @@ library and the executables only, as Cabal's merge does; test suites and
 benchmarks are unaffected. The action runs once per package, not once per
 component, and needs `sh` on the search path, on Windows too (§14).
 Built: the action, through Cabal's `runConfigureScript`, with the
-`.buildinfo` read through `cabal-parsing-description` and merged into the
-main library and the executables; the `configure` fixture and `network`
-in latti's own closure build this way. Missing: the script runs once per
-unit, the main library's and each executable's, rather than once per
-package, and also while the graph is made; it is not given the closure's
-include and library directories; the `.buildinfo` is read through
-`cabal-parsing-description`, not into the package model, which nothing
-in `latti` reads yet (§2); and it reaches dependents
-through the registered record only, not through the provider (§8; §17).
+`.buildinfo` read into build fields of the package model, rendered as
+Cabal's hooked build info and merged by Cabal's merge into the main
+library and the executables of the description the planner made (§17);
+the `configure` fixture and `network` in latti's own closure build this
+way. Missing: the script runs once per unit, the main library's and each
+executable's, rather than once per package, and also while the graph is
+made; it is not given the closure's include and library directories; and
+the `.buildinfo` reaches dependents through the registered record only,
+not through the provider (§8; §17).
 
 The provider of a Configure unit carries the `.buildinfo` artifact (§8):
 what the script adds to `extra-libraries` and `ld-options` reaches the
@@ -3153,9 +3154,9 @@ and `latti/README.md` lists every difference from cabal-install.
   environment, the unit's programs and its dependencies' providers, and
   its components as Cabal's Backpack configure made them.
 - Configure is native (§3): units build in-library through Cabal's
-  `runConfigureScript`, with the `.buildinfo` read through
-  `cabal-parsing-description` and merged after the projection, which
-  stays pure.
+  `runConfigureScript`, with the `.buildinfo` read by the package model
+  (`Latti.PackageDescription`) and merged by Cabal's
+  `updatePackageDescription` after the projection, which stays pure.
 - `custom-setup` is required (§3): the implicit setup-dependency
   machinery (the implicit setup style, the synthesised default
   dependencies with their legacy package list, the solver pass that adds

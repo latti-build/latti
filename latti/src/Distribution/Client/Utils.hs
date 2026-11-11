@@ -26,7 +26,6 @@ import System.IO.Unsafe (unsafePerformIO)
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (mapMaybe)
-import Distribution.Simple.PackageDescription ()
 import GHC.Conc.Sync (getNumProcessors)
 import Text.Read (readMaybe)
 

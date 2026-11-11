@@ -22,7 +22,6 @@ import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.BuildTarget (readTargetInfos)
 import Distribution.Simple.ConfigureScript (runConfigureScript)
 import Distribution.Simple.Errors (CabalException (..))
-import Distribution.Simple.PackageDescription (readHookedBuildInfo)
 import Distribution.Simple.Utils (dieWithException, findHookedPackageDesc, ordNub, setupMessage)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Types.HookedBuildInfo (HookedBuildInfo, emptyHookedBuildInfo)
@@ -33,9 +32,13 @@ import Distribution.Utils.Graph (nodeKey)
 import Distribution.Utils.Path (getSymbolicPath, interpretSymbolicPath)
 import Distribution.Package (packageId)
 import Distribution.Pretty (prettyShow)
-import Latti.Logger (Logger, logDebug)
+import Latti.Logger (Logger, logDebug, logError)
+import Latti.Package.Configure (Validation (..))
+import Latti.PackageDescription (readHookedBuildInfo)
 
 import Control.Monad (when)
+import qualified Data.ByteString as BS
+import Data.Foldable (traverse_)
 import Data.List ((\\), intercalate)
 import System.Directory (doesDirectoryExist)
 
@@ -43,7 +46,9 @@ import System.Directory (doesDirectoryExist)
 -- of its output: run the package's @configure@ script in the unit's build
 -- directory, with Cabal's 'runConfigureScript', and add the @.buildinfo@
 -- it writes there, if it writes one, to the main library and the
--- executables, as Cabal's @autoconfSetupHooks@ do. With 'False' the
+-- executables, as Cabal's @autoconfSetupHooks@ do. The @.buildinfo@ is
+-- read by the package model ("Latti.PackageDescription") and merged by
+-- Cabal's 'PD.updatePackageDescription'. With 'False' the
 -- script is not run again and the @.buildinfo@ of its last run is read,
 -- unless the build directory is gone, in which case it is run anyway.
 --
@@ -66,8 +71,14 @@ configureAction logger stdio rerun lbi = do
         findHookedPackageDesc mbWorkDir (buildDir lbi) >>= \case
             Nothing -> return emptyHookedBuildInfo
             Just infoFile -> do
-                logDebug logger $ "Reading parameters from " ++ getSymbolicPath infoFile
-                readHookedBuildInfo logger mbWorkDir infoFile
+                let path = getSymbolicPath infoFile
+                logDebug logger $ "Reading parameters from " ++ path
+                bytes <- BS.readFile (interpretSymbolicPath mbWorkDir infoFile)
+                case readHookedBuildInfo (localPkgDescr lbi) bytes of
+                    Success hbi -> return hbi
+                    Failure errs -> do
+                        traverse_ (logError logger . ((path ++ ": ") ++)) errs
+                        dieWithException $ FailedParsing path
     sanityCheckHookedBuildInfo (localPkgDescr lbi) hbi
     return lbi{localPkgDescr = PD.updatePackageDescription hbi (localPkgDescr lbi)}
   where

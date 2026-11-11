@@ -21,6 +21,7 @@
 module Latti.Package.Parse
   ( parsePackage
   , parseBuildInfo
+  , latestSpec
   , desugar
   , Validation (..)
   ) where
