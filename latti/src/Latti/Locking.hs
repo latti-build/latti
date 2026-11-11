@@ -28,7 +28,6 @@ module Latti.Locking (
     usedLock,
     lockUseKey,
     lockFileName,
-    cabalRevision,
     readLockFile,
     lockTotalIndexState,
     lockSourceHashes,
@@ -239,7 +238,7 @@ lockedSource root elab = case elabPkgSourceLocation elab of
                 either (const Nothing) sha256FromBytes (Base16.decode (B8.pack (showHashValue sourceHash)))
         Right . SourceHackage $
             HackagePin
-                { hpRevision = cabalRevision (elabGPkgDescription elab)
+                { hpRevision = revisionOf elab
                 , hpCabalHash = sha256 (LBS.toStrict cabalText)
                 , hpTarballHash = tarballHash
                 }
@@ -249,15 +248,23 @@ lockedSource root elab = case elabPkgSourceLocation elab of
         | repoName repo == hackageRepoName = Right ()
         | otherwise = Left ("cannot lock " ++ prettyShow (packageId elab) ++ ": unknown repository " ++ unRepoName (repoName repo))
 
--- | The metadata revision, from the @x-revision@ field Hackage adds to a
--- revised @.cabal@ file. A file without it is revision 0.
-cabalRevision :: GenericPackageDescription -> Int
-cabalRevision =
+-- | The metadata revision of a planned package's @.cabal@ file, from the
+-- @x-revision@ field Hackage adds to a revised file. A file without it is
+-- revision 0.
+--
+-- This and 'automaticFlags' are what the lock reads of a planned
+-- package's file. A plan node carries @Cabal-syntax@'s description of it,
+-- not the package model ("Distribution.Client.ProjectPlanning.Types"), so
+-- they read the description, as the model reads the same fields
+-- ('Latti.Package.packageRevision', 'Latti.Package.packageFlags').
+revisionOf :: ElaboratedConfiguredPackage -> Int
+revisionOf =
     fromMaybe 0
         . (readMaybe =<<)
         . lookup "x-revision"
         . customFieldsPD
         . packageDescription
+        . elabGPkgDescription
 
 -- | The flags the solver chose: the assignment restricted to the flags the
 -- package declares automatic. Manual flags are not the resolution's choice.

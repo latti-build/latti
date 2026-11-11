@@ -19,13 +19,16 @@
 --   preference cannot make it fail. Packages it adds have namespaces of
 --   their own, solved in turn.
 --
--- Releases are read from the descriptions the index gives the planner,
--- with the workspace packages at a path shadowing the index: a name that
--- is one has the workspace's version and no other. Where the
--- derived index ("Latti.DerivedIndex") has a release, its stored form is
--- read instead of the description, which is then never parsed. Packages
--- installed with the compiler are instances of their own, and those that
--- cannot be reinstalled have no other.
+-- Releases are read from the package models the index gives the planner
+-- (@DESIGN.md@ §2), converted at the solver's boundary
+-- ("Latti.Package.Solver"), with the workspace packages at a path
+-- shadowing the index: a name that is one has the workspace's version and
+-- no other. Where the derived index ("Latti.DerivedIndex") has a release,
+-- its stored form is read instead, and the release is then never parsed.
+-- The namespaces a package needs are read from its model, configured for
+-- the flags the solver chose. Packages installed with the compiler are
+-- instances of their own, and those that cannot be reinstalled have no
+-- other.
 --
 -- The host platform only, as cabal-install's solver; universal resolution
 -- follows (@PLAN.md@ M3).
@@ -46,25 +49,20 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 
-import Distribution.Compiler (CompilerInfo)
+import Distribution.Compiler (CompilerInfo (..))
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Package (Package (..), packageName)
-import Distribution.PackageDescription.Configuration (finalizePD)
 import Distribution.Pretty (prettyShow)
 import qualified Distribution.Simple.PackageIndex as SI
 import Distribution.System (Platform)
 import Distribution.Types.Dependency (Dependency (..))
-import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Flag (
     FlagAssignment,
-    PackageFlag (..),
-    insertFlagAssignment,
     lookupFlagAssignment,
     mkFlagAssignment,
     unFlagAssignment,
  )
-import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Types.PackageName (PackageName)
 import Distribution.Types.PkgconfigDependency (PkgconfigDependency (..))
@@ -82,7 +80,6 @@ import PubGrub.Cabal.Provider (
     ReleaseSource (..),
     constrainTo,
     mkExpand,
-    releaseOf,
     releaseOfStored,
     widenTo,
  )
@@ -105,6 +102,9 @@ import Latti.Lock (Lock (..), LockedPackage (..), LockedSource (..))
 import Latti.LockedPlan (Choice (..), Resolution (..))
 import Latti.Logger (Logger, logDebug, logInfo)
 import Latti.Namespace (Namespace (..), renderNamespace, setupNamespace, toolsNamespace)
+import qualified Latti.Package as Model
+import Latti.Package.Solver (cabalFlagName, toStoredRelease)
+import Latti.PackageDescription (configuredDescription)
 
 -- | What a solve reads.
 data World = World
@@ -123,7 +123,7 @@ data World = World
     -- ^ the project's @constraints:@, which apply to the main plan
     , wStored :: StoredLookup
     -- ^ the derived index, which answers for a release of 'wSources' in
-    -- place of parsing its description
+    -- place of parsing its model
     }
 
 -- | Packages held at their locked versions: by name, the version and its
@@ -238,11 +238,10 @@ newEnv world = do
                             pure (Left (ParseException (toException (userError (prettyShow name ++ " has no release " ++ T.unpack (PubGrub.pretty v))))))
                         Just srcpkg -> do
                             -- The stored form, where the derived index has
-                            -- it; the description, which parses, where not.
+                            -- it; the model, which parses, where not.
                             stored <- lookupStored (wStored world) srcpkg
-                            pure . Right $ case stored of
-                                Just sr -> releaseOfStored FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present sr
-                                Nothing -> releaseOf FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present (srcpkgDescription srcpkg)
+                            let sr = fromMaybe (toStoredRelease (srcpkgModel srcpkg)) stored
+                            pure (Right (releaseOfStored FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present sr))
                     modifyIORef' memo (Map.insert (name, v) r)
                     pure r
     pure
@@ -361,12 +360,11 @@ solveMain logger env held preferred = do
 
     hold name v flags =
         constrainTo db name (sourceInstances (VS.singletonVersionSet (V.fromCabalVersion v)))
-            : [ flagConstraint name (Flag f d) b
+            : [ flagConstraint name (Flag f (Model.flagDefault f')) b
               | Just srcpkg <- [envPackage env name (V.fromCabalVersion v)]
-              , f' <- genPackageFlags (srcpkgDescription srcpkg)
-              , not (flagManual f')
-              , let f = flagName f'
-                    d = flagDefault f'
+              , f' <- Model.packageFlags (srcpkgModel srcpkg)
+              , not (Model.flagManual f')
+              , let f = cabalFlagName (Model.flagName f')
               , Just b <- [lookupFlagAssignment f flags]
               ]
 
@@ -403,9 +401,10 @@ sourcePackages env resolved =
   where
     complete srcpkg flags =
         mkFlagAssignment
-            [ (flagName f, fromMaybe (flagDefault f) (lookupFlagAssignment (flagName f) flags))
-            | f <- genPackageFlags (srcpkgDescription srcpkg)
-            , not (flagManual f)
+            [ (name, fromMaybe (Model.flagDefault f) (lookupFlagAssignment name flags))
+            | f <- Model.packageFlags (srcpkgModel srcpkg)
+            , not (Model.flagManual f)
+            , let name = cabalFlagName (Model.flagName f)
             ]
 
 -------------------------------------------------------------------------------
@@ -469,25 +468,25 @@ solveNamespaces logger env lockedIn main = do
                     )
 
     -- The namespaces a package's Setup and tools are resolved in, from its
-    -- configured description.
+    -- model configured for the flags the solver chose.
     namespacesOf pid flags = case envPackage env (pkgName pid) (V.fromCabalVersion (pkgVersion pid)) of
         Nothing -> Left (prettyShow pid ++ " is not in the package index")
         Just srcpkg -> do
-            let gpd = srcpkgDescription srcpkg
+            let model = srcpkgModel srcpkg
                 local = Map.member (pkgName pid) (envLocals env)
                 stanzas
                     | local =
                         optStanzaSetFromList $
-                            [TestStanzas | not (null (condTestSuites gpd))]
-                                ++ [BenchStanzas | not (null (condBenchmarks gpd))]
+                            [TestStanzas | not (null (Model.packageTestSuites model))]
+                                ++ [BenchStanzas | not (null (Model.packageBenchmarks model))]
                     | otherwise = mempty
-                manual = [(flagName f, flagDefault f) | f <- genPackageFlags gpd, flagManual f]
-                assignment = foldr (uncurry insertFlagAssignment) flags manual
-            (pd, _) <-
-                either (const (Left ("cannot finalise " ++ prettyShow pid ++ " with the flags the solver chose"))) Right $
-                    finalizePD assignment (enableStanzas stanzas) (const Satisfied) (wPlatform world) (wCompiler world) [] gpd
+            -- The flags the solver chose are the automatic ones; a manual
+            -- flag is at its default.
+            pd <-
+                either (\e -> Left ("cannot configure " ++ prettyShow pid ++ " with the flags the solver chose:\n" ++ e)) Right $
+                    configuredDescription (wPlatform world) (compilerInfoId (wCompiler world)) flags model
             pure
-                ( maybe [] pure (setupNamespace (pkgName pid) gpd)
+                ( maybe [] pure (setupNamespace pd)
                     ++ maybe [] pure (toolsNamespace pd (enableStanzas stanzas))
                 )
 

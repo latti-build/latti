@@ -10,7 +10,8 @@
 -- the namespaces each entry is in, so that planning can resolve an edge
 -- among the entries of the depender's namespace; this module is the one
 -- place both the solver and the lock reader compute a package's
--- namespaces from its description.
+-- namespaces, from its description as the package model configures it
+-- ("Latti.PackageDescription").
 module Latti.Namespace (
     Namespace (..),
     Namespaces,
@@ -35,9 +36,7 @@ import Distribution.Types.Component (componentBuildInfo, componentBuildable)
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec, componentEnabled)
 import Distribution.Types.Dependency (Dependency (..))
 import Distribution.Types.ExeDependency (ExeDependency (..))
-import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
 import Distribution.Types.PackageDescription (PackageDescription (..), pkgComponents)
-import Distribution.Types.PackageName (PackageName)
 import Distribution.Types.SetupBuildInfo (SetupBuildInfo (..))
 import Distribution.Utils.Structured (Structured (..), nominalStructure)
 
@@ -94,15 +93,18 @@ parseNamespace s = case break (== ':') s of
         Right [] -> Left "expected at least one requirement"
         Right xs -> Right xs
 
--- | The namespace a package's Setup is resolved in: its @setup-depends@,
--- less any on the package itself, which are dropped as the solver drops
--- them. 'Nothing' when it declares none.
-setupNamespace :: PackageName -> GenericPackageDescription -> Maybe Namespace
-setupNamespace self gpd = case setupBuildInfo (packageDescription gpd) of
+-- | The namespace a package's Setup is resolved in: the @setup-depends@
+-- of its description, which no condition guards, less any on the package
+-- itself, which are dropped as the solver drops them. 'Nothing' when it
+-- declares none.
+setupNamespace :: PackageDescription -> Maybe Namespace
+setupNamespace configured = case setupBuildInfo configured of
     Just sbi
         | deps@(_ : _) <- [d | d@(Dependency name _ _) <- setupDepends sbi, name /= self] ->
             Just (SetupOf (canonical deps))
     _ -> Nothing
+  where
+    self = pkgName (package configured)
 
 -- | The namespace a package's build tools are resolved in: the tools of
 -- its components that are buildable and enabled once it is configured

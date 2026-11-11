@@ -102,11 +102,15 @@ Where part of a piece exists, the item says so and lists what is left.
   zero over the index. `latti` has its conversion to the solver's types
   (`Latti.Package.Solver`), which `solver-differential` compares with
   `pubgrub-cabal`'s reduction of `Cabal-syntax`'s reading, at zero over
-  the index. Nothing in `latti` reads either yet, but the configure
-  action reads a Configure package's `.buildinfo` through the model
-  (`Latti.PackageDescription`). Left: the first
-  reader, Lattice's own configured unit (§3, the executor), and the
-  solver reading the converted model in place of `toStored`.
+  the index. Resolution and reading the lock read the model: the solver
+  reads its conversion where the derived index has no stored form, and
+  a package's namespaces and edges are read from it configured
+  (`Latti.PackageDescription`), through which the configure action also
+  reads a Configure package's `.buildinfo`. Left: Lattice's own
+  configured unit (§3, the executor), which the planner and the lock
+  written from its plan read in place of the description; and the
+  derived index's stored form (`DESIGN.md` §16, item 18), which is
+  `toStored` of `Cabal-syntax`'s reading.
 
 ## 3. Milestones
 

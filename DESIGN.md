@@ -152,8 +152,11 @@ unknown fields, relaxes it for `allow-newer:`, has the conversion at the
 solver's boundary, renders a configured
 package as the description `finalizePD` makes, for the inherited code
 (§17), and reads a Configure package's `.buildinfo` for the configure
-action (§3). Not built: its two readers, resolution and the analysis of a
-configured unit; §17 says what the `latti` package reads instead. It
+action (§3). Resolution and the lock read it (§5): the solver reads a
+release's conversion where the derived index has no stored form (§7),
+and a package's namespaces and its edges are read from the package
+configured. Not built: its other reader, the analysis of a configured
+unit; §17 says what the `latti` package reads instead. It
 reads every revision in the Hackage
 index (2026-11-09) as `Cabal-syntax` does, but 44 of the 57 that
 `Cabal-syntax` patches before reading and 3 that the path rule refuses,
@@ -3214,26 +3217,33 @@ and `latti/README.md` lists every difference from cabal-install.
   from source as a Setup dependency under the project's build directory,
   not in a store (§7, §9). Replaced plank by plank, starting with the
   per-module build of workspace packages (M0, M1).
-- **It reads `Cabal-syntax`'s package description, not the package
-  model** (§2, §7). Every reader in `latti/`, inherited and `Latti.*`,
-  takes a `GenericPackageDescription` from `cabal-parsing-description`,
-  with every field parsed. A source package carries the model beside it
-  (`Latti.Package.Read`), which no reader reads yet: a workspace
-  package's errors and its warning are the model's, and its description
-  is parsed when a reader asks, without warnings, and is an error then
-  if `Cabal-syntax` cannot read a file the model reads; a release of the
+- **Its planner reads `Cabal-syntax`'s package description, not the
+  package model** (§2, §7). A source package carries both
+  (`Latti.Package.Read`): a workspace package's errors and its warning
+  are the model's, and its description, a `GenericPackageDescription`
+  from `cabal-parsing-description` with every field parsed, is parsed
+  when a reader asks, without warnings, and is an error then if
+  `Cabal-syntax` cannot read a file the model reads; a release of the
   index has its model parsed when read, a pinned one as the index by
   version reads it, and one the model cannot read is a release with no
   component, as cabal makes of a file of a newer `cabal-version`;
-  `allow-newer:` and `allow-older:` relax both (`Latti.Relax`). The lock
-  and the plan name `Cabal-syntax`'s types, and the solver reads
-  `pubgrub-cabal`'s reduction of the description, not the model's conversion (`Latti.Package.Solver`),
-  which nothing calls yet. Replaced with the configured unit of
+  `allow-newer:` and `allow-older:` relax both (`Latti.Relax`).
+  Resolution and reading the lock read the model: the solver reads its
+  conversion (`Latti.Package.Solver`) where the derived index has no
+  stored form, and the derived index holds `pubgrub-cabal`'s reduction
+  of `Cabal-syntax`'s reading (§7, §16 item 18); a package's namespaces,
+  the plan built from a resolution or a lock, and the plan's check read
+  the package as the model configures it, rendered by
+  `Latti.PackageDescription`. The planner (`ProjectPlanning`) and the
+  inherited build code read the description, and so does writing the
+  lock, which takes a package's revision and automatic flags from the
+  plan's nodes (`Latti.Locking`). The lock and the plan name
+  `Cabal-syntax`'s types. Replaced with the configured unit of
   Lattice's own (`PLAN.md`), whose analysis reads the model. The inherited code that
   stays past that (Cabal's Backpack configure, the `LocalBuildInfo` of
   `Latti.Provider`) is to read a `PackageDescription` that
   `Latti.PackageDescription` renders from a package the model
-  configures; nothing calls it yet. `description-differential` compares
+  configures. `description-differential` compares
   it with `finalizePD`'s on every field the model holds, over the
   packages this repository pins, every revision in the index
   (2026-11-09) and the cabal repository, on four platforms and

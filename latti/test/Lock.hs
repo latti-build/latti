@@ -20,7 +20,6 @@ import Distribution.Client.Types.RepoName (RepoName (..))
 import Distribution.Parsec (Parsec, simpleParsec)
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.Types.Flag (FlagAssignment)
-import Distribution.Types.GenericPackageDescription (emptyGenericPackageDescription)
 import Distribution.Types.PackageId (PackageIdentifier)
 import Latti.Lock
 import Latti.LockedPlan (checkPin)
@@ -374,7 +373,8 @@ pinCases =
         SourcePackage
             { srcpkgPackageId = pid
             , srcpkgModel = placeholder pid
-            , srcpkgDescription = emptyGenericPackageDescription
+            , -- The check reads the model; the description is never parsed.
+              srcpkgDescription = error "checkPin read the description"
             , srcpkgSource = RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") pid
             , srcpkgDescrOverride = Just (LB8.pack "abc")
             }

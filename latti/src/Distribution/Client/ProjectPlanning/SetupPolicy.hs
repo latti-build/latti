@@ -41,6 +41,7 @@ import Distribution.Simple.Utils
 import Distribution.Version
 
 import Data.List (find)
+import qualified Latti.Package as Model
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 
@@ -64,8 +65,8 @@ checkCustomSetup plan
     | null missing = []
     | otherwise =
         "These packages have no custom-setup stanza, so nothing says what their Setup is compiled against:"
-            : [ "  " ++ prettyShow (packageId pkg) ++ " (build-type: " ++ prettyShow (buildType pkg) ++ ")"
-              | pkg <- missing
+            : [ "  " ++ prettyShow pid ++ " (build-type: " ++ show build ++ ")"
+              | (pid, build) <- missing
               ]
             ++ [ "latti adds no setup dependencies of its own. Add the stanza to each, for example"
                , "  custom-setup"
@@ -74,12 +75,15 @@ checkCustomSetup plan
                , "package to a version that has one."
                ]
   where
+    -- The build type and the stanza are the package model's: the
+    -- constructors of 'Model.BuildType' are spelled as @build-type:@ is.
     missing =
-        [ pkg
+        [ (packageId src, build)
         | SolverInstallPlan.Configured SolverPackage{solverPkgSource = src} <- SolverInstallPlan.toList plan
-        , let pkg = packageDescription (srcpkgDescription src)
-        , buildType pkg `elem` [Custom, Hooks]
-        , Nothing <- [setupBuildInfo pkg]
+        , let model = srcpkgModel src
+              build = Model.packageBuildType model
+        , build `elem` [Model.Custom, Model.Hooks]
+        , Nothing <- [Model.packageSetupDepends model]
         ]
 
 -- | A newtype for 'SolverPlanPackage' for which the

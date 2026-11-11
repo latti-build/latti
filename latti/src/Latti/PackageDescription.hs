@@ -1,8 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Where the package model (@latti-package@, @DESIGN.md@ §2) becomes
--- @Cabal-syntax@'s 'PackageDescription', for the inherited code that still
--- reads one: Cabal's Backpack configure and the @LocalBuildInfo@ that
+-- @Cabal-syntax@'s 'PackageDescription': for resolution, the lock and the
+-- check of a plan, which read a package configured
+-- ('configuredDescription'), and for the inherited code that still reads
+-- one, Cabal's Backpack configure and the @LocalBuildInfo@ that
 -- "Latti.Provider" projects. A Configure package's @.buildinfo@ is read
 -- by the model too, and becomes Cabal's 'C.HookedBuildInfo', which
 -- Cabal's merge adds to that description.
@@ -14,14 +16,15 @@
 -- the two must agree on every field the model holds;
 -- @description-differential@ checks that they do.
 --
--- This module and that check are the only places that name both the model
--- and @Cabal-syntax@'s description.
+-- This module and that check are the only places that turn the model into
+-- @Cabal-syntax@'s description.
 module Latti.PackageDescription (
     -- * Configuring
     ConfiguredPackage (..),
     Configured (..),
     configurePackage,
     environmentFor,
+    configuredDescription,
 
     -- * Cabal's description
     toPackageDescription,
@@ -165,6 +168,33 @@ environmentFor (Platform arch os) (CompilerId flavor compilerVersion) assignment
                 , let name@(FlagName n) = flagName f
                 ]
         }
+
+-- | The description @finalizePD@ makes of a package for a flag
+-- assignment, platform and compiler: the package configured for
+-- 'environmentFor' them, rendered by 'toPackageDescription'. Or why the
+-- model cannot configure it, a line for each error with its component.
+--
+-- Resolution and the lock read it where they need a package's components
+-- configured: which are buildable, and what each depends on.
+configuredDescription :: Platform -> CompilerId -> FlagAssignment -> Package -> Either String C.PackageDescription
+configuredDescription platform compiler assignment pkg =
+    case configurePackage (environmentFor platform compiler assignment pkg) pkg of
+        Success cp -> Right (toPackageDescription cp)
+        Failure errors -> Left (intercalate "\n" (map configureError (NonEmpty.toList errors)))
+
+-- | Why a component cannot be configured, with the stanza it is in.
+configureError :: (ComponentKind, ConfigureError) -> String
+configureError (kind, e) =
+    stanza ++ ": " ++ case e of
+        UnassignedFlag (FlagName f) -> "a condition names the flag " ++ string f ++ ", which the package does not declare"
+        MainOutsidePackage file -> "main-is: " ++ renderSourceFile file ++ " is outside the package from every source directory"
+  where
+    stanza = case kind of
+        Library MainLibrary -> "library"
+        Library (SubLibrary (ComponentName n)) -> "library " ++ string n
+        Executable (ComponentName n) -> "executable " ++ string n
+        TestSuite (ComponentName n) -> "test-suite " ++ string n
+        Benchmark (ComponentName n) -> "benchmark " ++ string n
 
 -------------------------------------------------------------------------------
 -- Cabal's description

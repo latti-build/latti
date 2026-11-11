@@ -63,7 +63,8 @@ import Distribution.Client.Utils (
  )
 import qualified Distribution.Utils.Graph as Graph
 import qualified Latti.Package as Model
-import Latti.Package.Solver (cabalPackageName)
+import Latti.Package.Solver (cabalFlagName, cabalPackageName)
+import Latti.PackageDescription (configuredDescription)
 import qualified Latti.Relax as Relax
 
 import Distribution.Compiler (
@@ -77,9 +78,6 @@ import Distribution.Package (
     packageName,
  )
 import qualified Distribution.PackageDescription as PD
-import Distribution.PackageDescription.Configuration (
-    finalizePD,
- )
 import qualified Distribution.PackageDescription.Configuration as PD
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as InstalledPackageIndex
@@ -87,9 +85,6 @@ import Distribution.System (
     Platform,
  )
 import Distribution.Types.Dependency
-import Distribution.Types.DependencySatisfaction (
-    DependencySatisfaction (..),
- )
 import Distribution.Version
 
 import Distribution.Solver.Types.ComponentDeps (ComponentDeps)
@@ -471,7 +466,7 @@ configuredPackageProblems
         -- TODO: sanity tests on executable deps
 
         thisPkgName :: PackageName
-        thisPkgName = packageName (srcpkgDescription pkg)
+        thisPkgName = cabalPackageName (Model.packageName (srcpkgModel pkg))
 
         specifiedDeps1 :: ComponentDeps [PackageId]
         specifiedDeps1 = fmap (map solverSrcId) specifiedDeps0
@@ -480,7 +475,7 @@ configuredPackageProblems
         mergedFlags =
             mergeBy
                 compare
-                (sort $ map PD.flagName (PD.genPackageFlags (srcpkgDescription pkg)))
+                (sort $ map (cabalFlagName . Model.flagName) (Model.packageFlags (srcpkgModel pkg)))
                 (sort $ map fst (PD.unFlagAssignment specifiedFlags)) -- TODO
         packageSatisfiesDependency :: PackageIdentifier -> Dependency -> Bool
         packageSatisfiesDependency
@@ -514,16 +509,8 @@ configuredPackageProblems
         -- `mergeDeps`.
         requiredDeps :: [Dependency]
         requiredDeps =
-            -- TODO: use something lower level than finalizePD
-            case finalizePD
-                specifiedFlags
-                compSpec
-                (const Satisfied)
-                platform
-                cinfo
-                []
-                (srcpkgDescription pkg) of
-                Right (resolvedPkg, _) ->
+            case configuredDescription platform (compilerInfoId cinfo) specifiedFlags (srcpkgModel pkg) of
+                Right resolvedPkg ->
                     -- we filter self/internal dependencies. They are still there.
                     -- This is INCORRECT.
                     --
@@ -535,5 +522,5 @@ configuredPackageProblems
                         ((/= thisPkgName) . dependencyName)
                         (PD.enabledBuildDepends resolvedPkg compSpec)
                         ++ maybe [] PD.setupDepends (PD.setupBuildInfo resolvedPkg)
-                Left _ ->
-                    error "configuredPackageInvalidDeps internal error"
+                Left e ->
+                    error ("configuredPackageInvalidDeps internal error: " ++ e)

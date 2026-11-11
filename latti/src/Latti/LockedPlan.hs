@@ -15,9 +15,9 @@
 -- The lock records no edges (@DESIGN.md@ §5); each edge is recovered as
 -- follows:
 --
--- * Each package's description is finalised with its flags, for this
---   compiler and platform; a component's dependencies count only if it is
---   buildable and enabled. Test suites and benchmarks are enabled for the
+-- * Each package's model is configured with its flags, for this compiler
+--   and platform ("Latti.PackageDescription"); a component's dependencies
+--   count only if it is buildable and enabled. Test suites and benchmarks are enabled for the
 --   workspace packages at a path and for no others (§6).
 -- * Every package is reached in a namespace (§5): the workspace
 --   packages in the main plan; a package's library dependencies in the
@@ -66,23 +66,19 @@ import qualified Data.ByteString.Lazy as LBS
 import Distribution.Compiler (CompilerInfo (..))
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Package (Package (..), UnitId, packageName)
-import Distribution.PackageDescription.Configuration (finalizePD)
 import Distribution.Pretty (prettyShow)
 import qualified Distribution.Simple.PackageIndex as SI
 import Distribution.System (Platform)
 import Distribution.Types.Component (componentBuildInfo, componentBuildable, componentName)
 import Distribution.Types.ComponentRequestedSpec (componentEnabled)
 import Distribution.Types.Dependency (Dependency (..))
-import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Flag (
     FlagAssignment,
-    PackageFlag (..),
     lookupFlagAssignment,
     mkFlagAssignment,
     unFlagAssignment,
  )
-import Distribution.Types.GenericPackageDescription (GenericPackageDescription (..))
 import Distribution.Types.LibraryName (LibraryName)
 import Distribution.Types.BuildInfo (BuildInfo (..))
 import Distribution.Types.PackageDescription (PackageDescription (..), pkgComponents)
@@ -116,8 +112,11 @@ import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
 import Latti.Component (renderComponent)
 import Latti.Lock
-import Latti.Locking (cabalRevision, lockFileName)
+import Latti.Locking (lockFileName)
 import Latti.Namespace (Namespace (..), Namespaces, renderNamespace, setupNamespace, toolsNamespace)
+import qualified Latti.Package as Model
+import Latti.Package.Solver (cabalFlagName)
+import Latti.PackageDescription (configuredDescription)
 
 -- | Why a resolution does not give a plan.
 data LockProblem
@@ -326,38 +325,37 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
     configure pid ns = do
         let local = Map.lookup (pkgName pid) locals
         -- Local packages too are taken from the source index, not from the
-        -- roots: the index holds the descriptions the solver would see, with
+        -- roots: the index holds the models the solver would see, with
         -- bounds relaxed as the project asks.
         srcpkg <- maybe (Left (Misfit (prettyShow pid ++ " is in the resolution but not in the package index at its index state"))) Right $
             CI.lookupPackageId sources pid
-        let gpd = srcpkgDescription srcpkg
-            choice = case local of
+        let choice = case local of
                 Just _ -> Map.lookup (pkgName pid) (resLocals resolution)
                 Nothing -> Map.lookup pid (resPackages resolution)
         either (Left . PinMismatch) Right (pinCheck srcpkg)
-        either (Left . Misfit) Right $ configureWith pid ns srcpkg gpd local choice
+        either (Left . Misfit) Right $ configureWith pid ns srcpkg (srcpkgModel srcpkg) local choice
 
     configureWith ::
         PackageIdentifier ->
         Namespace ->
         SourcePackage PackageLocation ->
-        GenericPackageDescription ->
+        Model.Package ->
         Maybe (SourcePackage PackageLocation) ->
         Maybe Choice ->
         Either String (SolverPackage PackageLocation, [(SolverId, Namespace)], [String])
-    configureWith pid ns srcpkg gpd local choice = do
-        flags <- flagAssignment pid gpd choice
+    configureWith pid ns srcpkg model local choice = do
+        flags <- flagAssignment pid model choice
         let stanzas = case local of
                 Just _ ->
                     optStanzaSetFromList $
-                        [TestStanzas | not (null (condTestSuites gpd))]
-                            ++ [BenchStanzas | not (null (condBenchmarks gpd))]
+                        [TestStanzas | not (null (Model.packageTestSuites model))]
+                            ++ [BenchStanzas | not (null (Model.packageBenchmarks model))]
                 Nothing -> mempty
-        (pd, _) <-
-            either (const (Left ("cannot finalise " ++ prettyShow pid ++ " with the flags in the resolution"))) Right $
-                finalizePD flags (enableStanzas stanzas) (const Satisfied) platform cinfo [] gpd
+        pd <-
+            either (\e -> Left ("cannot configure " ++ prettyShow pid ++ " with the flags in the resolution:\n" ++ e)) Right $
+                configuredDescription platform (compilerInfoId cinfo) flags model
         let self = pkgName pid
-            setupNs = setupNamespace self gpd
+            setupNs = setupNamespace pd
             toolsNs = toolsNamespace pd (enableStanzas stanzas)
             components =
                 [ c
@@ -372,7 +370,7 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
                 , name /= self
                 ]
                     ++ [ (CD.ComponentSetup, tagged sns (setupDep sns (prettyShow pid) dep))
-                       | Just sbi <- [setupBuildInfo (packageDescription gpd)]
+                       | Just sbi <- [setupBuildInfo pd]
                        , Just sns <- [setupNs]
                        , dep@(Dependency name _ _) <- setupDepends sbi
                        , name /= self
@@ -414,22 +412,22 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
     -- Every flag the package declares: automatic flags from the
     -- resolution, manual flags at their defaults (nothing in the project
     -- sets them).
-    flagAssignment :: PackageIdentifier -> GenericPackageDescription -> Maybe Choice -> Either String FlagAssignment
-    flagAssignment pid gpd choice = do
+    flagAssignment :: PackageIdentifier -> Model.Package -> Maybe Choice -> Either String FlagAssignment
+    flagAssignment pid model choice = do
         let chosen = maybe mempty choiceFlags choice
-            declared = genPackageFlags gpd
-            unknown = [n | (n, _) <- unFlagAssignment chosen, n `notElem` map flagName declared]
+            declared = [(cabalFlagName (Model.flagName f), f) | f <- Model.packageFlags model]
+            unknown = [n | (n, _) <- unFlagAssignment chosen, n `notElem` map fst declared]
         unless (null unknown) . Left $
             prettyShow pid ++ ": the resolution sets flags the package does not declare: " ++ unwords (map prettyShow unknown)
         mkFlagAssignment
             <$> traverse
-                ( \f ->
-                    if flagManual f
-                        then Right (flagName f, flagDefault f)
-                        else case lookupFlagAssignment (flagName f) chosen of
-                            Just v -> Right (flagName f, v)
+                ( \(name, f) ->
+                    if Model.flagManual f
+                        then Right (name, Model.flagDefault f)
+                        else case lookupFlagAssignment name chosen of
+                            Just v -> Right (name, v)
                             Nothing ->
-                                Left (prettyShow pid ++ ": the resolution has no value for the automatic flag " ++ prettyShow (flagName f))
+                                Left (prettyShow pid ++ ": the resolution has no value for the automatic flag " ++ prettyShow name)
                 )
                 declared
 
@@ -488,7 +486,7 @@ checkPin lock srcpkg = case (srcpkgSource srcpkg, lpSource <$> Map.lookup (packa
     (LocalUnpackedPackage _, _) -> Right ()
     (RepoTarballPackage{}, Just (SourcePath _)) -> Right ()
     (RepoTarballPackage{}, Just (SourceHackage pin))
-        | cabalRevision (srcpkgDescription srcpkg) /= hpRevision pin ->
+        | Model.packageRevision (srcpkgModel srcpkg) /= hpRevision pin ->
             Left $
                 prettyShow (packageId srcpkg)
                     ++ ": "
@@ -496,7 +494,7 @@ checkPin lock srcpkg = case (srcpkgSource srcpkg, lpSource <$> Map.lookup (packa
                     ++ " pins revision "
                     ++ show (hpRevision pin)
                     ++ ", and the index has revision "
-                    ++ show (cabalRevision (srcpkgDescription srcpkg))
+                    ++ show (Model.packageRevision (srcpkgModel srcpkg))
         | fmap (sha256 . LBS.toStrict) (srcpkgDescrOverride srcpkg) /= Just (hpCabalHash pin) ->
             Left (prettyShow (packageId srcpkg) ++ ": the .cabal file in the index does not match the hash in " ++ lockFileName)
         | otherwise -> Right ()
