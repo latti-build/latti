@@ -99,9 +99,12 @@ Where part of a piece exists, the item says so and lists what is left.
   component's fields in guarded blocks, the configuring of a component,
   a Configure package's `.buildinfo` and the unknown-field warning;
   `model-differential` compares each with `Cabal-syntax`'s reading, at
-  zero over the index. Nothing in `latti` reads it yet. Left: the
-  conversion to the solver's types, and then its first reader, Lattice's
-  own configured unit (§3, the executor).
+  zero over the index. `latti` has its conversion to the solver's types
+  (`Latti.Package.Solver`), which `solver-differential` compares with
+  `pubgrub-cabal`'s reduction of `Cabal-syntax`'s reading, at zero over
+  the index. Nothing in `latti` reads either yet. Left: the first
+  reader, Lattice's own configured unit (§3, the executor), and the
+  solver reading the converted model in place of `toStored`.
 
 ## 3. Milestones
 

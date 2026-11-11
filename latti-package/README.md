@@ -168,6 +168,13 @@ that has both in different blocks joins them in another order than
 cabal's, which keeps the two apart until it passes both to the
 compiler.
 
+The model's conversion to the solver's types is in `latti`
+(`Latti.Package.Solver`), with a differential of its own,
+`solver-differential`, which compares what the solver reads of the
+converted model with what it reads of `Cabal-syntax`'s description
+([`latti/README.md`](../latti/README.md), "The package model at the
+solver's boundary").
+
 ## Is it faster?
 
 Over the latest version of every package in the index (19,663 files,

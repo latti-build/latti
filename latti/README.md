@@ -138,6 +138,95 @@ entry of the Hackage index. On all of Hackage it produces the same
 | what a build keeps between runs | `.latti/cache/`: `plan.json`, `toolchain` (the probes, `Latti.Toolchain`), `traces` (the engine's, `Latti.Build`) and `environments/` (`latti run`'s) |
 | every unit's build | `.latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
 
+## The package model at the solver's boundary
+
+`Latti.Package.Solver` converts Lattice's package model (`latti-package`,
+`DESIGN.md` §2) to what the solver reads of a release, `pubgrub-cabal`'s
+`StoredRelease`, with every name, version, range and condition in
+`Cabal-syntax`'s types:
+
+```haskell
+toStoredRelease :: Package -> StoredRelease
+```
+
+Nothing calls it yet: the solver still reads `toStored` of the
+`GenericPackageDescription` (`Latti.Solve`, `Latti.DerivedIndex`), until
+the readers move to the model (`PLAN.md`, piece 12).
+
+The trees it makes are not the file's. A component's unconditional
+blocks are its root, and every other block is a branch under its guard,
+the conjunction of the conditions on its path. Each component but the
+main library is put under the condition that it is buildable, which is
+what `Cabal-syntax`'s `addBuildableCondition` gives `toStored`; the main
+library's `buildable` stays on its nodes. A range is the one cabal reads
+from the text the model kept, so `^>=` stays `MajorBoundVersion` and
+`== 1.4.*` becomes `>= 1.4 && < 1.5`. The build tools are the model's
+`build-tool-depends`, which hold the legacy `build-tools` the parser
+translated, but those of the package itself. A foreign library is not in
+the model (`DESIGN.md` §15), so it contributes nothing to `srOthers`.
+
+### Is it what the solver reads of cabal's description?
+
+`solver-differential` reads every `.cabal` file of a corpus with
+`latti-package` and converts it, and reads it with `Cabal-syntax`
+(through `cabal-parsing-description`) and reduces it with `toStored`, as
+the derived index does. It compares the two by what the solver reads,
+not by the shape of the trees: on the four platforms and compilers of
+`model-differential`, with each flag at its default, each automatic flag
+searched and every flag searched, and with no optional stanza, with the
+test suites and with the benchmarks, the guarded dependencies
+(`componentDepsStored`), the guarded build tools
+(`componentToolsStored`) and the guarded reasons the library cannot be
+built (`unbuildableStored`, with no `pkg-config` module present, so that
+every `pkgconfig-depends` is a reason). Two of these agree when every
+dependency, tool or reason holds under the same flags on both sides: a
+search for an assignment under which one side's guards hold and the
+other's do not finds none. The flags, the manual flags and the
+`setup-depends` are compared as they are.
+
+```console
+$ cabal run solver-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+
+  patched by Cabal-syntax, read as written by the model: 4
+  patched by Cabal-syntax, refused by the model: 26
+  refused by the model's path rule: 3
+  same: 202142
+  same, but for a foreign library, which the model leaves out: 72
+
+$ cabal run solver-differential -- ../cabal
+
+  refused by Cabal-syntax, read by the model: 154
+  refused by both: 119
+  refused by the model's path rule: 37
+  same: 6749
+  same, but for a foreign library, which the model leaves out: 21
+```
+
+Every file both read gives the solver the same, but for these. A file
+with a foreign library is compared with cabal's release without it, and
+gives the solver the rest the same: 72 revisions of 10 packages of the
+index (`perceptual-hash`, `toysolver`, `dataframe`, …), and the cabal
+repository's tests of foreign libraries. For those, a solve with the
+model leaves out what only the foreign library depends on, which
+Lattice does not build. Of the 57 revisions `Cabal-syntax` reads only
+after patching them, the model refuses 26 and reads the others as
+written (`latti-package`'s README); for 4 of those the solver would read
+something else, and the test requires that the model of cabal's patched
+bytes gives the solver what cabal's description does. The path rule's
+refusals are those of `model-differential`. The index takes about four
+minutes, on one core.
+
+Before `cabal-version: 3.0` cabal reads a `pkg-config` range as one of
+its own and keeps its intervals. The model, and the conversion, keep its
+operators, which `pkg-config` answers alike for every installed version
+of numbers and dots; the test gives the model's range cabal's intervals,
+by cabal, as `model-differential` does.
+
+The test sees a wrong conversion. Over the cabal repository, putting no
+component under its buildability makes 36 files differ, keeping the
+package's own build tools 58, and both together with `^>=` read as
+`>=` 232.
+
 ## Is it cabal-install?
 
 No. It is cabal-install's planner and builder with a different front end. The
@@ -699,6 +788,10 @@ Each of these is run, not inferred, on Linux with GHC 9.12.
   and `cabal test latti` passes its seven suites: `projectfile` (91
   cases), `lock` (63), `buildtools` (8), `depfile` (14), `cmd` (8),
   `path` (17) and `graph` (13).
+- `cabal run solver-differential` over every revision of the Hackage
+  index and over the cabal repository finds no file whose converted
+  model the solver reads differently from `Cabal-syntax`'s description
+  ("The package model at the solver's boundary", above).
 - `cabal run latti-projects` builds each fixture under `test/projects`
   from a fresh build directory and checks what it promises
   ([`test/projects/README.md`](test/projects/README.md)): a dependency

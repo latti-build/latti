@@ -146,14 +146,17 @@ dead in practice, and (initially) foreign libraries.
 own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for every field of the table below, with each
 component's fields in guarded blocks, the configuring of a component, a
-Configure package's `.buildinfo` and the unknown-field warning. Not
-built: the conversion at the solver's boundary. It reads every revision
-in the Hackage index (2026-11-09) as `Cabal-syntax` does, but 43 of the
-57 that `Cabal-syntax` patches before reading and 3 that the path rule
-refuses, and configures every component of them as cabal does on four
-platforms and compilers, but the 5 whose `main-is` is outside the
-package (*Evidence*, below).
-§17 says what the `latti` package reads instead.
+Configure package's `.buildinfo` and the unknown-field warning; `latti`
+has the conversion at the solver's boundary. Not built: its two
+readers, resolution and the analysis of a configured unit; §17 says
+what the `latti` package reads instead. It reads every revision in the Hackage
+index (2026-11-09) as `Cabal-syntax` does, but 43 of the 57 that
+`Cabal-syntax` patches before reading and 3 that the path rule refuses,
+configures every component of them as cabal does on four platforms and
+compilers, but the 5 whose `main-is` is outside the package, and,
+converted, gives the solver what `Cabal-syntax`'s reading gives on the
+same four, but for the foreign libraries the model leaves out
+(*Evidence*, below).
 
 cabal has one type for every reader, `GenericPackageDescription`: the
 solver, the builder, `cabal check` and the pretty-printer share it, so it
@@ -263,10 +266,28 @@ narrowing.
 - **The solver's boundary.** The solver, `pubgrub-cabal`, and the derived
   index that stores its form (§7) take `Cabal-syntax`'s names, versions,
   ranges and dependencies. The model is converted to them where the
-  solver is called, and nothing else in Lattice names them. A solver
-  domain over Lattice's own types, in place of `pubgrub-cabal`, removes
-  the conversion and is later work. Whether the derived index stores the
-  model is open (§16, item 18).
+  solver is called, and nothing else in Lattice names them. The
+  conversion gives `pubgrub-cabal`'s form of a release, which is what
+  the solver reads of it, and gives what that form of `Cabal-syntax`'s
+  reading gives, compared by what the solver reads rather than by
+  shape. A range is the one cabal reads from the text the model kept
+  (`^>=` stays itself; `-any` and `.*` become the bounds cabal keeps), a
+  condition is cabal's, with operating systems and architectures
+  classified as cabal's parser classifies them. A component's tree is
+  not the file's: its unconditional blocks are the root and every other
+  block a branch under its guard. Every component but the main library
+  is under the condition that it is buildable, as `Cabal-syntax`'s
+  `addBuildableCondition` puts it; the main library's buildability
+  stays on its nodes, where the solver reads it as a reason the release
+  cannot be used. A build tool of the package's own is dropped, and a
+  foreign library, which the model leaves out (§15), contributes
+  nothing. A `pkg-config` range of a file older than `cabal-version:
+  3.0` keeps its operators, where cabal keeps its intervals: the
+  conversion reads nothing by `cabal-version`, and `pkg-config` answers
+  the two alike for every installed version of numbers and dots. A
+  solver domain over Lattice's own types, in place of `pubgrub-cabal`,
+  removes the conversion and is later work. Whether the derived index
+  stores the model is open (§16, item 18).
 
 **Evidence.** Over the latest version of every package in the Hackage
 index (local copy dated 2026-11-09), 19,663 packages:
@@ -296,6 +317,16 @@ source directories, all but 5 are below the package; those 5, `hledger`
 0.24 to 0.25.1, name a benchmark at `../tools/simplebench.hs` from the
 package's own directory.
 
+Converted at the solver's boundary, every revision of the same index
+that both read gives the solver what `pubgrub-cabal` reduces from
+`Cabal-syntax`'s reading, but 4 that cabal patches before reading: the
+same dependencies, build tools and reasons the library cannot be built,
+under guards that hold for the same flags, on the four platforms and
+compilers, with each flag at its default, each automatic flag searched
+and every flag searched, with and without the test suites and the
+benchmarks, and the same flags and `setup-depends`. The 72 revisions
+with a foreign library, of 10 packages, give the same without it.
+
 - *Rejected:* `Cabal-syntax`'s table of patches for published files it
   could not otherwise read (a field name without its dash, a `\DEL`
   character, an operator glued to the next), applied by checksum. It
@@ -322,6 +353,15 @@ package's own directory.
   is the better way to find a system library, and several of the 77
   offer it behind a flag, but the choice is the package's, and the cost
   is `HsOpenSSL` and `text-icu` on macOS.
+- *Rejected:* the file's conditional tree rebuilt at the solver's
+  boundary, to give the solver `toStored`'s form shape for shape. The
+  solver reads guarded dependencies, not trees, and the model does not
+  keep the nesting (above).
+- *Rejected:* cabal's intervals for the `pkg-config` range of a file
+  older than `cabal-version: 3.0`, in the conversion. It would be the
+  one reader that reads a field by `cabal-version`, for a range that
+  `pkg-config` answers alike either way, for every installed version of
+  numbers and dots.
 
 ## 3. Build types
 
@@ -3146,8 +3186,10 @@ and `latti/README.md` lists every difference from cabal-install.
   model** (§2, §7). Every reader in `latti/`, inherited and `Latti.*`,
   takes a `GenericPackageDescription` from `cabal-parsing-description`,
   with every field parsed; the lock and the plan name `Cabal-syntax`'s
-  types. Replaced with the configured unit of Lattice's own
-  (`PLAN.md`), whose analysis reads the model.
+  types, and the solver reads `pubgrub-cabal`'s reduction of the
+  description, not the model's conversion (`Latti.Package.Solver`),
+  which nothing calls yet. Replaced with the configured unit of
+  Lattice's own (`PLAN.md`), whose analysis reads the model.
 - **Part of the graph is built by hand** (§8). A component's nodes are
   made by the constructor (`Latti.Analysis.Graph`), but from steps that
   name their paths, which become artifacts where they enter (the output
