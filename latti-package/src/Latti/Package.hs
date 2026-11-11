@@ -3,10 +3,11 @@
 --
 -- A 'Package' is the file as written, normalised: common stanzas are
 -- expanded into the components that import them, and nothing here is read
--- by @cabal-version@. A component's build fields are in guarded blocks,
--- each with the conjunction of the conditions on its path in the file.
--- Configuring a component takes the blocks whose guards hold and
--- concatenates them.
+-- by @cabal-version@. Each component is in guarded blocks, each with the
+-- conjunction of the conditions on its path in the file, and each holding
+-- the fields of the component's kind and the build fields every component
+-- has. Configuring a component takes the blocks whose guards hold and
+-- joins them.
 --
 -- The model has no positions: it can be compared, hashed and stored.
 module Latti.Package
@@ -44,13 +45,20 @@ module Latti.Package
 
     -- * Packages
   , Package (..)
+  , components
+  , mapBuildFields
   , BuildType (..)
   , FlagDeclaration (..)
+
+    -- * Components
   , Component (..)
   , ComponentKind (..)
+  , LibraryFields (..)
   , Visibility (..)
-  , Interface (..)
   , ModuleReexport (..)
+  , ExecutableFields (..)
+  , TestFields (..)
+  , Interface (..)
   , BuildFields (..)
 
     -- * A Configure package's @.buildinfo@
@@ -58,6 +66,8 @@ module Latti.Package
   ) where
 
 import Data.ByteString.Short (ShortByteString)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -210,14 +220,48 @@ data Package = Package
   , packageSetupDepends :: Maybe [Dependency]
   -- ^ The @setup-depends@ of the @custom-setup@ stanza, if there is one.
   , packageFlags :: [FlagDeclaration]
-  , packageComponents :: [Component]
-  -- ^ In the order of the file.
+  , packageLibrary :: Maybe [Guarded (Component LibraryFields)]
+  , packageSublibraries :: Map ComponentName [Guarded (Component LibraryFields)]
+  , packageExecutables :: Map ComponentName [Guarded (Component ExecutableFields)]
+  , packageTestSuites :: Map ComponentName [Guarded (Component TestFields)]
+  , packageBenchmarks :: Map ComponentName [Guarded (Component TestFields)]
   , packageDataFiles :: [PackagePath]
   -- ^ Globs, below the data directory.
   , packageDataDir :: PackagePath
   -- ^ The package's directory itself when the file names none.
   }
   deriving (Eq, Show)
+
+-- | Every component, by its kind, with the build fields of its blocks:
+-- what a reader that takes every component alike reads. The fields of
+-- each kind are left out.
+components :: Package -> [(ComponentKind, [Guarded BuildFields])]
+components pkg =
+  concat
+    [ [(Library MainLibrary, build bs) | Just bs <- [packageLibrary pkg]]
+    , kind (Library . SubLibrary) (packageSublibraries pkg)
+    , kind Executable (packageExecutables pkg)
+    , kind TestSuite (packageTestSuites pkg)
+    , kind Benchmark (packageBenchmarks pkg)
+    ]
+  where
+    kind :: (ComponentName -> ComponentKind) -> Map ComponentName [Guarded (Component a)] -> [(ComponentKind, [Guarded BuildFields])]
+    kind f m = [(f n, build bs) | (n, bs) <- Map.toList m]
+    build bs = [Guarded c (componentBuildFields x) | Guarded c x <- bs]
+
+-- | The package with every component's build fields changed alike.
+mapBuildFields :: (BuildFields -> BuildFields) -> Package -> Package
+mapBuildFields f pkg =
+  pkg
+    { packageLibrary = map block <$> packageLibrary pkg
+    , packageSublibraries = map block <$> packageSublibraries pkg
+    , packageExecutables = map block <$> packageExecutables pkg
+    , packageTestSuites = map block <$> packageTestSuites pkg
+    , packageBenchmarks = map block <$> packageBenchmarks pkg
+    }
+  where
+    block :: Guarded (Component a) -> Guarded (Component a)
+    block (Guarded c x) = Guarded c x{componentBuildFields = f (componentBuildFields x)}
 
 data BuildType = Simple | Configure | Custom | Hooks | Make
   deriving (Eq, Ord, Show)
@@ -229,21 +273,100 @@ data FlagDeclaration = FlagDeclaration
   }
   deriving (Eq, Show)
 
-data Component = Component
-  { componentKind :: ComponentKind
-  , componentBlocks :: [Guarded BuildFields]
-  -- ^ In cabal's order: a stanza's own fields, with those of the common
-  -- stanzas it imports before them, then its conditionals, each the
-  -- same way. A block without fields is left out.
+-- | A block of a component: the fields of its kind and its build fields.
+-- A component as the file says it is a list of guarded blocks, in cabal's
+-- order: a stanza's own fields, with those of the common stanzas it
+-- imports before them, then its conditionals, each the same way. A block
+-- without fields is left out. Configured, it is one: the blocks that
+-- hold, joined.
+data Component a = Component
+  { componentFields :: a
+  , componentBuildFields :: BuildFields
   }
   deriving (Eq, Show)
 
+instance Semigroup a => Semigroup (Component a) where
+  Component a x <> Component b y = Component (a <> b) (x <> y)
+
+instance Monoid a => Monoid (Component a) where
+  mempty = Component mempty mempty
+
+-- | A component's name as a target: its kind and its name.
 data ComponentKind
   = Library LibraryName
   | Executable ComponentName
   | TestSuite ComponentName
   | Benchmark ComponentName
   deriving (Eq, Ord, Show)
+
+-- | The fields of a library. A common stanza and a @.buildinfo@ have
+-- none of them.
+data LibraryFields = LibraryFields
+  { visibility :: Visibility
+  -- ^ Of a sublibrary: 'Public' if a block says so. The main library is
+  -- public, and this is 'Private' there.
+  , exposedModules :: [ModuleName]
+  , reexportedModules :: [ModuleReexport]
+  , signatures :: [ModuleName]
+  }
+  deriving (Eq, Show)
+
+-- | Joined as cabal joins them: the lists append, and a sublibrary is
+-- public if a block says so.
+instance Semigroup LibraryFields where
+  a <> b =
+    LibraryFields
+      { visibility = max (visibility a) (visibility b)
+      , exposedModules = exposedModules a ++ exposedModules b
+      , reexportedModules = reexportedModules a ++ reexportedModules b
+      , signatures = signatures a ++ signatures b
+      }
+
+instance Monoid LibraryFields where
+  mempty = LibraryFields Private [] [] []
+
+-- | The fields of an executable.
+newtype ExecutableFields = ExecutableFields
+  { executableMainIs :: Maybe SourceFile
+  -- ^ The file of its @Main@ module.
+  }
+  deriving (Eq, Show)
+
+-- | The later @main-is@ wins.
+instance Semigroup ExecutableFields where
+  a <> b = ExecutableFields (later executableMainIs a b)
+
+instance Monoid ExecutableFields where
+  mempty = ExecutableFields Nothing
+
+-- | The fields of a test suite or a benchmark.
+data TestFields = TestFields
+  { interface :: Maybe Interface
+  -- ^ The @type@ it gives, or the one cabal infers from @main-is@ from
+  -- @cabal-version: 3.8@ and from @test-module@.
+  , testMainIs :: Maybe SourceFile
+  -- ^ Where the interface is 'ExitcodeStdio': the file of its @Main@
+  -- module.
+  }
+  deriving (Eq, Show)
+
+-- | The later @main-is@ wins, and so does the later interface, but for
+-- one cabal does not know after another.
+instance Semigroup TestFields where
+  a <> b =
+    TestFields
+      { interface = case (interface a, interface b) of
+          (Just x, Just OtherInterface{}) -> Just x
+          (x, y) -> maybe x Just y
+      , testMainIs = later testMainIs a b
+      }
+
+instance Monoid TestFields where
+  mempty = TestFields Nothing Nothing
+
+-- | The second value, where it has one.
+later :: (r -> Maybe x) -> r -> r -> Maybe x
+later f a b = maybe (f a) Just (f b)
 
 -- | Whether a sublibrary may be depended on from other packages.
 data Visibility = Private | Public
@@ -267,7 +390,8 @@ data Interface
 data ModuleReexport = ModuleReexport (Maybe PackageName) ModuleName ModuleName
   deriving (Eq, Ord, Show)
 
--- | The fields of a component that say how it is built.
+-- | The fields every component has that say how it is built, and all a
+-- common stanza and a @.buildinfo@ have.
 --
 -- A field that holds below a @cabal-version@ only is empty in a file
 -- older than that, as cabal ignores it there. A header, a framework and a
@@ -275,21 +399,6 @@ data ModuleReexport = ModuleReexport (Maybe PackageName) ModuleName ModuleName
 -- is passed on as it is.
 data BuildFields = BuildFields
   { buildable :: Bool
-  , -- Of the component's kind
-    mainIs :: Maybe SourceFile
-  -- ^ Of an executable, and of a test suite or a benchmark whose
-  -- interface is 'ExitcodeStdio': the file of its @Main@ module.
-  , interface :: Maybe Interface
-  -- ^ Of a test suite or a benchmark: the @type@ it gives, or the one
-  -- cabal infers from @main-is@ from @cabal-version: 3.8@ and from
-  -- @test-module@.
-  , visibility :: Visibility
-  -- ^ Of a sublibrary: 'Public' if a block says so. The main library is
-  -- public, and this is 'Private' there.
-  , reexportedModules :: [ModuleReexport]
-  -- ^ Of a library only.
-  , signatures :: [ModuleName]
-  -- ^ Of a library only.
   , -- Dependencies
     buildDepends :: [Dependency]
   , buildToolDepends :: [ExeDependency]
@@ -300,9 +409,7 @@ data BuildFields = BuildFields
   , pkgconfigDepends :: [PkgconfigDependency]
   , mixins :: [Mixin]
   , -- Modules and sources
-    exposedModules :: [ModuleName]
-  -- ^ Of a library only.
-  , otherModules :: [ModuleName]
+    otherModules :: [ModuleName]
   , autogenModules :: [ModuleName]
   , virtualModules :: [ModuleName]
   , hsSourceDirs :: [PackagePath]
@@ -360,27 +467,17 @@ data BuildInfo = BuildInfo
 -- | Blocks join as cabal joins them, field by field: options, libraries
 -- and some dependencies append; module, source and directory lists and
 -- @build-depends@ drop what they already hold, the first of each kept;
--- the later @default-language@ and @main-is@ win, and so does the later
--- interface, but for one cabal does not know after another; a sublibrary
--- is public if a block says so. That is when two blocks join, and not
--- within one: a field that names a module twice keeps both until its
+-- the later @default-language@ wins. That is when two blocks join, and
+-- not within one: a field that names a module twice keeps both until its
 -- block meets another.
 instance Semigroup BuildFields where
   a <> b =
     BuildFields
       { buildable = buildable a && buildable b
-      , mainIs = later mainIs
-      , interface = case (interface a, interface b) of
-          (Just x, Just OtherInterface{}) -> Just x
-          (x, y) -> maybe x Just y
-      , visibility = max (visibility a) (visibility b)
-      , reexportedModules = append reexportedModules
-      , signatures = append signatures
       , buildDepends = nub buildDepends
       , buildToolDepends = append buildToolDepends
       , pkgconfigDepends = append pkgconfigDepends
       , mixins = append mixins
-      , exposedModules = append exposedModules
       , otherModules = nub otherModules
       , autogenModules = nub autogenModules
       , virtualModules = nub virtualModules
@@ -393,7 +490,7 @@ instance Semigroup BuildFields where
       , includes = nub includes
       , installIncludes = nub installIncludes
       , autogenIncludes = nub autogenIncludes
-      , defaultLanguage = later defaultLanguage
+      , defaultLanguage = later defaultLanguage a b
       , defaultExtensions = nub defaultExtensions
       , ghcOptions = append ghcOptions
       , ghcProfOptions = append ghcProfOptions
@@ -422,8 +519,6 @@ instance Semigroup BuildFields where
       append f = f a ++ f b
       nub :: Ord x => (BuildFields -> [x]) -> [x]
       nub f = distinct (f a ++ f b)
-      later :: (BuildFields -> Maybe x) -> Maybe x
-      later f = maybe (f a) Just (f b)
 
 -- | The list without the later of two equal elements.
 distinct :: Ord a => [a] -> [a]
@@ -438,16 +533,10 @@ instance Monoid BuildFields where
   mempty =
     BuildFields
       { buildable = True
-      , mainIs = Nothing
-      , interface = Nothing
-      , visibility = Private
-      , reexportedModules = []
-      , signatures = []
       , buildDepends = []
       , buildToolDepends = []
       , pkgconfigDepends = []
       , mixins = []
-      , exposedModules = []
       , otherModules = []
       , autogenModules = []
       , virtualModules = []

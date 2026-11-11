@@ -44,7 +44,7 @@ website refer to them.
   sublibrary, executable, test suite, benchmark or foreign library of a
   package.
 - **Package model**: what Lattice reads a `.cabal` file into: the fields
-  it acts on, with each component's build fields in guarded blocks (§2).
+  it acts on, with each component's fields in guarded blocks (§2).
 - **Unit**: a component together with its Backpack instantiation. It is the
   identity of a build target and of a store entry; never a bare package or
   component (§2).
@@ -165,19 +165,32 @@ follows Buck2 for the two stages, which §8 already has, and cargo for the
 narrowing.
 
 - **Two values.** A *package*, as the file says it: identity, flags, and
-  components, each a list of guarded blocks of build fields. And a
-  component's *build fields* once configured: the blocks whose conditions
-  hold for one flag assignment, platform and compiler, joined in cabal's
-  order: a stanza's own fields, those of the common stanzas it imports
-  before them, then its conditionals, each the same way. Blocks join as
-  cabal joins them, field by field: most lists append, some
-  (`build-depends`, the lists of modules, sources, headers, frameworks
-  and extensions, the directories) drop what they already hold, the
-  later `default-language`, `main-is` and `type` win (but a `type`
-  cabal does not know over one it knows), and a sublibrary is public if
-  a block says so. The first is what resolution and the lock
-  read (§5); the
+  components by kind and name, each a list of guarded blocks. A block
+  holds the fields of the component's kind (a library's modules and
+  visibility, an executable's `main-is`, a test suite's or benchmark's
+  `type` and `main-is`) and the *build fields* every component has; a
+  common stanza and a `.buildinfo` hold build fields only. The fields of
+  a kind are in the blocks, not beside them, because files put them
+  under conditionals: of the 19,663 latest revisions in the index
+  (2026-11-09), a scan by indentation finds 278 that do,
+  `exposed-modules` in 264 of them, `base`, `transformers` and `Win32`
+  among them. And a *configured component*:
+  the blocks whose conditions hold for one flag assignment, platform
+  and compiler, joined in cabal's order: a stanza's own fields, those of
+  the common stanzas it imports before them, then its conditionals,
+  each the same way. Blocks join as cabal joins them, field by field:
+  most lists append, some (`build-depends`, the lists of modules other
+  than a library's, sources, headers, frameworks and extensions, the
+  directories) drop what they already hold, the later
+  `default-language`, `main-is` and `type` win (but a `type` cabal does
+  not know over one it knows), and a sublibrary is public if a block
+  says so. The first is what resolution and the lock read (§5); the
   second is what the analysis of a configured unit reads (§8).
+- **One name per component of a kind.** Two components of one kind
+  with one name are an error, as `cabal check` makes them; no latest
+  revision in the index has two with one name, of one kind or of two.
+  Components of different kinds may share a name, since a target
+  pattern can name the kind (§8).
 - **Membership.** A field is in the model if and only if Lattice's code
   reads it. A field that is not is never parsed, and a field joins the
   model when a feature first needs it.

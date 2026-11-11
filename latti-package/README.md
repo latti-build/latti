@@ -5,15 +5,36 @@ makes it from the fields of `latti-parsing`. It depends on GHC's boot
 libraries only: no `Cabal-syntax`.
 
 ```haskell
-parsePackage :: ByteString -> Either String Package
+parsePackage :: ByteString -> Validation (NonEmpty String) Package
 ```
 
 A `Package` is what a `.cabal` file says of the fields Lattice acts on.
-Common stanzas are expanded into the components that import them, a
-file older than sections is given them, and each component's build
-fields are in guarded blocks, each with the conjunction of the
-conditions on its path in the file. The model has no positions and no
+Common stanzas are expanded into the components that import them, and a
+file older than sections is given them. Components are by kind and
+name, and two of one kind with one name are an error. Each component is
+a list of guarded blocks, each with the conjunction of the conditions
+on its path in the file, and each a `Component a`: the fields of the
+component's kind `a` (`LibraryFields`, `ExecutableFields`,
+`TestFields`), which files put under conditionals too, and the
+`BuildFields` every component has. A common stanza and a `.buildinfo`
+have build fields only. Configuring a component joins the blocks that
+hold into one `Component a`. The model has no positions and no
 warnings.
+
+Reading a file and configuring a component report everything wrong,
+not only the first thing, with `Validation`: an `Either` that
+accumulates its failures. A step that needs the result of the one
+before stops where that one failed: no fields, no `cabal-version`, and
+nothing else can be read; a test suite's `type` must be read before its
+`main-is` is; and a component's `main-is` is checked once its blocks
+are joined. Everything else is read apart and its errors gathered: the
+header fields, every stanza, every field of a block and every path of
+a field, every conditional, every flag a condition needs, and every
+name two components of a kind share. A common stanza's errors are
+reported once, where it is. `Latti.Package.Validation` is a narrowed
+copy of `validation-micro` 1.0.0.0 (BSD-3-Clause, see
+`LICENSE.validation-micro`), vendored rather than depended on so that
+the package keeps to the boot libraries.
 
 ## What it reads
 

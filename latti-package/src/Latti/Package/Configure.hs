@@ -10,7 +10,8 @@ module Latti.Package.Configure
   , withinRange
 
     -- * Configuring
-  , Configured (..)
+  , Validation (..)
+  , ComponentFields (..)
   , ConfigureError (..)
   , configure
   , configureWith
@@ -18,11 +19,15 @@ module Latti.Package.Configure
   , mainCandidates
   ) where
 
+import Data.Bifunctor (first)
 import Data.ByteString.Short (ShortByteString)
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NonEmpty
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 
 import Latti.Package
+import Latti.Package.Validation
 
 -- | What a condition is evaluated against.
 data Environment = Environment
@@ -42,28 +47,28 @@ data Environment = Environment
 defaultFlags :: Package -> Map FlagName Bool
 defaultFlags pkg = Map.fromList [(flagName f, flagDefault f) | f <- packageFlags pkg]
 
--- | Whether a condition holds, or the flag it needs and the environment
+-- | Whether a condition holds, or every flag it needs and the environment
 -- does not assign. A flag is needed only where the answer depends on it:
 -- @false && flag(x)@ is false whatever @x@ is.
-holds :: Environment -> Condition -> Either FlagName Bool
+holds :: Environment -> Condition -> Validation (NonEmpty FlagName) Bool
 holds env = go
   where
     go c = case c of
-      Lit b -> Right b
+      Lit b -> Success b
       Not x -> not <$> go x
       And x y -> case (go x, go y) of
-        (Right False, _) -> Right False
-        (_, Right False) -> Right False
+        (Success False, _) -> Success False
+        (_, Success False) -> Success False
         (x', y') -> (&&) <$> x' <*> y'
       Or x y -> case (go x, go y) of
-        (Right True, _) -> Right True
-        (_, Right True) -> Right True
+        (Success True, _) -> Success True
+        (_, Success True) -> Success True
         (x', y') -> (||) <$> x' <*> y'
-      Flag f -> maybe (Left f) Right (Map.lookup f (environmentFlags env))
-      OS os -> Right (os == environmentOS env)
-      Arch arch -> Right (arch == environmentArch env)
+      Flag f -> maybe (failure f) Success (Map.lookup f (environmentFlags env))
+      OS os -> Success (os == environmentOS env)
+      Arch arch -> Success (arch == environmentArch env)
       Impl comp range ->
-        Right (comp == environmentCompiler env && environmentCompilerVersion env `withinRange` range)
+        Success (comp == environmentCompiler env && environmentCompilerVersion env `withinRange` range)
 
 -- | Whether a version is in a range, as cabal reads the range: @^>= 1.2@
 -- is @>= 1.2 && < 1.3@ and @== 1.2.*@ is @>= 1.2 && < 1.3@. Versions
@@ -90,20 +95,30 @@ withinRange v range = case range of
       [] -> [1]
       _ -> init ws ++ [last ws + 1]
 
--- | A component configured: its kind, its blocks that hold joined in
--- order, and where its @main-is@ may be.
-data Configured = Configured
-  { configuredKind :: ComponentKind
-  , configuredFields :: BuildFields
-  -- ^ With the package's directory as the one source directory where no
-  -- block names one, as cabal fills it in; and without @main-is@ where
-  -- the interface is not 'ExitcodeStdio', as cabal drops it.
-  , configuredMain :: [PackagePath]
-  -- ^ The file @main-is@ names, below each source directory in their
-  -- order, but where that is outside the package; none without
-  -- @main-is@. The first that exists is the one.
-  }
-  deriving (Eq, Show)
+-- | What configuring a component does by its kind, once its blocks are
+-- joined.
+class Monoid a => ComponentFields a where
+  -- | The fields as cabal leaves them once joined, given the component's
+  -- build fields joined; or what is wrong with them.
+  settle :: BuildFields -> a -> Validation (NonEmpty ConfigureError) a
+
+instance ComponentFields LibraryFields where
+  settle _ = Success
+
+-- | An executable's @main-is@ is in the package from one of its source
+-- directories at least.
+instance ComponentFields ExecutableFields where
+  settle build fs = fs <$ traverse (`mainCandidates` build) (executableMainIs fs)
+
+-- | A test suite's or benchmark's @main-is@ is dropped where the
+-- interface is not 'ExitcodeStdio', as cabal drops it, and is in the
+-- package from one of its source directories at least where it is.
+instance ComponentFields TestFields where
+  settle build fs = fs' <$ traverse (`mainCandidates` build) (testMainIs fs')
+    where
+      fs'
+        | interface fs == Just ExitcodeStdio = fs
+        | otherwise = fs{testMainIs = Nothing}
 
 data ConfigureError
   = -- | A condition the answer depends on names a flag the environment
@@ -111,34 +126,32 @@ data ConfigureError
     UnassignedFlag FlagName
   | -- | @main-is@ is outside the package from every source directory.
     MainOutsidePackage SourceFile
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
--- | The component for the environment.
-configure :: Environment -> Component -> Either ConfigureError Configured
+-- | The component for the environment: its blocks that hold joined in
+-- order, with the package's directory as the one source directory where
+-- no block names one, as cabal fills it in. Or everything wrong with it:
+-- every flag a condition needs and the environment does not assign, once
+-- each; or, once every block is known to hold or not, what is wrong with
+-- the joined fields.
+configure :: ComponentFields a => Environment -> [Guarded (Component a)] -> Validation (NonEmpty ConfigureError) (Component a)
 configure env = configureWith env Nothing
 
 -- | The component for the environment, with build fields that come from
 -- elsewhere joined before it: a Configure package's @.buildinfo@
 -- (DESIGN.md §3), which cabal joins before the component's own once that
 -- is configured.
-configureWith :: Environment -> Maybe BuildFields -> Component -> Either ConfigureError Configured
-configureWith env before (Component kind blocks) = do
-  held <- traverse hold blocks
-  let joined = maybe id (<>) before (sourceDirs (dropMain (mconcat (concat held))))
-  main <- mainCandidates joined
-  Right Configured{configuredKind = kind, configuredFields = joined, configuredMain = main}
+configureWith :: ComponentFields a => Environment -> Maybe BuildFields -> [Guarded (Component a)] -> Validation (NonEmpty ConfigureError) (Component a)
+configureWith env before blocks =
+  first NonEmpty.nub (traverse hold blocks) `bindValidation` \held ->
+    let Component own build = mconcat (concat held)
+        joined = maybe id (<>) before (sourceDirs build)
+     in (\own' -> Component own' joined) <$> settle joined own
   where
-    hold (Guarded c fs) = case holds env c of
-      Left f -> Left (UnassignedFlag f)
-      Right b -> Right [fs | b]
+    hold (Guarded c x) = (\b -> [x | b]) <$> first (fmap UnassignedFlag) (holds env c)
     sourceDirs fs
       | null (hsSourceDirs fs) = fs{hsSourceDirs = [PackagePath []]}
       | otherwise = fs
-    dropMain fs = case kind of
-      Library _ -> fs{mainIs = Nothing}
-      Executable _ -> fs
-      _ | interface fs == Just ExitcodeStdio -> fs
-        | otherwise -> fs{mainIs = Nothing}
 
 -- | What a @.buildinfo@ has for a component: the main library's fields
 -- for the main library, and for an executable the fields of every
@@ -151,16 +164,16 @@ buildInfoFor info kind = case kind of
     fss -> Just (foldr1 (<>) fss)
   _ -> Nothing
 
--- | @main-is@ joined with each source directory (DESIGN.md §2): a @..@
--- takes away the directory's last segment, and a file that climbs out of
--- the package from a directory is not there. It is an error only when it
--- is outside the package from every one.
-mainCandidates :: BuildFields -> Either ConfigureError [PackagePath]
-mainCandidates fs = case mainIs fs of
-  Nothing -> Right []
-  Just file@(SourceFile up below) ->
-    case [PackagePath (reverse (drop up (reverse dir)) ++ below) | PackagePath dir <- hsSourceDirs fs, length dir >= up] of
-      [] -> Left (MainOutsidePackage file)
-      candidates -> Right (distinctPaths candidates)
+-- | Where a @main-is@ may be: the file joined with each source directory
+-- in their order (DESIGN.md §2), but where that is outside the package.
+-- A @..@ takes away the directory's last segment, and a file that climbs
+-- out of the package from a directory is not there. It is an error only
+-- when it is outside the package from every one. The first that exists
+-- is the one.
+mainCandidates :: SourceFile -> BuildFields -> Validation (NonEmpty ConfigureError) [PackagePath]
+mainCandidates file@(SourceFile up below) fs =
+  case [PackagePath (reverse (drop up (reverse dir)) ++ below) | PackagePath dir <- hsSourceDirs fs, length dir >= up] of
+    [] -> failure (MainOutsidePackage file)
+    candidates -> Success (distinctPaths candidates)
   where
     distinctPaths = foldr (\p acc -> p : filter (/= p) acc) []

@@ -4,12 +4,16 @@ version:       0.1.0.0
 synopsis:      Lattice's model of a cabal package, and its parser
 description:
     What Lattice reads a @.cabal@ file into: the fields it acts on, with
-    each component's build fields in guarded blocks, and the parser that
+    each component's fields in guarded blocks, and the parser that
     makes it from the fields of @latti-parsing@. It depends on GHC's boot
     libraries only.
 
+-- Latti.Package.Validation is a narrowed copy of validation-micro, which
+-- is BSD-3-Clause under its own copyright; hence the second licence file.
 license:       BSD-3-Clause
-license-file:  LICENSE
+license-files:
+    LICENSE
+    LICENSE.validation-micro
 author:        Andrea Bedini
 maintainer:    andrea@bedini.au
 build-type:    Simple
@@ -32,6 +36,7 @@ library
         Latti.Package.Warning
     other-modules:
         Latti.Package.Condition
+        Latti.Package.Validation
         Latti.Package.Value
     build-depends:
         , base           >=4.17 && <5
