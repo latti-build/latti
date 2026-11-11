@@ -1314,7 +1314,12 @@ solvedPackage :: ElaborationContext -> SolverPackage PackageLocation -> SolvedPa
 solvedPackage
     ctx
     pkg@( SolverPackage
-                (SourcePackage pkgid gdesc srcloc descOverride)
+                SourcePackage
+                    { srcpkgPackageId = pkgid
+                    , srcpkgDescription = gdesc
+                    , srcpkgSource = srcloc
+                    , srcpkgDescrOverride = descOverride
+                    }
                 flags
                 stanzas
                 _deps0

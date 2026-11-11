@@ -65,6 +65,7 @@ import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
 import Latti.BuildTools (desugarBuildTools)
+import Latti.Package.Read (indexPackage)
 import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
 import Distribution.Client.GlobalFlags (
@@ -404,6 +405,7 @@ readRepoIndex logger repoCtxt repo idxState =
     mkAvailablePackage (NormalPackage pkgid pkgdesc pkgtxt _) =
         SourcePackage
             { srcpkgPackageId = pkgid
+            , srcpkgModel = indexPackage pkgid (BS.toStrict pkgtxt)
             , srcpkgDescription = pkgdesc
             , srcpkgSource = RepoTarballPackage repo pkgid
             , srcpkgDescrOverride = Just pkgtxt
@@ -887,12 +889,13 @@ packageListFromCache mkPkg hnd Cache{..} = accum mempty mempty mempty cacheEntri
 
 -- | One release's @.cabal@ file, at its block in the index tarball: its
 -- description and its bytes. A file of a newer spec version than this
--- parser reads is a placeholder that names it, as cabal-install's is.
+-- parser reads is a placeholder that names it, as cabal-install's is. The
+-- bytes are read here; the description is parsed when it is read, and a
+-- file it cannot read at all is an error then.
 readIndexEntry :: Handle -> PackageIdentifier -> BlockNo -> IO (GenericPackageDescription, ByteString)
 readIndexEntry hnd pkgid blockno = do
     pkgtxt <- getEntryContent
-    pkg <- readPackageDescription pkgtxt
-    return (pkg, pkgtxt)
+    return (readPackageDescription pkgtxt, pkgtxt)
   where
     getEntryContent :: IO ByteString
     getEntryContent = do
@@ -901,12 +904,12 @@ readIndexEntry hnd pkgid blockno = do
             Tar.NormalFile content _size -> return content
             _ -> interror "unexpected tar entry type"
 
-    readPackageDescription :: ByteString -> IO GenericPackageDescription
+    readPackageDescription :: ByteString -> GenericPackageDescription
     readPackageDescription content =
         case snd $ PackageDesc.Parse.runParseResult $ parseGenericPackageDescription $ BS.toStrict content of
-            Right gpd -> return (desugarBuildTools gpd)
-            Left (Just specVer, _) | specVer >= mkVersion [2, 2] -> return (dummyPackageDescription specVer)
-            Left _ -> interror "failed to parse .cabal file"
+            Right gpd -> desugarBuildTools gpd
+            Left (Just specVer, _) | specVer >= mkVersion [2, 2] -> dummyPackageDescription specVer
+            Left _ -> throw (InternalError "failed to parse .cabal file")
 
     dummyPackageDescription :: Version -> GenericPackageDescription
     dummyPackageDescription specVer =

@@ -26,6 +26,7 @@ import Latti.Lock
 import Latti.LockedPlan (checkPin)
 import Latti.Locking (lockChanges)
 import Latti.Namespace (Namespace (..), parseNamespace)
+import Latti.Package.Read (placeholder)
 import System.Exit (exitFailure)
 
 main :: IO ()
@@ -372,6 +373,7 @@ pinCases =
     release =
         SourcePackage
             { srcpkgPackageId = pid
+            , srcpkgModel = placeholder pid
             , srcpkgDescription = emptyGenericPackageDescription
             , srcpkgSource = RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") pid
             , srcpkgDescrOverride = Just (LB8.pack "abc")

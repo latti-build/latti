@@ -66,6 +66,7 @@ library
         Latti.Logger
         Latti.Namespace
         Latti.Orchestration
+        Latti.Package.Read
         Latti.Package.Solver
         Latti.PackageDescription
         Latti.Path
@@ -74,6 +75,7 @@ library
         Latti.Process
         Latti.ProjectFile
         Latti.Provider
+        Latti.Relax
         Latti.ResponseFile
         Latti.Run
         Latti.Solve
@@ -414,6 +416,24 @@ test-suite lock
       , containers
       , Cabal-syntax
       , latti
+
+-- allow-newer and allow-older over the package model (Latti.Relax) against
+-- cabal-install's relaxation of Cabal-syntax's ranges: every range of a set
+-- of shapes and of the packages latti.lock pins (test/relax-ranges.txt).
+test-suite relax
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Relax.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , tar
+      , Cabal-syntax
+      , latti
+      , latti-package
 
 -- The package model at the solver's boundary (DESIGN.md §2): every .cabal
 -- file of a corpus read by latti-package and converted with

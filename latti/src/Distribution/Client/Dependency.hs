@@ -62,6 +62,9 @@ import Distribution.Client.Utils (
     mergeBy,
  )
 import qualified Distribution.Utils.Graph as Graph
+import qualified Latti.Package as Model
+import Latti.Package.Solver (cabalPackageName)
+import qualified Latti.Relax as Relax
 
 import Distribution.Compiler (
     CompilerInfo (..),
@@ -210,10 +213,13 @@ removeBounds relKind relDeps params =
     sourcePkgIndex' :: PackageIndex.PackageIndex (SourcePackage PackageLocation)
     sourcePkgIndex' = relaxDeps <$> depResolverSourcePkgIndex params
 
+    -- The model and the description are relaxed alike, so that they stay
+    -- in step: the solver reads one and readers the other.
     relaxDeps :: SourcePackage PackageLocation -> SourcePackage PackageLocation
     relaxDeps srcPkg =
         srcPkg
-            { srcpkgDescription = relaxPackageDeps relKind relDeps (srcpkgDescription srcPkg)
+            { srcpkgModel = relaxModelDeps relKind relDeps (srcpkgPackageId srcPkg) (srcpkgModel srcPkg)
+            , srcpkgDescription = relaxPackageDeps relKind relDeps (srcpkgPackageId srcPkg) (srcpkgDescription srcPkg)
             }
 
 -- | Relax the dependencies of this package if needed.
@@ -222,19 +228,39 @@ removeBounds relKind relDeps params =
 relaxPackageDeps ::
     RelaxKind ->
     RelaxDeps ->
+    PackageId ->
     PD.GenericPackageDescription ->
     PD.GenericPackageDescription
-relaxPackageDeps _ rd gpd | not (isRelaxDeps rd) = gpd -- subsumed by no-op case in 'removeBounds'
-relaxPackageDeps relKind RelaxDepsAll gpd = PD.transformAllBuildDepends relaxAll gpd
+relaxPackageDeps _ rd _ gpd | not (isRelaxDeps rd) = gpd -- subsumed by no-op case in 'removeBounds'
+relaxPackageDeps relKind rd pid gpd = PD.transformAllBuildDepends relax gpd
   where
-    relaxAll :: Dependency -> Dependency
-    relaxAll (Dependency pkgName verRange cs) =
-        Dependency pkgName (removeBound relKind RelaxDepModNone verRange) cs
-relaxPackageDeps relKind (RelaxDepsSome depsToRelax0) gpd =
-    PD.transformAllBuildDepends relaxSome gpd
+    relaxFor = relaxation rd pid
+    relax :: Dependency -> Dependency
+    relax d@(Dependency depName verRange cs) = case relaxFor depName of
+        Just relMod -> Dependency depName (removeBound relKind relMod verRange) cs
+        Nothing -> d
+
+-- | 'relaxPackageDeps' over the package model ("Latti.Relax").
+relaxModelDeps :: RelaxKind -> RelaxDeps -> PackageId -> Model.Package -> Model.Package
+relaxModelDeps _ rd _ pkg | not (isRelaxDeps rd) = pkg
+relaxModelDeps relKind rd pid pkg = Relax.relaxDependencies bound (fmap form . relaxFor . cabalPackageName) pkg
   where
-    thisPkgName = packageName gpd
-    thisPkgId = packageId gpd
+    relaxFor = relaxation rd pid
+    bound = case relKind of
+        RelaxUpper -> Relax.Upper
+        RelaxLower -> Relax.Lower
+    form RelaxDepModNone = Relax.Every
+    form RelaxDepModCaret = Relax.Caret
+
+-- | How a release relaxes its dependency on a package, if it does: under
+-- @all@ every bound; otherwise by the entries in scope for the release,
+-- an entry for every package before one for this one, and of two for
+-- the same package the later.
+relaxation :: RelaxDeps -> PackageId -> PackageName -> Maybe RelaxDepMod
+relaxation RelaxDepsAll _ = const (Just RelaxDepModNone)
+relaxation (RelaxDepsSome depsToRelax0) thisPkgId = relaxSome
+  where
+    thisPkgName = packageName thisPkgId
     depsToRelax = Map.fromList $ mapMaybe f depsToRelax0
 
     f :: RelaxedDep -> Maybe (RelaxDepSubject, RelaxDepMod)
@@ -247,15 +273,13 @@ relaxPackageDeps relKind (RelaxDepsSome depsToRelax0) gpd =
             | p0 == thisPkgId -> Just (p, rdm)
             | otherwise -> Nothing
 
-    relaxSome :: Dependency -> Dependency
-    relaxSome d@(Dependency depName verRange cs)
+    relaxSome :: PackageName -> Maybe RelaxDepMod
+    relaxSome depName
         | Just relMod <- Map.lookup RelaxDepSubjectAll depsToRelax =
             -- a '*'-subject acts absorbing, for consistency with
             -- the 'Semigroup RelaxDeps' instance
-            Dependency depName (removeBound relKind relMod verRange) cs
-        | Just relMod <- Map.lookup (RelaxDepSubjectPkg depName) depsToRelax =
-            Dependency depName (removeBound relKind relMod verRange) cs
-        | otherwise = d -- no-op
+            Just relMod
+        | otherwise = Map.lookup (RelaxDepSubjectPkg depName) depsToRelax
 
 -- | Whether 'relaxPackageDeps' may rewrite the description of this release:
 -- under @all@, under an entry not scoped to a package, or under one scoped to

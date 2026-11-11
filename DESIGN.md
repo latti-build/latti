@@ -147,7 +147,9 @@ own: the fields Lattice acts on, and nothing else. `latti-package` has
 the model and its parser for every field of the table below, with each
 component's fields in guarded blocks, the configuring of a component, a
 Configure package's `.buildinfo` and the unknown-field warning; `latti`
-has the conversion at the solver's boundary, renders a configured
+reads every source package into it, warning about a workspace package's
+unknown fields, relaxes it for `allow-newer:`, has the conversion at the
+solver's boundary, renders a configured
 package as the description `finalizePD` makes, for the inherited code
 (§17), and reads a Configure package's `.buildinfo` for the configure
 action (§3). Not built: its two readers, resolution and the analysis of a
@@ -3215,9 +3217,17 @@ and `latti/README.md` lists every difference from cabal-install.
 - **It reads `Cabal-syntax`'s package description, not the package
   model** (§2, §7). Every reader in `latti/`, inherited and `Latti.*`,
   takes a `GenericPackageDescription` from `cabal-parsing-description`,
-  with every field parsed; the lock and the plan name `Cabal-syntax`'s
-  types, and the solver reads `pubgrub-cabal`'s reduction of the
-  description, not the model's conversion (`Latti.Package.Solver`),
+  with every field parsed. A source package carries the model beside it
+  (`Latti.Package.Read`), which no reader reads yet: a workspace
+  package's errors and its warning are the model's, and its description
+  is parsed when a reader asks, without warnings, and is an error then
+  if `Cabal-syntax` cannot read a file the model reads; a release of the
+  index has its model parsed when read, a pinned one as the index by
+  version reads it, and one the model cannot read is a release with no
+  component, as cabal makes of a file of a newer `cabal-version`;
+  `allow-newer:` and `allow-older:` relax both (`Latti.Relax`). The lock
+  and the plan name `Cabal-syntax`'s types, and the solver reads
+  `pubgrub-cabal`'s reduction of the description, not the model's conversion (`Latti.Package.Solver`),
   which nothing calls yet. Replaced with the configured unit of
   Lattice's own (`PLAN.md`), whose analysis reads the model. The inherited code that
   stays past that (Cabal's Backpack configure, the `LocalBuildInfo` of

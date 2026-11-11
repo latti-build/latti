@@ -87,6 +87,7 @@ import Distribution.Types.PackageName (unPackageName)
 import Distribution.Types.Version (versionNumbers)
 import Distribution.Utils.Generic (toUTF8BS)
 import Latti.Logger (Logger, logDebug)
+import Latti.Package.Read (indexPackage)
 
 -- | A decoded file. The records stay bytes; a lookup reads the ones its
 -- binary search visits.
@@ -306,9 +307,14 @@ pinnedSourcePackages logger repoCtxt totalState pids = do
                 packages <- withBinaryFile (indexFile index) ReadMode $ \h ->
                     for chosen $ \(pid, blk) -> do
                         (description, text) <- readIndexEntry h pid blk
+                        -- The model of a pinned release is read now, as
+                        -- the plan reads it; the description when a reader
+                        -- asks for it.
+                        model <- evaluate (indexPackage pid (BL.toStrict text))
                         pure
                             SourcePackage
                                 { srcpkgPackageId = pid
+                                , srcpkgModel = model
                                 , srcpkgDescription = description
                                 , srcpkgSource = RepoTarballPackage repo pid
                                 , srcpkgDescrOverride = Just text

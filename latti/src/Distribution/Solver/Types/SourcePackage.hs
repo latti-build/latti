@@ -13,13 +13,18 @@ import Distribution.PackageDescription
 
 import Data.ByteString.Lazy (ByteString)
 
--- | A package description along with the location of the package sources.
+import qualified Latti.Package as Model
+
+-- | A package, as the package model and as @Cabal-syntax@'s description,
+-- along with the location of its sources.
 --
+-- Both fields are lazy: a release of the index is parsed only where it is
+-- read. Readers move from the description to the model (DESIGN.md §17).
 data SourcePackage loc = SourcePackage
   { srcpkgPackageId     :: PackageId
+  , srcpkgModel         :: Model.Package
+    -- ^ The package model (DESIGN.md §2).
   , srcpkgDescription   :: GenericPackageDescription
-    -- ^ Note, this field is lazy, e.g. when reading in hackage index
-    --   we parse only what we need, not whole index.
   , srcpkgSource        :: loc
   , srcpkgDescrOverride :: PackageDescriptionOverride
   }

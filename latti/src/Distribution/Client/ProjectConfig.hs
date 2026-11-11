@@ -17,9 +17,12 @@
 -- * Workspace packages are local directories, local @.cabal@ files, or
 --   packages by name from Hackage. Globs, tarballs and source repositories
 --   are not supported.
--- * @.cabal@ files are parsed by this repository's own parser,
---   "Distribution.PackageDescription.Flat", which produces the same
---   'GenericPackageDescription' as @Cabal-syntax@'s on all of Hackage.
+-- * A workspace package's @.cabal@ file is read into the package model
+--   ("Latti.Package.Read"), which reports its errors and its one warning.
+--   Its 'GenericPackageDescription', for the readers that still take one,
+--   is parsed when one asks, by this repository's own parser,
+--   "Distribution.PackageDescription.Flat", which produces the same one as
+--   @Cabal-syntax@'s on all of Hackage.
 module Distribution.Client.ProjectConfig (
     -- * Types for project config
     ProjectConfig (..),
@@ -63,7 +66,8 @@ module Distribution.Client.ProjectConfig (
 import Distribution.Parsec ( simpleParsec, showPWarningWithSource )
 import Distribution.Pretty (prettyShow)
 import Latti.BuildTools (desugarBuildTools)
-import Latti.Logger (Logger, logWarn)
+import Latti.Logger (Logger)
+import Latti.Package.Read (modelPackageId, readWorkspacePackage)
 
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
@@ -162,7 +166,7 @@ import System.Directory (
  )
 import System.FilePath
 
-import Control.Exception (Exception (..), throwIO)
+import Control.Exception (Exception (..), throw, throwIO)
 import Control.Monad (unless)
 import Data.List (intercalate, sort)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -683,41 +687,37 @@ readSourcePackageLocalDirectory ::
     FilePath ->
     IO (PackageSpecifier (SourcePackage PackageLocation))
 readSourcePackageLocalDirectory logger root dir cabalFile = do
-    let location = LocalUnpackedPackage (root </> dir)
-    fmap (mkSpecificSourcePackage location)
-        . readSourcePackageCabalFile logger cabalFile
-        =<< BS.readFile (root </> cabalFile)
+    content <- BS.readFile (root </> cabalFile)
+    model <- readWorkspacePackage logger cabalFile content
+    return $
+        SpecificSourcePackage
+            SourcePackage
+                { srcpkgPackageId = modelPackageId model
+                , srcpkgModel = model
+                , srcpkgDescription = readSourcePackageCabalFile cabalFile content
+                , srcpkgSource = LocalUnpackedPackage (root </> dir)
+                , srcpkgDescrOverride = Nothing
+                }
 
--- | Make an appropriate @'PackageSpecifier' ('SourcePackage' (..))@ for a
--- given package from a given location.
-mkSpecificSourcePackage ::
-    PackageLocation ->
-    GenericPackageDescription ->
-    PackageSpecifier (SourcePackage PackageLocation)
-mkSpecificSourcePackage location pkg =
-    SpecificSourcePackage
-        SourcePackage
-            { srcpkgPackageId = packageId pkg
-            , srcpkgDescription = pkg
-            , srcpkgSource = location
-            , srcpkgDescrOverride = Nothing
-            }
-
--- | Wrapper for the @.cabal@ file parser. It reports warnings through the
--- logger and throws 'CabalFileParseError' on failure. The description
--- comes back with its legacy @build-tools@ rewritten ("Latti.BuildTools").
+-- | A workspace package's description, as @Cabal-syntax@ reads it, with its
+-- legacy @build-tools@ rewritten ("Latti.BuildTools"). The package model
+-- is what reads the file and reports on it ("Latti.Package.Read"): this is
+-- parsed only when a reader asks for it, with no warnings, and is a
+-- 'CabalFileParseError' then if @Cabal-syntax@ cannot read a file the model
+-- reads.
 readSourcePackageCabalFile ::
-    Logger ->
     FilePath ->
     BS.ByteString ->
-    IO GenericPackageDescription
-readSourcePackageCabalFile logger pkgfilename content =
-    readSourcePackageCabalFile' (logWarn logger) pkgfilename content
+    GenericPackageDescription
+readSourcePackageCabalFile pkgfilename content =
+    case runParseResult (withSource (PCabalFile (pkgfilename, content)) $ parseGenericPackageDescription content) of
+        (_, Right pkg) -> desugarBuildTools pkg
+        (warnings, Left (mspecVersion, errors)) ->
+            throw $ CabalFileParseError pkgfilename content errors mspecVersion warnings
 
--- | Like `readSourcePackageCabalFile`, but the `warn` function is an argument.
---
--- This is used when reading @.cabal@ files in indexes, where warnings should
--- generally be ignored.
+-- | A @.cabal@ file of a local repository without an index: its
+-- description, its warnings given to the @warn@ function, and a
+-- 'CabalFileParseError' if it cannot be read.
 readSourcePackageCabalFile' ::
     (String -> IO ()) ->
     FilePath ->
