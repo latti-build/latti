@@ -292,8 +292,9 @@ a finding to explain, not to accept.
 
 ### Before M0: text and order in `latti/`
 
-Text has four types by what it is, and no order comes from a map's keys
-unless the code says so (`DESIGN.md` §14, *Paths, text and order*; the
+Text has four types by what it is, independent errors accumulate in a
+`Validation`, and no order comes from a map's keys unless the code says
+so (`DESIGN.md` §14, *Paths, text and order*; the
 departure is in §17). The items are independent of each other, and none
 changes an export.
 
@@ -320,6 +321,16 @@ changes an export.
   `Latti.Analysis`, `Latti.Targets`, `Latti.Locking` and the package
   model's parser return `Either String`. Each gets an error type and one
   renderer, as `ProjectFileError`, `LockError` and `AnalysisError` have.
+- [ ] **Errors accumulated in a `Validation`.** `Validation (NonEmpty e)`
+  from `Latti.Package.Validation`, with conversions to and from `Either`
+  added to it, in place of `Either [e]`: `Latti.Lock`'s `Check`, an
+  applicative of its own, and `parseLock`; `parseProjectFile`;
+  `Latti.Targets`' `traverseCollect` and the selections;
+  `Latti.LockedPlan`'s `collect` and its `Either [LockProblem]`;
+  `runAnalysis`; and `Latti.Workspace` and `workspacePackage`, which
+  turn the model's `Validation` back into an `Either` to keep it. Not
+  `Latti.Engine.Rules`' cycle, a list that is one error, which gets a
+  type.
 - [ ] **Field values parsed from their bytes.** `Latti.Lock`,
   `Latti.ProjectFile` and `Latti.Targets` decode a value to a `String`
   to split it, each with a `splitOn` of its own. They parse the bytes,

@@ -2906,6 +2906,21 @@ and how text reaches the operating system.
     from a file is a newtype over its bytes (§2), a closed set is a sum
     type, and an error is a value with one renderer, where it is
     reported.
+- **Errors that do not depend on each other accumulate, in a
+  `Validation (NonEmpty e)`**, never an `Either [e]`. Reading a file or
+  checking a list of things reports everything wrong in one pass, and a
+  failure always carries an error, which `Either [e]` does not say.
+  `Validation` is not a monad: a step that needs the result of the one
+  before is sequenced by hand and stops at its failure, as `Either`
+  does, and a single error stays an `Either`. A list that is one error,
+  such as a cycle, is a type of its own and not an accumulation. There
+  is one `Validation`, `latti-package`'s: a narrowed copy of
+  `validation-micro`, vendored so that the package depends on GHC's
+  boot libraries only, and widened as its uses need.
+- *Rejected:* `validation-micro` as a dependency. In `latti-package` it
+  ends "boot libraries only" for sixty lines of code; in `latti` alone
+  it makes two `Validation` types, with a conversion wherever a result
+  of the package model crosses.
 - **No order comes from a map's keys unless the code says so.** The
   order of `OsPath`s is that of the platform's representation, and is
   not the same on every platform. Where the order of what Lattice writes
@@ -3385,7 +3400,11 @@ and `latti/README.md` lists every difference from cabal-install.
   `SymbolicPath`. Messages, errors, arguments, the environment and the
   exports are `String`s, and several values with a meaning are bare
   ones: a fetch's hash, a program's name, an edge's rule, which the
-  build reads to tell a failed configure from a failed test. Where an
+  build reads to tell a failed configure from a failed test. Errors
+  accumulate in an `Either [e]` in `Latti.Lock`, which has an
+  applicative of its own for it, `Latti.ProjectFile`, `Latti.Targets`
+  and `Latti.LockedPlan`, and the package model's `Validation` is
+  turned back into an `Either` where the workspace keeps it. Where an
   output takes its order from a map's keys has not been looked for.
   Replaced, for paths, in `Latti.*`, `latti-engine`, `latti-hackage` and
   the inherited modules alike, so that what stays a `FilePath` is what

@@ -279,9 +279,12 @@ Observed in the existing code; follow them in new code.
   a `ByteString` builder, and a value with a meaning (a name, a hash, a
   rule, an error) has a type of its own. `FilePath` and `String` appear
   only in the module that calls a library taking them (`process`,
-  `Cabal-syntax`). An output's order is sorted by a named comparison, or
-  the code says that it takes a map's keys' order and why. The existing
-  code does not follow these yet (`DESIGN.md` §17); new code does.
+  `Cabal-syntax`). Errors that do not depend on each other accumulate in
+  a `Validation (NonEmpty e)` (`Latti.Package.Validation`, the vendored
+  copy of `validation-micro`), never an `Either [e]`. An output's order
+  is sorted by a named comparison, or the code says that it takes a
+  map's keys' order and why. The existing code does not follow these yet
+  (`DESIGN.md` §17); new code does.
 - **Vendor rather than depend** when a dependency would disqualify the package
   from being a GHC boot package. Keep the vendored slice minimal, internal,
   and licensed correctly.
