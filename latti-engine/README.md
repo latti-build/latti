@@ -5,6 +5,8 @@ The build engine: the executor of `DESIGN.md` §11, over the action graph of
 traces, and the database that keeps the traces between runs. It is generic
 in the action type and knows nothing of Haskell, GHC or Cabal; `latti` hands
 it its actions through a record of functions (`Rules`) and runs them itself.
+It also runs planning's tasks (§11, "Planning tasks"), whose values are
+Haskell values where an action's are files.
 
 In the prototype it runs `latti build`'s action graph (`Latti.Build`), in
 place of cabal-install's `Rebuild` monad, its file monitors and its
@@ -13,7 +15,8 @@ content-addressed store of §9, and the compile node splits per module.
 
 ## What it is
 
-Six modules, one step each.
+Six modules for the action graph, one step each, and one for planning
+tasks.
 
 | module | what it does |
 |---|---|
@@ -23,6 +26,8 @@ Six modules, one step each.
 | `Latti.Engine.Trace` | A trace per run: the command's digest, input digests, discovered-input digests, output digests. Up to eight per key. The database, CBOR on disk, written to a temporary name and renamed. |
 | `Latti.Engine.Rebuilder` | Does the action have to run? The two-step lookup: the traces with this command and these inputs, then one whose discovered files and outputs are still what it recorded. Names the first difference. |
 | `Latti.Engine.Scheduler` | `build`: demand claims a key or waits for whoever did, inputs are fetched concurrently, the edge file is the one sequential step, a semaphore bounds running actions, failure is a value. `check`: the dry run. |
+
+| `Latti.Engine.Task` | Planning tasks. A key names an input, read from the world, or a task. A task is rounds of declared needs: `Needs` is applicative and nothing more, so a round's keys are known before anything is computed, and a task has no monad and no I/O. `fetch` claims a key or waits for whoever did, fetches a round concurrently, and records what each task fetched, round by round. Imported on its own, not through `Latti.Engine`. |
 
 Edges are paths. An action names what it reads; the graph says who writes
 it; a path nobody writes is a source and is hashed. A dependent's trace holds
@@ -38,9 +43,13 @@ and comes with per-module compilation.
   `.shake` directory and its rules are closures; §9 keys the store by action
   digest and §8 wants the graph as a value. This is the part of Shake that
   Lattice uses, about 950 lines with comments, over a graph it already has.
-- **Not an incremental query engine.** Nothing here memoises planning
-  (DESIGN.md §8). The graph is recomputed every run and handed
-  in whole.
+- **Not yet a rebuilder for planning.** A planning task has no trace and
+  no kept value: a session computes each key once, and the next session
+  computes it again (DESIGN.md §11, "Planning tasks"; `PLAN.md`,
+  "Planning in the engine"). The action graph is still handed in whole.
+- **Not an incremental query engine over arbitrary functions.** Planning's
+  keys are a closed set of a few kinds, and a task declares what it
+  needs before it computes (DESIGN.md §8).
 - **No content-addressed store yet.** Outputs live where the actions write
   them; a trace whose outputs are gone or changed is rebuilt, not restored.
   Several traces per key are kept so that the store, when it comes, has
@@ -66,3 +75,8 @@ text files, exercising the first and second build with the database
 reloaded from disk, an edit's reach, early cutoff, a discovered input, an
 edge file adding and dropping inputs, a failure and what it skips, a deleted
 output, a missing source, the dry run's answers, and the graph's refusals.
+`test/Task.hs` runs a toy planning in the shape of the real one, a project
+file naming package directories and a listing naming a package file: the
+values, the needs known without running, the rounds recorded, an input read
+once however often it is needed, a file that does not exist, an input's
+exception reaching every demand, a cycle and a clash of names.

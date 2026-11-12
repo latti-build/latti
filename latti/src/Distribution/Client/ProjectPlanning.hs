@@ -71,7 +71,6 @@ module Distribution.Client.ProjectPlanning (
     elabPackageHashInputs,
 ) where
 
-import System.Directory (createDirectoryIfMissing)
 import Distribution.Pretty (Pretty (..), prettyShow)
 import Text.PrettyPrint (
     colon,
@@ -223,7 +222,7 @@ import qualified Text.PrettyPrint as Disp
 -- The caller builds the command-line configuration, layered over latti's
 -- fixed defaults ('defaultProjectConfig'), and passes it to
 -- "rebuildProjectConfig". That reads the project file with
--- "readProjectConfig" and puts the command line on top. There are no
+-- "readWorkspace" and puts the command line on top. There are no
 -- conditionals in latti's project file and no user-wide config file, so the
 -- compiler is not needed to read the configuration.
 
@@ -237,51 +236,24 @@ rebuildProjectConfig ::
         ( ProjectConfig
         , [PackageSpecifier (SourcePackage PackageLocation)]
         )
-rebuildProjectConfig
-    logger
-    distDirLayout@DistDirLayout
-        { distProjectRootDirectory
-        , distDirectory
-        , distProjectCacheDirectory
-        }
-    cliConfig = do
-        -- Read every run: the project file and the packages' .cabal files
-        -- are cheap to parse, and nothing is cached between runs but the
-        -- toolchain ("Latti.Toolchain") and the engine's traces.
-        projectConfig <- readProjectConfig distDirLayout
-        localPackages <- phaseReadLocalPackages projectConfig
-        return (projectConfig <> cliConfig, localPackages)
-      where
-        -- Look for all the cabal packages in the project.
-        --
-        -- NOTE: These are all packages mentioned in the project configuration.
-        -- Whether or not they will be considered local to the project will be decided by `shouldBeLocal`.
-        phaseReadLocalPackages ::
-            ProjectConfig ->
-            IO [PackageSpecifier (SourcePackage PackageLocation)]
-        phaseReadLocalPackages projectConfig = do
-            pkgLocations <- findProjectPackages distDirLayout projectConfig
-            -- Create folder only if findProjectPackages did not throw a
-            -- BadPackageLocations exception.
-            createDirectoryIfMissing True distDirectory
-            createDirectoryIfMissing True distProjectCacheDirectory
+rebuildProjectConfig logger distDirLayout cliConfig = do
+    -- Read every run, through the engine, whose tasks keep nothing
+    -- between runs yet (DESIGN.md §17).
+    (projectConfig, sourcePackages) <- readWorkspace logger distDirLayout
 
-            sourcePackages <- fetchAndReadSourcePackages logger distProjectRootDirectory pkgLocations
+    case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
+        [] -> return ()
+        duplicateSourcePkgs ->
+            noticeDoc logger
+                $ vcat
+                    [ text "the project has multiple sources for"
+                        Disp.<+> (pretty (srcpkgPackageId (NE.head dupeGroup)) <> text ":")
+                        $+$ Disp.nest 2 (vcat [pretty (srcpkgSource srcpkg) | srcpkg <- toList dupeGroup])
+                        $+$ text "the choice of source that will be used is undefined."
+                    | dupeGroup <- duplicateSourcePkgs
+                    ]
 
-            case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
-                [] -> return ()
-                duplicateSourcePkgs ->
-                    noticeDoc logger
-                        $ vcat
-                            [ text "the project has multiple sources for"
-                                Disp.<+> (pretty (srcpkgPackageId (NE.head dupeGroup)) <> text ":")
-                                $+$ Disp.nest 2 (vcat [pretty (srcpkgSource srcpkg) | srcpkg <- toList dupeGroup])
-                                $+$ text "the choice of source that will be used is undefined."
-                            | dupeGroup <- duplicateSourcePkgs
-                            ]
-
-            return sourcePackages
-
+    return (projectConfig <> cliConfig, sourcePackages)
 
 ------------------------------------------------------------------------------
 

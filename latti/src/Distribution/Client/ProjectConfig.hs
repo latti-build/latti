@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -32,15 +33,10 @@ module Distribution.Client.ProjectConfig (
     -- * Project root
     findProjectRoot,
 
-    -- * Project config files
-    readProjectConfig,
+    -- * Project config files and the packages within projects
+    readWorkspace,
     defaultProjectConfig,
-
-    -- * Packages within projects
-    ProjectPackageLocation (..),
     BadPackageLocations (..),
-    findProjectPackages,
-    fetchAndReadSourcePackages,
 
     -- * Resolving configuration
     lookupLocalPackageConfig,
@@ -59,7 +55,10 @@ module Distribution.Client.ProjectConfig (
 import Distribution.Parsec ( simpleParsec )
 import Distribution.Pretty (prettyShow)
 import Latti.Logger (Logger)
-import Latti.Package.Read (modelPackageId, readWorkspacePackage)
+import Latti.Engine.Task (fetch, newSession)
+import Latti.Package.Read (PackageFileError (..), modelPackageId, warnUnknownFields)
+import Latti.Workspace (Member (..), Workspace (..), WorkspaceError (..), workspaceTasks)
+import qualified Latti.Workspace as Workspace
 
 import Distribution.Client.DistDirLayout (
     CabalDirLayout (..),
@@ -132,8 +131,7 @@ import Distribution.Utils.NubList (
  )
 import Distribution.Version
 
-import qualified Data.ByteString as BS
-import Data.Either (lefts, partitionEithers, rights)
+import Data.Either (lefts, rights)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 import Network.URI (
@@ -141,17 +139,16 @@ import Network.URI (
     URIAuth (..),
  )
 import System.Directory (
-    doesDirectoryExist,
+    createDirectoryIfMissing,
     doesFileExist,
     getCurrentDirectory,
     getHomeDirectory,
-    listDirectory,
  )
 import System.FilePath
 
 import Control.Exception (Exception (..), throwIO)
-import Control.Monad (unless)
-import Data.List (intercalate, sort)
+import Data.Traversable (for)
+import Data.List (intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
@@ -163,7 +160,6 @@ import Latti.Directories (
 import Latti.ProjectFile (
     PackageEntry (..),
     ProjectFile (..),
-    parseProjectFile,
     renderProjectFileError,
  )
 
@@ -471,32 +467,64 @@ findProjectRoot = do
                     else go (takeDirectory dir)
     go startdir
 
--- | Read the project file, if there is one. Without one, the project is the
--- package in the project root directory (@packages: .@).
+-- | Read the workspace: the project file, as configuration, and the
+-- project's packages. Without a project file, the project is the package
+-- in the project root directory (@packages: .@).
 --
--- Problems in the project file are fatal and reported all together.
-readProjectConfig ::
+-- The reading is planning's first stage, run as tasks in the engine
+-- ("Latti.Workspace"; DESIGN.md §8). The tasks return errors and
+-- warnings as values, and this reports them in a fixed order: problems
+-- in the project file are fatal and reported all together; then the
+-- entries of @packages:@ that name no package ('BadPackageLocations');
+-- then, package by package, the warnings of its @.cabal@ file or the
+-- errors that stop there ('PackageFileError').
+--
+-- The build directory and its cache directory are created once the
+-- packages are found, which 'rebuildInstallPlan' assumes.
+readWorkspace ::
+    Logger ->
     DistDirLayout ->
-    IO ProjectConfig
-readProjectConfig distDirLayout = do
-    let projectFile = distProjectFile distDirLayout ""
-    exists <- doesFileExist projectFile
-    if exists
-        then do
-            content <- BS.readFile projectFile
-            case parseProjectFile content of
-                Left errs ->
-                    die' $ unlines (map (renderProjectFileError projectFile) errs)
-                Right pf ->
-                    case projectFileToConfig projectFile pf of
-                        Left errs -> die' $ unlines (map ((projectFile ++ ": ") ++) errs)
-                        Right config -> return config
-        else
+    IO (ProjectConfig, [PackageSpecifier (SourcePackage PackageLocation)])
+readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectFile, distDirectory, distProjectCacheDirectory} = do
+    let projectFile = distProjectFile ""
+        badProjectFile errs = die' $ unlines (map (renderProjectFileError projectFile) errs)
+    session <- newSession (workspaceTasks root projectFile)
+    file <- either badProjectFile return =<< fetch session Workspace.Project
+    config <- case file of
+        Nothing ->
             return
                 mempty
                     { projectPackages = ["."]
                     , projectConfigProvenance = Set.singleton Implicit
                     }
+        Just pf -> case projectFileToConfig projectFile pf of
+            Left errs -> die' $ unlines (map ((projectFile ++ ": ") ++) errs)
+            Right config -> return config
+    members <-
+        fetch session Workspace.Packages >>= \case
+            Left (BadProjectFile errs) -> badProjectFile errs
+            Left (BadLocations problems) -> throwIO (BadPackageLocations (projectConfigProvenance config) problems)
+            Right workspace -> return (workspaceMembers workspace)
+    createDirectoryIfMissing True distDirectory
+    createDirectoryIfMissing True distProjectCacheDirectory
+    local <- for members $ \Member{memberDirectory, memberCabalFile, memberPackage} ->
+        case memberPackage of
+            Left errors -> throwIO (PackageFileError memberCabalFile errors)
+            Right (model, unknown) -> do
+                warnUnknownFields logger memberCabalFile unknown
+                return $
+                    SpecificSourcePackage
+                        SourcePackage
+                            { srcpkgPackageId = modelPackageId model
+                            , srcpkgModel = model
+                            , srcpkgSource = LocalUnpackedPackage (root </> memberDirectory)
+                            , srcpkgDescrOverride = Nothing
+                            }
+    let named =
+            [ NamedPackage pkgname [PackagePropertyVersion verrange]
+            | PackageVersionConstraint pkgname verrange <- projectPackagesNamed config
+            ]
+    return (config, local ++ named)
 
 -- | Turn the project file into configuration, parsing the values that need
 -- Cabal's value parsers.
@@ -559,16 +587,7 @@ projectFileToConfig projectFile ProjectFile{..} =
 -- Finding packages in the project
 --
 
--- | The location of a package as part of a project. Local file paths are
--- either absolute (if the user specified it as such) or they are relative
--- to the project root.
-data ProjectPackageLocation
-    = ProjectPackageLocalCabalFile FilePath
-    | ProjectPackageLocalDirectory FilePath FilePath -- dir and .cabal file
-    | ProjectPackageNamed PackageVersionConstraint
-    deriving Show
-
--- | Exception thrown by 'findProjectPackages': one message per bad entry.
+-- | Exception thrown by 'readWorkspace': one message per bad entry.
 data BadPackageLocations
     = BadPackageLocations (Set ProjectConfigProvenance) [String]
     deriving Show
@@ -580,106 +599,6 @@ instance Exception BadPackageLocations where
                 ++ "There is no cabal.project file in this directory or above it, so the "
                 ++ "project is the package in the current directory."
         | otherwise = unlines problems
-
--- | Determines the location of all packages mentioned in the project
--- configuration. A local entry is a directory holding exactly one @.cabal@
--- file, or a @.cabal@ file.
---
--- Throws 'BadPackageLocations'.
-findProjectPackages ::
-    DistDirLayout ->
-    ProjectConfig ->
-    IO [ProjectPackageLocation]
-findProjectPackages
-    DistDirLayout{distProjectRootDirectory}
-    ProjectConfig{..} = do
-        (problems, localPkgs) <- partitionEithers <$> traverse findLocal projectPackages
-        unless (null problems)
-            $ throwIO
-            $ BadPackageLocations projectConfigProvenance problems
-        return (localPkgs ++ map ProjectPackageNamed projectPackagesNamed)
-      where
-        findLocal :: String -> IO (Either String ProjectPackageLocation)
-        findLocal pkgloc = do
-            -- The entry may be absolute or relative to the project root. Either
-            -- way, </> does the right thing here. We keep relative paths
-            -- relative.
-            let abspath = distProjectRootDirectory </> pkgloc
-            isDir <- doesDirectoryExist abspath
-            isFile <- doesFileExist abspath
-            if
-                | isDir -> do
-                    -- The directory's .cabal files, named relative to the
-                    -- project root as the entry is.
-                    entries <- listDirectory abspath
-                    let matches = sort [pkgloc </> entry | entry <- entries, takeExtension entry == ".cabal"]
-                    return $ case matches of
-                        [cabalFile] -> Right (ProjectPackageLocalDirectory pkgloc cabalFile)
-                        [] -> Left ("The package directory '" ++ pkgloc ++ "' does not contain a .cabal file.")
-                        _ -> Left ("The package directory '" ++ pkgloc ++ "' contains more than one .cabal file.")
-                | isFile && takeExtension pkgloc == ".cabal" ->
-                    return (Right (ProjectPackageLocalCabalFile pkgloc))
-                | isFile ->
-                    return (Left ("The package location '" ++ pkgloc ++ "' is a file but not a .cabal file."))
-                | otherwise ->
-                    return (Left ("The package location '" ++ pkgloc ++ "' does not exist."))
-
--------------------------------------------------
--- Reading packages in the project
---
-
--- | Read the @.cabal@ files for a set of packages.
---
--- Note here is where we convert from project-root relative paths to absolute
--- paths.
-fetchAndReadSourcePackages ::
-    Logger ->
-    -- | The project root, which the locations are relative to.
-    FilePath ->
-    [ProjectPackageLocation] ->
-    IO [PackageSpecifier (SourcePackage PackageLocation)]
-fetchAndReadSourcePackages logger root pkgLocations = do
-    pkgsLocalDirectory <-
-        sequenceA
-            [ readSourcePackageLocalDirectory logger root dir cabalFile
-            | location <- pkgLocations
-            , (dir, cabalFile) <- projectPackageLocal location
-            ]
-
-    let pkgsNamed =
-            [ NamedPackage pkgname [PackagePropertyVersion verrange]
-            | ProjectPackageNamed (PackageVersionConstraint pkgname verrange) <- pkgLocations
-            ]
-
-    return (pkgsLocalDirectory ++ pkgsNamed)
-  where
-    projectPackageLocal (ProjectPackageLocalDirectory dir file) = [(dir, file)]
-    projectPackageLocal (ProjectPackageLocalCabalFile file) = [(takeDirectory file, file)]
-    projectPackageLocal ProjectPackageNamed{} = []
-
--- | A helper for 'fetchAndReadSourcePackages' to handle the case of
--- 'ProjectPackageLocalDirectory' and 'ProjectPackageLocalCabalFile'.
--- We simply read the @.cabal@ file.
-readSourcePackageLocalDirectory ::
-    Logger ->
-    -- | The project root
-    FilePath ->
-    -- | The package directory
-    FilePath ->
-    -- | The package @.cabal@ file
-    FilePath ->
-    IO (PackageSpecifier (SourcePackage PackageLocation))
-readSourcePackageLocalDirectory logger root dir cabalFile = do
-    content <- BS.readFile (root </> cabalFile)
-    model <- readWorkspacePackage logger cabalFile content
-    return $
-        SpecificSourcePackage
-            SourcePackage
-                { srcpkgPackageId = modelPackageId model
-                , srcpkgModel = model
-                , srcpkgSource = LocalUnpackedPackage (root </> dir)
-                , srcpkgDescrOverride = Nothing
-                }
 
 ---------------------------------------------
 -- Checking configuration sanity

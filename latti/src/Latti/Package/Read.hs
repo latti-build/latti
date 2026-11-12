@@ -12,11 +12,12 @@ module Latti.Package.Read
   ( indexPackage
   , placeholder
   , modelPackageId
-  , readWorkspacePackage
+  , workspacePackage
+  , warnUnknownFields
   , PackageFileError (..)
   ) where
 
-import Control.Exception (Exception (..), throwIO)
+import Control.Exception (Exception (..))
 import Control.Monad (unless)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
@@ -91,23 +92,27 @@ placeholder pid =
 placeholderSynopsis :: String
 placeholderSynopsis = "<could not be parsed due to unsupported CABAL spec-version>"
 
--- | A workspace package's model, from its @.cabal@ file, named as the
--- user named it. Every error the model finds is thrown, as a
--- 'PackageFileError'; a field whose name is no field of cabal's
--- (@build-depend:@) is warned about, with where it is.
-readWorkspacePackage :: Logger -> FilePath -> B.ByteString -> IO Package
-readWorkspacePackage logger file bytes =
+-- | A workspace package's model, from its @.cabal@ file: the model, with
+-- every field whose name is no field of cabal's (@build-depend:@), or
+-- every error the model finds. Pure, so that it is a step of planning
+-- ("Latti.Workspace"); 'PackageFileError' and 'warnUnknownFields' say
+-- the two to the user.
+workspacePackage :: B.ByteString -> Either (NonEmpty String) (Package, [Name Position])
+workspacePackage bytes =
   case parsePackage bytes of
-    Failure errors -> throwIO (PackageFileError file errors)
-    Success pkg -> do
-      let unknown = either (const []) (unknownFields . fst) (Fields.readFields' bytes)
-      unless (null unknown) $
-        logWarn logger $
-          "The package description file "
-            ++ file
-            ++ " has warnings: "
-            ++ unlines [normalise file ++ ":" ++ show l ++ ":" ++ show c ++ ": Unknown field: " ++ show (B8.unpack n) | Name (Position l c) n <- unknown]
-      pure pkg
+    Failure errors -> Left errors
+    Success pkg -> Right (pkg, either (const []) (unknownFields . fst) (Fields.readFields' bytes))
+
+-- | Warn about the unknown fields of a workspace package's @.cabal@ file,
+-- named as the user named it, with where each is.
+warnUnknownFields :: Logger -> FilePath -> [Name Position] -> IO ()
+warnUnknownFields logger file unknown =
+  unless (null unknown) $
+    logWarn logger $
+      "The package description file "
+        ++ file
+        ++ " has warnings: "
+        ++ unlines [normalise file ++ ":" ++ show l ++ ":" ++ show c ++ ": Unknown field: " ++ show (B8.unpack n) | Name (Position l c) n <- unknown]
 
 -- | A workspace package's @.cabal@ file the model cannot read: the file,
 -- and every error found in it.

@@ -83,6 +83,7 @@ library
         Latti.Toolchain
         Latti.Update
         Latti.Version
+        Latti.Workspace
 
         Distribution.Client.Dependency
         Distribution.Client.DistDirLayout
@@ -396,6 +397,22 @@ test-suite path
       , base
       , filepath
       , latti
+
+-- Planning's first stage as tasks: the workspace of a project on disk.
+test-suite workspace
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Workspace.hs
+    default-language: GHC2021
+    ghc-options:      -threaded
+    build-depends:
+      , base
+      , containers
+      , directory
+      , filepath
+      , latti
+      , latti-engine
 
 -- The graph constructor of the analysis: one case per check it makes.
 test-suite graph
