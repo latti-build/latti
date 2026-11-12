@@ -252,8 +252,8 @@ narrowing.
   for that license list.
 - **Values.** Package, component, flag and module names are distinct
   types over short byte strings; an option is text, not a `String`. A
-  descriptive field is UTF-8, as cabal reads it: a byte that starts no
-  well-formed UTF-8 sequence is U+FFFD. A `license` is kept as written
+  descriptive field is the UTF-8 of its text: the file is text (§14),
+  so no byte of it is repaired. A `license` is kept as written
   and read where the registration record is made, as cabal reads it. A
   version range is kept as written (`^>=` is not expanded), because
   `allow-newer:` and `allow-older:` (§4) relax by the form of the bound.
@@ -352,8 +352,9 @@ with a foreign library, of 10 packages, give the same without it.
   could not otherwise read (a field name without its dash, a `\DEL`
   character, an operator glued to the next, an author in Latin-1),
   applied by checksum. It covers 57 old revisions of the index: the
-  model refuses 26 and reads the others as they were written, which for
-  18 is not what cabal reads
+  model refuses 27, `nat` 0.1 among them for not being UTF-8 (§14), and
+  reads the others as they were written, which for 17 is not what cabal
+  reads
   once it has patched them. It needs an MD5 and the patches carried for
   good.
 - *Rejected:* `Cabal-syntax`'s types as the model. They are what the
@@ -1268,7 +1269,8 @@ confines each:
    - The parser of the package model (§2), in `latti-package`:
      Lattice's own table of fields for each stanza, which makes the
      model from the field tree and parses the model's fields and no
-     others, with value parsers of its own over the bytes, at under a
+     others, with value parsers of its own over the bytes of the
+     file's text (§14), at under a
      third of the time of `cabal-parsing-description`'s full
      description. Every `.cabal` file Lattice plans with is read by it;
      what the derived index stores of a revision is undecided
@@ -1283,7 +1285,8 @@ confines each:
      `GenericPackageDescription`, over every revision in the index.
      Where the two disagree, accepting more than cabal is never a
      problem; accepting less, or reading a value differently, is a bug,
-     but for a path outside the package, which §2 refuses.
+     but for a path outside the package, which §2 refuses, and a file
+     that is not UTF-8, which §14 refuses.
    - *Rejected:* fixing the cost upstream. Specialising `Cabal-syntax`'s
      parsers would help, but leaves the `Char` stream and the `String`
      results, and arrives with a `Cabal-syntax` release. *Rejected:* a
@@ -3437,6 +3440,56 @@ and how text reaches the operating system.
   place, where it is rooted: the bytes themselves on POSIX, and their
   decoding on Windows, where bytes that are not UTF-8 are an error that
   names the path.
+- **A file in the fields format is UTF-8 text, and is read as
+  `Text`.** A `.cabal` file, a `.buildinfo`, a `cabal.project` and
+  `latti.lock` are decoded once, where their bytes are read, and
+  everything after that takes `Text`, which is UTF-8 by construction:
+  the field layer cannot be handed bytes that are not, so nothing below
+  it has a rule for them. Whoever decodes decides what becomes of such
+  bytes. Lattice's own readers refuse the file and say where it stops
+  being UTF-8 (`Latti.Fields.Decode`); `cabal-parsing-description`,
+  which takes what `Cabal-syntax` takes (§7), makes each such byte
+  U+FFFD, as cabal's repair does, so the derived index holds what cabal
+  reads. The file is read as bytes and decoded, never through
+  `Data.Text.IO`, which decodes in the locale's encoding and translates
+  line endings. The field layer still reads byte by byte: every
+  character the format names is ASCII but the no-break space, and an
+  offset and a column count bytes, as cabal counts them. A field or
+  section name is lower-cased in the letters `A` to `Z` and nowhere
+  else. What the package model keeps of a value is its bytes (§2),
+  which are UTF-8 but for a character a Haskell string's escape can
+  spell and UTF-8 cannot.
+
+  **Evidence.** Over the Hackage index (local copy dated 2026-11-09),
+  one of 202,247 `.cabal` revisions is not UTF-8: `nat` 0.1, of 2008,
+  in its `author` field, which cabal reads through its table of patches
+  (§2). None of the 7,735,857 field and section names in them has a
+  character outside ASCII. Given the same text, `latti-parsing` and
+  `Cabal-syntax`'s field parser agree on every one of those revisions,
+  on the 11,212 files of the cabal repository and on 700,000 fuzzed
+  inputs. On the 200 largest `.cabal` files of the cabal repository
+  (1.98 MB), decoding takes 0.13 ms where the field layer takes 17 ms,
+  and the field layer executes 1.8% more instructions over the text
+  than over a `ByteString`, with the same time in the collector.
+- *Rejected:* the field layer over bytes, as `Cabal-syntax`'s is. It
+  takes any bytes, and leaves each reader above it a rule for those
+  that are not UTF-8: a replacement character in a descriptive field, a
+  name lower-cased byte by byte.
+- *Rejected:* a check for UTF-8 in front of a parser over bytes. The
+  parser's type still takes any bytes, and so does every function below
+  it; the check holds only as long as every caller remembers it.
+- *Rejected:* repairing a file Lattice reads, as cabal does. A file
+  edited in place (§13) is written back from what was read, so the
+  repair would change bytes the user did not touch; and a file refused
+  now can be accepted later, where one accepted cannot be refused later
+  without breaking it.
+- *Rejected:* a type of Lattice's own for bytes that are UTF-8. It is
+  `Text` made again, without its library.
+- *Rejected:* lower-casing a name as Unicode does, or byte by byte as
+  Latin-1, which is `Cabal-syntax`'s rule. The first follows the tables
+  of the compiler that built Lattice and can change a name's length;
+  the second breaks a character outside ASCII apart. No name that
+  anything matches has such a character.
 - **`FilePath` and `String` appear where a library takes them, and
   nowhere else.** `process` takes a program, its arguments and its
   environment as `String`s, and `Cabal-syntax`'s types hold `FilePath`s.
