@@ -115,13 +115,26 @@ Linux; the `bootstrap` job checks on every pull request and push to
 main that the bootstrapped latti writes the export back unchanged.
 
 The one item left needs a Windows machine, holds nothing below up, and
-goes on beside the rest.
+goes on beside the rest; its last part waits for universal resolution
+(M3).
 
-- [ ] **The Windows export.** On a Windows machine with GHC, `ninja` and
-  an MSYS2 `sh`, make the first Windows export, commit it under
-  `bootstrap/`, and add a Windows job to the `bootstrap` workflow. Done
-  when `latti-projects` exports, builds and tests every fixture with
-  `ninja` on Windows, and the workflow's fixpoint check passes there
+- [ ] **The Windows export.** latti's own export builds on Windows with
+  `ninja`, from a lock solved there (`DESIGN.md` §13, "The Windows
+  rendering"). Left, on a Windows machine with GHC, `ninja` and an MSYS
+  `sh`:
+  - `latti-projects` there: every fixture exported, built and tested
+    with `ninja`, which is what checks the rendering of a Setup-mode
+    unit, a Hooks unit, a preprocessor's data directory and a test run.
+  - `latti build`, the engine's own run of the graph, which has not
+    been run on Windows at all.
+  - `bootstrap.sh`, `export.sh` and `check.sh` under an MSYS `sh`.
+  - The committed export and its job in the `bootstrap` workflow. The
+    export is made with `--locked`, and `latti.lock` covers the host's
+    platform only, so this waits for a lock that covers Windows
+    (`DESIGN.md` §5, universal resolution; §16, item 2): on Windows
+    the plan adds `temporary` and `zlib-clib`.
+
+  Done when the workflow's fixpoint check passes on Windows
   (`DESIGN.md` §14).
 
 ### Before M0: the graph constructor in `latti/`

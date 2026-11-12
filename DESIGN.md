@@ -2594,7 +2594,11 @@ Ninja is an export and an oracle, never the engine (§15).
   exporter writes with the names latti found the programs by, less the
   compiler's version suffix, for the user to edit; the compiler's
   library directory is `ghc_libdir` in a separate `ghc.ninja`, the one
-  file of the export that is the machine's and not committed. The
+  file of the export that is the machine's and not committed, written
+  with forward slashes on every platform, since response files name it
+  too. A program of the toolchain the compiler ships with, which is on
+  no `PATH` (on Windows the archiver and the C compiler, under `mingw`
+  beside the library directory), is named from `ghc_libdir`. The
   export is made for one GHC installation and refuses others (§17,
   "Self-hosting"). Two
   rules, with and without a response file, both `restat`, so a `ghc
@@ -2624,16 +2628,18 @@ Ninja is an export and an oracle, never the engine (§15).
   unverified bytes; a Ninja validation is the wrong tool for that
   check, since a validation by design does not order its consumers.
   Downloads run in a small pool. `curl` and `tar` are the tools on all
-  three platforms (Windows ships both since 10 1803); the hash check is
-  the one command that differs per platform, and Ninja runs commands
-  through `sh -c` or `cmd /c`, so portability is the exporter's job, as
-  it is CMake's. A tarball is extracted with `tar -m`, so the sources
+  three platforms (Windows ships both since 10 1803); the hash check
+  differs per platform, and Ninja runs a command through `sh -c` on
+  Unix and with no shell at all on Windows, so portability is the
+  exporter's job, as it is CMake's ("The Windows rendering", below). A
+  tarball is extracted with `tar -m`, so the sources
   are newer than the tarball, and the unpack edge declares as its
   outputs the files under the source directory that the package's edges
   read.
 - *Other settled details.* A `configure` script and a Setup phase get
   the paths under the root absolute through a `root` variable the shell
-  sets, because autoconf and Cabal refuse relative install directories;
+  sets (`%CD%` on Windows, below), because autoconf and Cabal refuse
+  relative install directories;
   a Setup phase's output is a stamp. The export's `Paths_<pkg>` names
   its directories relative to the root (a committed export holds no
   absolute path), so the `<pkg>_datadir` variables are in the
@@ -2643,10 +2649,32 @@ Ninja is an export and an oracle, never the engine (§15).
   generated `sh` script on every platform. The rpaths of a dynamic way
   under the root become relative, which is wrong at run time (§9, known
   limit). Test suites are a phony target in the `console` pool.
+- *The Windows rendering.* Ninja starts a command there with
+  `CreateProcess`, so the rule is `cmd /s /c "$cmd"`: `cmd` for `copy`,
+  `set`, `cd` and `&&`, and `/s` so that the quotes inside the command
+  stay as written. `cmd` replaces every `%NAME%` of a line before it
+  runs any of it, which decides two things. The root is `%CD%`, the
+  directory `ninja` runs in when the line is read, whatever `cd` the
+  line then does; a variable set earlier in the line would not be seen.
+  And a variable is added to (`CFLAGS`, a search path) inside `if
+  defined`, since one that is not set stays in the text as `%NAME%`. A
+  `configure` script runs under an MSYS `sh`, which rebuilds its
+  arguments from the command line by rules of its own and takes paths
+  apart at `/`: its directory arguments are the root with forward
+  slashes (`%CD:\=/%`), each inside one pair of quotes, and the script
+  itself is named from the directory it runs in, because autoconf
+  splits its search for auxiliary files at `:` and `cmd` cannot make a
+  path without the drive's colon out of `%CD%`.
 - *Checked on Linux:* the seven buildable fixture projects and latti
   itself build from their exports, a second `ninja` has nothing to do,
-  and the `test` target passes. *Not checked:* the Windows rendering
-  (`cmd` quoting, `copy`, `certutil`; §16, item 13) and macOS's `shasum`.
+  and the `test` target passes. *Checked on Windows, by hand:* latti
+  itself builds from its export, with the lock solved for Windows, GHC
+  9.12.2, Ninja 1.12 and the `sh` of Git for Windows; a second `ninja`
+  has nothing to do, the latti it builds writes the export back
+  unchanged, and the export names no path of the machine outside
+  `ghc.ninja`. *Not checked:* the
+  fixtures and the `test` target on Windows (§16, item 13), and macOS's
+  `shasum`.
 
 ### Logging
 
@@ -3241,8 +3269,10 @@ and deletes it here.
 13. **Windows verification** (§13, §14). The Windows CI job builds every
     package with cabal and runs `cabal test all`, but neither the
     bootstrap nor `latti-projects` runs there: the Windows rendering of
-    the Ninja export is unchecked and must be produced on Windows, and the
-    export's generated scripts need `sh` there. **Two-way**: a process
+    the Ninja export is checked by hand, for latti's own export only,
+    and the export's generated scripts need `sh` there. A committed
+    Windows export also needs a lock that covers Windows, which waits
+    for universal resolution (§5; item 2). **Two-way**: a process
     gap, not a design choice, but the longer it stays open the more Unix
     assumptions accumulate. *Settle with the first Windows export
     (`PLAN.md`, "The Windows export").*
@@ -3665,8 +3695,9 @@ and `latti/README.md` lists every difference from cabal-install.
   builds every package with cabal and runs `cabal test all`, so the
   Windows branches of the code moved out of `Distribution.Compat`
   compile there; but neither the bootstrap nor `latti-projects` runs on
-  Windows, so no build by latti and no Windows rendering of the Ninja
-  export is checked (§16, item 13). Compiler arguments do go through
+  Windows, so no build by latti is checked there, and the Windows
+  rendering of the Ninja export is checked by hand only (§13; §16,
+  item 13). Compiler arguments do go through
   response files, and `latti run` appends `.exe` on lookup.
 - **It keeps its own package cache:** the Hackage index and downloaded
   tarballs live under `packages/` in latti's cache root, never in
@@ -3701,7 +3732,7 @@ copies the committed directory aside, has the bootstrapped latti write
 the export over it from the committed `latti.lock`, and compares the two;
 a validation inside the build file could not compare a directory with
 itself. The committed export is the Linux one; the Windows one has to be
-made on Windows (§16, item 13).
+made on Windows, from a lock that covers it (§16, item 13).
 
 An export belongs to one GHC installation, not only to a platform and a
 GHC version. Its commands and records name the boot packages by unit id
