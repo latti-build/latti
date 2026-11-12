@@ -31,8 +31,10 @@ Where part of a piece exists, the item says so and lists what is left.
   constructive-trace rebuilder with the two-step lookup in the store for
   inputs discovered after an action runs (Template Haskell's dependent
   files, from the `.hi` usages), multi-output actions, error propagation
-  and persistent traces. Left: typed keys, monadic tasks bounded per unit,
-  the content-addressed output store, self-tracking, cancellation, and a
+  and persistent traces, and planning tasks with their runner
+  (`DESIGN.md` §11, "Planning tasks"). Left: typed keys, monadic tasks
+  bounded per unit, the traces and kept values of planning tasks, the
+  content-addressed output store, self-tracking, cancellation, and a
   digest per path kind (an interface by its ABI hash).
 - [ ] **2. Toolchain layer.** GHC discovery and fingerprinting via `ghc
   --info`; one-shot compile and link invocations through response files;
@@ -61,9 +63,11 @@ Where part of a piece exists, the item says so and lists what is left.
   resolved plan, from which piece 7 configures the target graph.
 - [ ] **7. Project and target graph.** `latti/` reads `packages:` (paths
   and `hackage:NAME[@VERSION]`), `with-compiler:`, `constraints:` and
-  `allow-newer:` (`Latti.ProjectFile`), resolves conditionals into
-  configured units, computes the edges, and resolves target patterns
-  (`Latti.Targets`). Left: the git and tarball entry schemes in
+  `allow-newer:` (`Latti.ProjectFile`), as planning tasks
+  (`Latti.Workspace`), resolves conditionals into configured units,
+  computes the edges, and resolves target patterns (`Latti.Targets`).
+  Left: the stages after the first as planning tasks ("Planning in the
+  engine"); the git and tarball entry schemes in
   `packages:` (fetched by piece 5), `dependencies:`, `allow-older:`, and
   the field narrowing the declared platforms (`DESIGN.md` §4).
 - [ ] **8. Setup mode, the configure action, `latti-hooks`.** Setup mode,
@@ -98,7 +102,10 @@ Where part of a piece exists, the item says so and lists what is left.
 ## 3. Milestones
 
 Each milestone names what it proves and when it is done. The work in
-`latti/` under "Before M0" comes first.
+`latti/` under "Before M0" comes first. Its sections are in order, and
+so are the items of a section: an item needs nothing that comes after
+it. Where an item waits for something outside this file, or holds
+nothing up, its section says so.
 
 ### Before M0: the action graph and self-hosting in `latti/`
 
@@ -107,96 +114,15 @@ Each milestone names what it proves and when it is done. The work in
 Linux; the `bootstrap` job checks on every pull request and push to
 main that the bootstrapped latti writes the export back unchanged.
 
+The one item left needs a Windows machine, holds nothing below up, and
+goes on beside the rest.
+
 - [ ] **The Windows export.** On a Windows machine with GHC, `ninja` and
   an MSYS2 `sh`, make the first Windows export, commit it under
   `bootstrap/`, and add a Windows job to the `bootstrap` workflow. Done
   when `latti-projects` exports, builds and tests every fixture with
   `ninja` on Windows, and the workflow's fixpoint check passes there
   (`DESIGN.md` §14).
-
-### Before M0: the executor in `latti/`
-
-`latti build` runs the exported action graph through `latti-engine`
-(`DESIGN.md` §8, §11), in place of cabal-install's builder and file
-monitors.
-
-- [ ] **The rest of a test run.** The package log of a test run and the
-  `hpc markup` report, which cabal-install's test phase wrote, as edges.
-- [ ] **A no-op plan in a few hundred milliseconds** (`DESIGN.md` §8;
-  the departure is in §17). In this repository a no-op build takes
-  about 0.7 s and 1.3 GB for `latti build latti:exe:latti`, and 1.4 s
-  and 2.6 GB for `latti build`, every workspace component; most of it
-  is planning, with no part of it above a tenth. Each of these is
-  measured after it lands, with both commands, per phase, by
-  instructions (`perf stat -e instructions:u`) and by allocation: over
-  ten runs a no-op `latti build` takes from 1.2 s to 2.0 s here, and its
-  instructions vary by a hundredth of a percent. The share is of the
-  allocation of a no-op `latti build`:
-  - Reading the pinned `.cabal` files: a fortieth, the package model
-    parsing them. Storing the model in the derived index (`DESIGN.md`
-    §16, item 18) parses none.
-  - Lattice's own construction of the configured target graph in place
-    of `ProjectPlanning`'s, and of each unit's analysis without Cabal's
-    `LocalBuildInfo` and program database: a twelfth for the
-    `LocalBuildInfo`, a tenth for resolving and elaborating. From the
-    analysis towards the planner, each step leaving the exports
-    byte-identical:
-    - Lattice's own configured unit, made from the resolved plan and
-      the configured package model, in place of
-      `ElaboratedConfiguredPackage`: the planner configures every
-      package with the model, but still builds each node with
-      `ProjectPlanning`'s elaboration (the component graph, Cabal's
-      Backpack configure and linking) over the `PackageDescription`
-      rendered from it (`DESIGN.md` §17). The unit ids stay exactly as
-      they are.
-  - "Rooted paths in the rest of `Latti.*`" of the graph constructor,
-    below: a fifteenth, the resolving of each rooted path to a
-    `String`. It waits for the store's relocatability, which decides
-    the engine's keys.
-  - The engine's no-op check, a quarter: reading the traces, a
-    twentieth; making the engine's graph, a twelfth; checking it, a
-    tenth. Planning aside, a no-op of `latti:exe:latti` computes about
-    0.2 s in the engine, and of the workspace about 0.5 s; Ninja parses
-    the bootstrap export, loads its log and stats its files in about
-    50 ms. Each its own commit:
-    - Each file stamped once a run, with one call: `fileDigest` reads a
-      file's modification time and its size apart, and remembers
-      neither, 18,406 stats over 9,848 paths for `latti:exe:latti`,
-      where Ninja makes 4,305.
-    - Commands digested without rendering each as a `String`: a
-      twenty-fifth.
-    - The graph in the engine's `Path` from the analysis on, in place of
-      `FilePath`s converted for the engine every run.
-    - Each path stored once in the traces: paths are 11.6 MB of their
-      17 MB, of which 1.0 MB distinct.
-
-    What remains is the walk of each component's source directories for
-    its inputs, 484 directory reads and 1,072 stats for
-    `latti:exe:latti`.
-  - Why a no-op `latti build` once probed the toolchain again, rewriting
-    `.latti/cache/toolchain` and opening about 5,400 files instead of
-    about 290. The memo is probed again when any directory on `PATH`
-    changes; which stamp changed is not known.
-  - If planning still costs more than the target once these land:
-    planning in the engine (`DESIGN.md` §8, deferred), proposed with a
-    measured number, the engine's check run from a stored graph in
-    `Path` form with its command digests, in a process that plans
-    nothing. Its key covers what planning reads, the planner's lookups
-    of module files included: 6,155 for `latti:exe:latti`, 5,394 of
-    which find nothing. A graph stored with `String` paths is not the
-    remedy: decoding it costs a fifth to a third of planning it.
-
-### Before M0: the dependency plugin in `latti/`
-
-The discovery edge runs the bundled dependency plugin in place of `ghc
--M` where the compiler can run it: GHC 9.12, dynamic (`DESIGN.md` §10;
-the departures are in §17). Reading the plugin's JSON is M0's.
-
-- [ ] **More GHC versions.** The `MIN_VERSION_ghc` range in the plugin's
-  source, and the CI that compiles it per GHC.
-- [ ] **The static build**, for Windows.
-- [ ] **The plugin in the store**, in place of
-  `.latti/helpers/latti-make-deps/`.
 
 ### Before M0: the graph constructor in `latti/`
 
@@ -217,6 +143,14 @@ bootstrap-check` passes; the coarse wiring (every compile reads every
 preprocessed and generated module of its component) is reproduced
 exactly, and tightened only by the split. A difference in the export is
 a finding to explain, not to accept.
+
+The section comes first because the executor and planning build on its
+paths: "`OsPath` in the two path types" changes the engine's path, which
+the engine's no-op check and the traces of planning tasks then hold.
+"Rooted paths in the rest of `Latti.*`" waits for the store's
+relocatability (`DESIGN.md` §16, item 5), which decides the engine's
+keys, and holds up only "The build graph kept in the engine's form".
+The three items after it hold nothing up.
 
 - [ ] **`OsPath` in the two path types** (`DESIGN.md` §14, *Paths, text
   and order*). `Latti.Path`'s segments become `OsString`s and `resolve`
@@ -290,6 +224,146 @@ a finding to explain, not to accept.
 - [ ] **Typed artifacts** (interface, object, db), if the untyped ones
   let a wrong kind through.
 
+### Before M0: the executor in `latti/`
+
+`latti build` runs the exported action graph through `latti-engine`
+(`DESIGN.md` §8, §11), in place of cabal-install's builder and file
+monitors.
+
+- [ ] **The rest of a test run.** The package log of a test run and the
+  `hpc markup` report, which cabal-install's test phase wrote, as edges.
+- [ ] **The engine's no-op check** (`DESIGN.md` §8, §11; the departure
+  is in §17). In this repository a no-op build
+  takes about 0.7 s and 1.3 GB for `latti build latti:exe:latti`, and
+  1.4 s and 2.6 GB for `latti build`, every workspace component; most
+  of it is planning ("Planning in the engine", below), and a quarter of
+  the allocation of a no-op `latti build` is the engine's check: reading
+  the traces, a twentieth; making the engine's graph, a twelfth;
+  checking it, a tenth. Planning aside, a no-op of `latti:exe:latti`
+  computes about 0.2 s in the engine, and of the workspace about 0.5 s;
+  Ninja parses the bootstrap export, loads its log and stats its files
+  in about 50 ms. Each item is measured after it lands, with both
+  commands, by instructions (`perf stat -e instructions:u`) and by
+  allocation: over ten runs a no-op `latti build` takes from 1.2 s to
+  2.0 s here, and its instructions vary by a hundredth of a percent.
+  Each its own commit:
+  - Each file stamped once a run, with one call: `fileDigest` reads a
+    file's modification time and its size apart, and remembers
+    neither, 18,406 stats over 9,848 paths for `latti:exe:latti`,
+    where Ninja makes 4,305.
+  - Commands digested without rendering each as a `String`: a
+    twenty-fifth.
+  - The graph in the engine's `Path` from the analysis on, in place of
+    `FilePath`s converted for the engine every run.
+  - Each path stored once in the traces: paths are 11.6 MB of their
+    17 MB, of which 1.0 MB distinct.
+
+  What remains is the walk of each component's source directories for
+  its inputs, 484 directory reads and 1,072 stats for
+  `latti:exe:latti`. The planner reads the same directories for its
+  inventory ("A unit's analysis as a task", below), and one listing is
+  to serve both.
+
+### Before M0: planning in the engine in `latti/`
+
+Partial in `DESIGN.md` §8 and §11 ("Planning tasks"): planning is tasks
+in the engine, in four stages, and the departure is in §17. It lands
+stage by stage, as the inherited code of a stage is replaced by
+Lattice's own, written as tasks; a stage is not wrapped in a task while
+its code still reads the file system by itself. `latti-engine` has the
+task layer (`Latti.Engine.Task`): keys, inputs, a task as rounds of
+declared needs, and a runner that claims or waits for a key and fetches
+a round concurrently, with no trace and no kept value. The first stage's
+reading, the project file and the workspace `.cabal` files, is tasks
+(`Latti.Workspace`).
+
+Each item but the last leaves the exports byte-identical (`mise run
+export-diff`), and is measured as the engine's check is, above. The
+share is of the allocation of a no-op `latti build`. Of the graph
+constructor's items, above, the first three here need "`OsPath` in the
+two path types", so that a file input's key and what the traces keep
+are of the path type that stays (`Latti.Engine.Task` reads its inputs
+by `FilePath`); a unit's analysis needs "The units through it"; and the
+build graph needs "Rooted paths in the rest of `Latti.*`", and waits
+with it.
+
+- [ ] **Traces and kept values.** A verifying trace per task: round by
+  round, the keys it fetched with the digests of their values, and the
+  digest of its own value; a trace that stands gives the value's digest
+  without computing it. A value is serialised by its key's codec,
+  hashed in that form and kept by key and digests, in the engine's
+  database until its format is settled (`DESIGN.md` §16, item 10); a
+  key without a codec computes every run. A file input digests from the
+  engine's stamp cache, without being read. `latti`'s own version is an
+  input of every task. The engine's suite, over a toy set of keys: a
+  second run computes nothing; an edit computes again what it reaches
+  and nothing else; a task that computes the same value stops its
+  dependents; a file that appears where one was looked for is seen.
+- [ ] **The oracle in `latti-projects`.** After an edit to each kind of
+  input that planning reads through the engine, the plan the engine
+  brought up to date and a plan made with no traces write the same JSON
+  and Ninja exports. It starts with the project file and a workspace
+  `.cabal` file, and every item below adds its inputs: the lock, the
+  compiler, a source added where a module is looked for.
+- [ ] **The lock and the toolchain as inputs.** The lock read
+  as an input. The toolchain's probe as an input digested by the
+  installation's fingerprint, in place of `Latti.Toolchain`'s memo and
+  its file: a no-op `latti build` once probed the toolchain again,
+  rewriting `.latti/cache/toolchain` and opening about 5,400 files
+  instead of about 290, because the memo is probed again when any
+  directory on `PATH` changes, and which stamp changed is not known; a
+  trace names the input that changed. The registers: the compiler the
+  command line or the project file names, the target platform, the
+  flags, the profile.
+- [ ] **Resolution as a task** (`DESIGN.md` §8), between the workspace
+  and the configured target graph: its value is what the lock records,
+  read from the lock when it fits (`Latti.LockedPlan`) and solved
+  otherwise (`Latti.Solve`), with the index entries it reads as inputs
+  in place of the inherited `IndexUtils`. The lock is written from the
+  value by the command, not by the task.
+- [ ] **The configured target graph as a task**, Lattice's own, in place
+  of `ProjectPlanning`'s: a tenth for resolving and elaborating, a
+  twelfth for Cabal's `LocalBuildInfo`. From the analysis towards the
+  planner:
+  - Lattice's own configured unit, made from the resolved plan and the
+    configured package model, in place of
+    `ElaboratedConfiguredPackage`: the planner configures every package
+    with the model, but still builds each node with `ProjectPlanning`'s
+    elaboration (the component graph, Cabal's Backpack configure and
+    linking) over the `PackageDescription` rendered from it
+    (`DESIGN.md` §17). The unit ids stay exactly as they are.
+  - Reading the pinned `.cabal` files: a fortieth, the package model
+    parsing them. A pinned revision's model is a function of its hash,
+    and storing it in the derived index (`DESIGN.md` §16, item 18)
+    parses none.
+- [ ] **A unit's analysis as a task.** The inventory of a component's
+  sources (`Latti.Analysis.Sources`) from the listings of its source
+  directories, as inputs, in place of a `doesFileExist` per candidate:
+  the planner looks 6,155 module files up for `latti:exe:latti`, 5,394
+  of which find nothing. The other reads of an analysis as inputs: an
+  `.hsc` source's text for `#def`, `Setup.hs` or `Setup.lhs`, what
+  `pkg-config` says. One task per configured unit, its value the unit's
+  provider and actions, so that units that do not depend on each other
+  are analysed in parallel; its function is the one step 3 of the
+  session, below, factors out of `Latti.Export.inLibraryGraph`. A
+  Configure unit is the exception: its script runs while the graph is
+  made (`DESIGN.md` §17), which no task can do. It stays outside the
+  tasks until its provider carries the `.buildinfo` as an artifact
+  (`DESIGN.md` §8) or programs at analysis time are settled (§16,
+  item 4).
+- [ ] **The build graph kept in the engine's form.** The last stage's
+  value is the graph as the engine holds it, in `Path` form with its
+  command digests, so that a no-op run checks planning's inputs, reads
+  that one value and runs the engine's check, and plans nothing. A
+  graph stored with `String` paths is not it: decoding one costs a
+  fifth to a third of planning it. "Rooted paths in the rest of
+  `Latti.*`" of the graph constructor, above, a fifteenth, decides the
+  form with the store's relocatability.
+- [ ] **The export plans itself again.** `build.ninja` gets a generator
+  rule that runs `latti plan --format ninja`, with a dependency file of
+  planning's inputs, so that an export follows its project without the
+  fixpoint check of `mise run bootstrap-check` being the only guard.
+
 ### Before M0: text and order in `latti/`
 
 Text has four types by what it is, independent errors accumulate in a
@@ -347,6 +421,18 @@ changes an export.
   `latti-hackage`. The list starts as the modules that have them and
   shrinks as the items above and the path items land; what is left at
   the end is the modules that call a library taking a `String`.
+
+### Before M0: the dependency plugin in `latti/`
+
+The discovery edge runs the bundled dependency plugin in place of `ghc
+-M` where the compiler can run it: GHC 9.12, dynamic (`DESIGN.md` §10;
+the departures are in §17). Reading the plugin's JSON is M0's.
+
+- [ ] **More GHC versions.** The `MIN_VERSION_ghc` range in the plugin's
+  source, and the CI that compiles it per GHC.
+- [ ] **The static build**, for Windows.
+- [ ] **The plugin in the store**, in place of
+  `.latti/helpers/latti-make-deps/`.
 
 ### Before M0: the session, `latti repl` and the editor helper in `latti/`
 
@@ -413,7 +499,8 @@ are not serialised: nothing locks `.latti/`.
   in `base` works on Windows too. `latti run` holds it while it builds,
   not while the program runs. Every command but `update` takes it: even
   a dry run writes `plan.json`, and `latti plan` unpacks sources, so no
-  command only reads. A decision of its own: recorded in `DESIGN.md` §9
+  command only reads; the traces and kept values of planning tasks are
+  written by every command too. A decision of its own: recorded in `DESIGN.md` §9
   before the code, with the store's locking in mind (the store will need
   one per output, not per project).
 
@@ -500,7 +587,9 @@ are not serialised: nothing locks `.latti/`.
   standard output; the dependencies (every project `.cabal` file,
   `cabal.project`, `latti.lock`) go to `HIE_BIOS_DEPS` when it is set,
   written before planning, so that a `.cabal` file that fails to parse
-  is still watched. Messages go to standard error, which HLS logs. The
+  is still watched; they are the inputs of planning's first two stages
+  ("Planning in the engine"), and come from there once those are
+  tasks. Messages go to standard error, which HLS logs. The
   lock is written as `build` writes it, so a second call finds it
   unchanged and HLS does not reload for it. The answer by file:
   - in a home unit: the session, `-unit @file` per home unit;
@@ -620,6 +709,10 @@ of one plan must agree.
   §16, item 10).
 - Whether the module graph fits as one key whose value is the graph, or
   needs special treatment.
+- Whether an action's key and a planning key (`Latti.Engine.Task`) are
+  one `Key` type behind one scheduler and one `Store`, or two layers
+  that share the trace database; a planning task that fetches an
+  action's output (`DESIGN.md` §16, item 4) needs the first.
 - How cancellation and error reporting flow through suspension.
 
 ### M1. One local package
@@ -696,7 +789,8 @@ against the real repository.
 
 - **Trace store backend** and **action granularity per module**
   (`DESIGN.md` §16, items 9 and 10) are answered by M0 rather than
-  decided up front.
+  decided up front. The backend holds the kept values of planning tasks
+  too.
 - **Repository layout.** `latti-engine` is a package of its own; where the
   toolchain layer, sources and the CLI go is fixed at the start of M0.
 - **Whether Lattice honours Hackage deprecations** (`preferred-versions`,

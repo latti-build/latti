@@ -66,7 +66,7 @@ every way the prototype differs from cabal-install.
 | directory | what it is |
 |---|---|
 | [`latti/`](latti/README.md) | The `latti` executable: cabal-install's planner with the rest of cabal-install cut away, replaced piece by piece by Lattice's own `Latti.*` modules. Resolves with PubGrub, reads every `.cabal` file it plans with into Lattice's package model (`latti-package`), runs its builds through `latti-engine`. |
-| [`latti-engine/`](latti-engine/README.md) | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a graph whose edges are paths. Generic in the action type; nothing of Cabal or GHC in it. |
+| [`latti-engine/`](latti-engine/README.md) | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a graph whose edges are paths, and planning's tasks. Generic in the action type; nothing of Cabal or GHC in it. |
 | [`latti-parsing/`](latti-parsing/README.md) | The field layer: lexer and parser for the `.cabal` / `cabal.project` format, bytes to fields and sections, plus a lossless syntax tree for exact printing and editing. Depends only on GHC's boot libraries. [`GRAMMAR.md`](latti-parsing/GRAMMAR.md) is the grammar, [`EXACT.md`](latti-parsing/EXACT.md) the editing design. |
 | [`cabal-parsing-description/`](cabal-parsing-description/README.md) | From fields to a `GenericPackageDescription`: old-syntax desugaring, sections, conditionals, common stanzas, post-parse checks. Uses `Cabal-syntax`'s field grammars, with value parsers of its own for the largest fields. |
 | [`latti-hackage/`](latti-hackage/README.md) | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads. |

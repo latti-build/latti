@@ -64,6 +64,13 @@ website refer to them.
   whose output file adds edges to nodes that already exist. **Artifact**:
   a path as the analysis holds it, with its producer known: a node's
   output, a source file, or a file of a provider (§8).
+- **Planning task**: one step of planning behind a key, whose only access
+  to anything is to fetch another key (§8, §11). **Input**: a key no task
+  computes, read from the world: a file, a directory listing, a
+  register. **Register**: an input with a fixed name whose content the
+  invocation, the project file and the toolchain give: the compiler, the
+  target platform, the flags, the profile (§8). **Stage**: one of the
+  four steps of planning, each reading what the one before it names (§8).
 - **Store**: the global, action-keyed cache of outputs (§9).
   **Environment**: a view over the store that a command runs against (§9).
 - **In-library build**: Lattice drives the compiler itself (§10). **Setup
@@ -913,7 +920,7 @@ be committed. It is the committed subset of the resolved plan, not a
 serialisation of the configured target graph: the configured graph also
 holds the toolchain, target platform and profile (§8), which differ
 between machines sharing one lock. The lock is the one thing resolution
-keeps between runs: every run plans again from it (§8).
+keeps between runs, and an input of planning (§8).
 
 - **What it records.** A header: lock format version, compiler version,
   declared platforms, index state (and the snapshot with its hash, once
@@ -982,7 +989,7 @@ an index that disagrees with a pin is refused (below). The index state
 is checked against the newest entry of the local index alone. The whole
 index is read only when the solver runs: with no lock, and around a lock
 that does not fit (below). Planning from a lock then costs what the plan
-holds, not what Hackage holds, which is what lets every run plan again
+holds, not what Hackage holds, which is what keeps planning cheap
 (§8). cargo reads only the index files of the crates its lock names; uv
 reads no index when its lock satisfies the project. Implemented as
 `Latti.IndexByVersion`: every version in the index with the tar block
@@ -1247,9 +1254,10 @@ What the static target graph enables:
   dependency plugin, the persistent worker, Setup executables and `alex`
   run on the execution platform; libraries build for the target platform.
 
-**Open.** Keep an *unconfigured* target graph as a first stage, answering
-"what packages are in this workspace" without solving, for `latti add`
-and `latti new`.
+**Planned.** The *unconfigured* target graph is planning's first stage
+(below): the workspace packages and their package models, with every
+guard unresolved (§2). It answers "what packages are in this workspace"
+without solving and without a compiler, for `latti add` and `latti new`.
 
 ### Build graph and its discipline
 
@@ -1312,7 +1320,9 @@ as cabal-install does, which puts sources among outputs.
 unit's rules (§3) produce nodes, not edges, so they run at analysis time.
 That makes analysis of those units depend on a built program, which the
 rule that analysis is a pure function of plan and providers (below) does
-not cover; how it is staged is open (§16, item 4).
+not cover. With planning in the engine (below) it is a planning task
+that fetches an action's output; when each program runs is open (§16,
+item 4).
 
 ### Analysis yields a provider; there is no configure step
 
@@ -1423,59 +1433,118 @@ discovery wrote, as a response file, which `ar` on macOS does not take.
 The empty C source costs one trivial C compile per `.chs` module that
 needs no wrapper.
 
-**The planner is a plain function** of the concrete plan and the build
-environment; it is not incremental. Every run plans again, as cargo and
-Go do, so planning has to be cheap: with a lock, its cost grows with the
-plan, not with the index (§5), and a no-op plan of this repository is to
-take a few hundred milliseconds (§17 says what the `latti` package
-takes). Incrementality
-belongs to the executor (§11). What the inherited build
-code read from the file system while deciding what to run is classified
-once into three kinds, none of them an action's business: a *planning
-query*, resolved before the graph is built and recorded as a plan field
-(which file is a component's main module and whether it is Haskell; which
-sources need which preprocessor, and whether an `.hsc` has a `#def`; where
-a program is on the unit's search path); a *discovery edge*, above; or a
-plain function of the plan that happened to be written as IO (filtering
-`extra-lib-dirs` by existence). The rebuilder is the executor's, wrapped
-around the actions, never inside them.
+**Partial. Planning is tasks in the engine, in four stages.** Built: the
+reading of the first stage, the project file and the workspace `.cabal`
+files, as tasks. Missing: every other stage, and the traces and kept
+values (§11, "Planning tasks"; §17). Planning
+is a pure function of what it reads, and the engine knows everything it
+reads. Each step of planning is a *planning task* behind a key (§11),
+and the only way a task learns anything is to fetch another key; the
+files, the directory listings and the facts of the invocation that
+planning starts from are *inputs*, keys that no task computes. The engine
+keeps a trace and the value of every task, as it does for an action, so a
+run computes again only the steps an input's change reaches, and a no-op
+run computes none: it checks the inputs, then runs the build's own check
+over the build graph it kept. Planning and building have one mechanism,
+and there is no cache beside it.
 
-**No incremental query layer; edges are paths; the analysis declares
-artifacts.** The write-up *Incremental computation, build systems, and
-inspectable graphs* separates three responsibilities: an incremental
-query engine for planning (Acar, Adapton, DICE), a graph constructor
-(Chris Done's is an applicative-wired monad), and an executor (*Build
-Systems à la Carte*). Lattice builds the executor (§11) and a graph
-constructor of its own shape, below, and no query engine.
+The stages follow Buck2's unconfigured and configured targets. Each
+reads what the one before it names:
 
-- **Implemented. No query engine.** What cabal-install's `Rebuild` monad
-  caches between runs is obsolete (the solver plan and the source hashes:
-  the lock is the solver's output, §5, and a workspace unit's id has no
-  source hash), cheap (the project file and the `.cabal` files), or a
-  toolchain probe, which wants one memo keyed by the installation
-  fingerprint (§10), not an engine. Planning is linear in the plan's
-  units, and what a no-op spends on planning goes to reading what the
-  lock already pins (§5) and to how paths are represented: costs that
-  making planning cheap removes, where a cache would only hide them.
-  Planning again every run is also the simplest self-tracking (§11):
-  nothing kept between runs can go stale. cargo and Go plan from scratch
-  on every run; Buck2 and Bazel keep planning in their engines (DICE,
-  Skyframe) because their analysis is user-written rules over hundreds of
-  thousands of targets, held by a daemon, which Lattice's closed set of
-  rules and plans of hundreds of units are not.
+| stage | its value | what it reads | named by |
+|---|---|---|---|
+| unconfigured target graph | the workspace packages and their package models, guards unresolved (§2) | the project file, the workspace `.cabal` files | the project file |
+| configured target graph | the configured units and their edges (above) | the lock, the models of the revisions it pins, the configuration | fixed names, and the lock |
+| a unit's analysis | its provider and its actions (below) | the listings of its source directories, the sources its planning queries read | the configured unit |
+| build graph | the actions of every unit the targets need, in the engine's form | the analyses | the configured target graph |
 
-  *Deferred: planning in the executor's engine.* Each step of planning
-  (the project file and each `.cabal` file parsed, the plan, each unit's
-  analysis, the graph) a key whose value is a Haskell value, serialised
-  and hashed, with the same traces and early cutoff as the actions: one
-  mechanism for every step, pure or not, as in Buck2. It is deferred,
-  not rejected: it is the remedy if a no-op plan stays well above a few
-  hundred milliseconds once planning reads only the pins and the build
-  no longer roots and resolves every path, if the per-module split (§10) makes
-  planning dominate a no-op build, or if a long-lived session needs to
-  plan again only what changed. A cache beside the engine
-  (cabal-install's `Rebuild` monad) is not the remedy; planning would
-  move into the engine, with no second mechanism.
+- **Planning is less dynamic than a build.** Inside a stage, what a task
+  reads is known before it computes: it declares its needs, they are
+  fetched, and it computes purely from them (§11). A value decides the
+  *name* of a key only where one stage hands over to the next, and where
+  a directory names a file in it: the project file names the workspace
+  packages' directories, a directory's listing its `.cabal` file, a
+  configured unit its source directories. So planning is a tower of
+  fixed height, not a chain of reads each deciding the next, and what a
+  task read can be checked against what it declared.
+- **The configuration is read, never bound on.** The compiler, the target
+  platform, the flag assignment and the profile are *registers*: inputs
+  whose names are fixed and whose content the invocation, the project
+  file and the toolchain give. No register's content decides which keys
+  exist. A package model keeps each component's fields in guarded blocks
+  (§2), which is Buck2's unresolved `select()`; configuring is resolving
+  the guards against the registers, inside one task. A task reads the
+  part of the configuration it uses, a unit its own flags and options, so
+  that a change to one package's flags reaches that package's units and
+  their dependents only.
+- **What never changes is not tracked.** A revision the lock pins is
+  named by its hash (§5), so its model is a function of the hash and
+  needs no trace; where it is kept is open (§16, item 18).
+- **Resolution is a task of the second stage.** Its value is what
+  `latti.lock` records (§5): read from the lock when the lock fits the
+  unconfigured graph, solved otherwise, from the index at the lock's
+  index state. The lock is that value, kept in the repository.
+- **Planning code does no I/O.** A task is a value with no access to the
+  file system, the environment or a process; the inputs are the one
+  place that reads them. What the inherited build code read from the file
+  system while deciding what to run is classified once into three kinds:
+  a *planning query*, an input of the unit's analysis whose answer is a
+  plan field (which file is a component's main module and whether it is
+  Haskell; which sources need which preprocessor, and whether an `.hsc`
+  has a `#def`; where a program is on the unit's search path); a
+  *discovery edge*, above; or a plain function of the plan that happened
+  to be written as IO (filtering `extra-lib-dirs` by existence). A file
+  that is looked for and not found is an input like one that is found,
+  so that it is seen when it appears.
+- **Planning is still to be cheap.** The engine saves the steps whose
+  inputs did not change; an edit to a `.cabal` file still plans its
+  package's units again. With a lock, a plan's cost grows with the plan,
+  not with the index (§5), and a no-op build of this repository is to
+  take a few hundred milliseconds (§17 says what the `latti` package
+  takes).
+- **The build graph is planning's value, and stays first-order.** The
+  last stage's value is the action graph the executor runs and the
+  export prints (§13). Nothing below changes for it: edges are paths, a
+  discovery edge adds edges and never nodes, and Ninja can run it. Nodes
+  are made in planning and nowhere else.
+- **The oracle is a plan made from nothing.** A plan the engine brought
+  up to date and a plan computed with no traces are the same value: the
+  same JSON and Ninja exports, byte for byte.
+
+*Rejected: the planner as a plain function, run whole on every
+invocation*, as cargo and Go plan. Their unit is a crate or a package;
+Lattice's is a module (§10), so its action graph is the larger part of a
+no-op run, with no single cost to remove. And the steps that are too
+dear to repeat each get a memo of their own, with its own invalidation
+(a toolchain probe, the model of a pinned revision), which is the
+second mechanism over again.
+
+*Rejected: a cache beside the engine*, cabal-install's `Rebuild` monad
+and its file monitors: a second rebuilder with its own notion of what
+changed.
+
+*Rejected: a monad that traces what it reads*, Shake's `Action`: any
+read may decide the next, so what a task read is known only after it
+ran and cannot be checked against a declaration, and nothing bounds the
+chain.
+
+*Rejected: an incremental query engine over arbitrary functions*
+(Adapton, Buck2's DICE, Bazel's Skyframe), built for user-written rules
+over hundreds of thousands of targets held by a daemon. Lattice's rules
+are a closed set and its planning keys a handful of kinds.
+
+*Rejected: the planning graph as a first-order value*, declared before
+it runs as the action graph is. Nothing exports it or runs it elsewhere;
+it is the record of what each task fetched, in the traces.
+
+**Edges are paths; the analysis declares artifacts.** The write-up
+*Incremental computation, build systems, and inspectable graphs*
+separates three responsibilities: an incremental query engine for
+planning (Acar, Adapton, DICE), a graph constructor (Chris Done's is an
+applicative-wired monad), and an executor (*Build Systems à la Carte*).
+Lattice builds the executor (§11), runs planning in it as tasks, above,
+and has a graph constructor of its own shape, below.
+
 - **Implemented. Edges are paths.** A node's inputs and outputs are paths,
   and the graph is the producer-of-path relation over them, which is
   Ninja's and Buck2's shape and what the export (§13) proved complete. A
@@ -2024,13 +2093,15 @@ not part of the lock, since it differs between machines sharing one lock.
 The primitives follow *Build Systems à la Carte*. In the paper's table
 Lattice is **cloud Shake**:
 
-- **Partial. Tasks are monadic, but bounded.** Applicative over units (the
-  target graph); monadic within a unit, where the dynamic dependencies are
-  the discovery edges and discovered inputs of §8. Built: the monadic
-  fetch of a discovery edge's file and of the discovered inputs (the
-  executor, below). Missing: the bound, that a discovery edge's file names
-  only declared artifacts and sources (§8; §17; `PLAN.md`, "Discovery
-  files checked").
+- **Partial. Tasks are monadic, but bounded.** An action is applicative
+  over units (the target graph) and monadic within a unit, where the
+  dynamic dependencies are the discovery edges and discovered inputs of
+  §8. A planning task is applicative within a stage and monadic only
+  from one stage to the next, of which there are four (§8; "Planning
+  tasks", below). Built: the monadic fetch of a discovery edge's file and
+  of the discovered inputs (the executor, below). Missing: the bound,
+  that a discovery edge's file names only declared artifacts and sources
+  (§8; §17; `PLAN.md`, "Discovery files checked").
 - **Implemented. Rebuilder: constructive traces.** Verifying traces give
   early cutoff (a comment change alters the source hash but not the
   interface hash); constructive traces add the content-addressed cache of
@@ -2044,12 +2115,13 @@ Lattice is **cloud Shake**:
 
 **Consequences.**
 
-- **Planned.** Keys are a closed, typed sum, serialisable and stable
-  across runs: module interface, module object, unit library, downloaded
-  tarball. The toolchain fingerprint is an input of every action digest
-  (§9), not a key. Planning's steps are not keys; they
-  would become keys only if planning moved into the engine (§8,
-  deferred).
+- **Planned.** Keys are closed, typed sums, serialisable and stable
+  across runs. An action's: module interface, module object, unit
+  library, downloaded tarball. Planning's: the unconfigured target
+  graph, the configured target graph, a unit's analysis, the build
+  graph, and the inputs they start from ("Planning tasks", below). The
+  toolchain fingerprint is an input of every action digest (§9) and a
+  register of planning (§8).
 - **Partial.** Values hash. Interfaces hash by GHC's own ABI hash stored
   in the `.hi` file, so early cutoff agrees with GHC's recompilation
   logic. Objects hash by content. Built: every output hashes by content.
@@ -2058,14 +2130,16 @@ Lattice is **cloud Shake**:
   `.o` and their dynamic twins. The engine keys the action, not the
   file, and maps each output to its one producer, which is the paper's
   `multi` partition.
-- **Implemented.** Self-tracking: every run plans again from the `.cabal`
-  files, the project file, the lock and the toolchain (§8), and what they
+- **Planned.** Self-tracking: the `.cabal` files, the project file, the
+  lock and the toolchain are inputs of planning (§8), and what they
   decide reaches each action through its command and its inputs, which
   name its output (the action digest of §9). A change to any of them
-  rebuilds what it changes and nothing else (§17 says what the `latti`
-  package keys a trace by).
+  plans again what it reaches and rebuilds what that changes, and
+  nothing else. Lattice's own version is an input of every planning
+  task, so a new `latti` plans from nothing (§17 says what the `latti`
+  package does, and what it keys a trace by).
 - **Implemented.** Resolution keeps one value between runs, `latti.lock`
-  (§5), and every run plans from it.
+  (§5), an input of planning.
 - **Implemented.** The module graph is recorded as a value the build
   depends on, never as ambient state, so adding an import is visible
   immediately.
@@ -2175,6 +2249,60 @@ executor").
   and GHC's own check then compiles nothing. Per-module traces (§10) make
   it exact between workspace packages; a dependency's library changes
   only when its action does.
+
+### Planning tasks
+
+**Partial.** Planning (§8) runs in the engine as tasks, in the sense of
+*Build Systems à la Carte*: a task is a computation whose one way to
+learn anything is `fetch` on a key. They are the executor's tasks in
+every respect but what a value is, a Haskell value where an action's is
+files. Built (`Latti.Engine.Task`): keys, inputs, tasks as rounds of
+declared needs, and their running, a key claimed or waited for and a
+round fetched concurrently, with what each task fetched recorded round
+by round. Missing: the traces and the kept values, so every task
+computes on every run, and a file input digested by its stamp
+(`PLAN.md`, "Planning in the engine").
+
+- *A key names an input or a task.* An input is read from the world: a
+  file's contents, a directory's listing, a register (§8), a probe of
+  the toolchain's installation (§10). The inputs are the one place where
+  planning does I/O, and each says how to digest what it reads without
+  reading it whole, from a file's stamp or an installation's
+  fingerprint. A file or a directory that does not exist is a value like
+  any other.
+- *A task declares its needs, then computes.* Its needs are an
+  applicative value over keys, so the engine has them before anything
+  is computed, fetches them together, and hands their values to a pure
+  function. Needs named by a fetched value are a second *round*; a task
+  has a round for each value that names a key (§8), one for most and
+  three at most. A task has no monad of its own and no I/O: a read that
+  goes round the engine does not type-check.
+- *Verifying traces, with early cutoff.* A task's trace is, round by
+  round, the keys it fetched with the digests of their values, and the
+  digest of its own value. A trace whose keys still have those digests
+  stands, and the task's value has the digest recorded, without being
+  computed or read back. A value hashes by its serialised form, so a
+  task that runs again and computes the same value stops there.
+- *Constructive: the values are kept.* A task's value is stored in its
+  serialised form, by key and by the digests it was computed from, and
+  read back only when something computes with it. A no-op run reads one,
+  the build graph. The store and the trace database are the actions'
+  (§9); their format is open (§16, item 10).
+- *One scheduler's discipline.* A planning key is claimed or waited for
+  as an action's is, and a round's needs are fetched concurrently, so
+  the analyses of units that do not depend on each other run in
+  parallel.
+- *Planning feeds building, and may be fed by it.* The build graph is a
+  planning task's value (§8). The other direction, a planning task that
+  fetches an action's output, is what a program that runs before the
+  graph exists needs (§8); it is open (§16, item 4).
+
+*Rejected: `Task Monad`*, a task free to bind on any value it fetched
+(§8, a monad that traces what it reads). *Rejected: tasks whose
+dependencies are a function of the key alone*, `Task Applicative` with
+no rounds: a unit's source directories are named by its configured
+unit, a value, so the key would have to carry the unit and would stop
+being a name.
 
 ### The `--make` node made exact by the module graph
 
@@ -3048,13 +3176,15 @@ and deletes it here.
    applies as it stands. **One-way**: it fixes the export rule (§13) and
    the digest of every Hooks unit and of every compile through a worker.
    *Settle with `latti-hooks` and the worker pool (M4).*
-4. **Programs that run at analysis time** (§8, §3). A Hooks unit's
+4. **Programs that run at analysis time** (§8, §3, §11). A Hooks unit's
    pre-configure hook and rules, and a test suite's
    `test-code-generators`, produce nodes, so they run before the graph
    exists; but running them means building them first, which the rule
    that analysis is a pure function of plan and providers does not cover.
    Options: stage analysis, so that a unit whose analysis needs a program
-   is analysed after that program's unit is built; or make those programs
+   is analysed after that program's unit is built, the analysis being a
+   planning task that fetches the program's output (§11, "Planning
+   tasks"); or make those programs
    actions whose outputs add edges to pre-declared nodes, through a
    discovery edge as the module graph does. **One-way** for the
    `latti-hooks` protocol, which is public and fixes when each hook is
@@ -3093,7 +3223,12 @@ and deletes it here.
    bump. *Settle at M0, after measuring.*
 10. **Trace database format** (§11). Likely a single embedded database
     rather than a journal; the engine starts with an in-memory map
-    serialised on exit. **Two-way**. *Settle at M0, after measuring.*
+    serialised on exit. It holds the planning tasks' traces too, and
+    their values in serialised form ("Planning tasks"): whether the
+    values share the file with the traces or are files of the store
+    (§9), and in which serialisation, given that a no-op run reads the
+    build graph and nothing else. **Two-way**. *Settle at M0, after
+    measuring.*
 11. **Dev profile at `-O0` for workspace packages** (§12). Leaning yes.
     **Two-way**: a default. *Settle when profiles are implemented.*
 12. **Project-file syntax and the command surface** (§4, §13). Globs in
@@ -3206,9 +3341,7 @@ and `latti/README.md` lists every difference from cabal-install.
   for one compiler and platform and nothing about the machine; the unit
   hash is a function of the node alone. The build environment (configured
   programs, install-dir templates, package dbs, scratch directory, what
-  `pkg-config` said) is a separate value that is never locked. Its
-  toolchain part is a memo, read from `.latti/cache/toolchain` when the
-  installation's fingerprint matches (§8, "No query engine"; §10). The
+  `pkg-config` said) is a separate value that is never locked. The
   project's build directory is project configuration, consumed when the
   concrete plan is made; the builder reads the concrete plan, the
   environment, and from the layout only the project root and the build
@@ -3489,8 +3622,16 @@ and `latti/README.md` lists every difference from cabal-install.
   plan built rather than one assembled view; nothing holds a lease on
   it, since nothing collects; there is no `--with`, and no
   `dependencies:` (§4).
-- **A no-op build takes most of a second, most of it planning** (§8).
-  In this repository (93 packages pinned from Hackage and 6 workspace
+- **Planning runs whole on every invocation, mostly outside the engine**
+  (§8, §11). Of the four stages, the first is planning tasks: the
+  project file and the workspace `.cabal` files are read through the
+  engine (`Latti.Workspace`), whose tasks it runs with no trace and no
+  stored value, so they compute on every run. Everything after is
+  `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
+  reads the engine does not see. The toolchain's probe is a memo of its
+  own, read from `.latti/cache/toolchain` when the installation's
+  fingerprint matches (§10). So a no-op build takes most of a second,
+  most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
   packages, index state 2026-11-09T09:46:15Z), a no-op build of one
   executable, `latti build latti:exe:latti`, takes about 0.7 s and
   allocates 1.3 GB; of one package, `latti build latti`, 0.8 s and
@@ -3503,11 +3644,12 @@ and `latti/README.md` lists every difference from cabal-install.
   the engine's graph and its traces. No part of the action graph
   stands out: the generated files, the inventory of the sources,
   Cabal's `LocalBuildInfo` for each unit and resolving rooted paths to
-  `String`s are each a twelfth to a fifteenth of the run. Replaced by
-  Lattice's own construction of the configured target graph (§8) in
-  place of `ProjectPlanning`'s, and by rooted paths from the analysis
-  to the engine's keys (`PLAN.md`, "A no-op plan in a few hundred
-  milliseconds").
+  `String`s are each a twelfth to a fifteenth of the run. Replaced
+  stage by stage, as Lattice's own code for a stage is written as
+  planning tasks: the configured target graph in place of
+  `ProjectPlanning`'s, a unit's analysis over the listings of its source
+  directories, and the build graph kept in the engine's form
+  (`PLAN.md`, "Planning in the engine").
 - **An action's trace is keyed by its first output** (§9, §11), not by
   its action digest. The trace holds a digest of the action's command,
   its outputs and where it says what it read, beside the digests of the
