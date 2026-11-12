@@ -20,7 +20,26 @@
 -- @ghc --print-libdir@, and it is not committed. The shell is @sh@ on Unix
 -- and @cmd@ on Windows, which is where the two renderings differ: the
 -- copy, the stamp, the hash check of a download, the environment of a
--- command.
+-- command, and how the project's directory is named where a program
+-- wants a path absolute.
+--
+-- What @cmd@ imposes, each found by running an export on Windows:
+--
+-- * Ninja starts a command there with @CreateProcess@, with no shell,
+--   so the rule names @cmd@ itself.
+-- * @cmd@ replaces every @%NAME%@ in a line before it runs any of it. A
+--   variable set in the line is therefore not seen by the rest of it,
+--   and one that is not set stays in the text as it is written. So the
+--   project's directory is @%CD%@, which is the root when the line is
+--   read, whatever @cd@ follows; and a variable is added to only where
+--   @if defined@ says it is set.
+-- * A POSIX shell that @cmd@ starts is an MSYS program, which makes its
+--   arguments out of the command line by rules of its own, and a script
+--   it runs takes paths apart at forward slashes. Its arguments are
+--   given forward slashes, inside one pair of quotes. A configure
+--   script must also be named without a drive's colon
+--   ('configureScriptArgument'), which @cmd@ cannot make of @%CD%@, so
+--   the script is named from the directory it runs in.
 module Latti.Export.Ninja (
     writeNinjaExport,
 ) where
@@ -33,6 +52,7 @@ import Latti.Path (Rooted (..), renderRelPath, resolve, segments)
 
 import Distribution.Package (UnitId, installedUnitId)
 import Distribution.Simple.Compiler (CompilerId (..))
+import Distribution.Simple.ConfigureScript (configureScriptArgument)
 import Distribution.Pretty (prettyShow)
 import Latti.ResponseFile (escapeResponseFileArg)
 import Distribution.Simple.Utils (toUTF8LBS, writeFileAtomic)
@@ -72,8 +92,11 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
             , "#     ninja -f " ++ npathFile r (export </> "build.ninja")
             , "ninja_required_version = 1.10"
             , "builddir = " ++ npathFile r graphDistDirectory
+            , -- First: a program of the compiler's own toolchain is named
+              -- from the library directory, and Ninja expands a variable
+              -- where it is assigned.
+              "include " ++ npathFile r (export </> "ghc.ninja")
             , "include " ++ npathFile r (export </> "vars.ninja")
-            , "include " ++ npathFile r (export </> "ghc.ninja")
             , ""
             , "pool fetch"
             , "  depth = 4"
@@ -81,12 +104,12 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
             , "# restat: an output a command left as it was, as ghc --make leaves an"
             , "# object it had no reason to write, does not make its readers stale."
             , "rule run"
-            , "  command = $cmd"
+            , "  command = " ++ shell
             , "  description = $desc"
             , "  restat = 1"
             , ""
             , "rule run_rsp"
-            , "  command = $cmd"
+            , "  command = " ++ shell
             , "  description = $desc"
             , "  rspfile = $rsp"
             , "  rspfile_content = $rspc"
@@ -102,19 +125,30 @@ writeNinjaExport export graph@Graph{graphRoot, graphDistDirectory, graphPlatform
                 , ["build test: phony" ++ concatMap ((' ' :) . npath r) (concatMap unitGraphTests (graphUnits graph))]
                 , ["default all"]
                 ]
+        -- Ninja gives a command to @sh -c@ on Unix and to @CreateProcess@
+        -- on Windows. With @/s@, @cmd@ takes what is between the first
+        -- quote and the last as it is, the quotes inside it included.
+        shell
+            | os == Windows = "cmd /s /c \"$cmd\""
+            | otherwise = "$cmd"
         unitTarget g = escapePath (prettyShow (installedUnitId (unitGraphUnit g)))
         -- The variables the build refers to, and nothing else.
         vars =
-            [ "# The programs the build runs, as latti found them by name. Set a"
-            , "# path here to use another; the export is for " ++ prettyShow graphCompilerId ++ "."
+            [ "# The programs the build runs, as latti found them by name, and those"
+            , "# of the compiler's own toolchain, by where the compiler keeps them."
+            , "# Set a path here to use another; the export is for " ++ prettyShow graphCompilerId ++ "."
             ]
                 ++ [name ++ " = " ++ value | (name, (value, _)) <- Map.toList (rTools r), ("${" ++ name ++ "}") `isInfixOf` body]
         ghcVars =
             [ "# The compiler's library directory, where its boot packages are:"
             , "# this machine's, from ghc --print-libdir. Not committed; the"
             , "# bootstrap writes it."
-            , "ghc_libdir = " ++ escapeDollar graphCompilerLibDir
+            , "ghc_libdir = " ++ escapeDollar (map forward graphCompilerLibDir)
             ]
+        -- With forward slashes, which Windows takes too: the directory
+        -- is also named in response files, where a backslash escapes
+        -- the character after it.
+        forward c = if c == '\\' then '/' else c
     createDirectoryIfMissing True export
     writeIfChanged (export </> "vars.ninja") (toUTF8LBS (unlines vars))
     writeIfChanged (export </> "ghc.ninja") (toUTF8LBS (unlines ghcVars))
@@ -159,7 +193,10 @@ data Renderer = Renderer
 -- with, the ones a command names, and the ones the renderer's own
 -- commands need. The default is the program's name, which is what a
 -- PATH has: latti may have found @ghc-pkg@ as @ghc-pkg-9.12.2@ beside
--- its @ghc@, or @haddock@ inside the compiler's own directory. The
+-- its @ghc@, or @haddock@ inside the compiler's own directory. A
+-- program of the toolchain the compiler ships with (on Windows, its C
+-- compiler and archiver, under @mingw@ beside the library directory) is
+-- on no PATH, and its default is its place from @${ghc_libdir}@. The
 -- path, where a command's argument names it, becomes the variable.
 tools :: Graph (Rooted Root) -> Map String (String, FilePath)
 tools graph =
@@ -180,7 +217,20 @@ tools graph =
 
     -- The file name, less a compiler version latti found it with:
     -- @ghc-pkg-9.12.2@, @haddock-ghc-9.12.2@.
-    defaultName path =
+    defaultName path
+        | Just below <- shipped path = "${ghc_libdir}" </> ".." </> "mingw" </> below
+        | otherwise = nameOf path
+
+    -- The path below the compiler's own toolchain, for a program in it.
+    shipped path
+        | null libdir = Nothing
+        | below == path || take 1 (FilePath.splitDirectories below) == [".."] = Nothing
+        | otherwise = Just below
+      where
+        libdir = graphCompilerLibDir graph
+        below = relativePath (libdir </> ".." </> "mingw") path
+
+    nameOf path =
         let name = takeFileName path
             CompilerId _ version = graphCompilerId graph
             suffixes = ["-ghc-" ++ prettyShow version, "-" ++ prettyShow version]
@@ -306,11 +356,15 @@ commandAt :: Renderer -> FilePath -> FilePath -> Command FilePath -> (String, [(
 commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     Exec Run{..} ->
         ( concat
-            [ if runAbsolute || any (needsRoot . snd) runEnvironment then captureRoot cwd ++ " && " else ""
+            [ if not windows && (runAbsolute || any (needsRoot . snd) runEnvironment) then captureRoot cwd ++ " && " else ""
             , if runDirectory `sameDirectory` cwd then "" else cd (spath r cwd runDirectory) ++ " && "
             , environment runEnvironment
             , program runDirectory runProgram
-            , concatMap ((' ' :) . (if runAbsolute then absoluteArg r else arg r runDirectory)) runArguments
+            , let argument
+                    | runAbsolute && windows && posixShell runProgram = posixArg r runDirectory
+                    | runAbsolute = absoluteArg r
+                    | otherwise = arg r runDirectory
+               in concatMap ((' ' :) . argument) runArguments
             , maybe "" (const (" @" ++ quote (relativePath runDirectory rspFile))) runResponseFile
             ]
         , []
@@ -346,10 +400,13 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         | otherwise = "cd " ++ dir
 
     -- The root, absolute, in a variable of the shell, for the arguments
-    -- that need it so ('absoluteArg').
-    captureRoot from
-        | windows = "set \"root=%CD%" ++ (if from `sameDirectory` rRoot then "" else "\\" ++ relativePath from rRoot) ++ "\""
-        | otherwise = "root=\"$$PWD" ++ (if from `sameDirectory` rRoot then "" else "/" ++ relativePath from rRoot) ++ "\""
+    -- that need it so ('absoluteArg'). On Windows it is @%CD%@ and
+    -- nothing is captured.
+    captureRoot from = "root=\"$$PWD" ++ (if from `sameDirectory` rRoot then "" else "/" ++ relativePath from rRoot) ++ "\""
+
+    posixShell prog = case prog of
+        Tool "sh" _ -> True
+        _ -> False
 
     program dir prog = case prog of
         Tool name _ -> "${" ++ variable name ++ "}"
@@ -364,23 +421,32 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         EnvPrependPath dirs -> any (`isUnder` rRoot) dirs
         EnvAppendWords _ -> False
     environment vars
-        | windows = concat ["set " ++ cmdQuote (name ++ "=" ++ cmdValue name value) ++ " && " | (name, value) <- vars]
+        | windows = concat [cmdSet name value ++ " && " | (name, value) <- vars]
         | otherwise = concat [name ++ "=" ++ shValue name value ++ " " | (name, value) <- vars]
     shValue name value = case value of
         EnvSet v -> rooted v
         EnvPrependPath dirs -> intercalate "':'" (map rooted dirs) ++ "':'\"$$" ++ name ++ "\""
-        EnvAppendWords ws -> "\"$$" ++ name ++ " \"" ++ quote ws
-    cmdValue name value = case value of
-        EnvSet v -> cmdRooted v
-        EnvPrependPath dirs -> intercalate ";" (map cmdRooted dirs) ++ ";%" ++ name ++ "%"
-        EnvAppendWords ws -> "%" ++ name ++ "% " ++ ws
-    cmdQuote s = '"' : s ++ "\""
+        EnvAppendWords ws -> "\"$$" ++ name ++ " \"" ++ named (quote ws)
+    -- A variable that is added to is read only where it is set: cmd
+    -- leaves @%NAME%@ in the text when it is not.
+    cmdSet name value = case value of
+        EnvSet v -> set (cmdRooted v)
+        EnvPrependPath dirs ->
+            let added = intercalate ";" (map cmdRooted dirs)
+             in ifDefined (set (added ++ ";%" ++ name ++ "%")) (set added)
+        EnvAppendWords ws -> ifDefined (set ("%" ++ name ++ "% " ++ named ws)) (set (named ws))
+      where
+        set v = "set \"" ++ name ++ "=" ++ v ++ "\""
+        ifDefined yes no = "(if defined " ++ name ++ " (" ++ yes ++ ") else (" ++ no ++ "))"
     rooted v
-        | v `isUnder` rRoot = "\"$$root\"" ++ quote (drop (length rRoot) v)
-        | otherwise = quote v
+        | v `isUnder` rRoot = "\"$$root\"" ++ named (quote (drop (length rRoot) v))
+        | otherwise = named (quote v)
     cmdRooted v
-        | v `isUnder` rRoot = "%root%" ++ drop (length rRoot) v
-        | otherwise = v
+        | v `isUnder` rRoot = "%CD%" ++ named (drop (length rRoot) v)
+        | otherwise = named v
+    -- A value's text for Ninja, the programs and the compiler's library
+    -- directory in it by their variables.
+    named = substituteTools r . escapeDollar
 
     copy from to
         | windows = "copy /y " ++ p from ++ " " ++ p to ++ " > nul"
@@ -489,32 +555,65 @@ absoluteArg r = absoluteText r . renderArg id
 
 absoluteText :: Renderer -> String -> String
 absoluteText r@Renderer{rRoot, rOS} s = case breakOnRoot rRoot s of
-    Just (before, path) ->
-        let rest = drop (length rRoot) path
-         in substituteTools r (escapeDollar (shellQuote rOS before)) ++ rootVar ++ substituteTools r (escapeDollar (shellQuote rOS rest))
+    Just (before, path)
+        -- One pair of quotes around the whole, the root within: its
+        -- directory may have a space in it.
+        | rOS == Windows -> substituteTools r (escapeDollar (cmdQuoted (before ++ "%CD%" ++ drop (length rRoot) path)))
+        | otherwise ->
+            let rest = drop (length rRoot) path
+             in substituteTools r (escapeDollar (shellQuote rOS before)) ++ "\"$$root\"" ++ substituteTools r (escapeDollar (shellQuote rOS rest))
     Nothing -> arg r rRoot (textArg s)
+
+-- | An argument of a POSIX shell that @cmd@ starts, run in a directory,
+-- whose paths under the root the script wants absolute. A path the
+-- platform spells has the root as @%CD%@ with its backslashes made
+-- forward slashes, and the path below it likewise. A path spelled for
+-- the shell already, with no drive's colon
+-- ('configureScriptArgument': the script itself), cannot be made from
+-- @%CD%@ in @cmd@, and is given from the directory instead, which a
+-- configure script takes as well.
+posixArg :: Renderer -> FilePath -> Arg FilePath -> String
+posixArg r@Renderer{rRoot} dir a
+    | Just ("", path) <- breakOnRoot shellRoot s =
+        tidy (map forward (relativePath dir (rRoot ++ map backward (drop (length shellRoot) path))))
+    | Just (before, path) <- breakOnRoot rRoot s =
+        tidy (before ++ "%CD:\\=/%" ++ map forward (drop (length rRoot) path))
+    | otherwise = arg r rRoot (textArg s)
   where
-    rootVar
-        | rOS == Windows = "%root%"
-        | otherwise = "\"$$root\""
+    s = renderArg id a
+    shellRoot = configureScriptArgument rRoot
+    tidy = substituteTools r . escapeDollar . cmdQuoted
+    forward c = if c == '\\' then '/' else c
+    backward c = if c == '/' then '\\' else c
+
+-- | In double quotes, for @cmd@ and for the program that reads the
+-- command line after it.
+cmdQuoted :: String -> String
+cmdQuoted s = '"' : concatMap (\c -> if c == '"' then "\\\"" else [c]) s ++ "\""
 
 -- | An argument in a response file: the same, escaped for the response
 -- file instead of the shell.
 responseArg :: Renderer -> FilePath -> Arg FilePath -> String
-responseArg r dir = substituteTools r . escapeDollar . escapeResponseFileArg . spellArg r dir
+responseArg r dir = substituteToolsAs escapeResponseFileArg r . escapeDollar . escapeResponseFileArg . spellArg r dir
 
 -- | A tool's path in an argument becomes its variable, and the
 -- compiler's library directory @${ghc_libdir}@.
 substituteTools :: Renderer -> String -> String
-substituteTools Renderer{rTools, rLibDir} s0 =
+substituteTools = substituteToolsAs id
+
+-- | 'substituteTools' in text that was escaped by the function, which is
+-- how the paths are spelled in it: a response file doubles the
+-- backslashes of a Windows path.
+substituteToolsAs :: (String -> String) -> Renderer -> String -> String
+substituteToolsAs spelled Renderer{rTools, rLibDir} s0 =
     foldr substitute (libdir s0) (Map.toList rTools)
   where
     substitute (name, (_, path)) s
         | not (any FilePath.isPathSeparator path) = s
-        | otherwise = replace path ("${" ++ name ++ "}") s
+        | otherwise = replace (spelled path) ("${" ++ name ++ "}") s
     libdir s
         | null rLibDir = s
-        | otherwise = replace rLibDir "${ghc_libdir}" s
+        | otherwise = replace (spelled rLibDir) "${ghc_libdir}" s
     replace needle with s
         | needle `isInfixOf` s = go s
         | otherwise = s

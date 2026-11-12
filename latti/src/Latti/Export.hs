@@ -89,7 +89,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Simple.BuildPaths (mkSharedLibName)
 import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.Compiler
-import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureScriptInvocation)
+import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureScriptArgument, configureScriptInvocation)
 import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag)
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
@@ -798,7 +798,7 @@ inLibraryGraph
                                     Run
                                         { runDirectory = configureDirectory
                                         , runProgram = Tool "sh" (programPath configureShell)
-                                        , runArguments = map textArg (configureScript : configureArguments)
+                                        , runArguments = map textArg (configureScriptArgument configureScript : configureArguments)
                                         , runResponseFile = Nothing
                                         , runEnvironment = configureEnvironment
                                         , runAbsolute = True

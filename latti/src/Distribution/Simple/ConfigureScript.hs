@@ -17,6 +17,7 @@
 module Distribution.Simple.ConfigureScript
   ( ConfigureInvocation (..)
   , configureScriptInvocation
+  , configureScriptArgument
   , runConfigureScript
   ) where
 
@@ -63,7 +64,8 @@ data ConfigureInvocation = ConfigureInvocation
   { configureShell :: ConfiguredProgram
   -- ^ The @sh@ the script runs under.
   , configureScript :: FilePath
-  -- ^ The script, absolute, with forward slashes.
+  -- ^ The script, absolute, as the platform spells it. The shell is given
+  -- 'configureScriptArgument' of it.
   , configureArguments :: [String]
   , configureDirectory :: FilePath
   -- ^ The unit's build directory, where the script runs and writes.
@@ -95,7 +97,7 @@ configureScriptInvocation logger cfg flags programDb hp = do
     dieWithException (ConfigureScriptNotFound configureScriptPath)
   configureFile <- makeAbsolute configureScriptPath
   (ccProg, ccFlags) <- configureCCompiler logger programDb
-  ccProgShort <- getShortPathName ccProg
+  ccProgShort <- withoutSpaces ccProg
   -- The C compiler's compilation and linker flags (e.g.
   -- "C compiler flags" and "Gcc Linker flags" from GHC) have already
   -- been merged into ccFlags, which go to the script as CFLAGS;
@@ -111,11 +113,11 @@ configureScriptInvocation logger cfg flags programDb hp = do
         let pInv = programInvocation p []
         let cxxProg = progInvokePath pInv
         let cxxFlags = progInvokeArgs pInv
-        cxxProgShort <- getShortPathName cxxProg
+        cxxProgShort <- withoutSpaces cxxProg
         return (Just cxxProgShort, Just cxxFlags)
       Nothing -> return (Nothing, Nothing)
 
-  let configureFile' = toUnix configureFile
+  let configureFile' = configureScriptArgument configureFile
   -- autoconf is fussy about filenames, and has a set of forbidden
   -- characters that can't appear in the build directory, etc:
   -- https://www.gnu.org/software/autoconf/manual/autoconf.html#File-System-Conventions
@@ -217,7 +219,7 @@ configureScriptInvocation logger cfg flags programDb hp = do
       return
         ConfigureInvocation
           { configureShell = sh
-          , configureScript = configureFile'
+          , configureScript = configureFile
           , configureArguments = args'
           , configureDirectory = interpretSymbolicPath mbWorkDir build_dir
           , configureEnvironment = overEnv
@@ -241,24 +243,39 @@ runConfigureScript logger stdio cfg flags programDb hp = do
   env <- getEnvironment
   createDirectoryIfMissing True configureDirectory
   runProgramInvocation logger stdio $
-    (programInvocation (configureShell{programOverrideEnv = resolveEnvironment env configureEnvironment}) (configureScript : configureArguments))
+    (programInvocation (configureShell{programOverrideEnv = resolveEnvironment env configureEnvironment}) (configureScriptArgument configureScript : configureArguments))
       { progInvokeCwd = Just configureDirectory
       }
 
--- | Convert Windows path to Unix ones
-toUnix :: String -> String
+-- | The script's path as the shell is given it. On Windows it is an
+-- MSYS path, @\/C\/src\/pkg\/configure@ for @C:\\src\\pkg\\configure@: the
+-- script finds its sources by the directory of the name it was run
+-- under, which it takes apart at forward slashes, and it looks for its
+-- auxiliary files along a list it splits at colons, so neither a
+-- backslash nor a drive's colon may be in it (with @C:\/src\/pkg@ it
+-- stops at "cannot find required auxiliary files").
+configureScriptArgument :: FilePath -> String
 #ifdef mingw32_HOST_OS
-toUnix s = let tmp = normalise s
-               (l, rest) = case splitDrive tmp of
-                             ([],  x) -> ("/"      , x)
-                             (h:_, x) -> ('/':h:"/", x)
-               parts = FilePath.splitDirectories rest
-           in  l ++ intercalate "/" parts
+configureScriptArgument s =
+  let (l, rest) = case splitDrive (normalise s) of
+        ([], x) -> ("/", x)
+        (h : _, x) -> ('/' : h : "/", x)
+   in l ++ intercalate "/" (FilePath.splitDirectories rest)
 #else
 -- The path is Unix already; Cabal rebuilds it from its components, which
 -- doubles the leading slash.
-toUnix = FilePath.normalise
+configureScriptArgument = FilePath.normalise
 #endif
+
+-- | The program's path, by its short name when it has a space in it,
+-- which a configure script does not survive. A path without one is left
+-- as it is: the short name is no better there, and it is another
+-- spelling of the compiler's directory, which the export could not then
+-- recognise.
+withoutSpaces :: FilePath -> IO FilePath
+withoutSpaces path
+  | ' ' `elem` path = getShortPathName path
+  | otherwise = return path
 
 -- On Windows, 'getShortPathName' is the Win32 API function, which returns the
 -- MS DOS short path name (up to 8 characters for file name + 3 for file

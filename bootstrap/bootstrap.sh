@@ -62,7 +62,9 @@ fi
 
 # The one path of this machine the build names: where the compiler's
 # boot packages are. The export names it through this variable.
-printf '# This machine, from ghc --print-libdir; written by bootstrap.sh.\nghc_libdir = %s\n' "$(ghc --print-libdir)" > "$export/ghc.ninja"
+# With forward slashes, as the export writes it: on Windows the directory
+# is named in response files too, where a backslash is an escape.
+printf '# This machine, from ghc --print-libdir; written by bootstrap.sh.\nghc_libdir = %s\n' "$(ghc --print-libdir | tr '\\' '/')" > "$export/ghc.ninja"
 
 ninja -f "$export/build.ninja"
 

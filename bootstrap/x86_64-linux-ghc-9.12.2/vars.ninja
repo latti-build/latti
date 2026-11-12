@@ -1,5 +1,6 @@
-# The programs the build runs, as latti found them by name. Set a
-# path here to use another; the export is for ghc-9.12.2.
+# The programs the build runs, as latti found them by name, and those
+# of the compiler's own toolchain, by where the compiler keeps them.
+# Set a path here to use another; the export is for ghc-9.12.2.
 ar = ar
 cc = gcc
 curl = curl

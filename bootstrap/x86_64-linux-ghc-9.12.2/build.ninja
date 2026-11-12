@@ -3,8 +3,8 @@
 #     ninja -f bootstrap/x86_64-linux-ghc-9.12.2/build.ninja
 ninja_required_version = 1.10
 builddir = .latti
-include bootstrap/x86_64-linux-ghc-9.12.2/vars.ninja
 include bootstrap/x86_64-linux-ghc-9.12.2/ghc.ninja
+include bootstrap/x86_64-linux-ghc-9.12.2/vars.ninja
 
 pool fetch
   depth = 4
