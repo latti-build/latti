@@ -79,6 +79,7 @@ import qualified Data.ByteString.Base16 as Base16
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as LBS
+import qualified Data.Text as T
 import Data.Char (isDigit, isSpace)
 import Data.Either (partitionEithers)
 import Data.List (intercalate, sortBy)
@@ -95,6 +96,7 @@ import Distribution.System (Platform)
 import Distribution.Types.Flag (FlagAssignment, nullFlagAssignment)
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Types.PackageName (PackageName)
+import qualified "latti-parsing" Latti.Fields.Decode as Fields
 import "latti-parsing" Latti.Fields.Field (fieldLinesToString)
 import "latti-parsing" Latti.Fields.Parser (
     Field (..),
@@ -287,8 +289,9 @@ renderLockError file (LockError line msg) = file ++ ":" ++ show line ++ ": " ++ 
 -- | Read a lock from its bytes.
 --
 -- Either the whole file is accepted, or every error found is returned, in
--- line order. Two errors stop the reading early and are then the only one:
--- a field-layer parse error, and a @lock-version@ other than
+-- line order. Three errors stop the reading early and are then the only
+-- one: bytes that are not UTF-8 (DESIGN.md §14), a field-layer parse
+-- error, and a @lock-version@ other than
 -- 'lockFormatVersion', since a file in another format version cannot be
 -- expected to make sense field by field.
 --
@@ -296,13 +299,15 @@ renderLockError file (LockError line msg) = file ++ ":" ++ show line ++ ": " ++ 
 -- fields that do not apply to a package's source are all errors. Packages
 -- may come in any order; the result does not keep it.
 parseLock :: ByteString -> Either [LockError] Lock
-parseLock input = case readFields input of
-    Left (ParseError (Position row col) expecting found) ->
+parseLock input = case readFields <$> Fields.decode input of
+    Left (Fields.InvalidUtf8 _ (Position row col)) ->
+        Left [LockError row ("not UTF-8 at column " ++ show col)]
+    Right (Left (ParseError (Position row col) expecting found)) ->
         Left
             [ LockError row $
                 "parse error at column " ++ show col ++ ": unexpected " ++ found ++ ", expecting " ++ expecting
             ]
-    Right fields ->
+    Right (Right fields) ->
         let (topFields, sections, otherErrs) = splitTop fields
          in case checkVersion topFields of
                 Just err -> Left [err]
@@ -341,35 +346,35 @@ splitTop = foldr step ([], [], [])
   where
     step (Field name ls) (es, ss, errs) = (entry name ls : es, ss, errs)
     step (Section (Name (Position row _) name) args body) (es, ss, errs)
-        | decode name == "package" =
+        | T.unpack name == "package" =
             ( es
             , PackageSection row (sectionName row args) [entry n ls | Field n ls <- body] : ss
             , nested body ++ errs
             )
         | otherwise =
-            (es, ss, LockError row ("section '" ++ decode name ++ "' is not supported") : errs)
+            (es, ss, LockError row ("section '" ++ T.unpack name ++ "' is not supported") : errs)
 
     -- A package section holds fields only. A nested section is an error, and
     -- its contents are not read.
     nested body =
-        [ LockError row ("section '" ++ decode name ++ "' is not allowed inside a package section")
+        [ LockError row ("section '" ++ T.unpack name ++ "' is not allowed inside a package section")
         | Section (Name (Position row _) name) _ _ <- body
         ]
 
     sectionName row [SecArgName _ bs] =
         either
-            (const (Left (LockError row ("package: invalid package name '" ++ decode bs ++ "'"))))
+            (const (Left (LockError row ("package: invalid package name '" ++ T.unpack bs ++ "'"))))
             Right
-            (eitherParsec (decode bs))
+            (eitherParsec (T.unpack bs))
     sectionName row _ = Left (LockError row "package: expected exactly one package name")
 
 entry :: Name Position -> [FieldLine Position] -> Entry
 entry (Name (Position row _) name) ls =
     Entry
         row
-        (decode name)
+        (T.unpack name)
         (unwords (words (fieldLinesToString ls)))
-        (filter (not . null) [trim (decode bs) | FieldLine _ bs <- ls])
+        (filter (not . null) [trim (T.unpack bs) | FieldLine _ bs <- ls])
 
 -- | Check @lock-version@ before anything else.
 checkVersion :: [Entry] -> Maybe LockError
@@ -573,11 +578,6 @@ traverse_ f = foldr (\x acc -> f x *> acc) (pure ())
 -------------------------------------------------------------------------------
 -- Helpers
 -------------------------------------------------------------------------------
-
--- | Decode field-layer bytes as UTF-8, leniently, exactly as the field
--- layer's own string conversions do.
-decode :: ByteString -> String
-decode bs = fieldLinesToString [FieldLine () bs]
 
 isLowerHex :: Char -> Bool
 isLowerHex c = isDigit c || (c >= 'a' && c <= 'f')

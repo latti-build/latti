@@ -42,6 +42,7 @@ library
     build-depends:
         , base           >=4.17 && <5
         , binary         >=0.8.4 && <0.9
-        , bytestring     >=0.11 && <0.13
+        , bytestring     >=0.11.3 && <0.13
         , containers     >=0.6  && <0.9
         , latti-parsing
+        , text           >=2.0.2 && <2.2

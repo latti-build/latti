@@ -59,8 +59,9 @@ module Latti.Fields.Syntax
   , children
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString as B
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes (dropBytes, lengthBytes, takeBytes)
 import Data.Foldable (toList)
 import Data.Traversable (fmapDefault, foldMapDefault)
 import Latti.Fields.Field (Field (..), FieldLine (..), FieldName, SectionArg (..), getName, mkName)
@@ -69,7 +70,7 @@ import Latti.Fields.Field (Field (..), FieldLine (..), FieldName, SectionArg (..
 -- Tokens
 -------------------------------------------------------------------------------
 
--- | A token: its kind, and its exact source bytes. For a parsed document the
+-- | A token: its kind, and its exact source text. For a parsed document the
 -- text is a slice of the input; parsing copies nothing.
 --
 -- Invariants, for anything 'Latti.Fields.Parser.parseDocument' or
@@ -80,7 +81,7 @@ import Latti.Fields.Field (Field (..), FieldLine (..), FieldName, SectionArg (..
 -- * a 'Comment' starts with @--@ and runs to the end of its line.
 data Token = Token
   { tokenKind :: !Kind
-  , tokenText :: !ByteString
+  , tokenText :: !Text
   }
   deriving (Eq, Ord, Show)
 
@@ -264,13 +265,13 @@ instance Traversable Body where
 -------------------------------------------------------------------------------
 
 -- | The file a document stands for. For a document from
--- 'Latti.Fields.Parser.parseDocument', exactly the bytes it was parsed from.
-render :: Document Token -> ByteString
+-- 'Latti.Fields.Parser.parseDocument', exactly the text it was parsed from.
+render :: Document Token -> Text
 render = renderTokens
 
--- | The bytes of any part of the tree: its tokens' texts, in order.
-renderTokens :: Foldable t => t Token -> ByteString
-renderTokens = B.concat . map tokenText . toList
+-- | The text of any part of the tree: its tokens' texts, in order.
+renderTokens :: Foldable t => t Token -> Text
+renderTokens = T.concat . map tokenText . toList
 
 -------------------------------------------------------------------------------
 -- Projections
@@ -302,7 +303,7 @@ itemName (ItemSection s) = getName (mkName () (tokenText (sectionItemName s)))
 argSectionArg :: Token -> SectionArg ()
 argSectionArg (Token kind t) = case kind of
   ArgName -> SecArgName () t
-  ArgString -> SecArgStr () (B.drop 1 (B.take (B.length t - 1) t))
+  ArgString -> SecArgStr () (dropBytes 1 (takeBytes (lengthBytes t - 1) t))
   _ -> SecArgOther () t
 
 -- | The 'Line' tokens of a value, in order.
@@ -310,9 +311,9 @@ valueLineTokens :: Value Token -> [Token]
 valueLineTokens v = [t | t <- toList v, tokenKind t == Line]
 
 -- | An item's indentation: the space in front of its name, or nothing.
-itemIndent :: Item Token -> ByteString
-itemIndent (ItemField f) = B.concat (map tokenText (fieldItemIndent f))
-itemIndent (ItemSection s) = B.concat (map tokenText (sectionItemIndent s))
+itemIndent :: Item Token -> Text
+itemIndent (ItemField f) = T.concat (map tokenText (fieldItemIndent f))
+itemIndent (ItemSection s) = T.concat (map tokenText (sectionItemIndent s))
 
 -- | The children of a section body, whichever its style.
 bodyChildren :: Body tok -> [Child tok (Item tok)]

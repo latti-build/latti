@@ -64,7 +64,7 @@ module Latti.Fields.Optics
   , toListOf
   ) where
 
-import Data.ByteString (ByteString)
+import Data.Text (Text)
 import Data.Functor.Const (Const (..))
 import Data.Functor.Identity (Identity (..))
 import Data.Monoid (Endo (..))
@@ -143,7 +143,7 @@ fieldsNamed name f = fields $ \x ->
 -- | The sections directly in a container with the given name, compared as by
 -- 'fieldsNamed', and the given arguments, compared as the bytes
 -- 'Latti.Fields.Parser.readFields' would return (quotes stripped).
-sectionsNamed :: forall c f. (Container c, Applicative f) => FieldName -> [ByteString] -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
+sectionsNamed :: forall c f. (Container c, Applicative f) => FieldName -> [Text] -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
 sectionsNamed name args = sectionsWhere $ \s ->
   sameName name (sectionItemName s) && [argBytes t | t <- sectionItemHeader s, argKind (tokenKind t)] == args
   where
@@ -199,7 +199,7 @@ sectionArgs f (SectionItem ind name header body) = (\h -> SectionItem ind name h
     arg t = if argKind (tokenKind t) then f t else pure t
 
 -- | A token's text.
-text :: forall f. Functor f => (ByteString -> f ByteString) -> Token -> f Token
+text :: forall f. Functor f => (Text -> f Text) -> Token -> f Token
 text f (Token k t) = Token k <$> f t
 
 -- | A token's kind.

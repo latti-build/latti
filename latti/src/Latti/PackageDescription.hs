@@ -109,7 +109,8 @@ import Language.Haskell.Extension (classifyExtension, classifyLanguage)
 
 import Latti.Package
 import Latti.Package.Configure
-import Latti.Package.Parse (latestSpec, parseBuildInfo)
+import Latti.Package.Parse (latestSpec)
+import qualified Latti.Package.Parse as Parse (readBuildInfo)
 
 -- | Every component of a package, of every kind, configured for one
 -- environment, by kind and in the order of the file. A component that
@@ -508,7 +509,7 @@ licenseRaw spec l = case l of
 -- model for the package this description is of; or everything wrong
 -- with it.
 readBuildInfo :: C.PackageDescription -> B.ByteString -> Validation (NonEmpty String) BuildInfo
-readBuildInfo pd = parseBuildInfo package
+readBuildInfo pd = Parse.readBuildInfo package
   where
     -- The reading takes the package's name and its executables' names, for
     -- a legacy @build-tools@ entry naming one of them, and nothing else of

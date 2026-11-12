@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+* The parser reads `Text`, not `ByteString`: `readFields`, `readFields'` and
+  `parseDocument` take one, and a token, a name, a field line and a section
+  argument hold one, a slice of the input. A `Text` is UTF-8 by construction,
+  so the parser cannot be given bytes that are not, where `Cabal-syntax`'s
+  takes them and passes them through. `Latti.Fields.Decode` decodes a file's
+  bytes and says where they stop being UTF-8; `Latti.Fields.Bytes` has the
+  byte-level operations on a `Text` that offsets and columns, which still
+  count bytes, are used with. `fieldLineBS` is `fieldLineText`.
+* `mkName` lower-cases the letters `A` to `Z` only. `Cabal-syntax` lower-cases
+  each byte read as Latin-1, which breaks a character outside ASCII apart;
+  the two agree on every ASCII name.
 * The parser builds a lossless syntax tree (`EXACT.md`): `parseDocument`
   returns a typed tree in which whitespace, newlines, comments and the
   byte-order mark are tokens, children of the node that spans them, and

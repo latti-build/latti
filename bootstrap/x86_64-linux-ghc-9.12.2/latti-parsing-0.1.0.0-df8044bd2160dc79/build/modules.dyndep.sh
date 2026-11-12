@@ -14,7 +14,7 @@ sed -e '/^#/d' -e 's/^.* : //' -e 's/\\ / /g' .latti/build/latti-parsing-0.1.0.0
 deps=$(sed -e 's/\$/$$/g' -e 's/ /$ /g' -e 's/:/$:/g' .latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build/modules.dyndep.list | tr '\n' ' ')
 {
   echo 'ninja_dyndep_version = 1'
-  printf '%s\n' 'build .latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build/Latti/Fields/Cursor.o: dyndep'"${deps:+ | $deps}"
+  printf '%s\n' 'build .latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build/Latti/Fields/Bytes.o: dyndep'"${deps:+ | $deps}"
 } > .latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build/modules.dyndep
 {
   printf '%s:' .latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/build/modules.dyndep

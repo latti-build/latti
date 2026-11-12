@@ -10,8 +10,9 @@ module Latti.Package.Warning
   , cabalFieldNames
   ) where
 
-import qualified Data.ByteString as B
 import Data.Set (Set)
+import Data.Text (Text)
+import qualified Data.Text as T
 import qualified Data.Set as Set
 
 import Latti.Fields.Field (Field (..), Name (..))
@@ -31,7 +32,7 @@ unknownFields = concatMap top . desugar
       _ -> inner f
     inner f = case f of
       Field name@(Name _ n) _
-        | n `Set.member` cabalFieldNames || "x-" `B.isPrefixOf` n -> []
+        | n `Set.member` cabalFieldNames || "x-" `T.isPrefixOf` n -> []
         | otherwise -> [name]
       Section _ _ fields -> concatMap inner fields
     sections =
@@ -42,7 +43,7 @@ unknownFields = concatMap top . desugar
 
 -- | Every field name of cabal's grammars, of every section, and the
 -- @import@ of a common stanza.
-cabalFieldNames :: Set B.ByteString
+cabalFieldNames :: Set Text
 cabalFieldNames =
   Set.fromList
     [ "asm-options", "asm-sources", "author", "autogen-includes", "autogen-modules"

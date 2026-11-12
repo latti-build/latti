@@ -18,8 +18,9 @@ module Latti.Fields.LineMap
   ) where
 
 import Data.Array.Unboxed (UArray, bounds, listArray, (!))
-import qualified Data.ByteString as B
+import Data.Text (Text)
 import Data.Word (Word8)
+import Latti.Fields.Bytes (byteAt, lengthBytes)
 import Latti.Fields.Position (Position (..))
 
 -- | A precomputed index of an input's lines: the offset of the first byte of
@@ -30,10 +31,10 @@ newtype LineMap = LineMap (UArray Int Int)
 --
 -- A final line is always recorded for the offset just past the last line
 -- terminator, so that the end-of-input offset has a position too.
-mkLineMap :: B.ByteString -> LineMap
+mkLineMap :: Text -> LineMap
 mkLineMap bs = LineMap (listArray (0, length starts - 1) starts)
   where
-    n = B.length bs
+    n = lengthBytes bs
     starts = 0 : scanLines 0
 
     scanLines :: Int -> [Int]
@@ -44,14 +45,12 @@ mkLineMap bs = LineMap (listArray (0, length starts - 1) starts)
     -- Offset of the start of the next line, if this one is terminated.
     -- Line terminators are @\n@, @\r\n@ and a lone @\r@ (Alex's @nl@).
     findEol :: Int -> Maybe Int
-    findEol !i = case B.findIndex isEol (B.drop i bs) of
-      Nothing -> Nothing
-      Just k
-        | B.index bs j == 0x0A -> Just (j + 1)
-        | j + 1 < n && B.index bs (j + 1) == 0x0A -> Just (j + 2)
-        | otherwise -> Just (j + 1)
-        where
-          j = i + k
+    findEol !j
+      | j >= n = Nothing
+      | not (isEol (byteAt bs j)) = findEol (j + 1)
+      | byteAt bs j == 0x0A = Just (j + 1)
+      | j + 1 < n && byteAt bs (j + 1) == 0x0A = Just (j + 2)
+      | otherwise = Just (j + 1)
 
     isEol :: Word8 -> Bool
     isEol w = w == 0x0A || w == 0x0D

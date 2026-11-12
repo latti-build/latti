@@ -4,7 +4,7 @@
 --
 -- The steps, each a function of the one before:
 --
--- 1. the bytes become fields (@latti-parsing@);
+-- 1. the text becomes fields (@latti-parsing@);
 -- 2. a file older than sections, one flat list of fields, is given them
 --    ('desugar');
 -- 3. the @cabal-version@ is found ('specVersion'): what follows depends on
@@ -19,7 +19,9 @@
 -- Every error is reported that can be found without the result of a step
 -- that failed ('Validation'). The model has no positions and no warnings.
 module Latti.Package.Parse
-  ( parsePackage
+  ( readPackage
+  , readBuildInfo
+  , parsePackage
   , parseBuildInfo
   , latestSpec
   , desugar
@@ -30,7 +32,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Data.Foldable (traverse_)
 import Data.List.NonEmpty (NonEmpty)
-import qualified Data.ByteString as B
+import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
 import Data.List (partition)
@@ -38,7 +40,13 @@ import qualified Data.Map.Strict as Map
 import Data.Either (partitionEithers)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import qualified Data.Set as Set
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
+import qualified Data.Text.Encoding.Error as T
 
+import Latti.Fields.Bytes (lowerAscii, shortBytes)
+import Latti.Fields.Decode (decode)
 import Latti.Fields.Field (Field (..), FieldLine (..), Name (..), SectionArg (..))
 import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position)
@@ -58,11 +66,22 @@ refuse = failure
 fromEither :: Either String a -> Parsed a
 fromEither = either refuse Success
 
+-- | The package the bytes of a @.cabal@ file describe. A file is text, in
+-- UTF-8 (DESIGN.md §14): bytes that are not are the one error, which says
+-- where they start, and nothing of the file is read.
+readPackage :: ByteString -> Parsed Package
+readPackage = either (refuse . show) parsePackage . decode
+
+-- | The @.buildinfo@ the bytes of a file are, for a package, read as
+-- 'readPackage' reads a @.cabal@ file's.
+readBuildInfo :: Package -> ByteString -> Parsed BuildInfo
+readBuildInfo pkg = either (refuse . show) (parseBuildInfo pkg) . decode
+
 -- | The package a @.cabal@ file describes, or everything wrong with the
 -- file. What can be read apart is read apart and its errors gathered;
 -- only the fields and the @cabal-version@, on which reading the rest
 -- depends, stop it.
-parsePackage :: B.ByteString -> Parsed Package
+parsePackage :: Text -> Parsed Package
 parsePackage input = case Fields.readFields' input of
   Left err -> refuse (show err)
   Right (fields0, _) ->
@@ -75,7 +94,7 @@ parsePackage input = case Fields.readFields' input of
               self = case name of
                 Success (PackageName n) -> n
                 Failure _ -> SBS.empty
-              executables = Set.fromList [SBS.toShort n | Section (Name _ "executable") [arg] _ <- sections, n <- sectionArgBytes arg]
+              executables = Set.fromList [shortBytes n | Section (Name _ "executable") [arg] _ <- sections, n <- sectionArgBytes arg]
               scope = Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables}
            in assemble spec
                 <$> name
@@ -95,7 +114,7 @@ parsePackage input = case Fields.readFields' input of
       SecArgOther _ _ -> []
 
     dataDir header = case lastValue "data-dir" header of
-      Just value | not (B.null (trimmed value)) -> single "data-dir" value `bindValidation` \p -> either (outside "data-dir" p) Success (packagePath p)
+      Just value | not (T.null (trimmed value)) -> single "data-dir" value `bindValidation` \p -> either (outside "data-dir" p) Success (packagePath p)
       _ -> Success (PackagePath [])
 
     byKind stanzas =
@@ -156,7 +175,7 @@ describe spec header pkg =
   pkg
     { packageRevision = maybe 0 revision (listToMaybe [fieldValue ls | Field (Name _ "x-revision") ls <- header])
     , packageLicense = case lastValue "license" header of
-        Just value | not (B.null value) -> Just (license (SBS.toShort (trimSpace value)))
+        Just value | not (T.null value) -> Just (license (shortBytes (trimSpace value)))
         _ -> Nothing
     , packageSynopsis = text "synopsis"
     , packageDescription = text "description"
@@ -178,11 +197,11 @@ describe spec header pkg =
       [] -> SBS.empty
     -- cabal reads the revision with 'read', and takes 0 for a value it
     -- cannot read: a decimal number, with a minus sign or not.
-    revision value = case B8.uncons (trimmed value) of
+    revision value = case T.uncons (trimmed value) of
       Just ('-', digits) -> maybe 0 negate (decimal digits)
       _ -> fromMaybe 0 (decimal (trimmed value))
     decimal digits
-      | not (B.null digits) && B.all (\c -> c >= 48 && c <= 57) digits = fst <$> B8.readInt digits
+      | not (T.null digits) && T.all (\c -> c >= '0' && c <= '9') digits = fst <$> B8.readInt (T.encodeUtf8 digits)
       | otherwise = Nothing
 
 -- | One main library, and one component of a kind with one name: two
@@ -202,22 +221,22 @@ uniqueNames sections =
       _ -> []
     twice (kind, n) = case n of
       Nothing -> refuse "more than one main library"
-      Just key -> refuse ("more than one " ++ B8.unpack kind ++ " named " ++ B8.unpack key)
+      Just key -> refuse ("more than one " ++ T.unpack kind ++ " named " ++ T.unpack key)
 
 -- | The last value of a field among these, read whole. cabal takes the
 -- last of a field given more than once.
-required :: String -> (B.ByteString -> Maybe a) -> [Field ann] -> Parsed a
-required name parse fields = case lastValue (B8.pack name) fields of
+required :: String -> (Text -> Maybe a) -> [Field ann] -> Parsed a
+required name parse fields = case lastValue (T.pack name) fields of
   Nothing -> refuse ("no " ++ name ++ " field")
-  Just value -> parsed (B8.pack name) value parse
+  Just value -> parsed (T.pack name) value parse
 
-lastValue :: B.ByteString -> [Field ann] -> Maybe B.ByteString
+lastValue :: Text -> [Field ann] -> Maybe Text
 lastValue name fields = listToMaybe (reverse [fieldValue ls | Field (Name _ n) ls <- fields, n == name])
 
 -- | A field's lines, joined as cabal's parsers see them.
-fieldValue :: [FieldLine ann] -> B.ByteString
+fieldValue :: [FieldLine ann] -> Text
 fieldValue [FieldLine _ line] = line
-fieldValue ls = B.intercalate "\n" [line | FieldLine _ line <- ls]
+fieldValue ls = T.intercalate "\n" [line | FieldLine _ line <- ls]
 
 -------------------------------------------------------------------------------
 -- A Configure package's .buildinfo
@@ -229,7 +248,7 @@ fieldValue ls = B.intercalate "\n" [line | FieldLine _ line <- ls]
 -- field starting an executable's, which run until the next. Every field
 -- of the latest @cabal-version@ is read, and nothing that is not a build
 -- field; a section is skipped, as cabal skips it.
-parseBuildInfo :: Package -> B.ByteString -> Parsed BuildInfo
+parseBuildInfo :: Package -> Text -> Parsed BuildInfo
 parseBuildInfo pkg input = case Fields.readFields' input of
   Left err -> refuse (show err)
   Right (fields, _) ->
@@ -289,11 +308,11 @@ desugar fields = case traverse plain fields of
     field (name, ls) = Field name ls
     named n (Name _ n', _) = n == n'
     isLibraryField (Name _ n, _) = n `Set.member` libraryFields
-    trimSpaces = B.dropWhileEnd (== 32) . B.dropWhile (== 32)
+    trimSpaces = T.dropWhileEnd (== ' ') . T.dropWhile (== ' ')
 
 -- | The fields cabal's @library@ stanza knows: what makes a field of a
 -- file without sections the library's.
-libraryFields :: Set.Set B.ByteString
+libraryFields :: Set.Set Text
 libraryFields =
   Set.fromList
     [ "asm-options", "asm-sources", "autogen-includes", "autogen-modules", "build-depends"
@@ -318,7 +337,7 @@ libraryFields =
 -- | The @cabal-version@: read off the first line, where it must be from
 -- 2.2, and from the field otherwise; 1.0 when there is none. An old file
 -- may give a range, which stands for its lower bound.
-specVersion :: B.ByteString -> [Field ann] -> Either String SpecVersion
+specVersion :: Text -> [Field ann] -> Either String SpecVersion
 specVersion input header = case scanned of
   Just v -> rounded v
   Nothing -> case lastValue "cabal-version" header of
@@ -327,20 +346,16 @@ specVersion input header = case scanned of
       Just v -> rounded v
       Nothing -> case versionRangeValue value of
         Just range -> rounded (lowerBound range)
-        Nothing -> Left ("malformed cabal-version: " ++ B8.unpack value)
+        Nothing -> Left ("malformed cabal-version: " ++ T.unpack value)
   where
     -- @cabal-version : x.y@ or @x.y.z@ on the first line, in any case,
     -- with spaces anywhere.
     scanned = do
-      firstLine <- listToMaybe (B8.lines input)
-      let squeezed = B8.map lower (B.filter (/= 32) firstLine)
-      value <- B.stripPrefix "cabal-version:" squeezed
+      firstLine <- listToMaybe (T.lines input)
+      let squeezed = lowerAscii (T.filter (/= ' ') firstLine)
+      value <- T.stripPrefix "cabal-version:" squeezed
       Version digits <- versionValue value
-      if length digits `elem` [2, 3] && not (B.elem 58 value) then Just (Version digits) else Nothing
-    lower c
-      | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
-      | otherwise = c
-
+      if length digits `elem` [2, 3] && not (T.elem ':' value) then Just (Version digits) else Nothing
     rounded (Version v) = maybe (Left ("unknown cabal-version: " ++ show v)) (Right . SpecVersion) (specOf v)
 
     lowerBound range = case range of
@@ -412,7 +427,7 @@ data Branch a = Branch Condition (Tree a) (Maybe (Tree a))
 -- | The common stanzas in scope, by name. A common stanza has no fields
 -- of a kind. One with errors is 'Nothing': its errors are reported where
 -- it is, and importing it adds none.
-type Commons = Map.Map B.ByteString (Maybe (Tree ()))
+type Commons = Map.Map SBS.ShortByteString (Maybe (Tree ()))
 
 -- | A common stanza's tree as a component's, with no fields of its kind.
 widen :: Monoid a => Tree () -> Tree a
@@ -421,7 +436,7 @@ widen (Tree (Component () fs) branches) = Tree (Component mempty fs) [Branch c (
 -- | How a block's fields of a component's kind are read, from the fields
 -- of the block that hold at the file's @cabal-version@, the singular ones
 -- once each.
-type KindFields a = [(B.ByteString, B.ByteString)] -> Parsed a
+type KindFields a = [(Text, Text)] -> Parsed a
 
 -- | Every section, left to right: a common stanza is in scope for the
 -- sections after it, and may import the ones before it. A field after the
@@ -441,13 +456,14 @@ parseStanzas scope = fmap concat . sequenceA . go Map.empty
             then go commons rest
             else case stanzaName args of
               Failure e -> Failure e : go commons rest
-              Success key ->
-                let tree = stanzaTree scope commons (\_ -> Success ()) body
+              Success name' ->
+                let key = shortBytes name'
+                    tree = stanzaTree scope commons (\_ -> Success ()) body
                     tree' = case tree of
                       Success t -> Just t
                       Failure _ -> Nothing
                  in ([] <$ tree)
-                      : [refuse ("duplicate common stanza: " ++ B8.unpack key) | Map.member key commons]
+                      : [refuse ("duplicate common stanza: " ++ T.unpack name') | Map.member key commons]
                       ++ go (Map.insert key tree' commons) rest
       | name == "library" && null args = component (StanzaLibrary MainLibrary) (libraryFields' MainLibrary) : go commons rest
       | name == "library" = named (\n -> component (StanzaLibrary (SubLibrary n)) (libraryFields' (SubLibrary n))) : go commons rest
@@ -464,30 +480,27 @@ parseStanzas scope = fmap concat . sequenceA . go Map.empty
       -- source-repository; any other is no section of cabal's.
       | otherwise = go commons rest
       where
-        named stanza = stanzaName args `bindValidation` \key -> stanza (ComponentName (SBS.toShort key))
+        named stanza = stanzaName args `bindValidation` \key -> stanza (ComponentName (shortBytes key))
         component :: (Eq a, Monoid a) => (Tree a -> Stanza) -> KindFields a -> Parsed [Stanza]
         component stanza kind = (\tree -> [stanza tree]) <$> stanzaTree scope commons kind body
 
 -- | The one argument that names a stanza.
-stanzaName :: [SectionArg ann] -> Parsed B.ByteString
+stanzaName :: [SectionArg ann] -> Parsed Text
 stanzaName args = case args of
   [SecArgName _ n] -> Success n
   [SecArgStr _ n] -> Success n
   [] -> refuse "a stanza needs a name"
   _ -> refuse "a stanza takes one name"
 
-flagDeclaration :: B.ByteString -> [Field ann] -> Parsed FlagDeclaration
+flagDeclaration :: Text -> [Field ann] -> Parsed FlagDeclaration
 flagDeclaration key body =
-  (\def manual -> FlagDeclaration{flagName = FlagName (SBS.toShort (B8.map lower key)), flagDefault = def, flagManual = manual})
+  (\def manual -> FlagDeclaration{flagName = FlagName (shortBytes (lowerAscii key)), flagDefault = def, flagManual = manual})
     <$> field "default" True
     <*> field "manual" False
   where
     field name fallback = case lastValue name body of
       Nothing -> Success fallback
       Just value -> parsed name value boolean
-    lower c
-      | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
-      | otherwise = c
 
 -- | A component's or a common stanza's body as a tree, with the common
 -- stanzas it imports merged in. An @import@ counts at the top of the
@@ -515,7 +528,7 @@ stanzaTree scope commons kind body0 = merge <$> imported <*> node body
         Just names -> concat <$> traverse found names
       Section{} -> Success []
     found n = case Map.lookup n commons of
-      Nothing -> refuse ("undefined common stanza: " ++ B8.unpack n)
+      Nothing -> refuse ("undefined common stanza: " ++ shown n)
       Just tree -> Success (maybe [] (: []) tree)
     isImport (Field (Name _ "import") _) = True
     isImport _ = False
@@ -563,7 +576,7 @@ stanzaTree scope commons kind body0 = merge <$> imported <*> node body
       _ -> (,) Nothing <$> conditionals run
 
 -- | The sections of a body, in runs: sections with no field between them.
-sectionRuns :: [Field ann] -> [[(B.ByteString, [SectionArg ann], [Field ann])]]
+sectionRuns :: [Field ann] -> [[(Text, [SectionArg ann], [Field ann])]]
 sectionRuns = filter (not . null) . go []
   where
     go run fields = case fields of
@@ -576,19 +589,19 @@ sectionRuns = filter (not . null) . go []
 -- but the singular ones, of which cabal reads the last only, an empty one
 -- naming none. A field the model does not have is skipped, and so is a
 -- field the file's @cabal-version@ does not have yet, as cabal skips it.
-block :: Scope -> KindFields a -> [(B.ByteString, B.ByteString)] -> Parsed (Component a)
+block :: Scope -> KindFields a -> [(Text, Text)] -> Parsed (Component a)
 block scope kind fields0 = Component <$> kind fields <*> buildFields scope fields
   where
     fields = held (scopeSpec scope) fields0
 
 -- | The build fields among a body's fields, which have no fields of a
 -- kind: a @.buildinfo@'s.
-buildFieldsOf :: Scope -> [(B.ByteString, B.ByteString)] -> Parsed BuildFields
+buildFieldsOf :: Scope -> [(Text, Text)] -> Parsed BuildFields
 buildFieldsOf scope = buildFields scope . held (scopeSpec scope)
 
 -- | The fields that hold at a @cabal-version@, and the last only of each
 -- singular one.
-held :: SpecVersion -> [(B.ByteString, B.ByteString)] -> [(B.ByteString, B.ByteString)]
+held :: SpecVersion -> [(Text, Text)] -> [(Text, Text)]
 held spec = lastOfSingular . filter available
   where
     available (name, _) = case Map.lookup name availableSince of
@@ -602,8 +615,8 @@ held spec = lastOfSingular . filter available
     singular = ["buildable", "default-language", "main-is", "type", "test-module", "visibility", "exposed"]
 
 -- | The singular field's value, if it is given and not empty.
-given :: B.ByteString -> [(B.ByteString, B.ByteString)] -> Maybe B.ByteString
-given name fields = case [v | (n, v) <- fields, n == name, not (B.null (trimmed v))] of
+given :: Text -> [(Text, Text)] -> Maybe Text
+given name fields = case [v | (n, v) <- fields, n == name, not (T.null (trimmed v))] of
   [] -> Nothing
   vs -> Just (last vs)
 
@@ -662,7 +675,7 @@ interfaceFields spec known testModule fields =
       [] -> OtherInterface n (Version v)
 
 -- | A @main-is@: a file below a source directory.
-mainFile :: B.ByteString -> Parsed SourceFile
+mainFile :: Text -> Parsed SourceFile
 mainFile v = single "main-is" v `bindValidation` \p -> either (outside "main-is" p) Success (sourceFile p)
 
 -- | The build fields among a block's fields. Three legacy fields join
@@ -670,7 +683,7 @@ mainFile v = single "main-is" v `bindValidation` \p -> either (outside "main-is"
 -- @build-tools@ after those of @build-tool-depends@, the directories of
 -- @hs-source-dir@ after those of @hs-source-dirs@, and the extensions of
 -- @extensions@ before those of @default-extensions@.
-buildFields :: Scope -> [(B.ByteString, B.ByteString)] -> Parsed BuildFields
+buildFields :: Scope -> [(Text, Text)] -> Parsed BuildFields
 buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executables} fields =
   finish . foldl (\acc f -> f acc) (mempty, mempty, []) <$> traverse add fields
   where
@@ -722,7 +735,7 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
       "autogen-includes" -> (\xs fs -> fs{autogenIncludes = autogenIncludes fs ++ xs}) <$> names
       -- Languages and extensions
       "default-language"
-        | B.null (trimmed value) -> Success (\fs -> fs{defaultLanguage = Nothing})
+        | T.null (trimmed value) -> Success (\fs -> fs{defaultLanguage = Nothing})
         | otherwise -> (\x fs -> fs{defaultLanguage = Just x}) <$> parse languageValue
       "default-extensions" -> (\xs fs -> fs{defaultExtensions = defaultExtensions fs ++ map Extension xs}) <$> parse nameList
       -- Options
@@ -750,14 +763,14 @@ buildFields Scope{scopeSpec = spec, scopeSelf = self, scopeExecutables = executa
       "extra-framework-dirs" -> (\xs fs -> fs{extraFrameworkDirs = extraFrameworkDirs fs ++ xs}) <$> directories name value
       _ -> Success id
       where
-        parse :: (B.ByteString -> Maybe a) -> Parsed a
+        parse :: (Text -> Maybe a) -> Parsed a
         parse = parsed name value
         options = parse optionList
-        names = map SBS.toShort <$> parse tokenList
+        names = parse tokenList
 
 -- | The fields that hold from a @cabal-version@ on, with it. cabal
 -- ignores each in an older file, with a warning.
-availableSince :: Map.Map B.ByteString [Int]
+availableSince :: Map.Map Text [Int]
 availableSince =
   Map.fromList
     [ ("default-language", [1, 10]), ("default-extensions", [1, 10])
@@ -772,27 +785,31 @@ availableSince =
     ]
 
 -- | A field's value read by a value parser, or that it is malformed.
-parsed :: B.ByteString -> B.ByteString -> (B.ByteString -> Maybe a) -> Parsed a
-parsed name value p = maybe (refuse ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)) Success (p value)
+parsed :: Text -> Text -> (Text -> Maybe a) -> Parsed a
+parsed name value p = maybe (refuse ("malformed " ++ T.unpack name ++ ": " ++ T.unpack value)) Success (p value)
 
 -- | Paths to sources of the package, each below it (DESIGN.md §2); every
 -- one that is not is reported.
-sources :: B.ByteString -> B.ByteString -> Parsed [PackagePath]
+sources :: Text -> Text -> Parsed [PackagePath]
 sources name value = parsed name value tokenList `bindValidation` traverse (\p -> either (outside name p) Success (packagePath p))
 
 -- | Search directories, each the package's or the system's.
-directories :: B.ByteString -> B.ByteString -> Parsed [SearchDir]
+directories :: Text -> Text -> Parsed [SearchDir]
 directories name value = parsed name value tokenList `bindValidation` traverse (\p -> either (outside name p) Success (searchDir p))
 
 -- | A value that is one path, a Haskell string or a run of anything but
 -- white space and commas.
-single :: B.ByteString -> B.ByteString -> Parsed B.ByteString
+single :: Text -> Text -> Parsed SBS.ShortByteString
 single name value = case tokenList value of
   Just [p] -> Success p
-  _ -> refuse ("malformed " ++ B8.unpack name ++ ": " ++ B8.unpack value)
+  _ -> refuse ("malformed " ++ T.unpack name ++ ": " ++ T.unpack value)
 
-outside :: B.ByteString -> B.ByteString -> PathError -> Parsed a
-outside name p _ = refuse (B8.unpack name ++ ": " ++ B8.unpack p ++ " is outside the package")
+outside :: Text -> SBS.ShortByteString -> PathError -> Parsed a
+outside name p _ = refuse (T.unpack name ++ ": " ++ shown p ++ " is outside the package")
+
+-- | Bytes the model keeps, as text for a message.
+shown :: SBS.ShortByteString -> String
+shown = T.unpack . T.decodeUtf8With T.lenientDecode . SBS.fromShort
 
 -------------------------------------------------------------------------------
 -- Guarded blocks

@@ -17,6 +17,7 @@ executable differential
         , latti-parsing
         , directory
         , filepath
+        , text
 
 
 benchmark bench
@@ -34,3 +35,4 @@ benchmark bench
         , deepseq
         , directory
         , filepath
+        , text

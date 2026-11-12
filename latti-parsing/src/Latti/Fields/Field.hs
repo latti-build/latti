@@ -1,7 +1,13 @@
 {-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE StandaloneDeriving #-}
 
--- | Cabal-like file AST types: 'Field', 'Section' etc
+-- | Construct a 'Name', lower-casing the letters @A@ to @Z@, so that names
+-- compare case-insensitively in ASCII. Every other character is kept as
+-- written: no field or section name that anything matches has one.
+--
+-- @Cabal-syntax@ lower-cases each byte read as a Latin-1 character, which
+-- also changes the bytes 0xC0 to 0xDE other than 0xD7 and so breaks a
+-- character outside ASCII apart. The two agree on every ASCII name.| Cabal-like file AST types: 'Field', 'Section' etc
 --
 -- These types are parameterized by an annotation (in practice a source 'Position').
 -- They are the output of 'Latti.Fields.Parser.readFields'; see
@@ -15,7 +21,7 @@ module Latti.Fields.Field
   , fieldUniverse
   , FieldLine (..)
   , fieldLineAnn
-  , fieldLineBS
+  , fieldLineText
   , SectionArg (..)
   , sectionArgAnn
 
@@ -31,11 +37,11 @@ module Latti.Fields.Field
   , fieldLinesToString
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString.Char8 as B
-import qualified Data.Char as Char
 import Data.List (intercalate)
-import Latti.Fields.Internal (showTokenStr, fromUTF8BS)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes (lowerAscii)
+import Latti.Fields.Internal (showTokenStr)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.Foldable1 as F1
 
@@ -86,13 +92,13 @@ fieldUniverse f@(Section _ _ fs) = f : concatMap fieldUniverse fs
 fieldUniverse f@(Field _ _) = [f]
 
 -- | A single physical line of a field's value, with its annotation (its source
--- position) and the raw bytes of that line.
+-- position) and the text of that line.
 --
 -- A field's value is a list of these; the parser does not join them, trim
 -- further, or interpret escapes.
 --
--- /Invariant:/ the 'ByteString' contains no newline characters.
-data FieldLine ann = FieldLine !ann !ByteString
+-- /Invariant:/ the 'Text' contains no newline characters.
+data FieldLine ann = FieldLine !ann !Text
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
 deriving instance Ord ann => Ord (FieldLine ann)
@@ -101,20 +107,20 @@ deriving instance Ord ann => Ord (FieldLine ann)
 fieldLineAnn :: FieldLine ann -> ann
 fieldLineAnn (FieldLine ann _) = ann
 
--- | The raw bytes of a field line (no newline; see the 'FieldLine' invariant).
-fieldLineBS :: FieldLine ann -> ByteString
-fieldLineBS (FieldLine _ bs) = bs
+-- | The text of a field line (no newline; see the 'FieldLine' invariant).
+fieldLineText :: FieldLine ann -> Text
+fieldLineText (FieldLine _ bs) = bs
 
 -- | One token between a section's name and its body: each of @os@, @(@,
 -- @win32@ and @)@ in @if os(win32)@, or the name in @library mylib@.
 -- The three constructors record how the lexer classified the token.
 data SectionArg ann
   = -- | identifier, or something which looks like number. Also many dot numbers, i.e. "7.6.3"
-    SecArgName !ann !ByteString
+    SecArgName !ann !Text
   | -- | quoted string
-    SecArgStr !ann !ByteString
+    SecArgStr !ann !Text
   | -- | anything else: operators and parentheses, as in conditions
-    SecArgOther !ann !ByteString
+    SecArgOther !ann !Text
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
 deriving instance Ord ann => Ord (SectionArg ann)
@@ -129,15 +135,14 @@ sectionArgAnn (SecArgOther ann _) = ann
 -- Name
 -------------------------------------------------------------------------------
 
--- | The raw bytes of a field or section name.
-type FieldName = ByteString
+-- | A field or section name.
+type FieldName = Text
 
 -- | A field or section name together with its annotation.
 --
--- /Invariant/: the 'FieldName' has no upper-case byte, reading each byte as
--- a Latin-1 character. Construct values with
--- 'mkName', which enforces this; do not use the 'Name' constructor with
--- arbitrary-case input if you rely on the invariant.
+-- /Invariant/: the 'FieldName' has none of the letters @A@ to @Z@. Construct
+-- values with 'mkName', which enforces this; do not use the 'Name'
+-- constructor with arbitrary-case input if you rely on the invariant.
 data Name ann = Name !ann !FieldName
   deriving (Eq, Show, Functor, Foldable, Traversable)
 
@@ -151,9 +156,9 @@ deriving instance Ord ann => Ord (Name ann)
 -- >>> mkName () "Foo-Bar"
 -- Name () "foo-bar"
 mkName :: ann -> FieldName -> Name ann
-mkName ann bs = Name ann (B.map Char.toLower bs)
+mkName ann t = Name ann (lowerAscii t)
 
--- | The (already lower-cased) bytes of a 'Name'.
+-- | The (already lower-cased) text of a 'Name'.
 --
 -- >>> getName (mkName () "Camel")
 -- "camel"
@@ -179,9 +184,9 @@ sectionArgsToString :: [SectionArg ann] -> String
 sectionArgsToString = unwords . map toStr
   where
     toStr :: SectionArg ann -> String
-    toStr (SecArgName _ bs) = showTokenStr (fromUTF8BS bs)
-    toStr (SecArgStr _ bs) = showTokenStr (fromUTF8BS bs)
-    toStr (SecArgOther _ bs) = fromUTF8BS bs
+    toStr (SecArgName _ bs) = showTokenStr (T.unpack bs)
+    toStr (SecArgStr _ bs) = showTokenStr (T.unpack bs)
+    toStr (SecArgOther _ bs) = T.unpack bs
 
 -- | Join a field's 'FieldLine's into a single newline-separated 'String'.
 --
@@ -196,7 +201,7 @@ fieldLinesToString =
   -- intercalate to avoid trailing newline.
   intercalate "\n" . map toStr
   where
-    toStr (FieldLine _ bs) = fromUTF8BS bs
+    toStr (FieldLine _ bs) = T.unpack bs
 
 -------------------------------------------------------------------------------
 -- Foldable1

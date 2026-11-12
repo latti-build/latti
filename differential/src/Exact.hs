@@ -5,6 +5,8 @@
 module Exact (exactViolations) where
 
 import qualified Data.ByteString as B
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.Word (Word8)
 import Data.Foldable (toList)
 import Data.Functor (void)
@@ -27,8 +29,8 @@ import Latti.Fields.Syntax
 --   move, gives the document back; a child-axis path agrees with its
 --   traversal; the offset of every item finds it again, and its extent
 --   slices its bytes out of the input.
-exactViolations :: B.ByteString -> [String]
-exactViolations bs = case (New.readFields bs, New.parseDocument bs) of
+exactViolations :: T.Text -> [String]
+exactViolations input = case (New.readFields input, New.parseDocument input) of
   (Left e, Left e')
     | e == e' -> []
     | otherwise -> ["errors differ: " ++ show e ++ " / " ++ show e']
@@ -36,12 +38,12 @@ exactViolations bs = case (New.readFields bs, New.parseDocument bs) of
   (Right _, Left e) -> ["parseDocument rejects what readFields accepts: " ++ show e]
   (Right fs, Right d) ->
     concat
-      [ ["round trip: " ++ show (render d) | render d /= bs]
+      [ ["round trip: " ++ show (render d) | render d /= input]
       , ["fields differ: " ++ show (documentFields d) | documentFields d /= map void fs]
       , ["normalise changes a parsed document" | normalise d /= d]
       , tokenInvariants d
       , shapeInvariants d
-      , cursorLaws bs d
+      , cursorLaws (T.encodeUtf8 input) d
       ]
 
 -- | Laws 7, 8 and 9 of @EXACT.md@ §15.
@@ -52,7 +54,7 @@ cursorLaws bs d =
     , ["law 7: a move from cursor " ++ show (indexPath c) ++ " changes the document" | c <- cursors, m <- moves c, fromCursor m /= d]
     , ["law 8: path " ++ showPath p ++ " disagrees with its traversal" | p <- lawfulPaths, not (agrees p)]
     , ["law 9: cursorAt (offset) misses cursor " ++ show (indexPath c) | c <- cursors, cursorAt (offset c) d /= Just c]
-    , ["law 9: the extent of cursor " ++ show (indexPath c) ++ " does not slice its bytes" | c <- cursors, let (a, b) = extent c, B.take (b - a) (B.drop a bs) /= renderTokens (focus c)]
+    , ["law 9: the extent of cursor " ++ show (indexPath c) ++ " does not slice its bytes" | c <- cursors, let (a, b) = extent c, B.take (b - a) (B.drop a bs) /= T.encodeUtf8 (renderTokens (focus c))]
     ]
   where
     cursors = select (Path [Step Descendant AnyItem []]) d
@@ -76,10 +78,12 @@ tokenInvariants :: Document Token -> [String]
 tokenInvariants d = concat (zipWith check [0 :: Int ..] tokens) ++ adjacency
   where
     tokens = toList d
-    check i t@(Token k x) =
+    check i t@(Token k text) =
+      let x = T.encodeUtf8 text in
       map (\m -> "token " ++ show i ++ " " ++ show t ++ ": " ++ m) $
         concat
           [ ["empty" | B.null x]
+          , ["not UTF-8: cut inside a character" | not (B.isValidUtf8 x)]
           , ["newline in text" | k /= Newline, B.any isNewlineByte x]
           , ["not a newline" | k == Newline, x `notElem` map B.pack [[0x0A], [0x0D, 0x0A], [0x0D]]]
           , ["not whitespace" | k == Space, not (allSpace x)]

@@ -47,6 +47,9 @@ import Control.DeepSeq (deepseq)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
+import qualified Data.Text.Encoding.Error as T
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, listToMaybe)
@@ -88,7 +91,7 @@ parseGenericPackageDescription input = do
   setCabalSpecVersion scannedVersion
   scanned <- checkScannedVersion scannedVersion
 
-  case Flat.readFields' repaired of
+  case Flat.readFields' (decoded repaired) of
     Left err -> parseFatalFailure (toCabalPosition (Flat.errorPosition err)) (show err)
     Right (fields, lexWarnings) -> do
       when patched $ parseWarning zeroPos PWTQuirkyCabalFile "Legacy cabal file"
@@ -107,6 +110,13 @@ parseGenericPackageDescription input = do
 
     for_ Nothing _ = pure ()
     for_ (Just a) f = f a
+
+-- | Bytes as the text @latti-parsing@ reads. This package takes what
+-- @Cabal-syntax@ takes, so nothing is refused here: a byte that starts no
+-- well-formed sequence becomes U+FFFD. A @.cabal@ file reaches this
+-- already repaired, as cabal repairs it, and is decoded as it is.
+decoded :: B.ByteString -> T.Text
+decoded = T.decodeUtf8With T.lenientDecode
 
 -- | 'Maybe' variant of 'parseGenericPackageDescription'.
 parseGenericPackageDescriptionMaybe :: B.ByteString -> Maybe GenericPackageDescription
@@ -405,7 +415,7 @@ scanSpecVersion bs = do
 -- | Parse a @.buildinfo@ file: a build info for the library, then one per
 -- @executable:@ field.
 parseHookedBuildInfo :: B.ByteString -> ParseResult src HookedBuildInfo
-parseHookedBuildInfo input = case Flat.readFields' input of
+parseHookedBuildInfo input = case Flat.readFields' (decoded input) of
   Left err -> parseFatalFailure (toCabalPosition (Flat.errorPosition err)) (show err)
   Right (fields, lexWarnings) -> do
     parseWarnings (toCabalWarnings lexWarnings)

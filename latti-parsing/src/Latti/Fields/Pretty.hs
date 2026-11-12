@@ -24,12 +24,13 @@ module Latti.Fields.Pretty
   ) where
 
 import Data.Functor.Identity (Identity (..), runIdentity)
-import Latti.Fields.Internal (showToken, fromUTF8BS)
+import Latti.Fields.Bytes (lengthBytes)
+import Latti.Fields.Internal (showToken)
 import Latti.Fields.Field (FieldName)
 
 import qualified Latti.Fields.Parser as P
 
-import qualified Data.ByteString as BS
+import qualified Data.Text as T
 import qualified Text.PrettyPrint as PP
 
 -- $setup
@@ -107,7 +108,7 @@ renderFields opts fields = flattenBlocks blocks
         map (renderField opts len) fields
 
     maxNameLength !acc [] = acc
-    maxNameLength !acc (PrettyField _ name _ : rest) = maxNameLength (max acc (BS.length name)) rest
+    maxNameLength !acc (PrettyField _ name _ : rest) = maxNameLength (max acc (lengthBytes name)) rest
     maxNameLength !acc (PrettySection{} : rest) = maxNameLength acc rest
     maxNameLength !acc (PrettyEmpty : rest) = maxNameLength acc rest
 
@@ -161,7 +162,7 @@ renderField (Opts rann indent post) fw (PrettyField ann name doc) =
             ([name' ++ ": " ++ replicate (fw - length name') ' ' ++ narrow], NoMargin)
       _ -> ((name' ++ ":") : map indent (lines (PP.render doc)), Margin)
 
-    name' = fromUTF8BS name
+    name' = T.unpack name
     narrow = PP.renderStyle narrowStyle doc
 
     narrowStyle :: PP.Style
@@ -169,7 +170,7 @@ renderField (Opts rann indent post) fw (PrettyField ann name doc) =
 renderField opts@(Opts rann indent post) _ (PrettySection ann name args fields) =
   Block Margin Margin $
     attachComments
-      (post ann [PP.render $ PP.hsep $ PP.text (fromUTF8BS name) : args])
+      (post ann [PP.render $ PP.hsep $ PP.text (T.unpack name) : args])
       ++ map indent (renderFields opts fields)
   where
     attachComments content = case rann ann of
@@ -201,16 +202,16 @@ genericFromParsecFields f g = goMany
 prettyFieldLines :: FieldName -> [P.FieldLine ann] -> PP.Doc
 prettyFieldLines _ fls =
   PP.vcat
-    [ PP.text $ fromUTF8BS bs
+    [ PP.text $ T.unpack bs
     | P.FieldLine _ bs <- fls
     ]
 
 -- | Used in 'fromParsecFields'.
 prettySectionArgs :: FieldName -> [P.SectionArg ann] -> [PP.Doc]
 prettySectionArgs _ = map $ \case
-  P.SecArgName _ bs -> showToken $ fromUTF8BS bs
-  P.SecArgStr _ bs -> showToken $ fromUTF8BS bs
-  P.SecArgOther _ bs -> PP.text $ fromUTF8BS bs
+  P.SecArgName _ bs -> showToken $ T.unpack bs
+  P.SecArgStr _ bs -> showToken $ T.unpack bs
+  P.SecArgOther _ bs -> PP.text $ T.unpack bs
 
 -- | 'genericFromParsecFields' with 'prettyFieldLines' and 'prettySectionArgs'.
 fromParsecFields :: [P.Field ann] -> [PrettyField ann]

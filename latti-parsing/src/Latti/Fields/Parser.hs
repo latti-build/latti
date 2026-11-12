@@ -43,7 +43,7 @@ module Latti.Fields.Parser
   , parseDocument
   ) where
 
-import qualified Data.ByteString as B
+import Data.Text (Text)
 import Latti.Fields.Field
 import Latti.Fields.Grammar
 import Latti.Fields.Lexer (LexWarning (..), LexWarningType (..))
@@ -52,7 +52,6 @@ import Latti.Fields.Project (projectFields)
 
 -- $setup
 -- >>> :set -XOverloadedStrings
--- >>> import Data.Either (isLeft)
 
 -------------------------------------------------------------------------------
 -- Cabal file grammar
@@ -105,10 +104,11 @@ import Latti.Fields.Project (projectFields)
 -- Entry points
 -------------------------------------------------------------------------------
 
--- | Parse cabal style 'B.ByteString' into list of 'Field's, i.e. the cabal AST.
+-- | Parse cabal style 'Text' into list of 'Field's, i.e. the cabal AST.
 --
--- 'readFields' assumes that input 'B.ByteString' is valid UTF8, specifically it doesn't validate that file is valid UTF8.
--- Therefore bytestrings inside returned 'Field' will be invalid as UTF8 if the input were.
+-- The input is text, so it is UTF-8: whoever decodes a file decides what
+-- becomes of bytes that are not. Positions count bytes of that UTF-8, as
+-- @Cabal-syntax@ counts them.
 --
 -- >>> readFields "foo: \223"
 -- Right [Field (Name (Position 1 1) "foo") [FieldLine (Position 1 6) "\223"]]
@@ -128,28 +128,17 @@ import Latti.Fields.Project (projectFields)
 -- >>> readFields "library { exposed-modules: Foo }\n"
 -- Right [Section (Name (Position 1 1) "library") [] [Field (Name (Position 1 11) "exposed-modules") [FieldLine (Position 1 28) "Foo "]]]
 --
--- __You may get weird errors on non-UTF8 input__, for example 'readFields' will fail on latin1 encoded non-breaking space:
+-- The non-breaking space is accepted as an indentation character (but warned about by 'readFields'').
+-- It is two bytes and counts one column.
 --
--- >>> isLeft (readFields "\xa0 foo: bar")
--- True
---
--- That is rejected because parser thinks @\\xa0@ is a section name,
--- and section arguments may not contain colon.
--- If there are just latin1 non-breaking spaces, they become part of the name:
---
--- >>> readFields "\xa0\&foo: bar"
--- Right [Field (Name (Position 1 1) "\160foo") [FieldLine (Position 1 7) "bar"]]
---
--- The UTF8 non-breaking space is accepted as an indentation character (but warned about by 'readFields'').
---
--- >>> readFields' "\xc2\xa0 foo: bar"
+-- >>> readFields' "\xa0 foo: bar"
 -- Right ([Field (Name (Position 1 3) "foo") [FieldLine (Position 1 8) "bar"]],[LexWarning LexWarningNBSP (Position 1 1)])
-readFields :: B.ByteString -> Either ParseError [Field Position]
+readFields :: Text -> Either ParseError [Field Position]
 readFields s = fmap fst (readFields' s)
 
 -- | Like 'readFields' but also return lexer warnings.
 --
 -- This is a projection of 'parseDocument': the same parse, with the trivia
 -- forgotten and positions and warnings read off the tree.
-readFields' :: B.ByteString -> Either ParseError ([Field Position], [LexWarning])
+readFields' :: Text -> Either ParseError ([Field Position], [LexWarning])
 readFields' input = projectFields <$> parseDocument input

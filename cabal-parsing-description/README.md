@@ -22,9 +22,9 @@ parseHookedBuildInfo                :: ByteString -> ParseResult src HookedBuild
 
 | step | where |
 |---|---|
-| quirk patching, UTF-8 repair, `cabal-version` scan | `Flat` |
-| bytes → fields | `latti-parsing` |
-| retype for `Cabal-syntax` | `Flat.Convert` |
+| quirk patching, UTF-8 repair, `cabal-version` scan, decoding to text | `Flat` |
+| text → fields | `latti-parsing` |
+| retype for `Cabal-syntax`, every text as its UTF-8 bytes | `Flat.Convert` |
 | pre-1.2 flat files → sections | `Flat.OldSyntax` |
 | header fields → `PackageDescription` | `Cabal-syntax`'s grammar |
 | sections → `[Stanza]` | `Flat.Sections` |

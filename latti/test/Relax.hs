@@ -32,7 +32,7 @@ import qualified Distribution.Types.VersionInterval as C
 import qualified Distribution.Version as C
 
 import Latti.Package
-import Latti.Package.Parse (Validation (..), parsePackage)
+import Latti.Package.Parse (Validation (..), readPackage)
 import Latti.Package.Solver (cabalVersionRange)
 import Latti.Relax
 
@@ -129,7 +129,7 @@ enumerated = leaves wide ++ pairs ++ triples
 -- | 'relaxDependencies' on a package: @build-depends@ in every block and
 -- @setup-depends@, for the packages named only, and no build tool.
 packageChecks :: IO Bool
-packageChecks = case parsePackage file of
+packageChecks = case readPackage file of
   Failure es -> do
     putStrLn ("FAIL the package does not read: " ++ show es)
     pure False
@@ -194,7 +194,7 @@ render r = case r of
 
 -- | A range read as the model reads one in @build-depends@.
 rangeOf :: BS.ByteString -> Maybe VersionRange
-rangeOf text = case parsePackage file of
+rangeOf text = case readPackage file of
   Success pkg
     | Just [Guarded _ c] <- packageLibrary pkg
     , [Dependency _ r _] <- buildDepends (componentBuildFields c) ->
@@ -216,7 +216,7 @@ printPinned tar lock = do
   index <- BL.readFile tar
   let wanted = Set.fromList [n ++ "/" ++ v ++ "/" ++ n ++ ".cabal" | (n, v) <- pins]
       files = Tar.foldEntries (entry wanted) [] (const []) (Tar.read index)
-      packages = [(path, parsePackage bytes) | (path, bytes) <- files]
+      packages = [(path, readPackage bytes) | (path, bytes) <- files]
   ranges <- fmap concat . traverse ranges' $ packages
   let rendered = Set.toList (Set.fromList (map render ranges))
   unless (all (\t -> fmap render (rangeOf (B8.pack t)) == Just t) rendered) $ do

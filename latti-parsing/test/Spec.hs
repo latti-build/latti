@@ -6,6 +6,9 @@
 -- also checked against the laws of exact printing ("ExactSpec"), which needs
 -- no reference.
 --
+-- The parser takes text, and the cases are bytes. A case whose bytes are
+-- not UTF-8 cannot be given to the parser: it is counted and left out.
+--
 -- The broader check is the differential test in @differential/@, which runs
 -- both implementations over a corpus of real cabal files and over fuzzed
 -- input, and checks the same laws on every input. This suite is the part that
@@ -14,21 +17,32 @@ module Main (main) where
 
 import Cases (Case (..), cases)
 import Control.Monad (unless)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as B8
+import Data.Char (isAsciiUpper, toLower)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import ExactSpec (exactFailures)
+import qualified Latti.Fields.Field as F
 import Latti.Fields.Parser (readFields')
+import Latti.Fields.Position (Position)
 import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-  bad <- concat <$> mapM run cases
+  let decoded = [(c, T.decodeUtf8' input) | c@(Case _ input _) <- cases]
+      texts = [(c, t) | (c, Right t) <- decoded]
+      notUtf8 = length decoded - length texts
+  bad <- concat <$> mapM (uncurry run) texts
   unless (null bad) $
-    putStrLn (show (length bad) ++ " of " ++ show (length cases) ++ " cases failed")
-  putStrLn (show (length cases - length bad) ++ " of " ++ show (length cases) ++ " reference cases passed")
-  exactBad <- exactFailures [input | Case _ input _ <- cases]
+    putStrLn (show (length bad) ++ " of " ++ show (length texts) ++ " cases failed")
+  putStrLn (show (length texts - length bad) ++ " of " ++ show (length texts) ++ " reference cases passed")
+  putStrLn (show notUtf8 ++ " cases are not UTF-8 and were left out")
+  exactBad <- exactFailures (map snd texts)
   unless (null bad && null exactBad) exitFailure
 
-run :: Case -> IO [String]
-run (Case label input expected)
+run :: Case -> T.Text -> IO [String]
+run (Case label input expected) text
   | actual == expected = pure []
   | otherwise = do
       putStrLn ("FAIL " ++ label)
@@ -37,6 +51,49 @@ run (Case label input expected)
       putStrLn ("  actual:   " ++ show actual)
       pure [label]
   where
-    actual = case readFields' input of
+    actual = case readFields' text of
       Left _ -> Nothing
-      Right (fs, ws) -> Just (show fs, map show ws)
+      Right (fs, ws)
+        | any upperName (concatMap F.fieldUniverse fs) -> Just ("a name with an upper-case ASCII letter", map show ws)
+        | otherwise -> Just (show (map field fs), map show ws)
+    upperName f = let F.Name _ n = F.fieldName f in T.any isAsciiUpper n
+
+-------------------------------------------------------------------------------
+-- The fields as the reference shows them
+--
+-- The expectations are what @Cabal-syntax@'s derived 'Show' instances print,
+-- with every text a @ByteString@. These types have the constructors of
+-- "Latti.Fields.Field" and bytes where it has text, so their derived
+-- instances print the same thing.
+-------------------------------------------------------------------------------
+
+data Field
+  = Field Name [FieldLine]
+  | Section Name [SectionArg] [Field]
+  deriving (Show)
+
+data Name = Name Position B.ByteString
+  deriving (Show)
+
+data FieldLine = FieldLine Position B.ByteString
+  deriving (Show)
+
+data SectionArg
+  = SecArgName Position B.ByteString
+  | SecArgStr Position B.ByteString
+  | SecArgOther Position B.ByteString
+  deriving (Show)
+
+field :: F.Field Position -> Field
+field f = case f of
+  F.Field n ls -> Field (name n) [FieldLine p (T.encodeUtf8 l) | F.FieldLine p l <- ls]
+  F.Section n as fs -> Section (name n) (map arg as) (map field fs)
+  where
+    -- The reference lower-cases each byte of a name read as Latin-1, and
+    -- this parser the letters A to Z only; the reference's rule applied to
+    -- our name gives the reference's name.
+    name (F.Name p t) = Name p (B8.map toLower (T.encodeUtf8 t))
+    arg a = case a of
+      F.SecArgName p t -> SecArgName p (T.encodeUtf8 t)
+      F.SecArgStr p t -> SecArgStr p (T.encodeUtf8 t)
+      F.SecArgOther p t -> SecArgOther p (T.encodeUtf8 t)

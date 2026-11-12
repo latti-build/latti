@@ -30,9 +30,9 @@ module Latti.Fields.Style
   , indentWidth
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes
 import Data.Foldable (toList)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
@@ -47,9 +47,9 @@ import Latti.Fields.Syntax
 
 -- | What is decided once per document.
 data Style = Style
-  { styleNewline :: !ByteString
+  { styleNewline :: !Text
   -- ^ the most frequent line ending; @\\n@ if the file has none
-  , styleIndentStep :: !ByteString
+  , styleIndentStep :: !Text
   -- ^ the most frequent child-minus-parent indentation; four spaces if none
   , styleNameCase :: !NameCase
   -- ^ 'TitleCase' if most field names start upper-case
@@ -77,7 +77,7 @@ data ValueShape
 -- | The style for a new file: LF, four spaces, names as given, multi-line
 -- values starting below the name.
 defaultStyle :: Style
-defaultStyle = Style (B8.pack "\n") (B8.pack "    ") AsGiven FirstLineBelow
+defaultStyle = Style (T.pack "\n") (T.pack "    ") AsGiven FirstLineBelow
 
 -- | Infer a document's style; anything the document does not show is taken
 -- from 'defaultStyle'.
@@ -85,7 +85,7 @@ inferStyle :: Document Token -> Style
 inferStyle doc =
   Style
     { styleNewline = mostFrequent (styleNewline defaultStyle) [tokenText t | t <- toList doc, tokenKind t == Newline]
-    , styleIndentStep = mostFrequent (styleIndentStep defaultStyle) (indentSteps B.empty doc)
+    , styleIndentStep = mostFrequent (styleIndentStep defaultStyle) (indentSteps T.empty doc)
     , styleNameCase = if upper > lower then TitleCase else AsGiven
     , styleValueShape = if inline > below then FirstLineInline else FirstLineBelow
     }
@@ -94,7 +94,7 @@ inferStyle doc =
     names = [tokenText (fieldItemName f) | ItemField f <- allItems]
     upper = length (filter (startsWith (`elem` ['A' .. 'Z'])) names)
     lower = length (filter (startsWith (`elem` ['a' .. 'z'])) names)
-    startsWith p n = maybe False (p . fst) (B8.uncons n)
+    startsWith p n = maybe False (p . fst) (T.uncons n)
     shapes = mapMaybe (fmap fst . multiLineShape) [f | ItemField f <- allItems]
     inline = length (filter (== FirstLineInline) shapes)
     below = length (filter (== FirstLineBelow) shapes)
@@ -102,13 +102,13 @@ inferStyle doc =
 -- | Every child-minus-parent indentation in a container, recursively, for
 -- children that start their own line and whose indentation extends their
 -- parent's.
-indentSteps :: Container c => ByteString -> c Token -> [ByteString]
+indentSteps :: Container c => Text -> c Token -> [Text]
 indentSteps parent c =
   concat
-    [ [ B.drop (B.length parent) ind
+    [ [ dropBytes (lengthBytes parent) ind
       | atStart
-      , parent `B.isPrefixOf` ind
-      , B.length ind > B.length parent
+      , parent `T.isPrefixOf` ind
+      , lengthBytes ind > lengthBytes parent
       ]
         ++ case i of
           ItemSection s -> indentSteps ind s
@@ -118,7 +118,7 @@ indentSteps parent c =
 
 -- | The most frequent element, the first seen winning a tie; the default if
 -- there are none.
-mostFrequent :: ByteString -> [ByteString] -> ByteString
+mostFrequent :: Text -> [Text] -> Text
 mostFrequent def xs = case sortOn (\(k, (n, firstSeen)) -> (negate n, firstSeen, k)) (Map.toList counts) of
   (k, _) : _ -> k
   [] -> def
@@ -132,11 +132,11 @@ mostFrequent def xs = case sortOn (\(k, (n, firstSeen)) -> (negate n, firstSeen,
 
 -- | What a new item copies from the items around it.
 data Local = Local
-  { localIndent :: !ByteString
+  { localIndent :: !Text
   -- ^ the indentation bytes for a new item
   , localAlign :: !(Maybe Int)
   -- ^ the column sibling fields align their values to, if they do
-  , localShape :: !(Maybe (ValueShape, ByteString))
+  , localShape :: !(Maybe (ValueShape, Text))
   -- ^ the shape of a sibling's multi-line value, and the indentation bytes
   -- of its continuation lines
   }
@@ -148,7 +148,7 @@ data Local = Local
 -- index, else the one before it, else the nearest. With no such sibling it is
 -- the container's own indentation plus the indentation step, or none at the
 -- top level.
-inferLocal :: Container c => Style -> Maybe ByteString -> Int -> c Token -> Local
+inferLocal :: Container c => Style -> Maybe Text -> Int -> c Token -> Local
 inferLocal style containerIndent k c =
   Local
     { localIndent = maybe fallback id (listToMaybe (map snd byDistance))
@@ -164,7 +164,7 @@ inferLocal style containerIndent k c =
     byDistance = sortOn fst [(distance j, ind) | (j, (True, ind)) <- zip [0 ..] (zip starts indents)]
     byDistance' = sortOn fst [(distance j, i) | (j, i) <- zip [0 ..] is]
     distance j = if j >= k then 2 * (j - k) else 2 * (k - j) - 1 :: Int
-    fallback = maybe B.empty (<> styleIndentStep style) containerIndent
+    fallback = maybe T.empty (<> styleIndentStep style) containerIndent
     fieldShape (ItemField f) = multiLineShape f
     fieldShape _ = Nothing
 
@@ -186,11 +186,11 @@ valueColumn :: FieldItem Token -> Maybe (Int, Bool)
 valueColumn f@(FieldItem ind name bc colon value) = case value of
   LayoutValue ts
     | firstLineInline f
-    , not (B.any (== 0x09) before) ->
-        Just (indentWidth before, B.length afterColon > 1 || not (null bc))
+    , not (elemByte 0x09 before) ->
+        Just (indentWidth before, lengthBytes afterColon > 1 || not (null bc))
     where
-      afterColon = B.concat [tokenText t | t <- takeWhile ((/= Line) . tokenKind) ts]
-      before = B.concat (map tokenText ind ++ [tokenText name] ++ map tokenText bc ++ [tokenText colon, afterColon])
+      afterColon = T.concat [tokenText t | t <- takeWhile ((/= Line) . tokenKind) ts]
+      before = T.concat (map tokenText ind ++ [tokenText name] ++ map tokenText bc ++ [tokenText colon, afterColon])
   _ -> Nothing
 
 -- | Whether a field's first value line is on the name's line.
@@ -203,14 +203,14 @@ firstLineInline f = case fieldItemValue f of
 
 -- | The indentation of each continuation line of a value: the space after
 -- the newline in front of each line but an inline first one.
-continuationIndents :: FieldItem Token -> [ByteString]
-continuationIndents f = [maybe B.empty tokenText (lineIndent l) | l <- ls, any ((== Line) . tokenKind) l]
+continuationIndents :: FieldItem Token -> [Text]
+continuationIndents f = [maybe T.empty tokenText (lineIndent l) | l <- ls, any ((== Line) . tokenKind) l]
   where
     (Gap _ ls _ _) = splitGap False False (toList (fieldItemValue f))
 
 -- | The shape of a multi-line layout value: where its first line is, and the
 -- indentation of its first continuation line.
-multiLineShape :: FieldItem Token -> Maybe (ValueShape, ByteString)
+multiLineShape :: FieldItem Token -> Maybe (ValueShape, Text)
 multiLineShape f@(FieldItem _ _ _ _ (LayoutValue _)) = case continuationIndents f of
   ind : _ : _ | not inline -> Just (FirstLineBelow, ind)
   ind : _ | inline -> Just (FirstLineInline, ind)
@@ -231,5 +231,5 @@ itemsAtLineStart c = zipWith starts [0 :: Int ..] (init gaps)
       | otherwise = hasNewline g
 
 -- | The indentation of each item of a container.
-itemIndents :: Container c => c Token -> [ByteString]
+itemIndents :: Container c => c Token -> [Text]
 itemIndents c = map itemIndent (nodes (blockOf c))

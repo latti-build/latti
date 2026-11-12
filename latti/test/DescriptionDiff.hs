@@ -19,6 +19,7 @@ import Control.Monad (forM_, unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Short as SBS
 import Data.IORef
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -51,7 +52,7 @@ import DesugarBuildTools (desugarBuildTools)
 import Latti.Lock (HackagePin (..), Lock (..), LockedPackage (..), LockedSource (..), parseLock, sha256)
 import Latti.Package
 import Latti.Package.Configure (ConfigureError (..), Validation (..))
-import Latti.Package.Parse (parsePackage)
+import Latti.Package.Parse (readPackage)
 import Latti.Package.Path (packagePath, searchDir, sourceFile)
 import Latti.PackageDescription
 
@@ -182,7 +183,7 @@ disagreements = ["DIFFERENT", "REFUSED BY THE MODEL", "NOT CONFIGURED BY THE MOD
 -- the model does not hold.
 compareFile :: [FlagAssignment] -> B.ByteString -> IO (String, [String], [String])
 compareFile extra bytes =
-    case (cabalResult, parsePackage modelBytes) of
+    case (cabalResult, readPackage modelBytes) of
         (Right gpd, Success pkg) -> do
             (v, d, fs) <- compareConfigured extra (desugarBuildTools gpd) pkg
             pure (if patched && v `notElem` disagreements then "patched by Cabal-syntax, then " ++ v else v, d, fs)
@@ -204,6 +205,9 @@ compareFile extra bytes =
     rule e
         | "is outside the package" `isInfixOf` e = ["refused by the model's path rule"]
         | "more than one " `isPrefixOf` e && " named " `isInfixOf` e = ["refused by the model: two components of a kind with one name"]
+        -- A file that is not UTF-8, which the model refuses by design
+        -- (DESIGN.md §14).
+        | ": not UTF-8" `isSuffixOf` e = ["refused by the model: not UTF-8"]
         | otherwise = []
 
 -- | The platforms and compilers configured for, whether every flag is the
@@ -490,7 +494,7 @@ respell = onComponents path mainIs bi
     mainIs p
         | null (getSymbolicPath p) = p
         | otherwise = either (const p) (unsafeMakeSymbolicPath . renderSourceFile) (sourceFile (bytes p))
-    bytes = toUTF8BS . getSymbolicPath
+    bytes = SBS.toShort . toUTF8BS . getSymbolicPath
     bi b =
         b
             { C.hsSourceDirs = nubPaths (map path (C.hsSourceDirs b))

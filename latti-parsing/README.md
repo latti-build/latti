@@ -13,9 +13,16 @@ The grammar is unchanged. `GRAMMAR.md` is the specification both
 implementations follow.
 
 ```haskell
-readFields  :: ByteString -> Either ParseError [Field Position]
-readFields' :: ByteString -> Either ParseError ([Field Position], [LexWarning])
+readFields  :: Text -> Either ParseError [Field Position]
+readFields' :: Text -> Either ParseError ([Field Position], [LexWarning])
 ```
+
+The input is `Text`, where `Cabal-syntax` takes a `ByteString`. A `Text` is
+UTF-8 by construction, so the parser cannot be handed bytes that are not, and
+nothing in it has a rule for them. Whoever reads the file decodes it:
+`Latti.Fields.Decode.decode` refuses bytes that are not UTF-8 and says where
+they start. Read the file as bytes and decode them; `Data.Text.IO` decodes in
+the locale's encoding and translates line endings.
 
 ## What changed
 
@@ -25,7 +32,7 @@ by the fact that the *parser* has to drive the *lexer's* mode when it reaches a
 field value.
 
 Here there is one pass. `Latti.Fields.Lexer` is a set of `flatparse`
-parsers over the raw bytes, and the grammar (`Latti.Fields.Grammar`, behind
+parsers over the bytes of the text, and the grammar (`Latti.Fields.Grammar`, behind
 `Latti.Fields.Parser`) calls them directly, so no token stream is ever
 materialised. Three things follow:
 
@@ -112,8 +119,11 @@ the slice of `flatparse` that the lexer and the parser use: the
 `FlatParse.Stateful` parser specialised to `ST`, and the two dozen combinators
 imported from it. It is a narrowed transcription of `flatparse-0.5.4.4` (© 2021
 András Kovács, MIT — see `LICENSE.flatparse`), and the semantics of every
-export are meant to be exactly those of the like-named `flatparse` export, down
-to the details the two callers rely on:
+export are meant to be exactly those of the like-named `flatparse` export, with
+one difference underneath: it reads a `Text`, walking an index into the text's
+array, where `flatparse` reads a `ByteString`, walking an address into a pinned
+buffer, and a slice of the input is a `Text` sharing that array. The details
+the two callers rely on are the same:
 
 * `<|>` backtracks the position *and* the `Int` state on failure, never on error;
 * `lookahead` rewinds the position but *keeps* the `Int` state;
@@ -127,24 +137,32 @@ constructed explicitly, which costs nothing after inlining.
 
 It is under 500 lines including the Haddocks, and it is not exposed: the module
 is `other-modules`, so it is an implementation detail rather than a second
-public parser-combinator API inside Cabal. Swapping it back for the real
-`flatparse` is a one-line change in each of the two importing modules.
+public parser-combinator API inside Cabal. The real `flatparse` cannot be
+swapped back in: it parses a `ByteString`.
 
-The parser therefore needs only GHC boot packages: `base`, `bytestring`,
-`array` for the line index behind error positions, and `binary` and
-`deepseq` for the instances `Position` carries over from `Cabal-syntax`. Building
-the identical source against real `flatparse` instead — the one-line swap in
-each module, plus the dependency — parses the benchmark corpus in the same
-time, to within the measurement noise on this machine, and allocates 0.3%
-*more* (102.98 MB against 102.69 MB over 100 runs of the 200-file corpus).
-Allocation is deterministic, so that figure is exact; the vendored module is
-not paying for itself in speed, but it is not costing anything either.
+The parser therefore needs only GHC boot packages: `base`, `text`,
+`bytestring`, `array` for the line index behind error positions, and `binary`
+and `deepseq` for the instances `Position` carries over from `Cabal-syntax`.
 
 ## Is it the same parser?
 
+It differs from `Cabal-syntax`'s in two ways, both on purpose (`DESIGN.md`
+§14), and in nothing else:
+
+* **It reads text.** Bytes that are not UTF-8 cannot be given to it.
+  `Cabal-syntax`'s field parser takes them and passes them through.
+* **A name is lower-cased in the letters `A` to `Z` only.** `Cabal-syntax`
+  lower-cases each byte read as Latin-1, which breaks a character outside
+  ASCII apart. The two agree on every ASCII name, and no field or section
+  name on Hackage has anything else (7,735,857 names, index of 2026-11-09).
+
 `differential/` runs both implementations side by side and compares the parsed
 fields and the warning lists exactly (via `Show`, which is derived and identical
-on both sides). The reference is `Cabal-syntax` from Hackage, at whichever
+on both sides). The reference gets the UTF-8 bytes of the text this parser
+gets. An input that is not UTF-8 is repaired first, each byte that starts no
+well-formed sequence becoming U+FFFD, and both get the repaired input. This
+parser's names are compared through the reference's lower-casing, and are
+checked to have no upper-case ASCII letter left. The reference is `Cabal-syntax` from Hackage, at whichever
 version the `differential` project resolves: its `cabal.project` does not pin
 one. The second corpus is a checkout of the cabal repository next to this one:
 
@@ -156,16 +174,18 @@ one. The second corpus is a checkout of the cabal repository next to this one:
 ```console
 $ cd differential
 
-# Every version of every package ever published to Hackage (index of 2026-10-12).
+# Every version of every package ever published to Hackage (index of 2026-11-09).
 $ cabal run differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar
-checked 201135 entries, 0 disagreements
+checked 202247 entries, 0 disagreements
+  not UTF-8, compared after repair: nat/0.1/nat.cabal
 
 # Every .cabal/.project in the cabal repository, including its ParserTests
 # directories of deliberately broken and warning-provoking files.
 $ cabal run differential -- ../../cabal
-checking 1363 files
+checking 11212 files
 
-same: 1363
+not UTF-8, compared after repair: 8
+same: 11212
 
 # Random bytes over an alphabet chosen to hit the lexical corners.
 $ cabal run differential -- --fuzz 200000
@@ -173,25 +193,33 @@ fuzzed 200000 inputs, 0 disagreements
 
 # Random line-structured inputs, to reach the grammar and not just the lexer.
 $ cabal run differential -- --fuzz-lines 500000
-  accepted: 50566
-  accepted+warnings: 36108
-  rejected: 413326
+  accepted: 50060
+  accepted+warnings: 23546
+  accepted+warnings, not UTF-8 and repaired: 12562
+  accepted, not UTF-8 and repaired: 506
+  rejected: 280179
+  rejected, not UTF-8 and repaired: 133147
 fuzzed 500000 inputs, 0 disagreements
 ```
 
-The `--tar` corpus is the strongest of these: 201,135 real `.cabal` files
-(index of 2026-10-12),
+The `--tar` corpus is the strongest of these: 202,247 real `.cabal` files
+(index of 2026-11-09),
 spanning every quirk two decades of Hackage has accumulated. The byte fuzzer
 covers what real files do not — braces, quoted strings and their escapes, both
 halves of a UTF-8 non-breaking space, tabs, all three line terminators, and a
 control byte no rule accepts — and about 80% of its inputs are rejected by both
-implementations, so it exercises the error paths too.
+implementations, so it exercises the error paths too. It makes bytes, not
+text: nine in ten of its random-byte inputs are not UTF-8, and are compared
+after repair.
 
 `test/Cases.hs` is a golden suite, run by `test/Spec.hs` without the reference
 installed; `differential/gen/Gen.hs` generates it from `Cabal-syntax`. 37 of
 its 293 cases are a hand-written list of awkward inputs; the other 256 are one
 per byte value, each putting that byte between two name characters at the
-start of a line in section context.
+start of a line in section context. 131 of the 293 are not UTF-8, a lone byte
+above 0x7F among name characters, and cannot be given to a parser of text:
+the suite runs the other 162 and says how many it left out. The characters
+outside ASCII are therefore not enumerated yet (`PLAN.md`).
 
 Those 256 cases exist because a byte missing from a character class changes
 the parse only where that byte sits in a name. Without `\+` in Alex's
@@ -204,25 +232,28 @@ is to enumerate it.
 
 ## Is it faster?
 
-On the 200 largest `.cabal` files in the cabal repository (375 KB), building the
-full `[Field Position]`:
+On the 200 largest `.cabal` files under a checkout of the cabal repository
+(1.98 MB), building the full `[Field Position]`:
 
 ```
-Cabal-syntax (alex + parsec)   7.8 ms
-latti-parsing (flatparse)      7.2 ms
+Cabal-syntax (alex + parsec)        26.3 ms
+latti-parsing (flatparse)           17.4 ms
+decoding the bytes to text first     0.13 ms
 ```
 
-About the same. Most of the time is the tree: `readFields` parses the whole
-file into the lossless tree below, about a hundred thousand tokens for this
-corpus where the fields alone are a third of that, and then projects the
-fields out of it. The parse is 5.3 ms of the 7.2 and the projection the
-rest.
+A third faster. Most of the time is the tree: `readFields` parses the whole
+file into the lossless tree below, which holds every token where the fields
+alone are a third of them, and then projects the fields out of it. The parse
+is 16.8 ms of the 17.4 and the projection the rest.
 
-The numbers above are one run, back to back, on a machine with a load
-average of 4; the run-to-run noise is about 10%. Against `Cabal-syntax` 3.18.1.0 from
-Hackage, on the same 200 files with a load average of 3, one run gives
-7.5 ms for `Cabal-syntax` and 7.3 ms here, and other runs under that load
-scatter by a third. Reproduce with
+Reading text costs little against reading bytes. The same parser over a
+`ByteString` executes 1.8% fewer instructions on this corpus (214.0 against
+218.0 million a pass), and the time spent in the garbage collector is the
+same, with the text's array pinned or not. Decoding is under 1% of the parse.
+
+The times are from one core the benchmark was pinned to, on a machine with a
+load average of 3: four runs of the three `latti-parsing` benchmarks agree to
+within 1%, and one run of `Cabal-syntax` and of decoding. Reproduce with
 `cd differential && cabal run bench -- ../../cabal`.
 
 ## Exact printing
@@ -307,9 +338,9 @@ parse, `readFields` adds the projection, and rendering the tree back costs
 about as much again:
 
 ```
-parseDocument               5.3 ms
-readFields                  7.2 ms
-parseDocument + render      8.3 ms
+parseDocument               16.8 ms
+readFields                  17.4 ms
+parseDocument + render      21.0 ms
 ```
 
 ## Above the field layer

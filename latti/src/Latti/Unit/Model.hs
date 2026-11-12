@@ -161,9 +161,11 @@ componentsWith more pkgid profile scope cp =
 searchDirs :: [FilePath] -> [SearchDir]
 searchDirs = map dir
   where
-    dir path = case Model.searchDir (B8.pack path) of
+    dir path = case Model.searchDir written of
         Right d -> d
-        Left _ -> SystemDir (SBS.toShort (B8.pack path))
+        Left _ -> SystemDir written
+      where
+        written = SBS.toShort (B8.pack path)
 
 build :: PackageId -> BuildFields -> Build
 build pkgid fs =

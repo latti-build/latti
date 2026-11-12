@@ -75,9 +75,12 @@ module Latti.Fields.Lexer
 
 import Control.Monad.ST (runST)
 import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
 import Data.Foldable (traverse_)
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.Word (Word8)
+import Latti.Fields.Bytes (byteAt)
 import Latti.Fields.FlatParse
 import Latti.Fields.Position (Position)
 import Latti.Fields.Syntax (Kind (..), Token (..))
@@ -95,11 +98,11 @@ data Lexeme
     -- possibly none. Emitted in the modes that start a line in a layout
     -- context; the parser decides whether the line continues the current
     -- element
-    LIndent !Int !B.ByteString
+    LIndent !Int !Text
   | -- | end of input
     LEOF
   | -- | unrecognised input; carries the rest of the stream
-    LLexicalError !B.ByteString
+    LLexicalError !Text
   deriving (Eq, Show)
 
 -- | A human-readable description of a lexeme, used in parse errors. Worded
@@ -107,10 +110,10 @@ data Lexeme
 describeLexeme :: Lexeme -> String
 describeLexeme l = case l of
   LToken (Token k s) -> case k of
-    Name -> "symbol " ++ show s
-    ArgName -> "symbol " ++ show s
-    ArgString -> "string " ++ show (B.drop 1 (B.take (B.length s - 1) s))
-    ArgOther -> "operator " ++ show s
+    Name -> "symbol " ++ show (bytes s)
+    ArgName -> "symbol " ++ show (bytes s)
+    ArgString -> "string " ++ show (B.drop 1 (B.take (B.length (bytes s) - 1) (bytes s)))
+    ArgOther -> "operator " ++ show (bytes s)
     Line -> "field content"
     Colon -> "\":\""
     OpenBrace -> "\"{\""
@@ -122,8 +125,11 @@ describeLexeme l = case l of
   LIndent _ _ -> "new line"
   LEOF -> "end of file"
   LLexicalError is
-    | B.null is -> "character in input"
-    | otherwise -> "character in input " ++ show (B8.head is)
+    | T.null is -> "character in input"
+    | otherwise -> "character in input " ++ show (toEnum (fromIntegral (byteAt is 0)) :: Char)
+  where
+    -- The messages quote the input as @Cabal-syntax@ does: as bytes.
+    bytes = T.encodeUtf8
 
 -------------------------------------------------------------------------------
 -- Warnings
@@ -403,8 +409,8 @@ leadingWhitespace = go 0 0
 -- | A token of the given kind from the bytes a parser consumes.
 token :: Kind -> P s e a -> P s e Lexeme
 token k p = do
-  bs <- byteStringOf p
-  pure (LToken (Token k bs))
+  t <- textOf p
+  pure (LToken (Token k t))
 {-# INLINE token #-}
 
 -- | A newline token, switching to the given mode.
@@ -461,8 +467,8 @@ lexBolSection = do
     | marker && n > 0 -> token Space (skip n)
     | marker ->
         branch (lookahead dashDash) (token Comment (dashDash >> skipCommentBody)) $
-          branch (word8 lbrace) (pure (LToken (Token OpenBrace (B8.pack "{")))) $
-            (word8 rbrace >> pure (LToken (Token CloseBrace (B8.pack "}"))))
+          branch (word8 lbrace) (pure (LToken (Token OpenBrace (T.singleton '{')))) $
+            (word8 rbrace >> pure (LToken (Token CloseBrace (T.singleton '}'))))
     | otherwise -> indentOrBlank InSection
 
 -- | Whether a comment or, if asked, a brace starts here.
@@ -513,16 +519,16 @@ indentOrBlank mode = do
         eof
         (if len > 0 then setPos start >> token Space (skip len) else pure LEOF)
         ( do
-            ws <- unsafeSpanToByteString' start len
+            ws <- unsafeSpanToText' start len
             setMode mode
             pure (LIndent (len - nbsp) ws)
         )
     )
 
 -- | The bytes from a position, of a given length. Consumes nothing.
-unsafeSpanToByteString' :: Pos -> Int -> P s e B.ByteString
-unsafeSpanToByteString' (Pos p) len = unsafeSpanToByteString (Span (Pos p) (Pos (p - len)))
-{-# INLINE unsafeSpanToByteString' #-}
+unsafeSpanToText' :: Pos -> Int -> P s e Text
+unsafeSpanToText' (Pos p) len = unsafeSpanToText (Span (Pos p) (Pos (p - len)))
+{-# INLINE unsafeSpanToText' #-}
 
 -- | Mid-line in section context.
 --
@@ -586,9 +592,9 @@ lexString = do
   start <- getPos
   word8 quote
   end <- spine Nothing
-  bs <- unsafeSpanToByteString (Span start end)
+  t <- unsafeSpanToText (Span start end)
   setPos end
-  pure (LToken (Token ArgString bs))
+  pure (LToken (Token ArgString t))
   where
     -- 'Pos' counts backwards from the end of the input, so moving forward in
     -- the buffer means subtracting.
@@ -701,10 +707,10 @@ lexicalError start = do
 -- LToken (Token Name "bar")
 -- LEOF
 ltest :: Mode -> String -> IO ()
-ltest mode s = traverse_ print (lexAll mode (B8.pack s))
+ltest mode s = traverse_ print (lexAll mode (T.pack s))
 
 -- | Run the lexer over a whole input from a given start mode, for 'ltest'.
-lexAll :: Mode -> B.ByteString -> [Lexeme]
+lexAll :: Mode -> Text -> [Lexeme]
 lexAll mode input = runST $ do
   result <- runParserST (go id) () (fromEnum mode) input
   pure $ case result of

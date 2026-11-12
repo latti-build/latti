@@ -18,10 +18,11 @@ module Latti.Package.Condition
   ) where
 
 import Control.Applicative (Alternative (..))
-import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
+import Data.Text (Text)
+import qualified Data.Text as T
 
+import Latti.Fields.Bytes (lowerAscii, shortBytes)
 import Latti.Fields.Field (SectionArg (..))
 import Latti.Package
 import Latti.Package.Value (versionValue)
@@ -30,7 +31,7 @@ import Latti.Package.Value (versionValue)
 parseCondition :: [SectionArg ann] -> Either String Condition
 parseCondition args = case unP (condition <* end) args of
   Just (c, _) -> Right c
-  Nothing -> Left ("malformed condition: " ++ unwords (map (B8.unpack . bytes) args))
+  Nothing -> Left ("malformed condition: " ++ unwords (map (T.unpack . bytes) args))
   where
     bytes (SecArgName _ b) = b
     bytes (SecArgStr _ b) = b
@@ -58,23 +59,23 @@ end = P $ \case
   [] -> Just ((), [])
   _ -> Nothing
 
-keyword :: B.ByteString -> P ann ()
+keyword :: Text -> P ann ()
 keyword w = P $ \case
   SecArgName _ w' : ts | w == w' -> Just ((), ts)
   _ -> Nothing
 
-operator :: B.ByteString -> P ann ()
+operator :: Text -> P ann ()
 operator o = P $ \case
   SecArgOther _ o' : ts | o == o' -> Just ((), ts)
   _ -> Nothing
 
-identifier :: P ann B.ByteString
+identifier :: P ann Text
 identifier = P $ \case
   SecArgName _ bs : ts -> Just (bs, ts)
   _ -> Nothing
 
 -- | A name that one of these parsers reads whole.
-valueOf :: (B.ByteString -> Maybe a) -> P ann a
+valueOf :: (Text -> Maybe a) -> P ann a
 valueOf f = P $ \case
   SecArgName _ bs : ts | Just a <- f bs -> Just (a, ts)
   _ -> Nothing
@@ -99,7 +100,7 @@ condition = disjunction
         <|> (Not <$ operator "!" <*> atom)
         <|> (OS . operatingSystem <$ keyword "os" <*> parens identifier)
         <|> (Arch . architecture <$ keyword "arch" <*> parens identifier)
-        <|> (Flag . FlagName . SBS.toShort . lower <$ keyword "flag" <*> parens identifier)
+        <|> (Flag . FlagName . shortBytes . lowerAscii <$ keyword "flag" <*> parens identifier)
         <|> (keyword "impl" *> parens (Impl . compiler <$> identifier <*> (versionRange <|> pure AnyVersion)))
 
 -- | A version range as the field layer splits it: operators and
@@ -119,7 +120,7 @@ versionRange = union
         <|> foldr (\(sym, f) rest -> (f <$ operator sym <*> valueOf versionValue) <|> rest) empty comparisons
 
     -- @1.2.@, the version before the star.
-    dotted bs = case B8.unsnoc bs of
+    dotted bs = case T.unsnoc bs of
       Just (v, '.') -> versionValue v
       _ -> Nothing
 
@@ -132,12 +133,9 @@ versionRange = union
       , ("==", ThisVersion)
       ]
 
-lower :: B.ByteString -> B.ByteString
-lower = B8.map (\c -> if c >= 'A' && c <= 'Z' then toEnum (fromEnum c + 32) else c)
-
 -- | An operating system as cabal names it: its known names and their
 -- aliases in lower case, and any other name as written.
-operatingSystem :: B.ByteString -> SBS.ShortByteString
+operatingSystem :: Text -> SBS.ShortByteString
 operatingSystem = known (aliases ++ [(n, n) | n <- names])
   where
     names = ["linux", "windows", "osx", "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "aix", "hpux", "irix", "halvm", "hurd", "ios", "android", "ghcjs", "wasi", "haiku"]
@@ -152,15 +150,15 @@ operatingSystem = known (aliases ++ [(n, n) | n <- names])
       ]
 
 -- | An architecture as cabal names it. It has no aliases in a condition.
-architecture :: B.ByteString -> SBS.ShortByteString
+architecture :: Text -> SBS.ShortByteString
 architecture = known [(n, n) | n <- names]
   where
     names = ["i386", "x86_64", "ppc", "ppc64", "ppc64le", "sparc", "sparc64", "arm", "aarch64", "mips", "sh", "ia64", "s390", "s390x", "alpha", "hppa", "rs6000", "m68k", "vax", "riscv64", "loongarch64", "javascript", "wasm32"]
 
-compiler :: B.ByteString -> SBS.ShortByteString
+compiler :: Text -> SBS.ShortByteString
 compiler = known [(n, n) | n <- names]
   where
     names = ["ghc", "ghcjs", "nhc98", "yhc", "hugs", "hbc", "helium", "jhc", "lhc", "uhc", "eta", "mhs"]
 
-known :: [(B.ByteString, B.ByteString)] -> B.ByteString -> SBS.ShortByteString
-known table name = SBS.toShort (maybe name id (lookup (lower name) table))
+known :: [(Text, Text)] -> Text -> SBS.ShortByteString
+known table name = shortBytes (maybe name id (lookup (lowerAscii name) table))

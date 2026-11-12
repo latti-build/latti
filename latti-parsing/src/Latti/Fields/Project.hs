@@ -25,7 +25,8 @@ module Latti.Fields.Project
   ( projectFields
   ) where
 
-import qualified Data.ByteString as B
+import Data.Text (Text)
+import Latti.Fields.Bytes (countByte, elemByte, lengthBytes)
 import Latti.Fields.Field (Field (..), FieldLine (..), SectionArg (..), mkName, nameAnn)
 import Latti.Fields.Lexer (LexWarning (..), LexWarningType (..))
 import Latti.Fields.Position (Position (..), positionCol)
@@ -171,7 +172,7 @@ tokens !o !st ts = case ts of
 -------------------------------------------------------------------------------
 
 advance :: Int -> Token -> Int
-advance o t = o + B.length (tokenText t)
+advance o t = o + lengthBytes (tokenText t)
 {-# INLINE advance #-}
 
 -- | A trivia token, or a brace, which the start-of-line rules may take.
@@ -238,8 +239,8 @@ indentation st = case stPending st of
   Nothing -> st
   Just (o, t) ->
     let text = tokenText t
-        nbsp = B.count 0xC2 text
-        withTab = if B.elem 0x09 text then warn LexWarningTab o st else st
+        nbsp = countByte 0xC2 text
+        withTab = if elemByte 0x09 text then warn LexWarningTab o st else st
         withNbsp = if nbsp > 0 then warn LexWarningNBSP o withTab else withTab
      in withNbsp {stCorrection = nbsp}
 
@@ -252,8 +253,8 @@ commit st = case stProvisional st of
   [] -> st
   ps -> st {stWarnings = ps ++ stWarnings st, stProvisional = []}
 
-hasNbsp :: B.ByteString -> Bool
-hasNbsp = B.elem 0xC2
+hasNbsp :: Text -> Bool
+hasNbsp = elemByte 0xC2
 
 -------------------------------------------------------------------------------
 -- Indentation

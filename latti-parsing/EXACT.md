@@ -116,7 +116,7 @@ sequence with the syntax tokens, as a child of the node that spans it:
 ```haskell
 data Token = Token
   { tokenKind :: !Kind
-  , tokenText :: !ByteString  -- the token's exact source bytes
+  , tokenText :: !Text  -- the token's exact source text
   }
 ```
 
@@ -125,7 +125,7 @@ lists its fields in source order, and the derived `Foldable` visits tokens
 in source order, so:
 
 ```haskell
-render = B.concat . map tokenText . toList
+render = T.concat . map tokenText . toList
 ```
 
 `render` concatenates rather than going through a `Builder`: most tokens
@@ -210,7 +210,7 @@ present, is its first.
 ```haskell
 -- Latti.Fields.Syntax
 
-data Token = Token { tokenKind :: !Kind, tokenText :: !ByteString }
+data Token = Token { tokenKind :: !Kind, tokenText :: !Text }
 
 data Kind
   -- syntax
@@ -311,13 +311,13 @@ returns:
 
 ```haskell
 -- Latti.Fields.Parser
-parseDocument :: ByteString -> Either ParseError (Document Token)
-readFields    :: ByteString -> Either ParseError [Field Position]
-readFields'   :: ByteString -> Either ParseError ([Field Position], [LexWarning])
+parseDocument :: Text -> Either ParseError (Document Token)
+readFields    :: Text -> Either ParseError [Field Position]
+readFields'   :: Text -> Either ParseError ([Field Position], [LexWarning])
 
 -- Latti.Fields.Syntax
-render       :: Document Token -> ByteString
-renderTokens :: Foldable t => t Token -> ByteString
+render       :: Document Token -> Text
+renderTokens :: Foldable t => t Token -> Text
 ```
 
 `parseDocument` is the grammar's output. `readFields'` is a projection of it
@@ -340,7 +340,7 @@ has the tree already:
 documentFields :: Document Token -> [Field ()]
 itemField      :: Item Token -> Field ()
 itemName       :: Item Token -> FieldName    -- lower-cased exactly as mkName does
-itemIndent     :: Item Token -> ByteString   -- the Space in front of the name, or nothing
+itemIndent     :: Item Token -> Text   -- the Space in front of the name, or nothing
 argSectionArg  :: Token -> SectionArg ()     -- ArgString loses its quotes
 ```
 
@@ -372,7 +372,7 @@ trivia         :: (Container c, Applicative f) => (ann -> f ann) -> c ann -> f (
 -- Direct children only, matched by name (case-insensitive, as mkName) and,
 -- for sections, by the projected argument bytes (quotes stripped).
 fieldsNamed    :: (Container c, Applicative f) => FieldName -> (FieldItem Token -> f (FieldItem Token)) -> c Token -> f (c Token)
-sectionsNamed  :: (Container c, Applicative f) => FieldName -> [ByteString] -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
+sectionsNamed  :: (Container c, Applicative f) => FieldName -> [Text] -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
 sectionsWhere  :: (Container c, Applicative f) => (SectionItem Token -> Bool) -> (SectionItem Token -> f (SectionItem Token)) -> c Token -> f (c Token)
 
 -- Tokens.
@@ -382,7 +382,7 @@ sectionNameToken :: Functor f => (ann -> f ann) -> SectionItem ann -> f (Section
 valueLines       :: Applicative f => (Token -> f Token) -> FieldItem Token -> f (FieldItem Token)   -- the Line tokens
 valueLineAt      :: Applicative f => Int -> (Token -> f Token) -> FieldItem Token -> f (FieldItem Token)
 sectionArgs      :: Applicative f => (Token -> f Token) -> SectionItem Token -> f (SectionItem Token) -- the argument tokens
-text             :: Functor f => (ByteString -> f ByteString) -> Token -> f Token
+text             :: Functor f => (Text -> f Text) -> Token -> f Token
 kind             :: Functor f => (Kind -> f Kind) -> Token -> f Token
 
 -- The three helpers Lattice needs without depending on lens. Effectful
@@ -443,11 +443,11 @@ supplies it.
 
 ```haskell
 data NewItem
-  = NewField FieldName [ByteString]        -- name, value lines
+  = NewField FieldName [Text]        -- name, value lines
   | NewSection FieldName [NewArg] [NewItem]
-  | Commented [ByteString] NewItem         -- comment lines above, without "-- "
+  | Commented [Text] NewItem         -- comment lines above, without "-- "
 
-data NewArg = NewArg Kind ByteString       -- ArgName, ArgString or ArgOther; ArgString: unquoted, escapes not interpreted
+data NewArg = NewArg Kind Text       -- ArgName, ArgString or ArgOther; ArgString: unquoted, escapes not interpreted
 
 data Placement
   = First
@@ -542,9 +542,9 @@ lines around it:
 ### Lines in a field value
 
 ```haskell
-setValueLines    :: Style -> [ByteString] -> FieldItem Token -> Either EditError (FieldItem Token)
-insertValueLine  :: Style -> Int -> ByteString -> FieldItem Token -> Either EditError (FieldItem Token)
-deleteValueLines :: (ByteString -> Bool) -> FieldItem Token -> FieldItem Token
+setValueLines    :: Style -> [Text] -> FieldItem Token -> Either EditError (FieldItem Token)
+insertValueLine  :: Style -> Int -> Text -> FieldItem Token -> Either EditError (FieldItem Token)
+deleteValueLines :: (Text -> Bool) -> FieldItem Token -> FieldItem Token
 ```
 
 `setValueLines` replaces the whole value:
@@ -612,8 +612,8 @@ that edits use. One code path then decides what Lattice's output looks like:
 ```haskell
 -- Latti.Fields.Style
 data Style = Style
-  { styleNewline    :: !ByteString  -- most frequent line ending; "\n" if the file has none
-  , styleIndentStep :: !ByteString  -- most frequent child-minus-parent indentation; four spaces if none
+  { styleNewline    :: !Text  -- most frequent line ending; "\n" if the file has none
+  , styleIndentStep :: !Text  -- most frequent child-minus-parent indentation; four spaces if none
   , styleNameCase   :: !NameCase    -- TitleCase if most field names start upper-case
   , styleValueShape :: !ValueShape  -- for multi-line values when no sibling shows one
   }
@@ -626,11 +626,11 @@ defaultStyle :: Style    -- for newDocument: LF, four spaces, AsGiven, FirstLine
 
 -- What one container shows: decided per edit, exported for tests and callers.
 data Local = Local
-  { localIndent :: !ByteString                       -- for a new item
+  { localIndent :: !Text                       -- for a new item
   , localAlign  :: !(Maybe Int)                      -- the column siblings align values to
-  , localShape  :: !(Maybe (ValueShape, ByteString)) -- a sibling's multi-line value
+  , localShape  :: !(Maybe (ValueShape, Text)) -- a sibling's multi-line value
   }
-inferLocal :: Container c => Style -> Maybe ByteString -> Int -> c Token -> Local
+inferLocal :: Container c => Style -> Maybe Text -> Int -> c Token -> Local
 ```
 
 `Style` holds what is decided once per document. Each edit decides the rest
@@ -697,11 +697,11 @@ data EditError
   | ResultDiffers                -- it parses, but not to the structure the edit built
 
 -- | Render and verify.
-checkedRender :: Document Token -> Either EditError ByteString
+checkedRender :: Document Token -> Either EditError Text
 
 -- | Parse, edit, verify.
 editDocument :: (Document Token -> Either EditError (Document Token))
-             -> ByteString -> Either EditError ByteString
+             -> Text -> Either EditError Text
 ```
 
 `checkedRender d` renders `normalise d`, parses the result again, and requires
@@ -778,7 +778,7 @@ deleteItems ((== "build-depends") . itemName)
 **Composing: add a line to a field, creating the field if there is none.**
 
 ```haskell
-addLine :: Style -> FieldName -> ByteString -> SectionItem Token
+addLine :: Style -> FieldName -> Text -> SectionItem Token
         -> Either EditError (SectionItem Token)
 addLine s name line sec
   | null (L.toListOf (L.fieldsNamed name) sec) =
@@ -786,7 +786,7 @@ addLine s name line sec
   | otherwise =
       L.fieldsNamed name (insertValueLine s maxBound line) sec  -- the index is clamped
 
-example :: ByteString -> Either EditError ByteString
+example :: Text -> Either EditError Text
 example = editDocument $ \doc ->
   L.sectionsNamed "library" [] (addLine (inferStyle doc) "exposed-modules" "Foo.Baz") doc
 ```
@@ -1009,7 +1009,7 @@ data Pred
   = At Int                     -- [i]: the i-th of the step's items, zero-based, in document order
   | AtLast                     -- [last()]
   | Has Path                   -- [path]: the path, from the item, yields something
-  | Args [ByteString]          -- [args(…)]: a section whose projected arguments are exactly these
+  | Args [Text]          -- [args(…)]: a section whose projected arguments are exactly these
   | Where (Item Token -> Bool) -- the escape hatch; prints as [?]
 
 select     :: Path -> Document Token -> [Cursor]
@@ -1140,7 +1140,7 @@ Add a line to a field, creating the field if there is none, in every
 `library` section, through cursors:
 
 ```haskell
-addLine :: Style -> FieldName -> ByteString -> Document Token -> Either EditError (Document Token)
+addLine :: Style -> FieldName -> Text -> Document Token -> Either EditError (Document Token)
 addLine s name line = go 0
   where
     libraries i = Path [Step Child (SectionNamed "library") [Args [], At i]]

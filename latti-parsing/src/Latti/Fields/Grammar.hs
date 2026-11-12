@@ -51,8 +51,10 @@ module Latti.Fields.Grammar
   ) where
 
 import Control.Monad.ST (runST)
-import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes (lengthBytes, prefixBytes)
 import Latti.Fields.FlatParse
 import Latti.Fields.Lexer
 import Latti.Fields.LineMap (mkLineMap, offsetToPosition)
@@ -93,10 +95,10 @@ instance Show ParseError where
 data PErr = PErr !Pos String String
 
 -- | Describe the input at the point of failure, for the error message.
-describeInput :: B.ByteString -> String
+describeInput :: Text -> String
 describeInput rest
-  | B.null rest = "end of file"
-  | otherwise = show (B8.unpack (B8.takeWhile (/= '\n') (B.take 20 rest)))
+  | T.null rest = "end of file"
+  | otherwise = show (B8.unpack (B8.takeWhile (/= '\n') (prefixBytes 20 rest)))
 
 -------------------------------------------------------------------------------
 -- Parser plumbing
@@ -144,7 +146,7 @@ tokKind k = tokenWith $ \case LToken t | tokenKind t == k -> Just t; _ -> Nothin
 tokIndent :: Parser s ([Token], [Token], Int)
 tokIndent = do
   (ts, (w, ws)) <- tokenWith $ \case LIndent w ws -> Just (w, ws); _ -> Nothing
-  pure (ts, [Token Space ws | not (B.null ws)], w)
+  pure (ts, [Token Space ws | not (T.null ws)], w)
 
 tokColon :: Parser s ([Token], Token)
 tokColon = tokKind Colon
@@ -358,7 +360,7 @@ eofP = do
 -------------------------------------------------------------------------------
 
 -- | Parse a file into a document that 'render's back to the same bytes.
-parseDocument :: B.ByteString -> Either ParseError (Document Token)
+parseDocument :: Text -> Either ParseError (Document Token)
 parseDocument input0 = runST $ do
   result <- runParserST cabalStyleFile () initialState input
   pure $ case result of
@@ -375,7 +377,7 @@ parseDocument input0 = runST $ do
     -- Dropping the BOM up front is the same thing, and keeps every offset in
     -- the parser relative to one buffer; the mark is the document's first
     -- token.
-    hasBom = "\xef\xbb\xbf" `B.isPrefixOf` input0
-    input = if hasBom then B.drop 3 input0 else input0
-    bom = [Trivia (Token Bom (B.take 3 input0)) | hasBom]
-    len = B.length input
+    hasBom = T.singleton '\xFEFF' `T.isPrefixOf` input0
+    input = if hasBom then T.drop 1 input0 else input0
+    bom = [Trivia (Token Bom (T.take 1 input0)) | hasBom]
+    len = lengthBytes input

@@ -1,7 +1,9 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The value syntax of the model's fields, read from the bytes.
+-- | The value syntax of the model's fields, read from the bytes of the
+-- text: a value is read by offset into its UTF-8, and what is kept of it
+-- is copied out as bytes, which is what the model holds.
 --
 -- Each parser takes what any @cabal-version@ allows: a file is not
 -- refused for a construct newer than the version it declares, which
@@ -30,28 +32,29 @@ module Latti.Package.Value
   , trimmed
   ) where
 
-import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
-import qualified Data.ByteString.Unsafe as BU
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.Char (ord)
 import qualified Data.Set as Set
+import Data.Text (Text)
+import qualified Data.Text as T
 import Data.Word (Word8)
 
+import Latti.Fields.Bytes (allByte, byteAt, isPrefixAt, lengthBytes, lowerAscii, shortBytes, shortSlice, sliceBytes)
 import Latti.Package
 
 -- | The outcome of one parser: nothing, or a value and the offset after it.
 data R a = No | Yes !Int a
 
 -- | The byte at an offset, or NUL past the end, which is in no class below.
-at :: B.ByteString -> Int -> Word8
+at :: Text -> Int -> Word8
 at s i
-  | i < B.length s = BU.unsafeIndex s i
+  | i < lengthBytes s = byteAt s i
   | otherwise = 0
 {-# INLINE at #-}
 
-spaces :: B.ByteString -> Int -> Int
+spaces :: Text -> Int -> Int
 spaces s = go
   where
     go !i
@@ -66,30 +69,32 @@ isDigit8 c = c >= 48 && c <= 57
 -- | Whether a no-break space, which is white space to cabal, is at an
 -- offset: the one character outside ASCII that published files have
 -- between the elements of a list.
-nbsp :: B.ByteString -> Int -> Bool
+nbsp :: Text -> Int -> Bool
 nbsp s i = at s i == 0xC2 && at s (i + 1) == 0xA0
 
 -- | Whether a letter or a digit is at an offset. A byte outside ASCII is
 -- part of a letter or a digit cabal would take, the no-break space apart.
-alphaNum :: B.ByteString -> Int -> Bool
+alphaNum :: Text -> Int -> Bool
 alphaNum s i = isDigit8 c || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 128 && not (nbsp s i))
   where
     c = at s i
 
-slice :: B.ByteString -> Int -> Int -> B.ByteString
-slice s i j = BU.unsafeTake (j - i) (BU.unsafeDrop i s)
+slice :: Text -> Int -> Int -> Text
+slice = sliceBytes
 
-short :: B.ByteString -> Int -> Int -> SBS.ShortByteString
-short s i j = SBS.toShort (slice s i j)
+short :: Text -> Int -> Int -> SBS.ShortByteString
+short = shortSlice
 
 -- | A value without the white space around it.
-trimmed :: B.ByteString -> B.ByteString
-trimmed = B.dropWhileEnd isSpace8 . B.dropWhile isSpace8
+trimmed :: Text -> Text
+trimmed = T.dropWhileEnd space . T.dropWhile space
+  where
+    space c = c == ' ' || (c >= '\t' && c <= '\r')
 
 -- | A whole value by one parser, white space around it allowed.
-whole :: (B.ByteString -> Int -> R a) -> B.ByteString -> Maybe a
+whole :: (Text -> Int -> R a) -> Text -> Maybe a
 whole p s = case p s (spaces s 0) of
-  Yes j a | spaces s j >= B.length s -> Just a
+  Yes j a | spaces s j >= lengthBytes s -> Just a
   _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -97,7 +102,7 @@ whole p s = case p s (spaces s 0) of
 -------------------------------------------------------------------------------
 
 -- | A package or component name: letters, digits and dashes.
-name :: B.ByteString -> Int -> R SBS.ShortByteString
+name :: Text -> Int -> R SBS.ShortByteString
 name s i0 = go i0
   where
     go !i
@@ -105,12 +110,12 @@ name s i0 = go i0
       | i == i0 = No
       | otherwise = Yes i (short s i0 i)
 
-packageNameValue :: B.ByteString -> Maybe PackageName
+packageNameValue :: Text -> Maybe PackageName
 packageNameValue = whole (\s i -> case name s i of No -> No; Yes j n -> Yes j (PackageName n))
 
 -- | Dot-separated numbers, and whether they end in @.*@. Tags after them
 -- (@-rc1@), which cabal warns about, are dropped.
-versionOrWildcard :: B.ByteString -> Int -> R (Bool, Version)
+versionOrWildcard :: Text -> Int -> R (Bool, Version)
 versionOrWildcard s = go []
   where
     go acc i = case number i i 0 of
@@ -137,12 +142,12 @@ versionOrWildcard s = go []
       | alphaNum s i = alphaNums (i + 1)
       | otherwise = i
 
-version :: B.ByteString -> Int -> R Version
+version :: Text -> Int -> R Version
 version s i = case versionOrWildcard s i of
   Yes j (False, v) -> Yes j v
   _ -> No
 
-versionValue :: B.ByteString -> Maybe Version
+versionValue :: Text -> Maybe Version
 versionValue = whole version
 
 -------------------------------------------------------------------------------
@@ -154,7 +159,7 @@ isOperator8 c = c == 60 || c == 61 || c == 62 || c == 94
 
 -- | A version range: @||@ over @&&@ over comparisons and parentheses, both
 -- operators associating to the right, as cabal reads them.
-versionRange :: B.ByteString -> Int -> R VersionRange
+versionRange :: Text -> Int -> R VersionRange
 versionRange s = expr
   where
     expr i = case term (spaces s i) of
@@ -185,8 +190,8 @@ versionRange s = expr
             | otherwise -> No
             where
               k = spaces s j
-      | "-any" `B.isPrefixOf` B.drop i s = Yes (i + 4) AnyVersion
-      | "-none" `B.isPrefixOf` B.drop i s = Yes (i + 5) NoVersion
+      | isPrefixAt "-any" s i = Yes (i + 4) AnyVersion
+      | isPrefixAt "-none" s i = Yes (i + 5) NoVersion
       | otherwise = comparison i
 
     comparison i =
@@ -197,7 +202,7 @@ versionRange s = expr
             then versionSet op (k + 1)
             else case versionOrWildcard s k of
               No -> No
-              Yes m (wild, v) -> case (B8.unpack op, wild) of
+              Yes m (wild, v) -> case (T.unpack op, wild) of
                 ("==", False) -> Yes m (ThisVersion v)
                 ("==", True) -> Yes m (WithinVersion v)
                 ("^>=", False) -> Yes m (MajorBoundVersion v)
@@ -208,7 +213,7 @@ versionRange s = expr
                 _ -> No
 
     -- @== { 1.0, 1.2 }@ and @^>= { … }@: the union of the comparisons.
-    versionSet op i0 = case B8.unpack op of
+    versionSet op i0 = case T.unpack op of
       "==" -> set ThisVersion
       "^>=" -> set MajorBoundVersion
       _ -> No
@@ -229,7 +234,7 @@ versionRange s = expr
       | isOperator8 (at s i) = operatorEnd (i + 1)
       | otherwise = i
 
-versionRangeValue :: B.ByteString -> Maybe VersionRange
+versionRangeValue :: Text -> Maybe VersionRange
 versionRangeValue = whole versionRange
 
 -------------------------------------------------------------------------------
@@ -238,10 +243,10 @@ versionRangeValue = whole versionRange
 
 -- | A comma-separated list of dependencies, which may start or end with a
 -- comma.
-dependencies :: B.ByteString -> Maybe [Dependency]
+dependencies :: Text -> Maybe [Dependency]
 dependencies s = start (spaces s 0)
   where
-    n = B.length s
+    n = lengthBytes s
 
     start i
       | i >= n = Just []
@@ -261,7 +266,7 @@ dependencies s = start (spaces s 0)
 
 -- | @name@, @name:sublibrary@ or @name:{sublibrary, …}@, then a version
 -- range or none. A sublibrary named like the package is its main library.
-dependency :: B.ByteString -> Int -> R Dependency
+dependency :: Text -> Int -> R Dependency
 dependency s i = case name s i of
   No -> No
   Yes j pkg
@@ -303,10 +308,10 @@ dependency s i = case name s i of
 
 -- | A list of module names, separated by white space, commas or both.
 -- A name may be in double quotes.
-moduleNames :: B.ByteString -> Maybe [ModuleName]
+moduleNames :: Text -> Maybe [ModuleName]
 moduleNames s = go (separators s 0) []
   where
-    n = B.length s
+    n = lengthBytes s
 
     go i acc
       | i >= n = Just (reverse acc)
@@ -326,19 +331,19 @@ moduleNames s = go (separators s 0) []
 
 -- | A comma-separated list of words, which may start or end with a comma,
 -- as @import:@ has it. A word in double quotes is taken without them.
-tokens :: B.ByteString -> Maybe [B.ByteString]
+tokens :: Text -> Maybe [SBS.ShortByteString]
 tokens s = go (separators s 0) []
   where
-    n = B.length s
+    n = lengthBytes s
 
     go i acc
       | i >= n = Just (reverse acc)
       | at s i == 34 =
           let j = closing (i + 1)
-           in if at s j == 34 then go (separators s (j + 1)) (slice s (i + 1) j : acc) else Nothing
+           in if at s j == 34 then go (separators s (j + 1)) (short s (i + 1) j : acc) else Nothing
       | otherwise =
           let j = word i
-           in go (separators s j) (slice s i j : acc)
+           in go (separators s j) (short s i j : acc)
 
     closing !i
       | i >= n || at s i == 34 = i
@@ -352,10 +357,10 @@ tokens s = go (separators s 0) []
 -- | A list of tokens, as the path, header and library fields have them:
 -- each a Haskell string or a run of anything but white space and commas,
 -- separated by white space, commas or both.
-tokenList :: B.ByteString -> Maybe [B.ByteString]
+tokenList :: Text -> Maybe [SBS.ShortByteString]
 tokenList s = go (separators s 0) []
   where
-    n = B.length s
+    n = lengthBytes s
     go i acc
       | i >= n = Just (reverse acc)
       | at s i == 34 = case haskellString s i of
@@ -363,7 +368,7 @@ tokenList s = go (separators s 0) []
           No -> Nothing
       | otherwise =
           let j = word i
-           in go (separators s j) (slice s i j : acc)
+           in go (separators s j) (short s i j : acc)
     word !i
       | i >= n || isSpace8 c || c == 44 || nbsp s i = i
       | otherwise = word (i + 1)
@@ -373,14 +378,14 @@ tokenList s = go (separators s 0) []
 -- | A list of options, as @ghc-options@ and its like have it: each a
 -- Haskell string or a run of anything but white space, a comma included,
 -- separated by white space.
-optionList :: B.ByteString -> Maybe [SBS.ShortByteString]
+optionList :: Text -> Maybe [SBS.ShortByteString]
 optionList s = go (spaces s 0) []
   where
-    n = B.length s
+    n = lengthBytes s
     go i acc
       | i >= n = Just (reverse acc)
       | at s i == 34 = case haskellString s i of
-          Yes j t -> go (spaces s j) (SBS.toShort t : acc)
+          Yes j t -> go (spaces s j) (t : acc)
           No -> Nothing
       | otherwise =
           let j = word i
@@ -391,10 +396,10 @@ optionList s = go (spaces s 0) []
 
 -- | A list of names of letters and digits, each in double quotes or not,
 -- separated by white space, commas or both: languages and extensions.
-nameList :: B.ByteString -> Maybe [SBS.ShortByteString]
+nameList :: Text -> Maybe [SBS.ShortByteString]
 nameList s = go (separators s 0) []
   where
-    n = B.length s
+    n = lengthBytes s
     go i acc
       | i >= n = Just (reverse acc)
       | otherwise = case quoted letters s i of
@@ -403,11 +408,11 @@ nameList s = go (separators s 0) []
 
 -- | @default-language@: one name of letters and digits, in double quotes
 -- or not.
-languageValue :: B.ByteString -> Maybe Language
+languageValue :: Text -> Maybe Language
 languageValue = fmap Language . whole (quoted letters)
 
 -- | A name of letters and digits.
-letters :: B.ByteString -> Int -> R SBS.ShortByteString
+letters :: Text -> Int -> R SBS.ShortByteString
 letters s i0 = go i0
   where
     go !i
@@ -416,7 +421,7 @@ letters s i0 = go i0
       | otherwise = Yes i (short s i0 i)
 
 -- | White space and commas.
-separators :: B.ByteString -> Int -> Int
+separators :: Text -> Int -> Int
 separators s = go
   where
     go !i
@@ -429,11 +434,11 @@ separators s = go
 -- | A Haskell string literal at an offset, as its bytes in UTF-8, with
 -- every escape Haskell has: @\\n@, @\\65@, @\\x41@, @\\o101@, @\\NUL@,
 -- @\\^A@, the empty @\\&@ and a gap of white space between backslashes.
-haskellString :: B.ByteString -> Int -> R B.ByteString
+haskellString :: Text -> Int -> R SBS.ShortByteString
 haskellString s i0 = go (i0 + 1) []
   where
     go !i acc
-      | c == 34 = Yes (i + 1) (B.pack (concatMap utf8 (reverse acc)))
+      | c == 34 = Yes (i + 1) (SBS.pack (concatMap utf8 (reverse acc)))
       | c == 92 = escape (i + 1) acc
       | c >= 128 = go (i + 1) (negate (fromIntegral c) : acc)
       -- A control character up to SUB is not in a string, to cabal.
@@ -464,13 +469,13 @@ haskellString s i0 = go (i0 + 1) []
       | c == 111 = number 8 (i + 1) acc
       | c == 120 = number 16 (i + 1) acc
       | isDigit8 c = number 10 i acc
-      | otherwise = case [(k, x) | (k, x) <- asciiNames, k `B.isPrefixOf` B.drop i s] of
-          (k, x) : _ -> go (i + B.length k) (x : acc)
+      | otherwise = case [(k, x) | (k, x) <- asciiNames, isPrefixAt k s i] of
+          (k, x) : _ -> go (i + lengthBytes k) (x : acc)
           [] -> No
       where
         c = at s i
 
-    number :: Int -> Int -> [Int] -> R B.ByteString
+    number :: Int -> Int -> [Int] -> R SBS.ShortByteString
     number base i0' acc = digits i0' 0
       where
         digits !i !x = case digit (at s i) of
@@ -488,12 +493,12 @@ haskellString s i0 = go (i0 + 1) []
     -- The three-letter names first, so that SOH is not SO and H.
     asciiNames =
       zip
-        (map B8.pack (words "NUL SOH STX ETX EOT ENQ ACK BEL DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN SUB ESC DEL BS HT LF VT FF CR SO SI EM FS GS RS US SP"))
+        (map T.pack (words "NUL SOH STX ETX EOT ENQ ACK BEL DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN SUB ESC DEL BS HT LF VT FF CR SO SI EM FS GS RS US SP"))
         [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 127, 8, 9, 10, 11, 12, 13, 14, 15, 25, 28, 29, 30, 31, 32]
 
 -- | @True@ or @False@, in any case.
-boolean :: B.ByteString -> Maybe Bool
-boolean s = case B8.map lower (trimmed s) of
+boolean :: Text -> Maybe Bool
+boolean s = case T.map lower (trimmed s) of
   "true" -> Just True
   "false" -> Just False
   _ -> Nothing
@@ -507,10 +512,10 @@ boolean s = case B8.map lower (trimmed s) of
 -------------------------------------------------------------------------------
 
 -- | A comma-separated list, which may start or end with a comma.
-commaList :: (B.ByteString -> Int -> R a) -> B.ByteString -> Maybe [a]
+commaList :: (Text -> Int -> R a) -> Text -> Maybe [a]
 commaList element s = start (spaces s 0)
   where
-    n = B.length s
+    n = lengthBytes s
 
     start i
       | i >= n = Just []
@@ -529,7 +534,7 @@ commaList element s = start (spaces s 0)
           k = spaces s j
 
 -- | A version range after a name, or any version where none is written.
-optionalRange :: B.ByteString -> Int -> R VersionRange
+optionalRange :: Text -> Int -> R VersionRange
 optionalRange s k
   | c == 40 || isOperator8 c || c == 45 = versionRange s m
   | otherwise = Yes m AnyVersion
@@ -543,7 +548,7 @@ optionalRange s k
 
 -- | @build-tool-depends@: @package:executable@ and a version range or
 -- none.
-exeDependencies :: B.ByteString -> Maybe [ExeDependency]
+exeDependencies :: Text -> Maybe [ExeDependency]
 exeDependencies = commaList $ \s i -> case name s i of
   Yes j pkg | at s j == 58 -> case name s (j + 1) of
     Yes k exe -> case optionalRange s k of
@@ -554,7 +559,7 @@ exeDependencies = commaList $ \s i -> case name s i of
 
 -- | The legacy @build-tools@: a tool's name and a version range or none,
 -- either of them in double quotes or not.
-legacyTools :: B.ByteString -> Maybe [(SBS.ShortByteString, VersionRange)]
+legacyTools :: Text -> Maybe [(SBS.ShortByteString, VersionRange)]
 legacyTools = commaList $ \s i -> case quoted toolName s i of
   No -> No
   Yes j tool ->
@@ -577,7 +582,7 @@ legacyTools = commaList $ \s i -> case quoted toolName s i of
             c = at s i
 
 -- | A value in double quotes, or as it is.
-quoted :: (B.ByteString -> Int -> R a) -> B.ByteString -> Int -> R a
+quoted :: (Text -> Int -> R a) -> Text -> Int -> R a
 quoted p s i
   | at s i == 34 = case p s (i + 1) of
       Yes j a | at s j == 34 -> Yes (j + 1) a
@@ -592,7 +597,7 @@ quoted p s i
 -- range or none. From @cabal-version: 3.0@ a version is any run of
 -- letters, digits, dots and dashes; before it cabal reads the range as
 -- one of its own, of numbers and dots, and so does this.
-pkgconfigDependencies :: Bool -> B.ByteString -> Maybe [PkgconfigDependency]
+pkgconfigDependencies :: Bool -> Text -> Maybe [PkgconfigDependency]
 pkgconfigDependencies modern = commaList $ \s i -> case pcName s i of
   No -> No
   Yes j pc ->
@@ -640,7 +645,7 @@ fromVersionRange range = case range of
 
 -- | A @pkg-config@ version range: @||@ over @&&@ over comparisons and
 -- parentheses, both associating to the right.
-pcRange :: B.ByteString -> Int -> R PkgconfigVersionRange
+pcRange :: Text -> Int -> R PkgconfigVersionRange
 pcRange s = expr
   where
     expr i = case term (spaces s i) of
@@ -664,12 +669,12 @@ pcRange s = expr
       | at s i == 40 = case expr (i + 1) of
           Yes j e | at s j == 41 -> Yes (spaces s (j + 1)) e
           _ -> No
-      | "-any" `B.isPrefixOf` B.drop i s = Yes (spaces s (i + 4)) PcAnyVersion
+      | isPrefixAt "-any" s i = Yes (spaces s (i + 4)) PcAnyVersion
       | otherwise =
           let j = operatorEnd i
            in case pcVersion (spaces s j) of
                 Nothing -> No
-                Just (k, v) -> case B8.unpack (slice s i j) of
+                Just (k, v) -> case T.unpack (slice s i j) of
                   "==" -> Yes (spaces s k) (PcThisVersion v)
                   ">" -> Yes (spaces s k) (PcLaterVersion v)
                   "<" -> Yes (spaces s k) (PcEarlierVersion v)
@@ -698,7 +703,7 @@ pcRange s = expr
 -- provides and, after @requires@, those it requires, each renamed in
 -- parentheses, hidden after @hiding@, or as they are. A sublibrary named
 -- like the package is its main library.
-mixinList :: B.ByteString -> Maybe [Mixin]
+mixinList :: Text -> Maybe [Mixin]
 mixinList = commaList $ \s i -> case name s i of
   No -> No
   Yes j pkg ->
@@ -712,18 +717,18 @@ mixinList = commaList $ \s i -> case name s i of
             No -> No
             Yes m provides ->
               let q = spaces s m
-               in if "requires" `B.isPrefixOf` B.drop q s
+               in if isPrefixAt "requires" s q
                     then case renaming s (spaces s (q + 8)) of
                       Yes e requires -> Yes e (Mixin (PackageName pkg) lib provides requires)
                       No -> No
                     else Yes m (Mixin (PackageName pkg) lib provides DefaultRenaming)
 
-renaming :: B.ByteString -> Int -> R ModuleRenaming
+renaming :: Text -> Int -> R ModuleRenaming
 renaming s i
   | at s i == 40 = case entries (spaces s (i + 1)) [] of
       Just (j, es) -> Yes j (ModuleRenaming es)
       Nothing -> No
-  | "hiding" `B.isPrefixOf` B.drop i s
+  | isPrefixAt "hiding" s i
   , let k = spaces s (i + 6)
   , at s k == 40 = case hidden (spaces s (k + 1)) [] of
       Just (j, ms) -> Yes j (HidingRenaming ms)
@@ -738,7 +743,7 @@ renaming s i
           Nothing -> Nothing
           Just (k, orig) ->
             let q = spaces s k
-             in if "as" `B.isPrefixOf` B.drop q s && (isSpace8 (at s (q + 2)) || nbsp s (q + 2))
+             in if isPrefixAt "as" s q && (isSpace8 (at s (q + 2)) || nbsp s (q + 2))
                   then case moduleAt (spaces s (q + 2)) of
                     Just (e, new) -> next entries (spaces s e) ((orig, new) : acc)
                     Nothing -> Nothing
@@ -758,7 +763,7 @@ renaming s i
       No -> Nothing
 
 -- | A module name, dotted: letters, digits, underscores and quotes.
-moduleName :: B.ByteString -> Int -> R ModuleName
+moduleName :: Text -> Int -> R ModuleName
 moduleName s i0 = go i0
   where
     go !j
@@ -770,7 +775,7 @@ moduleName s i0 = go i0
 
 -- | @reexported-modules@: a comma-separated list of modules, each
 -- @Module@ or @package:Module@, and either followed by @as Other@.
-moduleReexports :: B.ByteString -> Maybe [ModuleReexport]
+moduleReexports :: Text -> Maybe [ModuleReexport]
 moduleReexports = commaList $ \s i ->
   let (package, k) = case name s i of
         Yes j p | at s j == 58 -> (Just (PackageName p), j + 1)
@@ -780,7 +785,7 @@ moduleReexports = commaList $ \s i ->
         Yes j original ->
           let q = spaces s j
            in case moduleName s (spaces s (q + 2)) of
-                Yes e new | "as" `B.isPrefixOf` B.drop q s -> Yes e (ModuleReexport package original new)
+                Yes e new | isPrefixAt "as" s q -> Yes e (ModuleReexport package original new)
                 _ -> Yes j (ModuleReexport package original original)
 
 -------------------------------------------------------------------------------
@@ -790,10 +795,10 @@ moduleReexports = commaList $ \s i ->
 -- | A test suite's or a benchmark's @type@: words of letters and digits,
 -- each with a letter, joined by dashes, and a dash and a version after
 -- them. The name comes in lower case.
-interfaceValue :: B.ByteString -> Maybe (SBS.ShortByteString, Version)
+interfaceValue :: Text -> Maybe (SBS.ShortByteString, Version)
 interfaceValue = whole $ \s i0 ->
   let go i
-        | j > i && at s j == 45 && not (B.all isDigit8 (slice s i j)) = go (j + 1)
+        | j > i && at s j == 45 && not (allByte isDigit8 (slice s i j)) = go (j + 1)
         | otherwise = i
         where
           j = word i
@@ -805,14 +810,10 @@ interfaceValue = whole $ \s i0 ->
         then No
         else case version s k of
           No -> No
-          Yes e v -> Yes e (SBS.toShort (B8.map lower (slice s i0 (k - 1))), v)
-  where
-    lower c
-      | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
-      | otherwise = c
+          Yes e v -> Yes e (shortBytes (lowerAscii (slice s i0 (k - 1))), v)
 
 -- | A sublibrary's @visibility@.
-visibilityValue :: B.ByteString -> Maybe Visibility
+visibilityValue :: Text -> Maybe Visibility
 visibilityValue s = case trimmed s of
   "public" -> Just Public
   "private" -> Just Private
@@ -824,7 +825,7 @@ visibilityValue s = case trimmed s of
 
 -- | @build-type@. @Default@ is Custom, as cabal reads the old files that
 -- say it.
-buildTypeValue :: B.ByteString -> Maybe BuildType
+buildTypeValue :: Text -> Maybe BuildType
 buildTypeValue s = case trimmed s of
   "Simple" -> Just Simple
   "Configure" -> Just Configure

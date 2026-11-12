@@ -3,15 +3,10 @@
 module Latti.Fields.Internal
   ( showToken
   , showTokenStr
-  , fromUTF8BS
   ) where
 
 import Data.Char (isSpace)
 import Data.List (isPrefixOf, isSuffixOf)
-import qualified Data.ByteString as SBS
-import qualified Data.Text as T
-import qualified Data.Text.Encoding as T
-import qualified Data.Text.Encoding.Error as T
 import qualified Text.PrettyPrint as PP
 
 -- | Pretty-print a token, quoting it if it looks dodgy.
@@ -31,7 +26,3 @@ showTokenStr str
   | otherwise = show str
   where
     dodgy c = isSpace c || c == ','
-
--- | Decode 'SBS.ByteString' to 'String' as UTF8, replacing invalid bytes leniently.
-fromUTF8BS :: SBS.ByteString -> String
-fromUTF8BS = T.unpack . T.decodeUtf8With T.lenientDecode

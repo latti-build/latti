@@ -16,6 +16,8 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Short as SBS
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.IORef
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
@@ -54,21 +56,22 @@ import qualified Distribution.System as C
 import Distribution.Types.CondTree (simplifyCondTree)
 
 import Latti.Package
+import Latti.Fields.Decode (decode)
 import Latti.Fields.Field (Field (..), FieldLine (..), Name (..), SectionArg (..))
 import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position (..))
 import Latti.Package.Configure
-import Latti.Package.Parse (parseBuildInfo, parsePackage)
+import Latti.Package.Parse (readBuildInfo, readPackage)
 import Latti.Package.Path (packagePath, searchDir, sourceFile)
 import Latti.Package.Warning (cabalFieldNames, unknownFields)
 
 main :: IO ()
 main = do
   args <- getArgs
-  unless (cabalFieldNames == knownFieldNames) $ do
+  unless (modelFieldNames == knownFieldNames) $ do
     putStrLn "the model's list of cabal's field names is not Cabal-syntax's:"
-    putStrLn ("  only the model's: " ++ show (Set.toList (cabalFieldNames `Set.difference` knownFieldNames)))
-    putStrLn ("  only Cabal-syntax's: " ++ show (Set.toList (knownFieldNames `Set.difference` cabalFieldNames)))
+    putStrLn ("  only the model's: " ++ show (Set.toList (modelFieldNames `Set.difference` knownFieldNames)))
+    putStrLn ("  only Cabal-syntax's: " ++ show (Set.toList (knownFieldNames `Set.difference` modelFieldNames)))
     exitFailure
   case args of
     "--buildinfo" : rest -> do
@@ -115,6 +118,20 @@ comparePackage bytes =
 disagreements :: [String]
 disagreements = ["DIFFERENT", "REFUSED BY THE MODEL", "WARNED DIFFERENTLY", "CONFIGURED DIFFERENTLY", "NOT CONFIGURED BY THE MODEL"]
 
+-- | The model's reading of a file's bytes. Lattice reads a file as text, and
+-- refuses one that is not UTF-8 (DESIGN.md §14), where cabal repairs it.
+readModel :: B.ByteString -> Validation (NonEmpty.NonEmpty String) Package
+readModel = readPackage
+
+-- | The model's field names, as bytes.
+modelFieldNames :: Set.Set B.ByteString
+modelFieldNames = Set.map T.encodeUtf8 cabalFieldNames
+
+-- | A file that is not UTF-8, which the model refuses by design
+-- (DESIGN.md §14): shown, and no disagreement.
+utf8Rule :: String
+utf8Rule = "refused by the model: not UTF-8"
+
 -- | A file with a path to a source outside the package, which the model
 -- refuses by design (DESIGN.md §2): shown, and no disagreement.
 pathRule :: String
@@ -145,13 +162,13 @@ warnedSame = "same, and both warn about a field cabal does not know"
 
 compareRead :: B.ByteString -> Either (String, [String]) (Bool, C.GenericPackageDescription, Package)
 compareRead bytes =
-  case (cabalResult, parsePackage bytes) of
+  case (cabalResult, readModel bytes) of
     (Right gpd, Success pkg)
       | same pkg, cabalUnknown == modelUnknown -> Right (not (null modelUnknown), gpd, pkg)
       | same pkg -> Left ("WARNED DIFFERENTLY", ["cabal: " ++ show cabalUnknown, "model: " ++ show modelUnknown])
       -- Read as written, and as cabal reads it once patched.
       | (True, patched) <- patchQuirks bytes
-      , Success pkg' <- parsePackage patched
+      , Success pkg' <- readModel patched
       , same pkg' ->
           Left ("patched by Cabal-syntax, read as written by the model", [])
       | expected /= actual -> Left ("DIFFERENT", difference expected actual)
@@ -171,9 +188,9 @@ compareRead bytes =
           , B8.pack name `Set.notMember` knownFieldNames
           , not ("x-" `isPrefixOf` name)
           ]
-        modelUnknown = case Fields.readFields bytes of
-          Left _ -> []
-          Right fields -> [(l, c, B8.unpack n) | Name (Position l c) n <- unknownFields fields]
+        modelUnknown = case Fields.readFields <$> decode bytes of
+          Right (Right fields) -> [(l, c, T.unpack n) | Name (Position l c) n <- unknownFields fields]
+          _ -> []
     (Right _, Failure errs)
       -- A published file that Cabal-syntax reads only after patching it,
       -- by its checksum (Distribution.PackageDescription.Quirks).
@@ -195,6 +212,7 @@ refusal errs = case [e | e <- NonEmpty.toList errs, rule e == Nothing] of
     rule e
       | "is outside the package" `isInfixOf` e = Just pathRule
       | "more than one " `isPrefixOf` e && " named " `isInfixOf` e = Just nameRule
+      | ": not UTF-8" `isSuffixOf` e = Just utf8Rule
       | otherwise = Nothing
 
 -- | Every field name of Cabal-syntax's grammars, and @import@, which
@@ -641,12 +659,12 @@ cabalComponents gpd =
     mainFile :: SymbolicPathX k from to -> Maybe SourceFile
     mainFile p = case getSymbolicPath p of
       "" -> Nothing
-      f -> Just (either (const (SourceFile 0 ["<absolute>"])) id (sourceFile (toUTF8BS f)))
+      f -> Just (either (const (SourceFile 0 ["<absolute>"])) id (sourceFile (SBS.toShort (toUTF8BS f))))
 
 -- | cabal keeps a path as written; it is given the model's form by the
 -- model's own rule, so what is compared is how each was split out.
 source :: SymbolicPathX k from to -> PackagePath
-source p = either (const (PackagePath ["<outside the package>"])) id (packagePath (toUTF8BS (getSymbolicPath p)))
+source p = either (const (PackagePath ["<outside the package>"])) id (packagePath (SBS.toShort (toUTF8BS (getSymbolicPath p))))
 
 buildInfoFields :: L.HasBuildInfo a => C.PackageName -> [C.UnqualComponentName] -> a -> BuildFields
 buildInfoFields self executables a =
@@ -699,7 +717,7 @@ buildInfoFields self executables a =
     bi = view L.buildInfo a
     ghc f = case f bi of PerCompilerFlavor xs _ -> map text xs
     directory :: SymbolicPathX k from to -> SearchDir
-    directory p = either (const (PackageDir (PackagePath ["<outside the package>"]))) id (searchDir (toUTF8BS (getSymbolicPath p)))
+    directory p = either (const (PackageDir (PackagePath ["<outside the package>"]))) id (searchDir (SBS.toShort (toUTF8BS (getSymbolicPath p))))
     -- Lattice's own rule for the legacy field (Latti.BuildTools).
     legacyTool t r
       | C.mkUnqualComponentName t `elem` executables = Just (ExeDependency (packageNameOf self) (ComponentName (text t)) r)
@@ -784,7 +802,7 @@ text = SBS.toShort . toUTF8BS
 -- | A @.buildinfo@ read by the model and by @Cabal-syntax@'s
 -- 'parseHookedBuildInfo', for a package with no executables.
 compareBuildInfo :: B.ByteString -> (String, [String])
-compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes)), parseBuildInfo package bytes) of
+compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes)), readBuildInfo package bytes) of
   (Right (lib, exes), Success info)
     | expected == actual -> ("same", [])
     | otherwise -> ("DIFFERENT", ["cabal: " ++ take 900 (show expected), "model: " ++ take 900 (show actual)])
@@ -829,19 +847,19 @@ compareBuildInfo bytes = case (snd (runParseResult (parseHookedBuildInfo bytes))
 -- library, then each executable's after an @executable:@ field naming
 -- it. Each value goes on lines of its own, below its field's name.
 asBuildInfo :: B.ByteString -> B.ByteString
-asBuildInfo bytes = case Fields.readFields bytes of
-  Left _ -> B.empty
-  Right fields ->
-    B.concat $
+asBuildInfo bytes = case Fields.readFields <$> decode bytes of
+  Right (Right fields) -> T.encodeUtf8 $
+    T.concat $
       concat [map render (plain body) | Section (Name _ "library") [] body <- fields]
         ++ concat
           [ render' "executable" [name] : map render (plain body)
           | Section (Name _ "executable") [SecArgName _ name] body <- fields
           ]
+  _ -> B.empty
   where
     plain body = [(n, [l | FieldLine _ l <- ls]) | Field (Name _ n) ls <- body]
     render (n, ls) = render' n ls
-    render' n ls = B.concat (n : ":" : concat [["\n  ", l] | l <- ls]) <> "\n"
+    render' n ls = T.concat (n : ":" : concat [["\n  ", l] | l <- ls]) <> "\n"
 
 -------------------------------------------------------------------------------
 -- The corpus

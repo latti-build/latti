@@ -3,6 +3,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as B
+import qualified Data.Text.Encoding as T
 import Latti.Fields.Parser (readFields')
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -16,10 +17,14 @@ main = do
 
 report :: FilePath -> IO ()
 report file = do
+  -- The bytes, decoded here: reading the file as text would decode it in
+  -- the locale's encoding and translate its line endings.
   contents <- B.readFile file
   putStrLn ("== " ++ file)
-  case readFields' contents of
-    Left err -> putStrLn ("  parse error: " ++ show err)
-    Right (fields, warnings) -> do
-      mapM_ (\w -> putStrLn ("  warning: " ++ show w)) warnings
-      mapM_ (\f -> putStrLn ("  " ++ show f)) fields
+  case T.decodeUtf8' contents of
+    Left err -> putStrLn ("  not UTF-8: " ++ show err)
+    Right text -> case readFields' text of
+      Left err -> putStrLn ("  parse error: " ++ show err)
+      Right (fields, warnings) -> do
+        mapM_ (\w -> putStrLn ("  warning: " ++ show w)) warnings
+        mapM_ (\f -> putStrLn ("  " ++ show f)) fields

@@ -58,8 +58,9 @@ module Latti.Fields.Placement
   , isNewlineToken
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString as B
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes (countByte, elemByte, lengthBytes)
 import Data.List (findIndex)
 import Latti.Fields.Syntax
 
@@ -103,14 +104,14 @@ data LineState
     AtStart !Int !Bool
   | Mid
 
-hasNbsp :: ByteString -> Bool
-hasNbsp = B.elem 0xC2
+hasNbsp :: Text -> Bool
+hasNbsp = elemByte 0xC2
 
 -- | The width of a run of indentation in characters, as the lexer measures
 -- it: a non-breaking space counts as one, and so does a tab. Bytes that are
 -- not indentation count one each.
-indentWidth :: ByteString -> Int
-indentWidth bs = B.length bs - B.count 0xC2 bs
+indentWidth :: Text -> Int
+indentWidth t = lengthBytes t - countByte 0xC2 t
 
 -------------------------------------------------------------------------------
 -- Absorbing trailing trivia
@@ -293,7 +294,7 @@ setIndent ind (ItemSection s) = ItemSection s {sectionItemIndent = mergeSpaces i
 mergeSpaces :: [Token] -> [Token]
 mergeSpaces ts = case ts of
   [] -> []
-  _ -> [Token Space (B.concat (map tokenText ts))]
+  _ -> [Token Space (T.concat (map tokenText ts))]
 
 isTriviaChild :: Child tok a -> Bool
 isTriviaChild Trivia {} = True
@@ -373,7 +374,7 @@ splitGap startsLine hasPartial ts = Gap tl whole partial virtual
     linesOf (t : more) = let (l, more') = break isNewlineToken more in (t : l) : linesOf more'
 
 virtualNewline :: Token
-virtualNewline = Token Newline (B.pack [0x0A])
+virtualNewline = Token Newline (T.singleton '\n')
 
 joinGap :: Gap -> [Token]
 joinGap (Gap tl whole partial virtual) = tl ++ dropVirtual (concat whole ++ maybe [] id partial)

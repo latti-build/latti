@@ -57,9 +57,9 @@ module Latti.Fields.Edit
   , normalise
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes
 import Data.Char (toUpper)
 import Data.Either (fromRight)
 import Data.List (findIndex, sortOn, zip4)
@@ -78,17 +78,17 @@ import Latti.Fields.Syntax
 -- | New syntax, without whitespace.
 data NewItem
   = -- | a field: its name, and its value lines
-    NewField FieldName [ByteString]
+    NewField FieldName [Text]
   | -- | a section: its name, its arguments, and its items
     NewSection FieldName [NewArg] [NewItem]
   | -- | an item with comment lines above it, given without the @--@
-    Commented [ByteString] NewItem
+    Commented [Text] NewItem
   deriving (Eq, Show)
 
 -- | A new section argument: its kind ('ArgName', 'ArgString' or 'ArgOther')
 -- and its bytes. An 'ArgString' is given unquoted; it is quoted, and escapes
 -- in it are not interpreted.
-data NewArg = NewArg Kind ByteString
+data NewArg = NewArg Kind Text
   deriving (Eq, Show)
 
 -- | Where a new item goes among the items of a container.
@@ -137,7 +137,7 @@ data EditError
 
 -- | Render a document and check that the result parses back to the same
 -- fields.
-checkedRender :: Document Token -> Either EditError ByteString
+checkedRender :: Document Token -> Either EditError Text
 checkedRender doc = do
   let bytes = render (normalise doc)
   doc' <- either (Left . ResultUnparseable) Right (parseDocument bytes)
@@ -148,8 +148,8 @@ checkedRender doc = do
 -- | Parse, edit, and render with 'checkedRender'.
 editDocument
   :: (Document Token -> Either EditError (Document Token))
-  -> ByteString
-  -> Either EditError ByteString
+  -> Text
+  -> Either EditError Text
 editDocument edit input = do
   doc <- either (Left . InputUnparseable) Right (parseDocument input)
   edit doc >>= checkedRender
@@ -174,10 +174,10 @@ unlined :: Container c => [Gap] -> [Item Token] -> c Token -> c Token
 unlined gaps is = set block (joinGaps (map joinGap gaps) is)
 
 -- | The indentation of a container's name; nothing for a document.
-containerIndent :: Container c => c Token -> Maybe ByteString
+containerIndent :: Container c => c Token -> Maybe Text
 containerIndent c
   | blockStartsLine c = Nothing
-  | otherwise = Just (B.concat [tokenText t | t <- headTokens, tokenKind t == Space])
+  | otherwise = Just (T.concat [tokenText t | t <- headTokens, tokenKind t == Space])
   where
     -- A section's tokens before its name are its indentation.
     headTokens = takeWhile ((/= Name) . tokenKind) (foldr (:) [] c)
@@ -293,12 +293,12 @@ deleteItemsWhere p c
 
     narrower a b = if indentWidth b < indentWidth a then b else a
 
-setItemIndent :: ByteString -> Item Token -> Item Token
+setItemIndent :: Text -> Item Token -> Item Token
 setItemIndent ind i = case i of
   ItemField f -> ItemField f {fieldItemIndent = tokens}
   ItemSection s -> ItemSection s {sectionItemIndent = tokens}
   where
-    tokens = [Token Space ind | not (B.null ind)]
+    tokens = [Token Space ind | not (T.null ind)]
 
 -------------------------------------------------------------------------------
 -- Building new items
@@ -315,12 +315,12 @@ buildItem style local new = case new of
   where
     nl = styleNewline style
     ind = localIndent local
-    comment line = if B.null line then "--" else "-- " <> line
+    comment line = if T.null line then "--" else "-- " <> line
 
-indentTokens :: ByteString -> [Token]
-indentTokens ind = [Token Space ind | not (B.null ind)]
+indentTokens :: Text -> [Token]
+indentTokens ind = [Token Space ind | not (T.null ind)]
 
-buildField :: Style -> Local -> FieldName -> [ByteString] -> FieldItem Token
+buildField :: Style -> Local -> FieldName -> [Text] -> FieldItem Token
 buildField style local name0 ls = FieldItem (indentTokens ind) (Token Name name) [] (Token Colon ":") $ LayoutValue $ case ls of
   [] -> []
   [l] -> pad ++ [Token Line l]
@@ -335,12 +335,12 @@ buildField style local name0 ls = FieldItem (indentTokens ind) (Token Name name)
       TitleCase -> titleCase name0
     col0 = indentWidth ind + indentWidth name + 1
     pad = case localAlign local of
-      Just col | col > col0 -> [Token Space (B8.replicate (col - col0) ' ')]
+      Just col | col > col0 -> [Token Space (T.replicate (col - col0) (T.singleton ' '))]
       _ -> [Token Space " "]
     (shape, contIndent) = fromMaybe (styleValueShape style, ind <> styleIndentStep style) (localShape local)
     continuation l = Token Newline nl : indentTokens contIndent ++ [Token Line l]
 
-buildSection :: Style -> ByteString -> FieldName -> [NewArg] -> [NewItem] -> SectionItem Token
+buildSection :: Style -> Text -> FieldName -> [NewArg] -> [NewItem] -> SectionItem Token
 buildSection style ind name args items =
   SectionItem (indentTokens ind) (Token Name name) (concatMap arg args) (LayoutBody (concat (zipWith child [0 :: Int ..] items)))
   where
@@ -352,12 +352,12 @@ buildSection style ind name args items =
           blanks = [[Token Newline nl] | j > 0, isSectionNew x]
        in map Trivia (concat (blanks ++ comments) ++ [Token Newline nl]) ++ [Node item]
 
-argText :: Kind -> ByteString -> ByteString
+argText :: Kind -> Text -> Text
 argText ArgString b = "\"" <> b <> "\""
 argText _ b = b
 
-titleCase :: ByteString -> ByteString
-titleCase = snd . B8.mapAccumL step True
+titleCase :: Text -> Text
+titleCase = snd . T.mapAccumL step True
   where
     step atStart ch = (ch == '-', if atStart then toUpper ch else ch)
 
@@ -414,7 +414,7 @@ valueUnlined value gaps ls = case value of
   where
     ts = [t | c <- joinGaps (map joinGap gaps) ls, t <- case c of Trivia x -> [x]; Node x -> [x]]
 
-fieldIndent :: FieldItem Token -> ByteString
+fieldIndent :: FieldItem Token -> Text
 fieldIndent = itemIndent . ItemField
 
 -- | Replace a field's whole value.
@@ -427,7 +427,7 @@ fieldIndent = itemIndent . ItemField
 -- value (Rule 2) are kept. An inline value takes at most one line. The
 -- whitespace after the colon of an empty value is kept as the padding before
 -- the new first line; it is often alignment.
-setValueLines :: Style -> [ByteString] -> FieldItem Token -> Either EditError (FieldItem Token)
+setValueLines :: Style -> [Text] -> FieldItem Token -> Either EditError (FieldItem Token)
 setValueLines style new f@(FieldItem ind name bc colon value) = case value of
   InlineValue ts -> case new of
     [] -> Right (FieldItem ind name bc colon (InlineValue []))
@@ -476,7 +476,7 @@ setValueLines style new f@(FieldItem ind name bc colon value) = case value of
 -- that column ambiguous, indented by the name's indentation plus the
 -- indentation step. An inline value that already has a line cannot take
 -- another.
-insertValueLine :: Style -> Int -> ByteString -> FieldItem Token -> Either EditError (FieldItem Token)
+insertValueLine :: Style -> Int -> Text -> FieldItem Token -> Either EditError (FieldItem Token)
 insertValueLine style i0 l f@(FieldItem ind name bc colon value) = case value of
   InlineValue [] -> setValueLines style [l] f
   InlineValue _ -> Left (NoLayout "an inline value takes at most one line")
@@ -499,7 +499,7 @@ insertValueLine style i0 l f@(FieldItem ind name bc colon value) = case value of
     insertAt inlineFirst =
       let k = min i n
           continuationAt j = j >= 0 && j < n && not (j == 0 && inlineFirst)
-          indentAt j = maybe B.empty tokenText (gapPartial (gaps !! j) >>= lineIndent)
+          indentAt j = maybe T.empty tokenText (gapPartial (gaps !! j) >>= lineIndent)
           cont
             | continuationAt (k - 1) = indentAt (k - 1)
             | continuationAt k = indentAt k
@@ -520,7 +520,7 @@ insertValueLine style i0 l f@(FieldItem ind name bc colon value) = case value of
 -- from it by a blank line stay. Deleting a first line on the name's line
 -- gives the line to the colon. Deleting every line of a layout value leaves
 -- the name and the colon with no value, which is valid syntax.
-deleteValueLines :: (ByteString -> Bool) -> FieldItem Token -> FieldItem Token
+deleteValueLines :: (Text -> Bool) -> FieldItem Token -> FieldItem Token
 deleteValueLines p f@(FieldItem ind name bc colon value)
   | not (any (p . tokenText) old) = f
   | otherwise = case value of
@@ -544,18 +544,18 @@ deleteValueLines p f@(FieldItem ind name bc colon value)
 -- line's; else aligned under an inline first line with spaces; else, when
 -- tabs or non-breaking spaces make that column ambiguous, the name's
 -- indentation plus the indentation step.
-continuationIndent :: Style -> FieldItem Token -> ByteString
+continuationIndent :: Style -> FieldItem Token -> Text
 continuationIndent style f@(FieldItem ind name bc colon value) =
   case drop (if firstLineInline f then 1 else 0) (continuationIndents f) of
     cont : _ -> cont
     []
-      | firstLineInline f, B.all (\w -> w /= 0x09 && w /= 0xC2) before -> B8.replicate (indentWidth before) ' '
+      | firstLineInline f, allByte (\w -> w /= 0x09 && w /= 0xC2) before -> T.replicate (indentWidth before) (T.singleton ' ')
       | otherwise -> fieldIndent f <> styleIndentStep style
   where
     afterColon = case value of
-      LayoutValue ts -> B.concat [tokenText t | t <- takeWhile ((/= Line) . tokenKind) ts]
-      _ -> B.empty
-    before = B.concat (map tokenText ind ++ [tokenText name] ++ map tokenText bc ++ [tokenText colon, afterColon])
+      LayoutValue ts -> T.concat [tokenText t | t <- takeWhile ((/= Line) . tokenKind) ts]
+      _ -> T.empty
+    before = T.concat (map tokenText ind ++ [tokenText name] ++ map tokenText bc ++ [tokenText colon, afterColon])
 
 -------------------------------------------------------------------------------
 -- Sections

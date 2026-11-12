@@ -23,7 +23,8 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Short as SBS
 import Data.Foldable (toList)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
+import qualified Data.Text as T
 import System.FilePath (normalise)
 
 import Distribution.Types.PackageId (PackageIdentifier (..))
@@ -31,22 +32,24 @@ import Distribution.Types.PackageName (unPackageName)
 import Distribution.Types.Version (versionNumbers)
 import Distribution.Utils.Generic (toUTF8BS)
 
+import Latti.Fields.Decode (decode)
 import Latti.Fields.Field (Name (..))
 import qualified Latti.Fields.Parser as Fields
 import Latti.Fields.Position (Position (..))
 import Latti.Logger (Logger, logWarn)
 import Latti.Package
-import Latti.Package.Parse (Validation (..), parsePackage)
+import Latti.Package.Parse (Validation (..), parsePackage, readPackage)
 import Latti.Package.Solver (cabalPackageName, cabalVersion)
 import Latti.Package.Warning (unknownFields)
 
 -- | The model of a release of an index, from its @.cabal@ file: the
 -- 'placeholder' when the model cannot read the file. That is cabal's
 -- answer to a file of a newer @cabal-version@ than it reads, given here to
--- every file the model refuses: a release with no component offers
--- nothing a solve can use. Nothing is parsed until the result is read.
+-- every file the model refuses, one that is not UTF-8 among them
+-- (DESIGN.md §14): a release with no component offers nothing a solve can
+-- use. Nothing is parsed until the result is read.
 indexPackage :: PackageIdentifier -> B.ByteString -> Package
-indexPackage pid bytes = case parsePackage bytes of
+indexPackage pid bytes = case readPackage bytes of
   Success pkg -> pkg
   Failure _ -> placeholder pid
 
@@ -94,14 +97,16 @@ placeholderSynopsis = "<could not be parsed due to unsupported CABAL spec-versio
 
 -- | A workspace package's model, from its @.cabal@ file: the model, with
 -- every field whose name is no field of cabal's (@build-depend:@), or
--- every error the model finds. Pure, so that it is a step of planning
+-- every error the model finds, which for a file that is not UTF-8 is
+-- where it stops being so (DESIGN.md §14). Pure, so that it is a step of planning
 -- ("Latti.Workspace"); 'PackageFileError' and 'warnUnknownFields' say
 -- the two to the user.
 workspacePackage :: B.ByteString -> Either (NonEmpty String) (Package, [Name Position])
-workspacePackage bytes =
-  case parsePackage bytes of
+workspacePackage bytes = case decode bytes of
+  Left invalid -> Left (show invalid :| [])
+  Right text -> case parsePackage text of
     Failure errors -> Left errors
-    Success pkg -> Right (pkg, either (const []) (unknownFields . fst) (Fields.readFields' bytes))
+    Success pkg -> Right (pkg, either (const []) (unknownFields . fst) (Fields.readFields' text))
 
 -- | Warn about the unknown fields of a workspace package's @.cabal@ file,
 -- named as the user named it, with where each is.
@@ -112,7 +117,7 @@ warnUnknownFields logger file unknown =
       "The package description file "
         ++ file
         ++ " has warnings: "
-        ++ unlines [normalise file ++ ":" ++ show l ++ ":" ++ show c ++ ": Unknown field: " ++ show (B8.unpack n) | Name (Position l c) n <- unknown]
+        ++ unlines [normalise file ++ ":" ++ show l ++ ":" ++ show c ++ ": Unknown field: " ++ show (T.unpack n) | Name (Position l c) n <- unknown]
 
 -- | A workspace package's @.cabal@ file the model cannot read: the file,
 -- and every error found in it.

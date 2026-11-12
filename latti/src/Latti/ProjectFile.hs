@@ -36,12 +36,14 @@ module Latti.ProjectFile (
 
 import Data.Binary (Binary)
 import Data.ByteString (ByteString)
+import qualified Data.Text as T
 import Data.Char (isAlpha, isAlphaNum, isDigit, toLower)
 import Data.Either (partitionEithers)
 import Data.List (sortBy)
 import Data.Ord (comparing)
 import GHC.Generics (Generic)
-import "latti-parsing" Latti.Fields.Field (fieldLinesToString, sectionArgsToString)
+import qualified "latti-parsing" Latti.Fields.Decode as Fields
+import "latti-parsing" Latti.Fields.Field (sectionArgsToString)
 import "latti-parsing" Latti.Fields.Parser (
     Field (..),
     FieldLine (..),
@@ -110,12 +112,14 @@ renderProjectFileError file (ProjectFileError line msg) =
 -- | Read a project file from its bytes.
 --
 -- Either the whole file is accepted, or every error found is returned, in
--- source order. A field-layer parse error stops the reading, so it is always
--- the only error.
+-- source order. Bytes that are not UTF-8 (DESIGN.md §14) and a field-layer
+-- parse error each stop the reading, so each is always the only error.
 parseProjectFile :: ByteString -> Either [ProjectFileError] ProjectFile
-parseProjectFile input = case readFields input of
-    Left err -> Left [fromParseError err]
-    Right fields ->
+parseProjectFile input = case readFields <$> Fields.decode input of
+    Left (Fields.InvalidUtf8 _ (Position row col)) ->
+        Left [ProjectFileError row ("not UTF-8 at column " ++ show col)]
+    Right (Left err) -> Left [fromParseError err]
+    Right (Right fields) ->
         let (fieldErrs, items) = partitionEithers (concatMap readField fields)
             (pf, assembleErrs) = assemble items
          in case inSourceOrder (fieldErrs ++ assembleErrs) of
@@ -182,10 +186,10 @@ readField :: Field Position -> [Either ProjectFileError Item]
 readField (Section (Name (Position row _) name) args _) =
     [ Left . ProjectFileError row $
         "section '"
-            ++ unwords (decode name : [sectionArgsToString args | not (null args)])
+            ++ unwords (T.unpack name : [sectionArgsToString args | not (null args)])
             ++ "' is not supported"
     ]
-readField (Field (Name (Position row _) name) ls) = case map toLower (decode name) of
+readField (Field (Name (Position row _) name) ls) = case map toLower (T.unpack name) of
     "packages" -> map (fmap ItemPackage) (packagesField ls)
     "with-compiler" -> [withCompilerField row ls]
     "constraints" -> map (Right . ItemConstraint) (commaList ls)
@@ -203,7 +207,7 @@ packagesField :: [FieldLine Position] -> [Either ProjectFileError PackageEntry]
 packagesField ls =
     [ packageEntry row entry
     | FieldLine (Position row _) bs <- ls
-    , entry <- words (map commaToSpace (decode bs))
+    , entry <- words (map commaToSpace (T.unpack bs))
     ]
   where
     commaToSpace c = if c == ',' then ' ' else c
@@ -272,7 +276,7 @@ isVersion = all component . splitOn '.'
 -------------------------------------------------------------------------------
 
 withCompilerField :: Int -> [FieldLine Position] -> Either ProjectFileError Item
-withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (decode bs)) ls of
+withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (T.unpack bs)) ls of
     [compiler] -> Right (ItemWithCompiler row compiler)
     [] -> Left (ProjectFileError row "with-compiler: expected a compiler path or program name")
     values ->
@@ -296,16 +300,11 @@ withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (decode bs
 commaList :: [FieldLine Position] -> [String]
 commaList ls =
     filter (not . null) . map (unwords . words) . splitOn ',' $
-        unwords [decode bs | FieldLine _ bs <- ls]
+        unwords [T.unpack bs | FieldLine _ bs <- ls]
 
 -------------------------------------------------------------------------------
 -- Helpers
 -------------------------------------------------------------------------------
-
--- | Decode field-layer bytes as UTF-8, leniently, exactly as the field layer's
--- own string conversions do.
-decode :: ByteString -> String
-decode bs = fieldLinesToString [FieldLine () bs]
 
 -- | Split at every occurrence of a separator; @n@ separators give @n + 1@
 -- pieces.

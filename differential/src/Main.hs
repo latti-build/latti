@@ -20,6 +20,10 @@ import Data.Word (Word64, Word8)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
+import Data.Char (isAsciiUpper)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
+import qualified Data.Text.Encoding.Error as T
 import Data.List (isSuffixOf, sort)
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
@@ -29,10 +33,14 @@ import System.IO (BufferMode (..), hSetBuffering, stdout)
 import Text.Printf (printf)
 import System.FilePath ((</>))
 
+import qualified "Cabal-syntax" Distribution.Fields.Field as RefF
 import qualified "Cabal-syntax" Distribution.Fields.Parser as Ref
+import qualified "Cabal-syntax" Distribution.Parsec.Position as RefP
 import Edits (EditStats (..), addStats, editViolations, noStats)
 import Exact (exactViolations)
+import qualified "latti-parsing" Latti.Fields.Field as NewF
 import qualified "latti-parsing" Latti.Fields.Parser as New
+import qualified "latti-parsing" Latti.Fields.Position as NewP
 
 data Outcome = Outcome
   { outFields :: Maybe String -- ^ Nothing on a parse error
@@ -47,10 +55,55 @@ runRef bs = guarded $ case Ref.readFields' bs of
   where
     sort' = map show
 
-runNew :: B.ByteString -> IO (Either String Outcome)
-runNew bs = guarded $ case New.readFields' bs of
+runNew :: T.Text -> IO (Either String Outcome)
+runNew t = guarded $ case New.readFields' t of
   Left _ -> Outcome Nothing Nothing
-  Right (fs, ws) -> Outcome (Just (show fs)) (Just (show (map show ws)))
+  Right (fs, ws)
+    | any upperName (concatMap NewF.fieldUniverse fs) -> Outcome (Just "a name with an upper-case ASCII letter") (Just (show (map show ws)))
+    | otherwise -> Outcome (Just (show (map toRef fs))) (Just (show (map show ws)))
+  where
+    upperName f = let NewF.Name _ n = NewF.fieldName f in T.any isAsciiUpper n
+
+-- | What @latti-parsing@ returns, in the reference's types, so that the two
+-- compare through the same 'Show' instances: text as its UTF-8 bytes.
+--
+-- A name goes through the reference's 'RefF.mkName'. @latti-parsing@
+-- lower-cases the letters A to Z only, and the reference every byte read as
+-- Latin-1, which also changes the bytes 0xC0 to 0xDE other than 0xD7; the
+-- reference's rule applied to our name gives the reference's name. That our
+-- name has no upper-case ASCII letter left is checked in 'runNew'.
+toRef :: NewF.Field NewP.Position -> RefF.Field RefP.Position
+toRef f = case f of
+  NewF.Field n ls -> RefF.Field (name n) [RefF.FieldLine (pos p) (T.encodeUtf8 l) | NewF.FieldLine p l <- ls]
+  NewF.Section n as fs -> RefF.Section (name n) (map arg as) (map toRef fs)
+  where
+    name (NewF.Name p t) = RefF.mkName (pos p) (T.encodeUtf8 t)
+    arg a = case a of
+      NewF.SecArgName p t -> RefF.SecArgName (pos p) (T.encodeUtf8 t)
+      NewF.SecArgStr p t -> RefF.SecArgStr (pos p) (T.encodeUtf8 t)
+      NewF.SecArgOther p t -> RefF.SecArgOther (pos p) (T.encodeUtf8 t)
+    pos (NewP.Position r c) = RefP.Position r c
+
+-- | An input as the two parsers take it: bytes for the reference, text for
+-- @latti-parsing@.
+--
+-- @latti-parsing@ cannot be given bytes that are not UTF-8. Such an input is
+-- repaired first, every byte that starts no well-formed sequence becoming
+-- U+FFFD, and both parsers get the repaired input, which is what cabal's
+-- package-description parser gives its own field parser.
+data Input = Input
+  { inputRepaired :: Bool
+  , inputBytes :: B.ByteString
+  , inputText :: T.Text
+  }
+
+toInput :: B.ByteString -> Input
+toInput bs = case T.decodeUtf8' bs of
+  Right t -> Input False bs t
+  Left _ -> let t = T.decodeUtf8With T.lenientDecode bs in Input True (T.encodeUtf8 t) t
+
+repaired :: B.ByteString -> Bool
+repaired = inputRepaired . toInput
 
 guarded :: Outcome -> IO (Either String Outcome)
 guarded o =
@@ -61,9 +114,10 @@ guarded o =
 data Verdict = Same | DiffFields | DiffWarnings | DiffAccept | Crash String | ExactBroken [String]
 
 check :: B.ByteString -> IO Verdict
-check bs = do
-  r <- runRef bs
-  n <- runNew bs
+check bs0 = do
+  let input = toInput bs0
+  r <- runRef (inputBytes input)
+  n <- runNew (inputText input)
   pure $ case (r, n) of
     (Left e, _) -> Crash ("reference: " ++ e)
     (_, Left e) -> Crash ("flatparse: " ++ e)
@@ -71,7 +125,7 @@ check bs = do
       | (outFields ro == Nothing) /= (outFields no == Nothing) -> DiffAccept
       | outFields ro /= outFields no -> DiffFields
       | outWarnings ro /= outWarnings no -> DiffWarnings
-      | violations@(_ : _) <- exactViolations bs -> ExactBroken violations
+      | violations@(_ : _) <- exactViolations (inputText input) -> ExactBroken violations
       | otherwise -> Same
 
 main :: IO ()
@@ -102,6 +156,8 @@ corpus roots = do
     pure (tag v)
   let bad = length (filter (/= "same") results)
   putStrLn ""
+  notUtf8 <- filter id <$> mapM (fmap repaired . B.readFile) files
+  putStrLn ("not UTF-8, compared after repair: " ++ show (length notUtf8))
   mapM_ (\k -> putStrLn (k ++ ": " ++ show (length (filter (== k) results)))) (uniq (sort results))
   unless (bad == 0) exitFailure
   where
@@ -122,9 +178,11 @@ tag = \case
 tarball :: FilePath -> IO ()
 tarball path = do
   entries <- tarEntries <$> BL.readFile path
-  (n, bad) <- go 0 (0 :: Int) [e | e <- entries, ".cabal" `isSuffixOf` fst e]
+  let cabals = [e | e <- entries, ".cabal" `isSuffixOf` fst e]
+  (n, bad) <- go 0 (0 :: Int) cabals
   putStrLn ""
   putStrLn ("checked " ++ show n ++ " entries, " ++ show bad ++ " disagreements")
+  mapM_ (\(name, _) -> putStrLn ("  not UTF-8, compared after repair: " ++ name)) (filter (repaired . snd) cabals)
   unless (bad == 0) exitFailure
   where
     go !n !bad [] = pure (n :: Int, bad)
@@ -170,7 +228,7 @@ edits args = do
     go _ !n !bad !stats [] = pure (n :: Int, bad, stats)
     go start !n !bad !stats ((name, bs) : rest) = do
       t0 <- getMonotonicTime
-      let (vs, s) = editViolations bs
+      let (vs, s) = editViolations (inputText (toInput bs))
       _ <- evaluate (length (concat vs) + statChecked s + statNoLayout s)
       t1 <- getMonotonicTime
       -- A slow file is reported, so that a slow case and a hang can be told
@@ -247,12 +305,13 @@ fuzz gen rounds = do
             _ -> do
               putStrLn (tag v ++ " on input " ++ show (B.unpack bs))
               report (tag v) ("<fuzz #" ++ show i ++ ">") bs
-          o <- runNew bs
-          let cov = case o of
+          o <- runNew (inputText (toInput bs))
+          let cov0 = case o of
                 Right no | outFields no == Nothing -> "rejected"
                          | outWarnings no /= Just "[]" -> "accepted+warnings"
                          | otherwise -> "accepted"
                 Left _ -> "crash"
+              cov = if repaired bs then cov0 ++ ", not UTF-8 and repaired" else cov0
           go (i + 1) seed' ((cov, tag v) : acc)
 
 randomInput :: Word64 -> (B.ByteString, Word64)
@@ -332,8 +391,8 @@ next s0 =
 report :: String -> FilePath -> B.ByteString -> IO ()
 report what f bs = do
   putStrLn (what ++ ": " ++ f)
-  Right r <- runRef bs
-  Right n <- runNew bs
+  Right r <- runRef (inputBytes (toInput bs))
+  Right n <- runNew (inputText (toInput bs))
   putStrLn ("  ref fields: " ++ trunc (show (outFields r)))
   putStrLn ("  new fields: " ++ trunc (show (outFields n)))
   when (outWarnings r /= outWarnings n) $ do

@@ -64,7 +64,7 @@ import PubGrub.Cabal.Flatten
     )
 
 import Latti.Package (Package (..), SpecVersion (..))
-import Latti.Package.Parse (Validation (..), parsePackage)
+import Latti.Package.Parse (Validation (..), readPackage)
 import Latti.Package.Solver (toStoredRelease)
 
 main :: IO ()
@@ -86,7 +86,7 @@ run entries = do
     forM_ entries $ \(name, bytes) -> do
         let (verdict, detail) = compareFile bytes
         modifyIORef' tally (Map.insertWith (+) verdict 1)
-        when (verdict `elem` (pathRule : nameRule : foreignLibrary : tooMany : disagreements)) $ do
+        when (verdict `elem` (pathRule : nameRule : utf8Rule : foreignLibrary : tooMany : disagreements)) $ do
             n <- Map.findWithDefault 0 verdict <$> readIORef shown
             when (n < 12) $ do
                 modifyIORef' shown (Map.insertWith (+) verdict 1)
@@ -110,6 +110,11 @@ pathRule = "refused by the model's path rule"
 nameRule :: String
 nameRule = "refused by the model: two components of a kind with one name"
 
+-- | A file that is not UTF-8, which the model refuses by design
+-- (DESIGN.md §14).
+utf8Rule :: String
+utf8Rule = "refused by the model: not UTF-8"
+
 -- | A file with a foreign library, which the model leaves out
 -- (DESIGN.md §15): compared with cabal's release without it.
 foreignLibrary :: String
@@ -121,7 +126,7 @@ tooMany = "guards too large to compare"
 
 compareFile :: B.ByteString -> (String, [String])
 compareFile bytes =
-    case (cabalResult, parsePackage bytes) of
+    case (cabalResult, readPackage bytes) of
         (Right gpd, Success pkg) ->
             let foreignLibs = not (null (condForeignLibs gpd))
                 expected = toStored gpd{condForeignLibs = []}
@@ -131,7 +136,7 @@ compareFile bytes =
                     Differ d
                         -- Read as written, and as cabal reads it once patched.
                         | (True, patched) <- patchQuirks bytes
-                        , Success pkg' <- parsePackage patched
+                        , Success pkg' <- readPackage patched
                         , Same <- releaseDifference expected (modelRelease pkg') ->
                             ("patched by Cabal-syntax, read as written by the model", [])
                         | otherwise -> ("DIFFERENT", d)
@@ -184,6 +189,7 @@ refusal errs = case [e | e <- NonEmpty.toList errs, rule e == Nothing] of
     rule e
         | "is outside the package" `isInfixOf` e = Just pathRule
         | "more than one " `isPrefixOf` e && " named " `isInfixOf` e = Just nameRule
+        | ": not UTF-8" `isSuffixOf` e = Just utf8Rule
         | otherwise = Nothing
 
 -------------------------------------------------------------------------------

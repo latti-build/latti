@@ -16,8 +16,7 @@
 --   and 'insertLast' on the container's own cursor.
 module Edits (editViolations, EditStats (..), noStats, addStats) where
 
-import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
+import qualified Data.Text as T
 import Latti.Fields.Cursor
 import Latti.Fields.Edit
 import qualified Latti.Fields.Optics as L
@@ -34,11 +33,11 @@ noStats = EditStats 0 0
 addStats :: EditStats -> EditStats -> EditStats
 addStats (EditStats a b) (EditStats c d) = EditStats (a + c) (b + d)
 
-testName :: B.ByteString
+testName :: T.Text
 testName = "x-latti-test"
 
 -- | Every law an edit of the file breaks, and how many edits were tried.
-editViolations :: B.ByteString -> ([String], EditStats)
+editViolations :: T.Text -> ([String], EditStats)
 editViolations input = case parseDocument input of
   Left _ -> ([], noStats)
   Right doc -> foldr combine ([], noStats) (map (checkContainer doc) [0 .. countSections doc])
@@ -164,7 +163,7 @@ checkContainer doc i =
       Right bytes
         | parseDocument bytes /= Right (normalise doc1) -> [here ++ what ++ ": parse . render /= normalise (law 3)"]
         | otherwise -> []
-    indent = unlines . map ("    | " ++) . lines . B8.unpack
+    indent = unlines . map ("    | " ++) . lines . T.unpack
 
 -- | Read something off the container with the given number, by passing it
 -- out through 'at''s 'Left'.
@@ -215,5 +214,5 @@ containerCursors doc i = case drop (i - 1) (select (Path [Step Descendant AnySec
   sc : _ -> child sc
   [] -> []
 
-itemIndentOf :: Item Token -> B.ByteString
+itemIndentOf :: Item Token -> T.Text
 itemIndentOf = itemIndent

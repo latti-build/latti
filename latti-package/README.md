@@ -5,8 +5,14 @@ makes it from the fields of `latti-parsing`. It depends on GHC's boot
 libraries only: no `Cabal-syntax`.
 
 ```haskell
-parsePackage :: ByteString -> Validation (NonEmpty String) Package
+readPackage  :: ByteString -> Validation (NonEmpty String) Package
+parsePackage :: Text       -> Validation (NonEmpty String) Package
 ```
+
+A `.cabal` file is text, in UTF-8 (`DESIGN.md` §14). `readPackage` decodes
+its bytes and refuses a file that is not UTF-8, saying where it stops being
+so; `parsePackage` reads the text. The value parsers read the bytes of that
+text in place, and what the model keeps of a value is copied out as bytes.
 
 A `Package` is what a `.cabal` file says of the fields Lattice acts on.
 Common stanzas are expanded into the components that import them, and a
@@ -59,13 +65,13 @@ entry that names one of the package's executables or one of the few
 tools known to be the executable of a package of that name; any other
 is kept apart, as a program on the search path.
 
-A descriptive field is cabal's text, in UTF-8. Its lines are joined as
+A descriptive field is cabal's text, as its UTF-8. Its lines are joined as
 cabal joins them for the file's `cabal-version`: from 3.0 each keeps
 its indentation beyond the least indented, and a blank line of the
 file is one of the text; before it each is trimmed of the white space
 Haskell's `isSpace` takes, Unicode's spaces included, and a line of `.`
-is an empty one. A byte that starts no well-formed UTF-8 sequence is
-U+FFFD, as cabal's decoding (`text`'s lenient one) makes it. A
+is an empty one. Those spaces are listed in the parser, so that what a file
+means does not follow the Unicode tables of the compiler. A
 `license` is kept as written, with which syntax it is in: an SPDX
 expression from `cabal-version: 2.2`, one of cabal's own names before.
 Reading an SPDX expression needs the license list of the file's
@@ -155,8 +161,9 @@ parser tests, which `Cabal-syntax` reads as packages and whose
 checksum (`Distribution.PackageDescription.Quirks`): files with a field
 name without its dash, a `\DEL` character, an operator glued to the
 next, an author in Latin-1. The model has no such table (`DESIGN.md`
-§2, *Rejected*): it refuses 26 of them and reads the others as they
-were written, which for 18 is not what cabal reads. For those 18 the
+§2, *Rejected*): it refuses 27 of them, the one in Latin-1 among them
+for not being UTF-8, and reads the others as they were written, which
+for 17 is not what cabal reads. For those 17 the
 test also reads cabal's patched bytes with the model and requires
 cabal's description.
 
@@ -206,11 +213,11 @@ solver's boundary").
 ## Is it faster?
 
 Over the latest version of every package in the index (19,663 files,
-54 MB), `parsePackage` takes 1.64 s, of which 0.82 s is
-`latti-parsing`'s field layer; `cabal-parsing-description`'s full
-`GenericPackageDescription` takes 5.4 s on the same files, in the same
-run. The descriptive fields, the licence and the revision cost 0.13 s
-of it: the same parser without them takes 1.51 s. Each figure is the
-best of ten runs, each run forcing the whole model, on a machine with
-other work on it (load average 6), where the medians are 1.73 s and
-1.62 s.
+54 MB, index of 2026-11-09), `readPackage` takes 1.59 s, of which 0.83 s
+is `latti-parsing`'s field layer, decoding included;
+`cabal-parsing-description`'s full `GenericPackageDescription` takes
+5.35 s on the same files, in the same run. Each figure is the best of
+seven runs (three for the description), each run forcing the whole
+result, on one core the run was pinned to; the medians are within 1% of
+them. Reading the text's bytes in place costs 2% against the same
+parser over a `ByteString`, which takes 1.55 s.

@@ -14,7 +14,6 @@ module Latti.Package.Path
   , searchDir
   ) where
 
-import qualified Data.ByteString as B
 import qualified Data.ByteString.Short as SBS
 
 import Latti.Package (PackagePath (..), SearchDir (..), SourceFile (..))
@@ -30,15 +29,15 @@ data PathError
 -- are dropped, so @.@ and @./@ are the package's directory itself, and
 -- @..@ takes away the segment before it (@src/../src@ is @src@); a @..@
 -- with none before it climbs out.
-packagePath :: B.ByteString -> Either PathError PackagePath
+packagePath :: SBS.ShortByteString -> Either PathError PackagePath
 packagePath s
   | absolute s = Left Absolute
-  | otherwise = PackagePath . map SBS.toShort . reverse <$> foldl step (Right []) (B.splitWith separator s)
+  | otherwise = PackagePath . reverse <$> foldl step (Right []) (SBS.splitWith separator s)
   where
     step acc p = case acc of
       Left e -> Left e
       Right below
-        | B.null p || p == "." -> Right below
+        | SBS.null p || p == "." -> Right below
         | p == ".." -> case below of
             _ : up -> Right up
             [] -> Left Climbs
@@ -48,15 +47,15 @@ packagePath s
 -- reads it but for a @..@ with none before it, which climbs out of the
 -- directory and is counted. Whether the file is below the package depends
 -- on the directory it is joined with.
-sourceFile :: B.ByteString -> Either PathError SourceFile
+sourceFile :: SBS.ShortByteString -> Either PathError SourceFile
 sourceFile s
   | absolute s = Left Absolute
   | otherwise =
-      let (up, below) = foldl step (0, []) (B.splitWith separator s)
-       in Right (SourceFile up (map SBS.toShort (reverse below)))
+      let (up, below) = foldl step (0, []) (SBS.splitWith separator s)
+       in Right (SourceFile up (reverse below))
   where
     step (up, below) p
-      | B.null p || p == "." = (up, below)
+      | SBS.null p || p == "." = (up, below)
       | p == ".." = case below of
           _ : rest -> (up, rest)
           [] -> (up + 1 :: Int, [])
@@ -64,17 +63,17 @@ sourceFile s
 
 -- | A search directory: a system directory when it is absolute, kept as
 -- written, and one of the package otherwise.
-searchDir :: B.ByteString -> Either PathError SearchDir
+searchDir :: SBS.ShortByteString -> Either PathError SearchDir
 searchDir s
-  | absolute s = Right (SystemDir (SBS.toShort s))
+  | absolute s = Right (SystemDir s)
   | otherwise = PackageDir <$> packagePath s
 
 separator :: (Eq a, Num a) => a -> Bool
 separator c = c == 47 || c == 92
 
 -- | Whether a path starts at a separator or with a drive.
-absolute :: B.ByteString -> Bool
-absolute s = case B.unpack (B.take 2 s) of
+absolute :: SBS.ShortByteString -> Bool
+absolute s = case SBS.unpack (SBS.take 2 s) of
   c : _ | separator c -> True
   [d, 58] -> (d >= 65 && d <= 90) || (d >= 97 && d <= 122)
   _ -> False

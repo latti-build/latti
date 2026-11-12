@@ -85,9 +85,9 @@ module Latti.Fields.Cursor
   , modifySection
   ) where
 
-import Data.ByteString (ByteString)
-import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
+import Data.Text (Text)
+import qualified Data.Text as T
+import Latti.Fields.Bytes
 import Data.Foldable (toList)
 import Data.List (intercalate, sortOn)
 import Data.Maybe (fromMaybe, maybeToList)
@@ -292,7 +292,7 @@ tokensLength :: [Token] -> Int
 tokensLength = sum . map tokenLength
 
 tokenLength :: Token -> Int
-tokenLength = B.length . tokenText
+tokenLength = lengthBytes . tokenText
 
 -------------------------------------------------------------------------------
 -- Paths
@@ -344,7 +344,7 @@ data Pred
     Has Path
   | -- | @[args(…)]@: a section whose projected arguments (quotes stripped)
     -- are exactly these
-    Args [ByteString]
+    Args [Text]
   | -- | the escape hatch; prints as @[?]@
     Where (Item Token -> Bool)
 
@@ -411,7 +411,7 @@ applyPred p cs = case p of
 
 -- | A section's arguments as the bytes 'Latti.Fields.Parser.readFields'
 -- would return; 'Nothing' for a field.
-sectionArgBytes :: Item Token -> Maybe [ByteString]
+sectionArgBytes :: Item Token -> Maybe [Text]
 sectionArgBytes (ItemField _) = Nothing
 sectionArgBytes (ItemSection s) = Just [bytes (argSectionArg t) | t <- sectionItemHeader s, argKind (tokenKind t)]
   where
@@ -457,9 +457,9 @@ showTest test = case test of
   AnyItem -> "*"
   AnyField -> "field()"
   AnySection -> "section()"
-  Named n -> B8.unpack n
-  FieldNamed n -> "field(" ++ B8.unpack n ++ ")"
-  SectionNamed n -> "section(" ++ B8.unpack n ++ ")"
+  Named n -> T.unpack n
+  FieldNamed n -> "field(" ++ T.unpack n ++ ")"
+  SectionNamed n -> "section(" ++ T.unpack n ++ ")"
 
 showPred :: Pred -> String
 showPred p = "[" ++ inside ++ "]"
@@ -468,7 +468,7 @@ showPred p = "[" ++ inside ++ "]"
       At i -> show i
       AtLast -> "last()"
       Has (Path steps) -> showSteps steps
-      Args as -> "args(" ++ intercalate ", " (map (show . B8.unpack) as) ++ ")"
+      Args as -> "args(" ++ intercalate ", " (map (show . T.unpack) as) ++ ")"
       Where _ -> "?"
 
 -- | A path as a traversal over the items it selects, for an edit that

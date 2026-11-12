@@ -69,7 +69,9 @@ an explicit, layout-insensitive alternative and the two may be mixed.
 
 ## Abstract syntax tree
 
-Source: `Cabal-syntax/src/Distribution/Fields/Field.hs`.
+Source: `Cabal-syntax/src/Distribution/Fields/Field.hs`. The shape is the same in both
+implementations; the payloads are `Text` in `latti-parsing`, as below, and `ByteString` in
+`Cabal-syntax`.
 
 ```
 CabalFile      ::=  [Field ann]
@@ -77,16 +79,16 @@ CabalFile      ::=  [Field ann]
 Field ann      ::=  Field   (Name ann) [FieldLine ann]          -- a "name: value" field
                  |  Section (Name ann) [SectionArg ann] [Field ann]  -- a "name args { body }" section
 
-FieldLine ann  ::=  FieldLine ann ByteString
+FieldLine ann  ::=  FieldLine ann Text
                     -- one physical line of a field value.
-                    -- Invariant: the ByteString contains no newline.
+                    -- Invariant: the Text contains no newline.
 
-SectionArg ann ::=  SecArgName  ann ByteString   -- identifier or dotted number (e.g. 7.6.3)
-                 |  SecArgStr   ann ByteString   -- quoted string, quotes stripped
-                 |  SecArgOther ann ByteString   -- operators, parentheses, etc.
+SectionArg ann ::=  SecArgName  ann Text   -- identifier or dotted number (e.g. 7.6.3)
+                 |  SecArgStr   ann Text   -- quoted string, quotes stripped
+                 |  SecArgOther ann Text   -- operators, parentheses, etc.
 
-Name ann       ::=  Name ann ByteString
-                    -- Invariant: the ByteString has been lower-cased by mkName (below);
+Name ann       ::=  Name ann Text
+                    -- Invariant: the Text has been lower-cased by mkName (below);
                     -- it need not be ASCII.
 ```
 
@@ -95,11 +97,13 @@ The type parameter `ann` is an annotation; `readFields` instantiates it to `Posi
 
 Key points a reimplementation must reproduce:
 
-* **Field names are normalised to lower case** on construction: `mkName` lower-cases each
-  byte read as a Latin-1 character (`Data.ByteString.Char8.map toLower`). Besides `A`–`Z`
-  that changes the bytes 0xC0–0xDE other than 0xD7, each by 0x20, so a UTF-8 name is altered
-  byte-wise: `É` (0xC3 0x89) becomes 0xE3 0x89. Section names are also `Name`s and so are
-  likewise lower-cased.
+* **Field names are normalised to lower case** on construction: `mkName` lower-cases the
+  letters `A`–`Z` and leaves every other character as written. Section names are also `Name`s
+  and so are likewise lower-cased. This is where `latti-parsing` departs from `Cabal-syntax`,
+  whose `mkName` lower-cases each byte read as a Latin-1 character
+  (`Data.ByteString.Char8.map toLower`): besides `A`–`Z` that changes the bytes 0xC0–0xDE other
+  than 0xD7, each by 0x20, so it breaks a character outside ASCII apart (`É`, 0xC3 0x89,
+  becomes 0xE3 0x89, which is not UTF-8). The two agree on every ASCII name.
 * A `Field`'s value is a *list of lines*; the parser stores each physical line separately and
   does **not** join them, strip further whitespace, or interpret escapes.
 * A quoted-string section argument (`SecArgStr`) has its surrounding quotes removed by the
@@ -112,11 +116,18 @@ Key points a reimplementation must reproduce:
 
 ### Encoding and bytes
 
-The lexer is **byte-oriented**. Input is assumed to be UTF-8 but this is **not validated**;
-bytes are passed through into the resulting `ByteString`s unchanged. Two consequences:
+The input is **text**: `latti-parsing` takes a `Text`, which is UTF-8 by construction, so bytes
+that are not UTF-8 never reach the lexer. Whoever has the bytes of a file decodes them, and
+decides there what becomes of such bytes: `Latti.Fields.Decode.decode` refuses the file and
+says where it stops being UTF-8, and a reader that must take what `Cabal-syntax` takes decodes
+leniently, each such byte becoming U+FFFD. `Cabal-syntax`'s own field parser takes bytes,
+assumes they are UTF-8 and does not check: it passes them through into its `ByteString`s
+unchanged, invalid ones included.
 
-* The lexer never fails merely because the input is not valid UTF-8; field/section payloads may
-  themselves be invalid UTF-8 if the input was.
+The lexer is still **byte-oriented**: it reads the UTF-8 of the text byte by byte, and every
+character the grammar names is ASCII but the non-breaking space. Every payload is a slice of
+the input between two characters. One consequence:
+
 * Position **columns are counted in bytes**, except for one compensation: the two-byte UTF-8
   non-breaking space (`U+00A0` = `0xC2 0xA0`) is counted as a single column when it occurs in
   leading whitespace. For other multi-byte characters, reported columns can be too large. This
@@ -499,11 +510,11 @@ makes parser-driven mode switching expressible within Parsec.
 ## Entry points
 
 ```haskell
--- Parse cabal-style bytes into the field AST. Input is assumed (not checked) to be UTF-8.
-readFields  :: ByteString -> Either ParseError [Field Position]
+-- Parse cabal-style text into the field AST.
+readFields  :: Text -> Either ParseError [Field Position]
 
 -- As readFields, but also return the accumulated lexer warnings.
-readFields' :: ByteString -> Either ParseError ([Field Position], [LexWarning])
+readFields' :: Text -> Either ParseError ([Field Position], [LexWarning])
 ```
 
 Both are in `Distribution.Fields.Parser`. `readFields'`:
@@ -640,11 +651,11 @@ own line is handled the same way (`spacetab* "}"` → `CloseBrace`, no `Indent`)
 * **Byte vs. character columns.** Columns advance by bytes. Leading NBSP runs are corrected to
   character width, but other multi-byte UTF-8 characters can make reported columns too large.
   The source notes this (`FIXME: we want len_chars here really` in `lexToken`).
-* **No UTF-8 validation.** `readFields` does not reject invalid UTF-8; payload bytes pass through
-  verbatim. As the `readFields` doctests show, *latin1* (non-UTF-8) NBSP bytes are **not** treated
-  as whitespace — a leading `0xA0` is lexed as part of a name, which can yield surprising errors
-  (e.g. a section name followed by content with a colon). Only the UTF-8 NBSP `0xC2 0xA0` is
-  recognised as whitespace (and warned about).
+* **No UTF-8 validation in `Cabal-syntax`.** Its `readFields` does not reject invalid UTF-8;
+  payload bytes pass through verbatim, and a *latin1* (non-UTF-8) NBSP byte is **not** treated
+  as whitespace — a leading `0xA0` is lexed as part of a name. None of this can happen in
+  `latti-parsing`, whose input is text (see *Encoding and bytes*). In both, the NBSP
+  `0xC2 0xA0` is recognised as whitespace (and warned about).
 * **String escapes are not interpreted.** `TokStr`/`SecArgStr` carry the bytes between the quotes
   as-is, including any backslash escapes.
 * **Tabs** are accepted as leading whitespace but warned about (`LexWarningTab`); a source `TODO`

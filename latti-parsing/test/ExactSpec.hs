@@ -9,7 +9,8 @@ module ExactSpec (exactFailures) where
 
 import Control.Monad (unless)
 import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as B8
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.Functor (void)
 import Data.List (intercalate)
 import Latti.Fields.Cursor
@@ -20,7 +21,7 @@ import Latti.Fields.Style
 import Latti.Fields.Syntax
 
 -- | Run everything; print and return the failures.
-exactFailures :: [B.ByteString] -> IO [String]
+exactFailures :: [T.Text] -> IO [String]
 exactFailures inputs = do
   let lawFailures = concatMap laws inputs
       goldenFailures = concatMap golden placement
@@ -54,7 +55,7 @@ exactFailures inputs = do
 
 -- | Laws 1, 2 and 4 of @EXACT.md@ §12 on one input, and laws 7, 8 and 9
 -- of §15 on every item of it.
-laws :: B.ByteString -> [String]
+laws :: T.Text -> [String]
 laws input = map (\m -> "LAW " ++ m ++ " on " ++ show input) $ case (readFields input, parseDocument input) of
   (Left e, Left e') -> ["2 (same error)" | e /= e']
   (Left _, Right _) -> ["2 (parseDocument accepts what readFields rejects)"]
@@ -68,7 +69,7 @@ laws input = map (\m -> "LAW " ++ m ++ " on " ++ show input) $ case (readFields 
       , ["7 (a move keeps the document)" | any ((/= d) . fromCursor) (concatMap moves (allCursors d))]
       , ["8 (paths agree with traversals)" | not (all (agrees d) (lawfulPaths d))]
       , ["9 (offsets round-trip)" | any (\c -> cursorAt (offset c) d /= Just c) (allCursors d)]
-      , ["9 (the extent slices the focus)" | any (\c -> let (a, b) = extent c in B.take (b - a) (B.drop a input) /= renderTokens (focus c)) (allCursors d)]
+      , ["9 (the extent slices the focus)" | any (\c -> let (a, b) = extent c in B.take (b - a) (B.drop a (T.encodeUtf8 input)) /= T.encodeUtf8 (renderTokens (focus c))) (allCursors d)]
       ]
 
 -- | Every item of a document, as cursors.
@@ -122,21 +123,21 @@ shape (Document cs) = "(doc" ++ concatMap kid cs ++ ")"
     bod (BracedBody (Braced open cs' close after)) = "(braced " ++ tok open ++ concatMap kid cs' ++ " " ++ tok close ++ toks after ++ ")"
     toks = concatMap ((" " ++) . tok)
     tok (Token k t) = case k of
-      Space -> "sp" ++ show (B8.unpack t)
-      Newline -> if t == "\n" then "nl" else "nl" ++ show (B8.unpack t)
-      Comment -> "c" ++ show (B8.unpack t)
+      Space -> "sp" ++ show (T.unpack t)
+      Newline -> if t == "\n" then "nl" else "nl" ++ show (T.unpack t)
+      Comment -> "c" ++ show (T.unpack t)
       Bom -> "bom"
       Colon -> ":"
       OpenBrace -> "{"
       CloseBrace -> "}"
-      Line -> "l" ++ show (B8.unpack t)
-      Name -> show (B8.unpack t)
-      ArgName -> show (B8.unpack t)
-      ArgString -> show (B8.unpack t)
-      ArgOther -> show (B8.unpack t)
+      Line -> "l" ++ show (T.unpack t)
+      Name -> show (T.unpack t)
+      ArgName -> show (T.unpack t)
+      ArgString -> show (T.unpack t)
+      ArgOther -> show (T.unpack t)
 
 -- | A label, an input, and the shape of its document.
-data Placed = Placed String B.ByteString String
+data Placed = Placed String T.Text String
 
 golden :: Placed -> [String]
 golden (Placed label input expected) = case parseDocument input of
@@ -223,7 +224,7 @@ placement =
       "(doc c\"-- only\" nl nl sp\"  \")"
   , Placed
       "the BOM is the first token"
-      "\xef\xbb\xbf-- h\nname: x\r\n"
+      "\xFEFF-- h\nname: x\r\n"
       "(doc bom c\"-- h\" nl (field \"name\" : (layout sp\" \" l\"x\")) nl\"\\r\\n\")"
   , Placed
       "a quoted argument keeps its quotes"
@@ -236,7 +237,7 @@ placement =
 -------------------------------------------------------------------------------
 
 -- | A label, an input, an edit, and what 'editDocument' should return.
-data EditCase = EditCase String B.ByteString (Document Token -> Either EditError (Document Token)) (Either EditError B.ByteString)
+data EditCase = EditCase String T.Text (Document Token -> Either EditError (Document Token)) (Either EditError T.Text)
 
 editGolden :: EditCase -> [String]
 editGolden (EditCase label input edit expected)
@@ -248,14 +249,14 @@ editGolden (EditCase label input edit expected)
       ]
   where
     actual = editDocument edit input
-    showResult = either show (intercalate "\n" . map ("    | " ++) . lines . B8.unpack)
+    showResult = either show (intercalate "\n" . map ("    | " ++) . lines . T.unpack)
 
 -- | Infer the document's style, and apply an edit that needs it.
 styled :: (Style -> Document Token -> Either EditError (Document Token)) -> Document Token -> Either EditError (Document Token)
 styled f doc = f (inferStyle doc) doc
 
 -- | §11: add a line to a field, creating the field if there is none.
-addLine :: Style -> B.ByteString -> B.ByteString -> SectionItem Token -> Either EditError (SectionItem Token)
+addLine :: Style -> T.Text -> T.Text -> SectionItem Token -> Either EditError (SectionItem Token)
 addLine s name line sec
   | null (L.toListOf (L.fieldsNamed name) sec) = insertItem s AfterFields (NewField name [line]) sec
   | otherwise = L.fieldsNamed name (insertValueLine s maxBound line) sec
@@ -442,9 +443,9 @@ edits =
 -------------------------------------------------------------------------------
 
 -- | The document the path and offset cases run on.
-sample :: B.ByteString
+sample :: T.Text
 sample =
-  B.concat
+  T.concat
     [ "name: foo\n"
     , "-- about the library\n"
     , "library\n"
@@ -464,9 +465,9 @@ sample =
 data PathCase = PathCase String Path [([Int], String)]
 
 selection :: [Cursor] -> [([Int], String)]
-selection = map (\c -> (indexPath c, B8.unpack (itemName (focus c))))
+selection = map (\c -> (indexPath c, T.unpack (itemName (focus c))))
 
-pathGolden :: B.ByteString -> PathCase -> [String]
+pathGolden :: T.Text -> PathCase -> [String]
 pathGolden input (PathCase shown path expected) = case parseDocument input of
   Left e -> ["PATH " ++ shown ++ ": does not parse: " ++ show e]
   Right d ->
@@ -508,7 +509,7 @@ paths =
 -- | An offset into the sample, and the index path of the item there.
 data AtCase = AtCase String Int (Maybe [Int])
 
-atGolden :: B.ByteString -> AtCase -> [String]
+atGolden :: T.Text -> AtCase -> [String]
 atGolden input (AtCase label i expected) = case parseDocument input of
   Left e -> ["CURSOR-AT " ++ label ++ ": does not parse: " ++ show e]
   Right d
@@ -520,21 +521,21 @@ atGolden input (AtCase label i expected) = case parseDocument input of
 ats :: [AtCase]
 ats =
   [ AtCase "the first byte" 0 (Just [0])
-  , AtCase "inside a value" (B.length "name: f") (Just [0])
-  , AtCase "the newline after a top-level item is the document's" (B.length "name: foo") Nothing
-  , AtCase "a top-level comment" (B.length "name: foo\n-- about") Nothing
-  , AtCase "a section's name" (B.length "name: foo\n-- about the library\n") (Just [1])
-  , AtCase "the newline that ends a header line is the body's" (B.length "name: foo\n-- about the library\nlibrary") (Just [1])
-  , AtCase "the indentation of a field" (B.length "name: foo\n-- about the library\nlibrary\n") (Just [1, 0])
-  , AtCase "a nested field" (B.length "name: foo\n-- about the library\nlibrary\n  exposed-modules: Foo\n  build-depends: base\n  build-depends: text\n  if os(windows)\n    build-") (Just [1, 3, 0])
-  , AtCase "the blank line between sections is the document's" (B.length "name: foo\n-- about the library\nlibrary\n  exposed-modules: Foo\n  build-depends: base\n  build-depends: text\n  if os(windows)\n    build-depends: Win32\n") Nothing
-  , AtCase "the last byte" (B.length sample - 1) Nothing
-  , AtCase "past the end" (B.length sample) Nothing
+  , AtCase "inside a value" (T.length "name: f") (Just [0])
+  , AtCase "the newline after a top-level item is the document's" (T.length "name: foo") Nothing
+  , AtCase "a top-level comment" (T.length "name: foo\n-- about") Nothing
+  , AtCase "a section's name" (T.length "name: foo\n-- about the library\n") (Just [1])
+  , AtCase "the newline that ends a header line is the body's" (T.length "name: foo\n-- about the library\nlibrary") (Just [1])
+  , AtCase "the indentation of a field" (T.length "name: foo\n-- about the library\nlibrary\n") (Just [1, 0])
+  , AtCase "a nested field" (T.length "name: foo\n-- about the library\nlibrary\n  exposed-modules: Foo\n  build-depends: base\n  build-depends: text\n  if os(windows)\n    build-") (Just [1, 3, 0])
+  , AtCase "the blank line between sections is the document's" (T.length "name: foo\n-- about the library\nlibrary\n  exposed-modules: Foo\n  build-depends: base\n  build-depends: text\n  if os(windows)\n    build-depends: Win32\n") Nothing
+  , AtCase "the last byte" (T.length sample - 1) Nothing
+  , AtCase "past the end" (T.length sample) Nothing
   ]
 
 -- | A label, an input, an edit through cursors, and what 'editDocument'
 -- should return.
-data CursorEditCase = CursorEditCase String B.ByteString (Style -> Document Token -> Either EditError (Document Token)) (Either EditError B.ByteString)
+data CursorEditCase = CursorEditCase String T.Text (Style -> Document Token -> Either EditError (Document Token)) (Either EditError T.Text)
 
 cursorEditGolden :: CursorEditCase -> [String]
 cursorEditGolden (CursorEditCase label input edit expected)
@@ -546,7 +547,7 @@ cursorEditGolden (CursorEditCase label input edit expected)
       ]
   where
     actual = editDocument (styled edit) input
-    showResult = either show (intercalate "\n" . map ("    | " ++) . lines . B8.unpack)
+    showResult = either show (intercalate "\n" . map ("    | " ++) . lines . T.unpack)
 
 -- | The one cursor a path selects, or 'NoLayout' saying which path found
 -- nothing: how a caller requires a match.
@@ -560,7 +561,7 @@ deleted :: Cursor -> Either EditError Cursor
 deleted = either (const (Left (NoLayout "no item left"))) Right . delete
 
 -- | Require the focus to be the item with this index path and name.
-focusedAt :: [Int] -> B.ByteString -> Cursor -> Either EditError Cursor
+focusedAt :: [Int] -> T.Text -> Cursor -> Either EditError Cursor
 focusedAt path name c
   | indexPath c == path && itemName (focus c) == name = Right c
   | otherwise = Left (NoLayout ("focus is " ++ show (indexPath c) ++ " " ++ show (itemName (focus c))))
@@ -571,7 +572,7 @@ libraryBuildDepends i = Path [Step Child (Named "library") [], Step Child (Named
 -- | §15's worked example: add a line to the first field of the name in every
 -- @library@ section without arguments, creating the field if there is none, one section at a
 -- time.
-addLineByCursor :: Style -> B.ByteString -> B.ByteString -> Document Token -> Either EditError (Document Token)
+addLineByCursor :: Style -> T.Text -> T.Text -> Document Token -> Either EditError (Document Token)
 addLineByCursor s name line = go 0
   where
     libraries i = Path [Step Child (SectionNamed "library") [Args [], At i]]
@@ -589,22 +590,22 @@ cursorEdits =
       "insertAfter the second of two fields with one name"
       sample
       (\s d -> fromCursor <$> (one (libraryBuildDepends 1) d >>= insertAfter s (NewField "ghc-options" ["-Wall"])))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  ghc-options: -Wall", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  ghc-options: -Wall", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "insertAfter focuses the new item"
       sample
       (\s d -> fromCursor <$> (one (libraryBuildDepends 1) d >>= insertAfter s (NewField "ghc-options" ["-Wall"]) >>= focusedAt [1, 3] "ghc-options"))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  ghc-options: -Wall", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  ghc-options: -Wall", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "insertBefore the first field of a section"
       sample
       (\s d -> fromCursor <$> (one (Path [Step Child (Named "test-suite") [], Step Child AnyItem [At 0]]) d >>= insertBefore s (NewField "main-is" ["Spec.hs"])))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  main-is: Spec.hs", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  main-is: Spec.hs", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "insertFirst and insertLast into a section"
       sample
       (\s d -> fromCursor <$> (one (Path [Step Child (Named "library") []]) d >>= insertFirst s (NewField "default-language" ["GHC2021"]) >>= maybe (Left (NoLayout "no parent")) Right . up >>= insertLast s (NewField "ghc-options" ["-Wall"])))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  default-language: GHC2021", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "  ghc-options: -Wall", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  default-language: GHC2021", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "  ghc-options: -Wall", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "insertFirst into a field"
       sample
@@ -614,7 +615,7 @@ cursorEdits =
       "delete moves the focus to the following sibling"
       sample
       (\_ d -> fromCursor <$> (one (libraryBuildDepends 0) d >>= deleted >>= focusedAt [1, 1] "build-depends"))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "delete of a last child moves the focus to the preceding sibling, then to the parent"
       sample
@@ -623,7 +624,7 @@ cursorEdits =
           c' <- deleted c >>= focusedAt [1, 3] "if"
           fromCursor <$> (deleted c' >>= focusedAt [1, 2] "build-depends")
       )
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "  build-depends: base", "  build-depends: text", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "delete of the only item gives the document back"
       "name: foo\n"
@@ -633,7 +634,7 @@ cursorEdits =
       "modifyField on the focus"
       sample
       (\s d -> fromCursor <$> (one (Path [Step Child (Named "library") [], Step Child (Named "exposed-modules") []]) d >>= modifyField (insertValueLine s maxBound "Bar")))
-      (Right (B8.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "                   Bar", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
+      (Right (T.unlines ["name: foo", "-- about the library", "library", "  exposed-modules: Foo", "                   Bar", "  build-depends: base", "  build-depends: text", "  if os(windows)", "    build-depends: Win32", "", "test-suite spec", "  type: exitcode-stdio-1.0", "  build-depends: base"]))
   , CursorEditCase
       "§15: add a line, to an existing field in one library and a new one in another"
       "library\n  exposed-modules: Foo\n\nlibrary\n  build-depends: base\n"

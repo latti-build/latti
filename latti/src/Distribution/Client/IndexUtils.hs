@@ -65,7 +65,7 @@ import Distribution.Client.Types.RepoName ( RepoName(..) )
 import Distribution.Client.Types.SourcePackageDb
     ( SourcePackageDb(..) )
 import qualified Latti.Package as Model
-import Latti.Package.Parse (Validation (..), parsePackage)
+import Latti.Package.Parse (Validation (..), readPackage)
 import Latti.Package.Read (PackageFileError (..), indexPackage, modelPackageId)
 import Latti.Logger (Logger, logDebug, logWarn, quieter)
 
@@ -678,7 +678,7 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
                     return Nothing
             Just pkgid | cabalPath `Set.member` contentSet -> do
                 contents <- BSS.readFile (localDir </> cabalPath)
-                return $ case parsePackage contents of
+                return $ case readPackage contents of
                     Success model -> Just (CachePackage model contents)
                     Failure _ -> Nothing
               where
@@ -758,7 +758,7 @@ withIndexEntries logger (RepoIndex _repoCtxt (RepoLocalNoIndex (LocalRepo name l
                     else case Tar.entryContent entry of
                         Tar.NormalFile contents _fileSize -> do
                             let bytes = BS.toStrict contents
-                            case parsePackage bytes of
+                            case readPackage bytes of
                                 Failure errors -> do
                                     -- Here we show the _failure_ to read the `.cabal` file as
                                     -- a warning. This will impact which versions/packages are
@@ -1081,7 +1081,7 @@ instance Binary NoIndexCacheEntry where
         case t of
             0 -> do
                 bs <- get
-                case parsePackage bs of
+                case readPackage bs of
                     Success model -> return (CachePackage model bs)
                     Failure _ -> fail "Failed to parse the .cabal file"
             1 -> do
