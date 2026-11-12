@@ -1496,13 +1496,16 @@ constructor of its own shape, below, and no query engine.
   relative to, as a type) are the precedents. Lattice has one path type of
   its own, whose roots are values, since its roots are per unit and per
   package: a `SymbolicPath` from the package description is converted
-  where it enters, with its package's root. Built: the path type
+  where it enters, with its package's root. The relative path is its
+  segments, each an `OsString`, and a rooted path resolves to an
+  `OsPath` (§14, *Paths, text and order*). Built: the path type
   (`Latti.Path`), which the graph constructor and the export hold, the
-  export rendering each root once. Missing: the analysis making rooted
-  paths itself, in place of the export rooting each absolute path by the
-  deepest root it lies under; the rest of `Latti.*` holds `FilePath`s
-  past the boundary (§17; `PLAN.md`, "Rooted paths in the rest of
-  `Latti.*`").
+  export rendering each root once. Missing: `OsString` segments, where
+  it has `String`s; the analysis making rooted paths itself, in place
+  of the export rooting each absolute path by the deepest root it lies
+  under; the rest of `Latti.*` holds `FilePath`s past the boundary (§17;
+  `PLAN.md`, "`OsPath` in the two path types", "Rooted paths in the rest
+  of `Latti.*`").
 - **Partial. The analysis declares artifacts.** A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
@@ -2845,7 +2848,7 @@ this list; `PLAN.md` holds the steps.
 
 Windows is tier 1 (§1). These are rules for Lattice's own code, and a
 Windows CI job runs on every change. §17 says which of them the `latti`
-package has not verified.
+package has not verified, and which it does not follow.
 
 - No symlinks in the store; hard links or copies.
 - Short, shallow, hashed store paths (the 260-character limit is real).
@@ -2865,6 +2868,55 @@ package has not verified.
   not inherited descriptors (§3, §10).
 - Configuration and cache under the platform's directories: XDG on Unix,
   the known folders on Windows (§13).
+
+### Paths, text and order
+
+These rules hold on every platform. They are here because what they keep
+apart is what the platforms disagree on: what a file name is made of,
+and how text reaches the operating system.
+
+- **A path is an `OsPath`, never a `FilePath`.** A file name is bytes on
+  POSIX and UTF-16 code units on Windows, and neither is a `String`: a
+  `FilePath` reaches the file system through the locale's encoding, so
+  the same value names a different file, or none, under another locale.
+  A rooted path (§8) is a root and segments that are `OsString`s, and
+  resolves to an `OsPath`.
+- **A path written in a file that machines share is not a path of the
+  platform.** A path in a `.cabal` file (§2) or in `latti.lock` (§5) is
+  its segments as written, in UTF-8. It becomes an `OsPath` in one
+  place, where it is rooted: the bytes themselves on POSIX, and their
+  decoding on Windows, where bytes that are not UTF-8 are an error that
+  names the path.
+- **`FilePath` and `String` appear where a library takes them, and
+  nowhere else.** `process` takes a program, its arguments and its
+  environment as `String`s, and `Cabal-syntax`'s types hold `FilePath`s.
+  The conversion is made in the module that calls the library, by the
+  encoding the library applies.
+- **A literal is ASCII and made with `unsafeEncodeUtf`.** No
+  quasi-quoter: a file name is not a reason for Template Haskell.
+- **Text has four types, by what it is.**
+  - What a person reads, on the terminal or in a log (a message, a line
+    of a process's output): `Text`.
+  - What the operating system takes (a program's arguments, the
+    environment): `OsString`, like a path.
+  - What is written whole to a file or a pipe (the Ninja export, a
+    generated module, a response file, JSON): a `ByteString` builder.
+  - What means something to Lattice (a name, a hash, a URL, a rule, an
+    error): a type of its own, never bare text of any kind. A name read
+    from a file is a newtype over its bytes (§2), a closed set is a sum
+    type, and an error is a value with one renderer, where it is
+    reported.
+- **No order comes from a map's keys unless the code says so.** The
+  order of `OsPath`s is that of the platform's representation, and is
+  not the same on every platform. Where the order of what Lattice writes
+  or reports matters (an export, the lock, a digest, a list in a
+  message), the code that writes it gives the order: it sorts by a
+  comparison it names, or it says that it takes the keys' order and why
+  that is the order wanted.
+- *Rejected:* `Text` for everything that is a `String`. Arguments and
+  the environment are no more text than a path is, an export is bytes
+  because the paths in it are, and a value with a meaning needs a type
+  of its own, which `Text` is no more than `String` is.
 
 ## 15. Non-goals
 
@@ -3325,6 +3377,25 @@ and `latti/README.md` lists every difference from cabal-install.
   edge's file that no node declares is taken for a source rather than
   refused. Replaced before M0's per-module split (`PLAN.md`, "Before M0:
   the graph constructor").
+- **Paths are `FilePath`s and text is `String`** (§14, *Paths, text and
+  order*). `Latti.*`, `latti-engine` and `latti-hackage` hold
+  `FilePath`s; a rooted path's segments are `String`s, and the engine
+  keys its maps by the UTF-8 of a `FilePath`. The inherited
+  `Distribution.*` modules hold `FilePath`s and `Cabal-syntax`'s
+  `SymbolicPath`. Messages, errors, arguments, the environment and the
+  exports are `String`s, and several values with a meaning are bare
+  ones: a fetch's hash, a program's name, an edge's rule, which the
+  build reads to tell a failed configure from a failed test. Where an
+  output takes its order from a map's keys has not been looked for.
+  Replaced, for paths, in `Latti.*`, `latti-engine`, `latti-hackage` and
+  the inherited modules alike, so that what stays a `FilePath` is what
+  `Cabal-syntax`'s types hold (`PLAN.md`, "Before M0: the graph
+  constructor"). The inherited modules are not left on `FilePath`
+  behind a conversion where they meet `Latti.*`: they read and write
+  files too, and their paths would go on reaching the file system
+  through the locale's encoding. For text and order, in `Latti.*` and in
+  what replaces an inherited module (`PLAN.md`, "Before M0: text and
+  order").
 - **`ghc --make` per component** (§3, §10): the compile node of a
   workspace component is one `--make` per component and way, made exact
   by the module graph's makefile (§11). For a workspace package, replaced

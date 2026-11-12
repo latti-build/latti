@@ -265,12 +265,23 @@ Observed in the existing code; follow them in new code.
   code a path is a `Latti.Path.Rooted`: a root, a value naming a
   directory whose place the layout decides, and a `RelPath` below it,
   which is never absolute and never climbs. It is the one path type of
-  `Latti.*`. A `FilePath` appears only where a path meets the file
+  `Latti.*`, and resolves to an `OsPath` where a path meets the file
   system, a process or a renderer. Cabal's `SymbolicPath` appears only
   where it enters, from `Cabal-syntax`'s package description and from
   inherited `Distribution.*` code until that is replaced; convert it to a
   rooted path there, with the root of the package it is relative to,
-  rather than passing it on. Moving to `OsPath` is later work.
+  rather than passing it on.
+- **`OsPath`, four types of text, no order by accident** (`DESIGN.md`
+  §14, *Paths, text and order*). A path is an `OsPath`, never a
+  `FilePath`, in the inherited `Distribution.*` modules too; an ASCII
+  literal is made with `unsafeEncodeUtf`. Text a person reads is `Text`,
+  arguments and the environment are `OsString`s, a file written whole is
+  a `ByteString` builder, and a value with a meaning (a name, a hash, a
+  rule, an error) has a type of its own. `FilePath` and `String` appear
+  only in the module that calls a library taking them (`process`,
+  `Cabal-syntax`). An output's order is sorted by a named comparison, or
+  the code says that it takes a map's keys' order and why. The existing
+  code does not follow these yet (`DESIGN.md` §17); new code does.
 - **Vendor rather than depend** when a dependency would disqualify the package
   from being a GHC boot package. Keep the vendored slice minimal, internal,
   and licensed correctly.

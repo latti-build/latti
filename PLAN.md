@@ -210,7 +210,7 @@ paths (`Latti.Path`) and commands as values (`Latti.Cmd`); the unit
 edges are not.
 
 Each item is one or more commits that build and pass `cabal test all`
-and `latti-projects`. The oracle for the first two items is that nothing
+and `latti-projects`. The oracle for the first three items is that nothing
 moves: `latti plan --format json` and the Ninja export are
 byte-identical on the `latti-projects` fixtures, and `mise run
 bootstrap-check` passes; the coarse wiring (every compile reads every
@@ -218,6 +218,17 @@ preprocessed and generated module of its component) is reproduced
 exactly, and tightened only by the split. A difference in the export is
 a finding to explain, not to accept.
 
+- [ ] **`OsPath` in the two path types** (`DESIGN.md` §14, *Paths, text
+  and order*). `Latti.Path`'s segments become `OsString`s and `resolve`
+  gives an `OsPath`. `Latti.Engine.Path` becomes a newtype over
+  `OsPath`, in place of its own UTF-8 of a `FilePath`; `latti-engine`'s
+  rules, digests and traces take it, and reach the file system through
+  `System.Directory.OsPath` and `System.File.OsPath`. Literals are made
+  with `unsafeEncodeUtf`, and `filepath`'s lower bound rises to a
+  version that has it. Where the
+  export or a trace took its order from the order of paths, the order is
+  stated. It comes first so that every item below makes paths of the
+  type that stays; until its own item, a caller converts at the call.
 - [ ] **The preprocessors' invocations as commands.** They are text,
   built in the vendored `Distribution.Simple.PreProcess`. As commands,
   they let the Ninja renderer stop searching a preprocessor's arguments
@@ -250,18 +261,81 @@ a finding to explain, not to accept.
   would only turn rooted paths back. The other modules that hold a
   `FilePath` past the boundary: `Latti.Build`'s interpreter,
   `Latti.ConcretePlan`, `Latti.Toolchain`, `Latti.Locking`,
-  `Latti.Depfile`. And `latti-engine`, whose rules and traces key paths
-  as absolute `FilePath`s: rooted keys would make a trace independent of
+  `Latti.Depfile`. A module that moves holds no `FilePath` afterwards
+  (`DESIGN.md` §14): rooted paths within, and an `OsPath` where it meets
+  the file system. With them go the paths edited as `String`s
+  (`Latti.Plan`'s `relativeOrSame`, which strips the root and a `/`; the
+  prefix tests of `Latti.Export`; "is under" in `Latti.Export`,
+  `Latti.Run` and `Latti.Path`); `Latti.Depfile` reading the bytes of
+  the files GHC writes paths in, of which `Latti.Build` decodes a
+  makefile by the locale and an interface dump as UTF-8; and
+  `Latti.Lock`'s `SourcePath`, a path as written,
+  with `/` on every platform, and not a path of the platform.
+  `latti-hackage`'s store moves with `pubgrub-hs`'s copy, which it is
+  kept in step with. And `latti-engine`, whose rules and traces key
+  absolute paths: rooted keys would make a trace independent of
   where the project and the build directory are, which the store's
   relocatability (`DESIGN.md` §16, item 5) wants; whether the engine
   takes the root type as a parameter is decided there.
+- [ ] **The inherited code's paths as `OsPath`** (`DESIGN.md` §14, §17).
+  The `Distribution.*` modules in `latti/` name `FilePath` in 52 of
+  their 134 modules and `SymbolicPath` in 26. They move to `OsPath` as
+  `Latti.*` does, from the modules `Latti.*` calls inwards, rather than
+  staying on `FilePath` behind a conversion. What stays is what
+  `Cabal-syntax`'s types hold, `SymbolicPath` and the description's
+  fields, converted where each is read.
 - [ ] **Inputs from the command.** Collect an action's inputs from its
   command rather than checking them (`DESIGN.md` §8, *commands are
   values*, *Later*).
 - [ ] **Typed artifacts** (interface, object, db), if the untyped ones
   let a wrong kind through.
-- [ ] **`OsPath`** in place of `FilePath` under `Latti.Path` and at the
-  boundaries.
+
+### Before M0: text and order in `latti/`
+
+Text has four types by what it is, and no order comes from a map's keys
+unless the code says so (`DESIGN.md` §14, *Paths, text and order*; the
+departure is in §17). The items are independent of each other, and none
+changes an export.
+
+- [ ] **Terminal text as `Text`.** `Latti.Process` decodes a line of a
+  process's output to `Text` and unpacks it to a `String`, which
+  `Latti.Console` and `Latti.Logger` pack again to render. A message, a
+  status and a line are `Text` from where they are made.
+- [ ] **Arguments and the environment as `OsString`s.** `Latti.Cmd`'s
+  text pieces, and the arguments and environment of `Latti.Invocation`
+  and `Latti.Run`; a `String` only in `Latti.Process`, where `process`
+  takes one. After "The preprocessors' invocations as commands".
+- [ ] **Files written whole as builders.** The Ninja export, which makes
+  `build.ninja` as a list of `String`s (`Latti.Export.Ninja`); the
+  generated modules and `cabal_macros.h` (`Latti.Analysis.Autogen`);
+  response files; and JSON, in place of cabal-install's `String` encoder
+  (`Distribution.Client.Utils.Json`).
+- [ ] **Values with a type.** A fetch's hash as `Latti.Lock`'s `Sha256`
+  (`fetchSha256`); a git commit and a URL; a program's name
+  (`unitProgramPaths`, `keyProgramPaths`, `graphPrograms`); an edge's
+  rule as a sum type, in place of `Latti.Build` telling a failed
+  configure from a failed test by the rule's name and the start of its
+  description.
+- [ ] **Errors with a type.** `Latti.Solve`, `Latti.LockedPlan`,
+  `Latti.Analysis`, `Latti.Targets`, `Latti.Locking` and the package
+  model's parser return `Either String`. Each gets an error type and one
+  renderer, as `ProjectFileError`, `LockError` and `AnalysisError` have.
+- [ ] **Field values parsed from their bytes.** `Latti.Lock`,
+  `Latti.ProjectFile` and `Latti.Targets` decode a value to a `String`
+  to split it, each with a `splitOn` of its own. They parse the bytes,
+  as `latti-package` does, where the value's type is Lattice's; a
+  `Cabal-syntax` type is still read through its `Parsec` class, from a
+  `String`.
+- [ ] **Orders stated.** Every place an export, the lock, a digest or a
+  message takes its order from the keys of a map or a set is found. It
+  sorts by a comparison it names, or a comment says that the keys' order
+  is the one wanted and why.
+- [ ] **The check.** CI refuses `FilePath`, and an import of
+  `System.FilePath`, `System.Directory` or `System.Process`, outside a
+  listed set of modules in `Latti.*`, `latti-engine` and
+  `latti-hackage`. The list starts as the modules that have them and
+  shrinks as the items above and the path items land; what is left at
+  the end is the modules that call a library taking a `String`.
 
 ### Before M0: the session, `latti repl` and the editor helper in `latti/`
 
