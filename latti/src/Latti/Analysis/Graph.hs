@@ -6,11 +6,11 @@
 -- the root that owns it, binds it by making the action that writes it,
 -- and names what an action reads by 'Artifact's, which only a declared
 -- output or a source yields. Running the monad gives the
--- nodes with their inputs and outputs as rooted paths ("Latti.Path"),
--- the first-order IR of §8: edges are still paths, and an artifact is
--- the path, made by its producer instead of worked out again by its
--- consumer. The consumer resolves the paths: the build against the
--- layout, the Ninja export relative to the project root.
+-- nodes with their inputs and outputs as paths, the first-order IR of
+-- §8: edges are still paths, and an artifact is the path, made by its
+-- producer instead of worked out again by its consumer. The consumer
+-- says what a rooted path ("Latti.Path") is to it, and each artifact's
+-- is made once: every node that names an artifact holds the one value.
 --
 -- What this adds over building the nodes by hand is the checks, all
 -- collected and reported together when the analysis is run: an output
@@ -21,6 +21,12 @@
 -- among its action's inputs or outputs (DESIGN.md §8, commands are
 -- values). An output cannot climb out of its owner: a 'RelPath' does not
 -- climb.
+--
+-- An analysis is one unit's. What it reads of another unit is an
+-- artifact the other's analysis made, handed over in its provider
+-- (DESIGN.md §8); a source under a root that holds another analysis's
+-- outputs is the same mistake as one under its own, and is refused the
+-- same way.
 --
 -- The 'Layout' the analysis is run with says where each root is. The
 -- checks compare paths through it, since a command's paths are not
@@ -38,6 +44,8 @@ module Latti.Analysis.Graph (
     runAnalysis,
     declare,
     source,
+    provided,
+    undeclared,
     Inputs (..),
     noInputs,
     Outputs (..),
@@ -52,7 +60,8 @@ module Latti.Analysis.Graph (
 
 import Latti.Path
 
-import Control.Monad.State.Strict (State, gets, modify', runState)
+import Control.Monad.State.Strict (State, gets, modify', runState, state)
+import qualified Data.IntMap.Lazy as IntMap
 import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -63,17 +72,35 @@ import System.OsPath (OsPath, normalise, splitDirectories)
 -- Artifacts
 
 -- | A path as the analysis holds it, with where it comes from: a source
--- file or an output some action binds. Made only by 'source' and
--- 'output'.
+-- file, an output some action binds, or a file of another analysis's.
+-- Made only by 'source', 'output', 'provided' and 'undeclared', and
+-- good in the analysis that made it and no other: what crosses from one
+-- analysis to the next is a path, which 'provided' makes an artifact
+-- of again.
 data Artifact root = Artifact
     { artifactPath :: Rooted root
-    , _artifactOrigin :: Origin
+    , artifactOrigin :: Origin
+    , artifactId :: Int
+    -- ^ Which artifact of its analysis it is: an output's is its
+    -- output's, and any other's is its own, so that two that name one
+    -- path are still told apart where each is given what the consumer
+    -- makes of a path ('runAnalysis').
     }
-    deriving (Eq, Ord, Show)
+    deriving (Show)
+
+-- | Two artifacts are one when they are one path from one kind of
+-- place.
+instance Eq root => Eq (Artifact root) where
+    a == b = artifactPath a == artifactPath b && artifactOrigin a == artifactOrigin b
+
+instance Ord root => Ord (Artifact root) where
+    compare a b = compare (artifactPath a, artifactOrigin a) (artifactPath b, artifactOrigin b)
 
 data Origin
     = Source
-    | Produced Int
+    | Produced
+    | Provided
+    | Undeclared
     deriving (Eq, Ord, Show)
 
 -- | An output declared below a root, which one action must bind.
@@ -86,7 +113,7 @@ data Output root = Output
 -- | The artifact of a declared output, for the actions that read it.
 -- It may be named before the action that binds it is made.
 output :: Output root -> Artifact root
-output Output{outputId, outputPath} = Artifact outputPath (Produced outputId)
+output Output{outputId, outputPath} = Artifact outputPath Produced outputId
 
 --------------------------------------------------------------------------------
 -- The analysis
@@ -107,20 +134,20 @@ data St root n = St
     , stBound :: Map Int Int
     -- ^ How many actions bind each output.
     , stSources :: [Rooted root]
-    , stNodes :: [Node root n]
-    -- ^ The latest first.
+    , stNodes :: [Node (Int, Rooted root) n]
+    -- ^ The latest first, each path with the artifact it is.
     , stErrors :: [AnalysisError root]
     -- ^ The latest first.
     }
 
--- | One action, with its inputs and outputs as rooted paths.
-data Node root n = Node
-    { nodeOutputs :: [Rooted root]
-    , nodeImplicitOutputs :: [Rooted root]
-    , nodeInputs :: [Rooted root]
-    , nodeImplicitInputs :: [Rooted root]
-    , nodeOrderOnly :: [Rooted root]
-    , nodeDyndep :: Maybe (Rooted root)
+-- | One action, with its inputs and outputs as paths @p@.
+data Node p n = Node
+    { nodeOutputs :: [p]
+    , nodeImplicitOutputs :: [p]
+    , nodeInputs :: [p]
+    , nodeImplicitInputs :: [p]
+    , nodeOrderOnly :: [p]
+    , nodeDyndep :: Maybe p
     , nodePayload :: n
     }
     deriving (Eq, Show)
@@ -142,14 +169,36 @@ data AnalysisError root
     deriving (Eq, Show)
 
 -- | Run an analysis: its result and its nodes, in the order they were
--- made, or every error it met.
-runAnalysis :: Ord root => Layout root -> Analysis root n a -> Either [AnalysisError root] (a, [Node root n])
-runAnalysis layout (Analysis m) =
+-- made, or every error it met. The roots that hold the outputs of other
+-- analyses are given: a source below one is misplaced too.
+--
+-- The nodes hold their paths as the consumer makes them of rooted ones,
+-- resolved against a layout or left as they are. Each artifact's is
+-- made once: an output read by a hundred actions is one value in a
+-- hundred and one nodes, where a path made again at each would be as
+-- many copies.
+runAnalysis :: Ord root => Layout root -> (root -> Bool) -> (Rooted root -> p) -> Analysis root n a -> Either [AnalysisError root] (a, [Node p n])
+runAnalysis layout elsewhere spell (Analysis m) =
     case reverse (stErrors st) ++ unbound ++ misplaced of
-        [] -> Right (a, reverse (stNodes st))
+        [] -> Right (a, map spelled nodes)
         errors -> Left errors
   where
     (a, st) = runState m St{stNext = 0, stDeclared = [], stBound = Map.empty, stSources = [], stNodes = [], stErrors = []}
+    nodes = reverse (stNodes st)
+    -- What the consumer makes of each artifact's path, by the artifact:
+    -- made when a node is first read, and then the same for every node.
+    spellings = IntMap.fromList [(n, spell path) | node <- nodes, (n, path) <- nodePaths node]
+    spelled node =
+        node
+            { nodeOutputs = map one (nodeOutputs node)
+            , nodeImplicitOutputs = map one (nodeImplicitOutputs node)
+            , nodeInputs = map one (nodeInputs node)
+            , nodeImplicitInputs = map one (nodeImplicitInputs node)
+            , nodeOrderOnly = map one (nodeOrderOnly node)
+            , nodeDyndep = fmap one (nodeDyndep node)
+            }
+    one (n, _) = spellings IntMap.! n
+    nodePaths node = nodeOutputs node ++ nodeImplicitOutputs node ++ nodeInputs node ++ nodeImplicitInputs node ++ nodeOrderOnly node ++ foldMap pure (nodeDyndep node)
     declared = reverse (stDeclared st)
     unbound = [NotBound outputPath | Output{outputId, outputPath} <- declared, not (Map.member outputId (stBound st))]
     -- Every root that owns an output, against every source, on disk: a
@@ -161,7 +210,7 @@ runAnalysis layout (Analysis m) =
         [ SourceUnderOutputs path owner
         | path <- ordNub (reverse (stSources st))
         , let segs = splitDirectories (resolve layout path)
-        , owner : _ <- [[o | (o, dir) <- owners, dir `isPrefixOf` segs]]
+        , owner : _ <- [[rootedRoot path | elsewhere (rootedRoot path)] ++ [o | (o, dir) <- owners, dir `isPrefixOf` segs]]
         ]
 
 -- | Declare an output below the root that owns it.
@@ -177,7 +226,23 @@ declare path = Analysis $ do
 source :: Rooted root -> Analysis root n (Artifact root)
 source path = Analysis $ do
     modify' $ \st -> st{stSources = path : stSources st}
-    return (Artifact path Source)
+    artifact path Source
+
+-- | A file of another analysis's provider (DESIGN.md §8): an output of
+-- an action that analysis made, by the path its provider hands over.
+provided :: Rooted root -> Analysis root n (Artifact root)
+provided path = Analysis (artifact path Provided)
+
+-- | A file that an action of another analysis writes without declaring
+-- it: what a Setup phase installs, which Lattice does not control
+-- (DESIGN.md §8). It is no source, and nothing is checked of it.
+undeclared :: Rooted root -> Analysis root n (Artifact root)
+undeclared path = Analysis (artifact path Undeclared)
+
+-- | An artifact that is no output of this analysis, with an identity of
+-- its own.
+artifact :: Rooted root -> Origin -> State (St root n) (Artifact root)
+artifact path origin = state $ \st -> (Artifact path origin (stNext st), st{stNext = stNext st + 1})
 
 -- | What an action reads. The explicit inputs are the files its command
 -- names; the implicit ones it reads without naming; the order-only ones
@@ -214,14 +279,16 @@ checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyIn
     let outputs = explicitOutputs ++ implicitOutputs
         node =
             Node
-                { nodeOutputs = map outputPath explicitOutputs
-                , nodeImplicitOutputs = map outputPath implicitOutputs
-                , nodeInputs = map artifactPath explicitInputs
-                , nodeImplicitInputs = map artifactPath implicitInputs
-                , nodeOrderOnly = map artifactPath orderOnlyInputs
-                , nodeDyndep = artifactPath <$> dyndepInput
+                { nodeOutputs = map written explicitOutputs
+                , nodeImplicitOutputs = map written implicitOutputs
+                , nodeInputs = map read' explicitInputs
+                , nodeImplicitInputs = map read' implicitInputs
+                , nodeOrderOnly = map read' orderOnlyInputs
+                , nodeDyndep = read' <$> dyndepInput
                 , nodePayload = payload
                 }
+        written o = (outputId o, outputPath o)
+        read' i = (artifactId i, artifactPath i)
         inputsRead = Set.fromList [artifactPath i | i <- explicitInputs ++ implicitInputs]
         outputsWritten = Set.fromList (map outputPath outputs)
         -- Each output bound before, or earlier in this action: a set of

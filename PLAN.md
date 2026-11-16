@@ -113,8 +113,7 @@ unit that analysis reads, the tasks planning is made of. Done late, each
 is done over in whatever was built on the old shape. They are the first
 three sections, and within them the items down to the one named:
 
-1. The graph constructor: the unit edges made through the
-   constructor, and what a dependent reads of a unit.
+1. The graph constructor: what a dependent reads of a unit.
 2. Planning in the engine: Lattice's own configured unit, then the
    stages as tasks, with their traces.
 3. The dependency plugin: what it reports of a module's imports from
@@ -135,43 +134,35 @@ of building the IR by hand; the departure is in §17. It comes before the
 per-module split because the split multiplies the places where a
 consumer recomputes a producer's path. A component's nodes and the
 graph's edges are made through it (`Latti.Analysis.Graph`), with rooted
-paths (`Latti.Path`) and commands as values (`Latti.Cmd`); the unit
-edges are not.
+paths (`Latti.Path`) and commands as values (`Latti.Cmd`), and so are
+the unit edges, the helpers' and the fetch and unpack edges; a unit
+hands its dependents the paths of what its actions wrote.
 
 Each item is one or more commits that build and pass `cabal test all`
-and `latti-projects`. For "The units through it" and "The
-preprocessors' invocations as commands" the oracle is that nothing
-moves: `latti plan --format json` and the Ninja export are
-byte-identical on the `latti-projects` fixtures, and `mise run
-bootstrap-check` passes; the coarse wiring (every compile reads every
+and `latti-projects`. For "The preprocessors' invocations as commands"
+the oracle is that nothing moves: `latti plan --format json` and the
+Ninja export are byte-identical on the `latti-projects` fixtures, and
+`mise run bootstrap-check` passes; the coarse wiring (every compile reads every
 preprocessed and generated module of its component) is reproduced
 exactly, and tightened only by the split. A difference in the export is
 a finding to explain, not to accept.
 
 The section comes first because planning and M0 build on its graph. Its
-first two items are the ones other sections wait for: the unit edges,
-which a unit's analysis as a task is made of, and what a dependent
-reads of a unit, which decides the export that every later item is
-checked against and the edges M0's split adds to. Of the two after
-them, the first holds up one item of "text and order", and the second
-nothing. Of "Rooted paths in the rest of `Latti.*`", only the engine's
+first item is the one other sections wait for: what a dependent reads
+of a unit decides the export that every later item is checked against
+and the edges M0's split adds to. Of the three after it, the first
+holds up one item of "text and order", and the others nothing. Of "Rooted paths in the rest of `Latti.*`", only the engine's
 keys wait for the store's relocatability (`DESIGN.md` §16, item 5),
 and only they hold up "The build graph kept in the engine's form"; a
 module of `Latti.*` can hold paths without them.
 The three items after it hold nothing up.
 
-- [ ] **The units through it.** Providers carry artifacts (the db stamp,
-  the interface and library directories, a Configure unit's
-  `.buildinfo`), with their paths rooted, and `ctxImplicit` and
-  `ctxOrderOnly` go. The unit edges (fetch, unpack, configure, the Setup
-  phases, registration, the test runs) and the helpers' edges are made
-  in the monad. The configure edge's extra outputs are declared: the
-  files under the unit's directory that the analysis-time run of the
-  script wrote, in place of what the components read there that no edge
-  writes.
 - [ ] **What a dependent reads of a unit** (`DESIGN.md` §8; the
-  departure is in §17). After "The units through it", whose unit edges
-  it changes. Unlike the items above it moves the export, which is
+  departure is in §17). It changes the unit edges, which are made
+  through the constructor, and what a unit hands over
+  (`Latti.Export.Provided`), which gains the interfaces and the
+  libraries, with the directories a provider names them by. It moves
+  the export, which is
   committed again with each step; the oracle is that `ninja` and `latti
   build` still build every `latti-projects` fixture and this repository
   from it, and that `mise run bootstrap-check` passes. Each step its own
@@ -201,6 +192,17 @@ The three items after it hold nothing up.
   they let the Ninja renderer stop searching a preprocessor's arguments
   for the root; it then searches only the Setup and configure arguments,
   which are absolute by contract.
+- [ ] **The configure script's outputs.** A Configure unit's node takes
+  for the script's whatever its components read under the unit's
+  directory that no other action writes (`network`'s generated header),
+  so a path worked out wrongly there is put down to the script and not
+  refused. What the analysis-time run of the script wrote cannot be the
+  list: it is the machine's, which the committed export must not hold,
+  and it is empty when the files are already there, which a plan made
+  after a build must not show. So the list has to come from the
+  package: the files its `.cabal` file names that only a script could
+  have written, an `install-includes` or `includes` entry that is not
+  among its sources.
 - [ ] **Discovery files checked.** The executor refuses a path in a
   discovery edge's file that is neither a declared artifact nor a
   source, which it takes for a source today: a path under an output
@@ -269,9 +271,8 @@ Each item but the last leaves the exports byte-identical (`mise run
 export-diff`), and is measured as the engine's check is ("The engine's
 no-op check", below). The share is of the allocation of a no-op `latti
 build`. Of the graph
-constructor's items, above, a unit's analysis needs "The units through
-it"; and the build graph needs "Rooted paths in the rest of
-`Latti.*`", and waits with it.
+constructor's items, above, the build graph needs "Rooted paths in the
+rest of `Latti.*`", and waits with it.
 
 Lattice's own configured unit comes first, before any trace: it is
 plain code, a function of the resolved plan and the configured package

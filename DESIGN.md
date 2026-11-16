@@ -1726,15 +1726,23 @@ and has a graph constructor of its own shape, below.
   may name only declared artifacts and sources, so that a dynamic output
   adding edges and never nodes is checked when the file is read rather
   than assumed. The wiring remains paths: an artifact *is* the path,
-  minted by its producer instead of recomputed by its consumer. Built:
+  minted by its producer instead of recomputed by its consumer. An
+  analysis is one unit's, and an artifact is good in the analysis that
+  made it: what a unit hands its dependents is the paths of artifacts
+  its own actions write, and a dependent's analysis makes its artifacts
+  of those. A file under another unit's directory that the unit does
+  not hand over is refused as a source under outputs is. Each artifact's
+  path is resolved once, and every node that names the artifact holds
+  that one value. Built:
   the eDSL (`Latti.Analysis.Graph`), with its checks for an output not
-  bound or bound twice, a source under an output directory, and a command
-  naming a file that is not among its action's inputs or outputs; a
-  component's nodes are made through it. Missing: the unit nodes (fetch,
-  unpack, configure, the Setup phases, registration, the test runs) and
-  the helpers' nodes, which are built by hand; providers carrying
-  artifacts; and the check of a discovery edge's file (§17; `PLAN.md`,
-  "Before M0: the graph constructor").
+  bound or bound twice, a source under an output directory or under
+  another unit's, and a command
+  naming a file that is not among its action's inputs or outputs; every
+  node of a unit is made through it, and the helpers' and the fetch and
+  unpack nodes; a unit hands over what its dependents' nodes read of it.
+  Missing: the rest of a provider's files as artifacts, its interface
+  and library directories; and the check of a discovery edge's file
+  (§17; `PLAN.md`, "Before M0: the graph constructor").
 
   Why: building the IR by hand means every consumer recomputes its
   producers' paths, by kind (every compile reads every preprocessed and
@@ -3711,13 +3719,21 @@ and `latti/README.md` lists every difference from cabal-install.
   item 18). A workspace package the model cannot read is an error. The
   replacement is a rule in §5 for a release the model refuses, with the
   same answer from the derived index.
-- **Part of the graph is built by hand** (§8). A component's nodes are
-  made by the constructor (`Latti.Analysis.Graph`), but from steps that
-  name their paths, which become artifacts where they enter (the output
-  declared at that path, or a source); the unit nodes (fetch, unpack,
-  Setup phases, registration, test runs) are built by hand, and the edges
-  between units are lists of paths in the export's context. Providers
-  carry no artifacts. Nodes are made with absolute paths, which the build
+- **The graph is made from paths as Cabal's code names them** (§8).
+  Every node is made by the constructor (`Latti.Analysis.Graph`), but
+  from steps and edges that name their paths, which become artifacts
+  where they enter: the output declared at that path, a file another
+  unit hands over, or a source. What a unit hands over
+  (`Latti.Export.Provided`) is what its dependents' nodes read of it
+  today, the cache and the stamp of its package db, what it links and
+  the data files it copies; the interface and library directories of a
+  provider are still paths in Cabal's records, which the commands spell.
+  An executable that a Setup-mode unit installs is read undeclared,
+  since no action of that unit says it writes it. The unpack node's
+  outputs are worked out after the fact, from what the package's units
+  read of its sources. A Configure unit's node takes for the script's
+  whatever the components read under the unit's directory that no other
+  action writes. Nodes are made with absolute paths, which the build
   takes as they are and the Ninja export gives their roots in one place,
   by the deepest root each lies under, rather than the code that makes
   them giving them; the rest of `Latti.*` holds

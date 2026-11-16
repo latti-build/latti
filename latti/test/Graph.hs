@@ -49,10 +49,10 @@ layout root = textPath $ case root of
 at :: Root -> FilePath -> Rooted Root
 at root path = either (error . show) (Rooted root) (relPath path)
 
-run :: Analysis Root String a -> Either [AnalysisError Root] [Node Root String]
-run = fmap snd . runAnalysis layout
+run :: Analysis Root String a -> Either [AnalysisError Root] [Node (Rooted Root) String]
+run = fmap snd . runAnalysis layout (const False) id
 
-node :: String -> [Rooted Root] -> [Rooted Root] -> Node Root String
+node :: String -> [Rooted Root] -> [Rooted Root] -> Node (Rooted Root) String
 node payload outputs inputs =
     Node
         { nodeOutputs = outputs
@@ -200,4 +200,24 @@ cases =
             , SourceUnderOutputs (at Unit "B.o") Unit
             ]
         )
+    , Case
+        "a source under a root that holds another analysis's outputs, and a file a Setup phase installs there"
+        ( fmap snd . runAnalysis layout (== Installation) id $ do
+            stale <- source (at Installation "lib/x.hi")
+            cache <- provided (at Installation "package.db/package.cache")
+            installed <- undeclared (at Installation "bin/tool")
+            obj <- declare (at Unit "x.o")
+            action noInputs{explicitInputs = [stale], implicitInputs = [cache, installed]} (Outputs [obj] []) "cc"
+        )
+        (Left [SourceUnderOutputs (at Installation "lib/x.hi") Installation])
+    , Case
+        "the nodes hold what the consumer makes of each path"
+        ( fmap (map (\n -> nodeOutputs n ++ nodeInputs n) . snd) . runAnalysis layout (const False) rootedRoot $ do
+            src <- source (at Project "src/A.hs")
+            obj <- declare (at Library "A.o")
+            lib <- declare (at Unit "libHSu.a")
+            action noInputs{explicitInputs = [src]} (Outputs [obj] []) "cc"
+            action noInputs{explicitInputs = [output obj, src]} (Outputs [lib] []) "ar"
+        )
+        (Right [[Library, Project], [Unit, Library, Project]])
     ]
