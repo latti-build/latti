@@ -1245,8 +1245,8 @@ What the static target graph enables:
   target and action graphs map to a target-level `tree` and an
   action-level `plan` (§13).
   - **Implemented.** The dry-run plan, target patterns and `latti plan`.
-  - **Open.** `latti tree`, `latti why pkg` and the flags an editor
-    needs (§13).
+  - **Open.** `latti tree`, `latti why pkg`, the flags an editor needs
+    (§13), and the target-level record other tools read (below).
 - Target patterns (`pkg:test:foo`, or `foo` meaning any executable so
   named) resolve by lookup.
 - **Planned.** Buck2's execution-platform versus target-platform split
@@ -1258,6 +1258,46 @@ What the static target graph enables:
 (below): the workspace packages and their package models, with every
 guard unresolved (§2). It answers "what packages are in this workspace"
 without solving and without a compiler, for `latti add` and `latti new`.
+
+**Planned. A configured unit is data, and commands are rendered from
+it.** Beside its identity (above) it holds its modules, exposed, other
+and generated, and its signatures; its source directories; its language
+and extensions; its options for each tool, and its C and other sources
+with theirs; its edges to other units, and its build tools. Every path
+is rooted (below) and nothing is rendered: a command line is made from
+the unit in one place, its analysis, and nothing recovers an option from
+a command. It has three readers. The unit's analysis renders its
+actions' commands from it. The session (§13) renders its unit files from
+the same options, so that the editor and the build cannot disagree. And
+the target-level record, next, is its rendering for other tools. §17
+says what the `latti` package has in its place.
+
+**Open. The target-level record** is what a tool other than latti reads
+of a plan (§16, item 19). Per configured unit it holds the unit as
+above, the inventory of its sources (which module has a preprocessor
+source, the main file, the `.hs-boot` files: the planning queries of the
+unit's analysis, below) and its provider. It holds no action: the
+actions are `latti plan`'s (§13), joined to it by unit id, so that a
+tool with rules of its own for Haskell takes the units from the record
+and, from the plan, only the actions it has no rule for: a configure
+script, a Setup phase, a Hooks rule, a preprocessor. Buck2 has the two
+levels as `cquery` and `aquery`, and a third, `uquery`, over targets
+whose `select()`s are unresolved, which here is the unconfigured graph.
+`cargo metadata` is what rust-analyzer and Buck2's `reindeer` read, and
+`go list -json` what gopls reads. cabal's `plan.json` names the units
+and where they are built, without their modules or options, so
+`cabal-buck2` links cabal-install to read its plan, and haskell.nix
+derives again what Cabal would run. Open: the schema and its version,
+and the command that prints it.
+
+*Rejected: the action graph as the interface other tools build on.* It
+is what analysis yields, and such a tool wants what analysis reads. The
+ways, the optimisation level and the linking style are decided in a
+command line, where a tool that builds in several modes decides them
+itself; what a dependent needs of a unit is in its provider, not in a
+list of commands; and an option is recovered from a command only by
+parsing its arguments. cargo never stabilised `--build-plan`. The
+action graph is for executors: Lattice's own, and Ninja (§13).
 
 ### Build graph and its discipline
 
@@ -1278,7 +1318,7 @@ nodes:
 - A *discovery edge*: a node that runs after its producers and writes a
   file of edges, which the executor reads before scheduling the nodes
   that name it (Ninja's `dyndep`, below). The module graph of a unit is
-  one, deciding which home interfaces each compile reads.
+  one, deciding which interfaces each compile reads.
 - *Discovered inputs*, read back after a node ran and recorded in its
   trace (§11): the files Template Haskell declared through
   `addDependentFile`, and the headers a C compile read.
@@ -1287,7 +1327,8 @@ Consequences: unit cycles cannot appear at build time; an import of a
 module that no `build-depends` provides is reported at the unit's
 discovery edge, before any of its compiles run, and cannot add a unit; the
 whole action graph, across units, is scheduled by one suspending scheduler
-(§11), a unit boundary being an ordinary edge.
+(§11), a unit boundary being ordinary edges (below, "What a dependent
+reads of a unit").
 
 **Implemented. Sources are read-only inputs; build directories hold
 outputs only.** No action writes into a source tree but *unpack*, which
@@ -1406,6 +1447,97 @@ register action takes the provider and that artifact; a Setup-mode unit's
 provider holds the registration file `Setup register` emits (its
 directories remain Lattice's, since Lattice passes them in, §3). §17
 says what the `latti` package does instead.
+
+### What a dependent reads of a unit
+
+**Planned.** A unit offers its dependents three things, each with its
+own producer, and a dependent's node reads the ones it uses. §17 says
+what the `latti` package reads instead.
+
+| what | written by | read by |
+|---|---|---|
+| the *record*: the unit's package db | the register node, from the provider | a dependent's module graph, compiles and links, to resolve a module or a `-package-id` |
+| the *interfaces* | the unit's compile nodes | a dependent's compiles |
+| the *libraries*, with the installed headers and data files | the unit's link and install nodes | a dependent's links, and its compiles that run splices |
+
+- **The record comes first.** It is the provider rendered (above), so
+  the register node reads nothing the unit's build writes, and runs
+  before the unit's compiles. A record says that a unit is known, not
+  that it is built.
+- **A module graph needs records only.** GHC's finder, in the mode the
+  discovery edge runs it in (§10), takes a module of another unit from
+  that unit's record without looking for its interface, when the record
+  names one import directory, as Lattice's do. So every workspace
+  unit's module graph is extracted before anything compiles, and an
+  import that no unit provides is reported then.
+- **A module's compile reads the interfaces of the modules it imports**,
+  in its own unit and in others; the module graph names them (§10,
+  §11). It starts when they are written, while the units they belong to
+  are still compiling and linking. An edge to those interfaces is
+  enough for order: an interface exists only after those of its own
+  imports, the orphan modules it lists among them.
+- **A splice needs code.** A module with `TemplateHaskell` or
+  `QuasiQuotes` on, which the module graph reports, also reads the
+  stamps, next, of its unit's closure, since a splice may run code of
+  any unit in it.
+- **The stamp stands for the unit whole.** A *stamp* node per unit,
+  after its links and installs, writes the digests of the unit's
+  interfaces, libraries, installed headers and data files. It is what a
+  reader takes that cannot say which of them it reads: a `--make`
+  compile (a dependency's component, §10), which names neither the
+  interfaces it reads nor the modules that run splices; a Setup phase; a
+  test run; a target; an environment (§9).
+- **A link reads the libraries of its closure.**
+- **The exceptions are the units whose record is written late.** A
+  Configure unit's register node reads the `.buildinfo` (above), so it
+  stands after the configure action, and still before the compiles. A
+  Setup-mode unit's record is the one its register phase writes, after
+  its build, so its dependents' module graphs wait for it whole. A
+  pre-installed unit's record, interfaces and libraries are files of the
+  installation.
+
+GHC's multiple home units start a module as soon as its imports are
+compiled, and cargo starts a dependent crate once the dependency's
+metadata (`.rmeta`) is written. haskell-buck2's per-module mode has this
+shape: package dbs registered before anything compiles, a module started
+once the modules it imports are compiled, and splices restricted to code
+from prebuilt packages, where Lattice makes the module wait instead.
+
+*Checked on GHC 9.12.2*, against a record registered for a package of
+which nothing is compiled: `ghc -M` and the dependency plugin both write
+the module graph of a module that imports it; with `-include-pkg-deps`
+the makefile names the interface the import is to be read from; an
+import that no record provides is an error; `ghc -c` in the same state
+fails; and with two import directories in the record `ghc -M` fails
+too, looking for the interface. *Not checked:* a signature or a
+Backpack instantiation across the boundary, and other GHC versions.
+
+*Rejected: the registration as the one edge between units*, written
+after the unit's build with a stamp of everything it registers. A
+dependent's modules then wait for the archive, the shared library and
+the registration of a unit whose interfaces they could already read,
+and a workspace's module graphs are extracted one unit after another.
+
+**Planned. A component's closure is one node.** What a node takes of
+the closure is the same for every node of a component: a `-package-db`
+for each unit of the closure, a `-package-id` for each direct
+dependency, and the closure's records as inputs. One *closure* node per
+component reads those records and writes a response file of the
+arguments and a stamp of the records' digests. The component's module
+graph, compiles and links pass the file as an `@file` of its own, beside
+the response file of their other arguments, and read the node's two
+outputs in place of the records. A graph with a compile node per module
+(§10) then grows with the modules plus the closures, not with their
+product, and it is the graph a no-op run reads (below). Buck2 shares
+such sets between targets as transitive sets, projected into each
+command line; a graph whose edges are paths shares them as a file.
+*Measured* on this repository's Linux export (index state
+2026-11-09T09:46:15Z, one `--make` node per component): the closure's
+arguments and inputs are 8% of `build.ninja`'s 1.85 MB, 638
+`-package-db` arguments over 570 edges and at most 45 on one. That is
+little while a component is one node; a node per module would repeat
+about 8 KB for the largest closure. *Rejected:* the closure named on
+every node, for that product.
 
 ### Actions are first-order data
 
@@ -1733,6 +1865,11 @@ Per component, in the package's component order:
   between machines; a package testing `MIN_TOOL_VERSION_gcc` fails to
   preprocess under Lattice, which no package in latti's closure does, and how many on
   Hackage do is not measured.
+- *closure*: **Planned.** Write the response file of the closure's
+  `-package-db` and `-package-id` arguments, and a stamp of the
+  closure's records. Reads the records; the component's module graph,
+  compiles and links read its two outputs in their place (above, "What a
+  dependent reads of a unit"; §17).
 - *preprocess*: per module, and the main file, whose source is a `.hsc`,
   `.chs`, `.x`, `.y`, `.ly` or `.cpphs` file: `hsc2hs` (the C compiler as
   `--cc` and `--ld`, the include and library directories, libraries and
@@ -1753,7 +1890,8 @@ Per component, in the package's component order:
   and CPP includes, through a response file, and the build tools'
   directories on GHC's own `PATH`. Reads the sources, the autogen and
   preprocessed files, the `.hs-boot` files, the headers, the closure's
-  interfaces; writes per module and way the interface and object, the
+  interfaces, by the stamps of its units (above, "What a dependent reads
+  of a unit"); writes per module and way the interface and object, the
   dynamic twins, `.gbc` bytecode, `<Module>_stub.h` for a foreign export,
   and the HPC `.mix` files. The compiler's own way goes first when
   Template Haskell is used. After a dynamic-too pair with coverage on, the
@@ -1805,12 +1943,18 @@ Per unit, after its components:
 - *register*: write the record, `${pkgroot}`-relative, into the unit's
   own package db (§9) and `ghc-pkg recache`, never `ghc-pkg register`,
   which would check the record's dependencies against the one db. Reads
-  the record; writes `<unit>.conf`, `package.cache` and
-  `package.db.stamp` (§11). There is no *abi hash* node: the record's
+  the record; writes `<unit>.conf` and `package.cache`. There is no
+  *abi hash* node: the record's
   `abi` field is left empty, since no dependent reads it (GHC takes ABI
   hashes from interface files, above), and `ghc --abi-hash` is never run.
+  - **Planned.** It reads nothing the unit's build writes, so it runs
+    before the unit's compiles (above, "What a dependent reads of a
+    unit"; §17).
   - **Planned.** For a Configure unit the node also reads the
     `.buildinfo`, through the provider (above; §17).
+- *stamp*: **Planned.** Write the digests of the unit's interfaces,
+  libraries, installed headers and data files, after its links and
+  installs: what a reader of the unit whole takes (above; §17).
 - *test*: per enabled test suite: run the executable with the build tools
   on `PATH`, data directories in the environment, `HPCTIXFILE` when
   coverage is on, and the closure's library directories on the loader
@@ -1835,15 +1979,6 @@ Per unit, after its components:
 - *The rebuilder's traces* (§11). These wrap a node; none is inside one.
 - *The executor's bookkeeping*: `plan.json`, build logs, and the creation
   of package dbs (`ghc-pkg init`) and of directories.
-
-### Lifting module-graph extraction into analysis
-
-**Open.** If the dependency plugin (§10) is given a finder that answers
-from `exposed-modules` in the target graph instead of from interface
-files on disk, module-graph extraction moves into static analysis and
-the whole workspace plans in one pass before anything compiles. Without
-it, a unit's module graph is extracted after its dependencies are built
-(§10, ordering).
 
 ## 9. Store
 
@@ -1899,7 +2034,8 @@ are kept:
 - **Implemented. Each unit's registration is its own package db.** The
   register action owns a db directory holding one entry, so its outputs
   have one writer, and a unit's compile actions name the dbs of their
-  dependency closure through the response file. In a shared db every
+  dependency closure through a response file (§8, "What a dependent
+  reads of a unit"). In a shared db every
   register action rewrites the one `package.cache`, which no action graph
   can express (Ninja refuses two producers of one output). nix's
   per-package dbs are the precedent.
@@ -1940,18 +2076,18 @@ changes every module's action at once, so per-module traces would never
 cut anything off; and its read set, the unpacked source tree, is known
 before it runs. A dependency needs none of the per-module machinery
 either: no module graph, no boot nodes, no Template Haskell objects, no
-worker. The cost is pipelining across units on a cold build: a
-dependent's modules wait for the whole dependency to be compiled and
-registered, where GHC's multiple home units start a module as soon as its
-imports are compiled, and cargo starts a dependent crate once the
-dependency's metadata (`.rmeta`) is written. Buck2's Haskell rules do not
-pipeline either: a library is one compile action, and a dependent reads
-its whole package db. GHC's `-j` recovers the parallelism inside a
-package.
+worker. The cost is pipelining across units on a cold build: a `--make`
+node reads the units of its closure whole (§8, "What a dependent reads
+of a unit"), so a dependency's modules wait for each of its dependencies
+to be compiled and linked, where a workspace package's module starts
+once the interfaces it imports are written. haskell-buck2 compiles a
+component in one action by default too, and per module on request. GHC's
+`-j` recovers the parallelism inside a package.
 
 **Planned. Per-module compilation of workspace packages.** The build node
 of a workspace package's component is a module, hashed on its source, the
-interfaces of its imports and its options. Early cutoff works at module
+interfaces of its imports, in its own unit and in others (§8), and its
+options. Early cutoff works at module
 granularity. Incremental rebuilding pays only where sources are edited.
 Whether a by-name or repository entry in `packages:` compiles per module
 follows from whether it is a workspace package (§16, item 6). §17 says
@@ -2005,10 +2141,22 @@ is given; with that, on `latti-parsing`'s sixteen modules by name, it
 writes the makefile `ghc -M` writes, line for line, and its JSON has
 every module.
 
-**Implemented. Ordering.** GHC's finder classifies an import as home or
-external by locating an interface file, so a unit's module graph is
-extracted after its dependencies are built. §8 ("Lifting module-graph
-extraction into analysis") is the open item that would lift this.
+**Planned. The module graph names what crosses a unit's boundary.** Per
+module: the modules of other units it imports, with the interface each
+is read from, and whether `TemplateHaskell` or `QuasiQuotes` is on for
+it, which decide what its compile reads of those units (§8, "What a
+dependent reads of a unit"). `ghc -M` gives the first with
+`-include-pkg-deps` and not the second, so under it every module of a
+workspace package is taken to run splices.
+
+**Planned. Ordering.** A unit's module graph is extracted once the
+records of its closure are written, before any unit of it compiles (§8,
+"What a dependent reads of a unit"). What it waits for is what its own
+sources need: the generated modules, and the preprocessors' outputs with
+the build tools that write them. §17 says what the `latti` package does
+instead. *Rejected:* a finder of Lattice's own in the plugin, answering
+from the target graph's `exposed-modules`, which is what GHC's does from
+the record.
 
 ### GHC-side helpers
 
@@ -2154,13 +2302,16 @@ module's inputs fall into three classes, each known at a different time:
 
 - *Before the build:* the module's source, from the static module list
   (`exposed-modules`, `other-modules`, `hs-source-dirs`, or the
-  preprocessor's output), the generated modules, the options, and the
-  providers of the unit's dependencies.
-- *After discovery:* the interfaces of the home modules it imports, its
-  boot dependencies, and the files CPP `#include`s. All three come from
-  GHC's downsweep after CPP, which with `-include-cpp-deps` reports each
-  module's included files. They are edges added by the discovery edge
-  (§8), never nodes.
+  preprocessor's output), the generated modules, the options, the
+  providers of the unit's dependencies, and the closure node's response
+  file and stamp (§8).
+- *After discovery:* the interfaces of the modules it imports, in its
+  own unit and in the other units of its closure, its boot dependencies,
+  the files CPP `#include`s, and, when it runs splices, the stamps of
+  the closure's units (§8, "What a dependent reads of a unit"). They
+  come from GHC's downsweep after CPP, which with `-include-cpp-deps`
+  reports each module's included files. They are edges added by the
+  discovery edge (§8), never nodes.
 - *After the compile:* files Template Haskell declares through
   `addDependentFile`, which is also how `embedFile` and its kin declare
   theirs. They cannot be known until the splice runs. GHC records each
@@ -2197,8 +2348,8 @@ and `latti` runs its actions through it (`PLAN.md`, "Before M0: the
 executor").
 
 - *One scheduler over the whole graph.* The paper's `Tasks` function is a
-  lookup in the graph. A unit boundary is an ordinary edge (a dependent's
-  compile reads the register node's db), so a dependent's modules compile
+  lookup in the graph. A unit boundary is ordinary edges (§8, "What a
+  dependent reads of a unit"), so a dependent's modules compile
   while the dependency's test suite links. cabal-install schedules units
   topologically and runs a unit's phases in sequence; Lattice does
   neither.
@@ -2238,17 +2389,17 @@ executor").
   nothing of Cabal in it, so that M0's test, two clones sharing one store
   and the second build compiling nothing, has a home outside the `latti`
   package.
-- *An edge between units is the dependency's db stamp.* A dependent reads
-  a library through its db's `package.cache`, and `ghc-pkg recache`
-  writes the same cache when only the library's objects or interfaces
-  changed, so comparing contents alone would cut the dependent's compiles
-  off wrongly. A registration therefore also writes `package.db.stamp`
-  beside the db, the digests of everything it registers, and a dependent
-  reads it with the cache. It is coarser than an interface's ABI hash: a
-  dependent's `--make` runs again when only the library's objects changed,
-  and GHC's own check then compiles nothing. Per-module traces (§10) make
-  it exact between workspace packages; a dependency's library changes
-  only when its action does.
+- *The edges between units are §8's* ("What a dependent reads of a
+  unit"): a unit's record, the interfaces a module imports, its
+  libraries, or its stamp for a reader that takes it whole. A record's
+  `package.cache` is never the edge to what the record names: `ghc-pkg
+  recache` writes the same cache when only the library's objects or
+  interfaces changed, so comparing its contents would cut a dependent
+  off wrongly. A reader of the stamp is coarser than an interface's ABI
+  hash: a dependency's `--make` runs again when only an upstream
+  library's objects changed, and GHC's own check then compiles nothing;
+  but a dependency's library changes only when its action does. Planned;
+  the `latti` package has one edge, the registration (§17).
 
 ### Planning tasks
 
@@ -2470,7 +2621,8 @@ just enough").
   outputs collected by age: §16, item 7), `doc` (`--open`), `new` and
   `init` (minimal templates), `add` and `remove` (edit `build-depends`
   preserving formatting, through the editing layer below), `upgrade`,
-  `tree`, `why`, `sdist`, `tool run` (the `uvx` analogue), `--watch` on
+  `tree`, `why`, the command that prints the target-level record (§8;
+  §16, item 19), `sdist`, `tool run` (the `uvx` analogue), `--watch` on
   `build` and `test`, shell completions. A diagnostic that several actions
   of a unit report shown once (the rest of the output, its styles, the
   live area, the plan and the closing summary, is settled: "Terminal
@@ -2584,6 +2736,11 @@ names. `plan` reads the lock and never writes it, and fetches and unpacks
 the sources it needs, since the inventory of a component reads them.
 Ninja is an export and an oracle, never the engine (§15).
 
+- *The JSON is the graph printed, not an interface.* Its form follows
+  the action vocabulary (§8) and changes with it, with no promise to a
+  reader outside latti. It is for reading a plan, for comparing two, and
+  for running actions. A tool that wants to know what a project is made
+  of reads the target-level record (§8; §16, item 19).
 - *The export is per OS and GHC version, and portable.* It runs from the
   project root (`ninja -f EXPORT/build.ninja`) and every path in it is
   relative to the root; each command changes into its unit's source
@@ -2609,8 +2766,9 @@ Ninja is an export and an oracle, never the engine (§15).
   under the build directory, so that no path of the export names
   `.latti`, which projects ignore at any depth; all are copied into
   place by their edges; the registration is the copy of the record into
-  the unit's db and a `ghc-pkg recache`, and a dependent's compile reads
-  the dependency's `package.cache` and stamp. No latti helper appears in
+  the unit's db and a `ghc-pkg recache`, and a dependent reads of the
+  unit what §8 says ("What a dependent reads of a unit"; §17 says what
+  the export has). No latti helper appears in
   any command, so actions carry no environment of their own; "latti
   helper" here means the `latti` executable, not a GHC-side helper that
   an edge of the export builds, as it builds the dependency plugin from
@@ -2920,8 +3078,9 @@ this list; `PLAN.md` holds the steps.
   check against the installed package db. Lattice has no configure step:
   a unit's provider exists before it is built (§8), so a session needs no
   promise.
-- *Unit files.* Per home unit: the arguments of the component's compile
-  action (§8), less what only a build needs (`--make`, the output
+- *Unit files.* Per home unit: the GHC options of its configured unit
+  (§8), rendered as the component's compile action renders them, without
+  what only a build adds (`--make`, the output
   directories, the way suffixes, `-O`, `-j`, `-v`), plus `-working-dir`
   the package directory, against which GHC resolves the relative source
   and include paths; `-this-package-name`, without which a
@@ -3299,17 +3458,16 @@ and deletes it here.
     so a change of policy moves only resolutions made after it. *Settle
     before the lock has users outside this repository.*
 17. **Pipelining across units by compiling dependencies per module**
-    (§9, §10). Once the worker (M4) has removed the per-module process
-    cost, a dependency could compile per module too, with the machinery
-    workspace packages have; the gain is the cold build's critical path,
-    not early cutoff. A dependent module's compile then depends on the
-    nodes that write the upstream interfaces it imports. That is enough,
-    because when an interface exists so do those of its own imports, the
-    orphan modules it lists among them. The upstream package db can be
-    written before the library is compiled, since its record comes from
-    the provider (§8); only the `abi` field cannot, and nothing reads it
-    (§8, *register*). A module that uses Template Haskell waits for the
-    whole upstream library all the same, which its splices load. Options:
+    (§8, §9, §10). A workspace package's module starts once the
+    interfaces it imports are written; a dependency's `--make` node
+    reads the units of its closure whole (§8, "What a dependent reads of
+    a unit"), so on a cold build a dependency waits for each of its
+    dependencies to be compiled and linked. Once the worker (M4) has
+    removed the per-module process cost, a dependency could compile per
+    module too, with the machinery workspace packages have; the gain is
+    the cold build's critical path, not early cutoff. A module that uses
+    Template Haskell waits for the whole upstream library all the same,
+    which its splices load. Options:
     `--make` per dependency, as §10 has it, or per module. **Two-way**: only the
     granularity of a dependency's store entries changes, not the lock,
     the project file or the CLI. *Settle after M4* by measuring the
@@ -3334,6 +3492,18 @@ and deletes it here.
     from the index, and no format a user sees depends on it. *Settle
     when the model's parser exists*, by measuring what parsing costs
     inside `latti plan` against the no-op target (§8).
+19. **The target-level record: its schema and its command** (§8, §13).
+    What a tool other than latti reads of a plan: the configured units
+    as data, the inventories of their sources and their providers (§8).
+    To settle: the schema, and how a change to it is versioned; whether
+    it also prints the unconfigured graph, for a tool that configures
+    the units itself; and the command, one of its own as `cargo
+    metadata` is, a format of `latti tree`, or a level of `latti plan`.
+    **One-way**: a published schema and a command's name are what other
+    tools are written against. *Settle when a first tool outside latti
+    reads it*; the session (§13) reads the configured unit from inside
+    and does not wait for it. Until then the configured unit is designed
+    as the value the record renders (§8), and can change freely.
 
 ## 17. The `latti/` package
 
@@ -3478,7 +3648,11 @@ and `latti/README.md` lists every difference from cabal-install.
   `latti update` stores `pubgrub-cabal`'s reduction of
   `cabal-parsing-description`'s reading, in a library of its own,
   `latti:cabal-reduce` (§7, §16 item 18). The lock and the plan name
-  `Cabal-syntax`'s types. Replaced with the configured unit of
+  `Cabal-syntax`'s types. The plan's node is cabal-install's
+  `ElaboratedConfiguredPackage`, and a component's options are data
+  only as Cabal's `GhcOptions`, made for each action from the unit's
+  options (`Latti.Analysis.UnitOptions`), where §8 has them in the
+  configured unit. Replaced with the configured unit of
   Lattice's own (`PLAN.md`), whose analysis reads the model. The
   inherited code that stays past that (Cabal's Backpack configure, the
   `LocalBuildInfo` of `Latti.Provider`) reads the rendered description.
@@ -3578,6 +3752,21 @@ and `latti/README.md` lists every difference from cabal-install.
   through the locale's encoding. For text and order, in `Latti.*` and in
   what replaces an inherited module (`PLAN.md`, "Before M0: text and
   order").
+- **A unit's registration waits for its build, and stands for it** (§8,
+  "What a dependent reads of a unit"). The register edge reads the
+  unit's build outputs and writes, beside `package.cache`, a
+  `package.db.stamp` of everything it registers, since `ghc-pkg recache`
+  writes the same cache when only the library's objects or interfaces
+  changed. A dependent's module graph, compiles and links read the cache
+  and the stamp of every unit of the closure, each named on the edge,
+  with the closure's `-package-db` and `-package-id` arguments in the
+  edge's own response file; there is no closure node and no stamp node.
+  So a unit's module graph is extracted after its dependencies are
+  built, and a dependent waits for the archive, the shared library and
+  the registration of a unit whose interfaces are written. The plugin's
+  JSON does not name the interfaces a module imports from other units,
+  nor whether it runs splices (§10). Replaced through the graph
+  constructor (`PLAN.md`, "What a dependent reads of a unit").
 - **`ghc --make` per component** (§3, §10): the compile node of a
   workspace component is one `--make` per component and way, made exact
   by the module graph's makefile (§11). For a workspace package, replaced

@@ -190,6 +190,33 @@ The three items after it hold nothing up.
   files under the unit's directory that the analysis-time run of the
   script wrote, in place of what the components read there that no edge
   writes.
+- [ ] **What a dependent reads of a unit** (`DESIGN.md` §8; the
+  departure is in §17). After "The units through it", whose unit edges
+  it changes. Unlike the items above it moves the export, which is
+  committed again with each step; the oracle is that `ninja` and `latti
+  build` still build every `latti-projects` fixture and this repository
+  from it, and that `mise run bootstrap-check` passes. Each step its own
+  commit:
+  - The register edge reads the record alone, and a stamp edge per
+    unit, after its links and installs, takes `package.db.stamp`'s
+    readers. Every dependent still reads a stamp, so nothing else
+    moves.
+  - A closure edge per component: the response file of the closure's
+    `-package-db` and `-package-id` arguments and the stamp of its
+    records, read by the component's module graph, compiles and links
+    in place of the records and of the arguments in each edge's own
+    response file.
+  - The module graph's edge reads the closure edge's outputs and no
+    unit's stamp, so a workspace's module graphs are extracted before
+    anything compiles. A `latti-projects` case: with a dependency's
+    compile made to fail, its dependent's module graph is still written.
+  - A link reads the libraries of its closure.
+
+  A workspace component's `--make` node reads its closure whole, as a
+  dependency's does. The per-module split (M0) is what gives a module's
+  compile the interfaces it imports from other units, and the stamps
+  only when it runs splices; it reads them from the plugin's JSON
+  ("Imports from other units, and splices", below).
 - [ ] **Discovery files checked.** The executor refuses a path in a
   discovery edge's file that is neither a declared artifact nor a
   source, which it takes for a source today: a path under an output
@@ -344,7 +371,13 @@ with it.
     with the model, but still builds each node with `ProjectPlanning`'s
     elaboration (the component graph, Cabal's Backpack configure and
     linking) over the `PackageDescription` rendered from it
-    (`DESIGN.md` §17). The unit ids stay exactly as they are.
+    (`DESIGN.md` §17). The unit ids stay exactly as they are. It holds
+    its modules, sources and options as data, with rooted paths
+    (`DESIGN.md` §8): the analysis renders each command from it, in
+    place of a `GhcOptions` made for each action, and the session's unit
+    files (step 5, below) are rendered from the same value. It is also
+    what the target-level record would print (`DESIGN.md` §16, item 19),
+    which is not built here.
   - Reading the pinned `.cabal` files: a fortieth, the package model
     parsing them. A pinned revision's model is a function of its hash,
     and storing it in the derived index (`DESIGN.md` §16, item 18)
@@ -446,6 +479,15 @@ the departures are in §17). Reading the plugin's JSON is M0's.
 - [ ] **The static build**, for Windows.
 - [ ] **The plugin in the store**, in place of
   `.latti/helpers/latti-make-deps/`.
+- [ ] **Imports from other units, and splices** (`DESIGN.md` §10). The
+  JSON names, per module, the modules of other units it imports, with
+  the interface each is read from, and whether `TemplateHaskell` or
+  `QuasiQuotes` is on for it. Its `packages` field is empty for a
+  module that imports a package of which only the record exists. The
+  `ghc -M` fallback passes `-include-pkg-deps` for the first, and has
+  every module run splices. Needed by the per-module split (M0) for a
+  component with dependencies ("What a dependent reads of a unit",
+  above).
 
 ### Before M0: the session, `latti repl` and the editor helper in `latti/`
 
