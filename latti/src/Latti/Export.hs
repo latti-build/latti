@@ -73,7 +73,7 @@ import Latti.Action
 import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
 import Latti.Analysis.Autogen (generatedFiles, generatedModules)
-import Latti.Analysis.Component (Discovery (..), componentActions)
+import Latti.Analysis.Component (Discovery (..), componentActions, namesCompilerPlugin)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
 import Latti.Analysis.UnitOptions (UnitOptions (..), unitOptions)
 import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, pieces, textArg)
@@ -633,6 +633,9 @@ data Registered = Registered
     , registeredRecord :: !(Rooted Root)
     -- ^ The db's cache, which is the unit's record as GHC reads it:
     -- written before the unit's build.
+    , registeredHeaders :: [Rooted Root]
+    -- ^ The headers it installs, which a module of a dependent may
+    -- include through CPP: copies, which wait for no compile.
     , registeredStamp :: !(Rooted Root)
     -- ^ The unit's stamp ('unitStamp'): the unit whole.
     }
@@ -665,7 +668,7 @@ provide uid p@Provided{providedRegistered, providedLinked, providedData} Done{do
     units `seq` byPath `seq` dbs `seq` Done{doneUnits = units, doneByPath = byPath, doneDbs = dbs}
   where
     units = Map.insert uid p doneUnits
-    byPath = foldl' (flip Set.insert) doneByPath (concat [[registeredRecord, registeredStamp] | Just Registered{registeredRecord, registeredStamp} <- [providedRegistered]] ++ providedLinked ++ providedData)
+    byPath = foldl' (flip Set.insert) doneByPath (concat [registeredRecord : registeredStamp : registeredHeaders | Just Registered{registeredRecord, registeredStamp, registeredHeaders} <- [providedRegistered]] ++ providedLinked ++ providedData)
     dbs = maybe doneDbs (\registered' -> Map.insert (registeredDb registered') registered' doneDbs) providedRegistered
 
 -- | A file a unit reads of another.
@@ -1067,10 +1070,11 @@ inLibraryGraph
             -- The record needs nothing the build writes; the stamp
             -- stands for everything it does.
             built <- gets (reverse . declaredBuilt)
+            headers <- gets (reverse . declaredHeaders)
             db <- for unitRegister $ \RegisterStep{registerDB} -> do
                 record <- registration ctx registerDB (unitRecords ctxWorkDir lbi)
                 stamp <- unitStamp ctx built
-                return (unitRegistered ctx registerDB record stamp)
+                return (unitRegistered ctx registerDB record headers stamp)
             for_ (maybe [] testRuns unitTest) (actionOf (unitScope ctx) Testing . testRunEdge ctx)
             linked <- gets (reverse . declaredLinked)
             copied <- gets (reverse . declaredData)
@@ -1174,6 +1178,8 @@ data Declared = Declared
     , declaredData :: [G.Artifact Root]
     -- ^ The data files the components copy into the unit's directory,
     -- the latest first.
+    , declaredHeaders :: [G.Artifact Root]
+    -- ^ The headers they install there, the latest first.
     }
 
 -- | What an analysis names a path against.
@@ -1211,6 +1217,7 @@ runAnalysisOf what roots elsewhere configure analysis =
             , declaredBuilt = []
             , declaredLinked = []
             , declaredData = []
+            , declaredHeaders = []
             }
     layout = rootPath roots
     -- A path is spelled once for each artifact, and an edge that names
@@ -1260,6 +1267,8 @@ artifactAt = artifactIn . unitScope
 data Dependencies = Dependencies
     { dependencyRecords :: [G.Artifact Root]
     -- ^ The records of the units of its closure.
+    , dependencyHeaders :: [G.Artifact Root]
+    -- ^ The headers they install.
     , dependencyStamps :: [G.Artifact Root]
     -- ^ Their stamps.
     , dependencyTools :: [G.Artifact Root]
@@ -1275,12 +1284,13 @@ dependenciesWhole Dependencies{dependencyRecords, dependencyStamps, dependencyTo
 dependencyArtifacts :: Context -> UnitAnalysis Dependencies
 dependencyArtifacts ctx@Context{ctxClosure, ctxTools} = do
     records <- mapM (lift . G.provided . registeredRecord) ctxClosure
+    headers <- mapM (lift . G.provided) (concatMap registeredHeaders ctxClosure)
     stamps <- mapM (lift . G.provided . registeredStamp) ctxClosure
     tools <- for ctxTools $ \dependency -> case dependency of
         Provides path -> lift (G.provided path)
         Installs path -> lift (G.undeclared path)
         Outside path -> artifactAt ctx path
-    return Dependencies{dependencyRecords = records, dependencyStamps = stamps, dependencyTools = tools}
+    return Dependencies{dependencyRecords = records, dependencyHeaders = headers, dependencyStamps = stamps, dependencyTools = tools}
 
 -- | The file that says the unit's sources are unpacked, when they come
 -- from a repository: what its edges come after.
@@ -1338,13 +1348,16 @@ actionOf scope section e = actionIn scope section e (map At (edgeInputs e)) (map
 -- the C compiler's dependency file.
 --
 -- What the actions read of the unit's dependencies, and what they come
--- after, are given. The closure node reads the records of the closure's
--- units (DESIGN.md §8, "A component's closure is one node"), and a GHC
--- action whose command passes the closure's file reads the node's two
--- outputs in their place. An action that runs a program also reads the
--- units' stamps and the unit's tools.
+-- after, are given (DESIGN.md §8, "What a dependent reads of a unit").
+-- The closure node reads the records of the closure's units and the
+-- headers they install, and a GHC action whose command passes the
+-- closure's file reads the node's two outputs in their place. The
+-- module graph reads no more of them, so it is written before any of
+-- them is built, unless its command names a compiler plugin, which GHC
+-- loads before it reads a module. The other actions that run a program
+-- also read the units' stamps. All of them read the unit's tools.
 componentNodes :: Context -> Dependencies -> [G.Artifact Root] -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
-componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} Dependencies{dependencyRecords, dependencyStamps, dependencyTools} orderOnly lbi target ComponentSources{sourcesFound} actions = do
+componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} Dependencies{dependencyRecords, dependencyHeaders, dependencyStamps, dependencyTools} orderOnly lbi target ComponentSources{sourcesFound} actions = do
     -- Every output, declared.
     declared <- for steps $ \step -> (,) step <$> declarePaths (map cabalPath (actionOutputs step))
     let outputsOf p = [G.output o | (step, os) <- declared, p step, o <- os]
@@ -1361,17 +1374,23 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
         -- What a GHC action reads to know the units of the closure.
         closureOutputs = outputsOf (\s -> case s of Closure{} -> True; _ -> False)
         closureFiles = [cabalPath closureFile | Closure{closureFile} <- steps]
+        closureInputs = dependencyRecords ++ dependencyHeaders
         closureOf command
             | any (`elem` closureFiles) (map cabalPath (argInputs command)) = closureOutputs
-            | otherwise = dependencyRecords
+            | otherwise = closureInputs
         whole = dependencyStamps ++ dependencyTools
+        -- A plugin named on the command line is code of a unit of the
+        -- closure, or of none: the units are read whole.
+        pluginCode command
+            | namesCompilerPlugin command = dependencyStamps
+            | otherwise = []
 
     for_ declared $ \(step, os) -> case step of
         -- Not among what the unit's build writes for its dependents.
         Closure{closureFile, closureStamp, closureArguments} ->
             lift $
                 G.action
-                    ins{G.explicitInputs = dependencyRecords}
+                    ins{G.explicitInputs = closureInputs}
                     (G.Outputs os [])
                     ( Building
                     , edge "closure" ("closure: " ++ what) [] [] [ResponseFile (r closureFile) ctxSourceDir (map (fmap r) closureArguments), Stamp (r closureStamp)]
@@ -1390,7 +1409,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 (edge "depend" (maybe "ghc -M: " (const "module graph: ") dependJson ++ what) [] [] ([RemoveFile (r dependMakefile)] ++ [RemoveFile (r json) | Just json <- [dependJson]] ++ [Exec (ghcRun ctx progdb (map (fmap r) dependCommand)), dyndep]))
                     { edgeDiscovered = [Depfile (r dependDepfile) ctxRoot]
                     }
-                ins{G.explicitInputs = compileInputs, G.implicitInputs = closureOf dependCommand ++ whole ++ plugin, G.orderOnlyInputs = orderOnly}
+                ins{G.explicitInputs = compileInputs, G.implicitInputs = closureOf dependCommand ++ pluginCode dependCommand ++ dependencyTools ++ plugin, G.orderOnlyInputs = orderOnly}
                 (G.Outputs (take 1 os) (drop 1 os))
         Autogen{autogenFiles} ->
             sequence_
@@ -1412,9 +1431,12 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 (edge "copy" ("copy " ++ shortName copyFileFrom ++ ": " ++ what) [] [] [Copy (r copyFileFrom) (r copyFileTo)])
                 ins{G.explicitInputs = [from], G.orderOnlyInputs = orderOnly}
                 (G.Outputs os [])
-            -- A data file, where the unit's executables look for it.
+            -- A data file, where the unit's executables look for it,
+            -- or a header, where a dependent's CPP does.
             when (r copyFileTo `isUnder` (ctxUnitDir </> "data")) $
                 modify' (\d -> d{declaredData = reverse (map G.output os) ++ declaredData d})
+            when (r copyFileTo `isUnder` (ctxUnitDir </> "include")) $
+                modify' (\d -> d{declaredHeaders = reverse (map G.output os) ++ declaredHeaders d})
         Compile{compileWays, compileCommand, compileDumps} ->
             node
                 ( edge "ghc" ("ghc " ++ unwords (map wayName compileWays) ++ ": " ++ what) [] [] [Exec (ghcRun ctx progdb (map (fmap r) compileCommand))]
@@ -1706,10 +1728,12 @@ theOutput (outputs, _) = case outputs of
     _ -> error "theOutput: the edge does not have one output"
 
 -- | What a dependent reads of a unit that registers into the db, from
--- the artifacts of its record and its stamp.
-unitRegistered :: Context -> FilePath -> G.Artifact Root -> G.Artifact Root -> Registered
-unitRegistered ctx db record stamp =
-    Registered{registeredDb = rootAt ctx db, registeredRecord = G.artifactPath record, registeredStamp = G.artifactPath stamp}
+-- the artifacts of its record, the headers it installs and its stamp.
+unitRegistered :: Context -> FilePath -> G.Artifact Root -> [G.Artifact Root] -> G.Artifact Root -> Registered
+unitRegistered ctx db record headers stamp =
+    foldr seq () installed `seq` Registered{registeredDb = rootAt ctx db, registeredRecord = G.artifactPath record, registeredHeaders = installed, registeredStamp = G.artifactPath stamp}
+  where
+    installed = map G.artifactPath headers
 
 -- | The compiler's @ghc-pkg@, configured with the environment's programs.
 ghcPkgOf :: Context -> ConfiguredProgram
@@ -1869,7 +1893,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                         []
                         []
             stamp <- unitStamp ctx record
-            return (unitRegistered ctx registerDB cache stamp)
+            return (unitRegistered ctx registerDB cache [] stamp)
         for_ unitTest $ \TestStep{testFlags, testArgs} ->
             let stamp = ctxUnitDir </> "test.stamp"
              in action

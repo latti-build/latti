@@ -6,12 +6,14 @@ extra-source-files:
     data/message.txt
     include/greeting.h
     include/answer.h
+    include/installed.h
 
 library
     hs-source-dirs:   src
     exposed-modules:  Discovered
                       Embed
     include-dirs:     include
+    install-includes: installed.h
     c-sources:        cbits/answer.c
     build-depends:    base, template-haskell
     default-language: Haskell2010

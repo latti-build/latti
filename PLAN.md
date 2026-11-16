@@ -167,10 +167,6 @@ The three items after it hold nothing up.
   build` still build every `latti-projects` fixture and this repository
   from it, and that `mise run bootstrap-check` passes. Each step its own
   commit:
-  - The module graph's edge reads the closure edge's outputs and no
-    unit's stamp, so a workspace's module graphs are extracted before
-    anything compiles. A `latti-projects` case: with a dependency's
-    compile made to fail, its dependent's module graph is still written.
   - A link reads the libraries of its closure.
 
   A workspace component's `--make` node reads its closure whole, as a

@@ -17,7 +17,8 @@
 -- into a package of its own and runs it as
 --
 -- > ghc -plugin-package latti-make-deps --frontend Latti.Plugin.MakeDeps
--- >     -ffrontend-opt FILE.json -include-cpp-deps -dep-makefile FILE MODULE...
+-- >     -ffrontend-opt FILE.json -ffrontend-opt=@FILE.rsp
+-- >     -include-cpp-deps -dep-makefile FILE MODULE...
 --
 -- with the component's own flags. It depends on the compiler's boot
 -- packages only, and is for GHC 9.12.
@@ -34,6 +35,11 @@
 --   @deps.make@.
 -- * The JSON goes to the file the frontend option names, and is not
 --   written without one, rather than to @deps.json@.
+-- * A frontend option @\@FILE@ names a response file of flags that the
+--   plugin gives the session itself: the package dbs and the units the
+--   component depends on. To load a plugin GHC loads the library of
+--   every unit its command line exposes, and the module graph is wanted
+--   before those are built (DESIGN.md, section 10).
 --
 -- Copyright 2002, The University Court of the University of Glasgow.
 -- All rights reserved.
@@ -92,6 +98,7 @@ import GHC.Iface.Errors.Types
 import GHC.Iface.Load (cannotFindModule)
 import GHC.Parser.Header (getOptions)
 import GHC.Prelude
+import GHC.ResponseFile (unescapeArgs)
 import GHC.Types.PkgQual
 import GHC.Types.SourceError
 import GHC.Types.SrcLoc
@@ -100,6 +107,7 @@ import GHC.Unit (
     PackageName (..),
     UnitInfo,
  )
+import GHC.Unit.Env (HomeUnitEnv (..), UnitEnv (..), unitEnv_map)
 import GHC.Unit.Finder
 import GHC.Unit.Module
 import GHC.Unit.Module.Graph
@@ -144,14 +152,16 @@ frontendPlugin =
 
 -- | The frontend: the module graph of the sources, into the makefile
 -- @-dep-makefile@ names and into the JSON file the last frontend option
--- names, if any.
+-- names, if any. A frontend option @\@FILE@ is no such file: it names a
+-- response file of flags for the session.
 doMkDependHS :: GhcMonad m => [String] -> [(String, Maybe Phase)] -> m ()
 doMkDependHS flags args = do
     let srcs = map fst args
-        json_path = if null flags then Nothing else Just (last flags)
+        (held, files) = partition ((== "@") . take 1) flags
+        json_path = if null files then Nothing else Just (last files)
 
     -- Initialisation
-    dflags0 <- GHC.getSessionDynFlags
+    dflags0 <- heldFlags (map (drop 1) held) =<< GHC.getSessionDynFlags
 
     -- We kludge things a bit for dependency generation. Rather than
     -- generating dependencies for each way separately, we generate
@@ -185,6 +195,24 @@ doMkDependHS flags args = do
     let excl_mods = depExcludeMods dflags
     module_graph <- GHC.depanal excl_mods True {- Allow dup roots -}
     mkDependModuleGraph json_path dflags module_graph
+
+-- | The flags with those of the response files, which were kept off the
+-- command line while the plugin was loaded. The package dbs the session
+-- read by then are forgotten, so that setting the flags reads the ones
+-- the files name.
+heldFlags :: GhcMonad m => [FilePath] -> DynFlags -> m DynFlags
+heldFlags [] dflags = return dflags
+heldFlags files dflags = do
+    held <- liftIO (concat <$> mapM (fmap unescapeArgs . readFile) files)
+    logger <- getLogger
+    (dflags', leftover, _warnings) <- GHC.parseDynamicFlags logger dflags (map noLoc held)
+    unless (null leftover) $
+        throwGhcException (UsageError ("not a flag, in " ++ unwords files ++ ": " ++ unwords (map unLoc leftover)))
+    modifySession $ \hsc_env ->
+        let unit_env = hsc_unit_env hsc_env
+            forget home = home{homeUnitEnv_unit_dbs = Nothing}
+         in hsc_env{hsc_unit_env = unit_env{ue_home_unit_graph = unitEnv_map forget (ue_home_unit_graph unit_env)}}
+    return dflags'
 
 mkDependModuleGraph :: GhcMonad m => Maybe FilePath -> DynFlags -> ModuleGraph -> m ()
 mkDependModuleGraph json_path dflags module_graph = do

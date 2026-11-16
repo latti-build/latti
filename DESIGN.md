@@ -1450,29 +1450,41 @@ says what the `latti` package does instead.
 
 ### What a dependent reads of a unit
 
-**Partial.** A unit offers its dependents three things, each with its
+**Partial.** A unit offers its dependents four things, each with its
 own producer, and a dependent's node reads the ones it uses. Built: the
-record written before the unit's build, the stamp node, and the closure
-node (below). Missing: what each reader takes, which is the closure
-node's outputs and the stamp of every unit of the closure for all of
-them (§17).
+record written before the unit's build, the stamp node, the closure
+node (below), and the module graph reading the records and the headers
+alone. Missing: what a compile and a link take, which is the stamp of
+every unit of the closure for both (§17).
 
 | what | written by | read by |
 |---|---|---|
 | the *record*: the unit's package db | the register node, from the provider | a dependent's module graph, compiles and links, to resolve a module or a `-package-id` |
+| the *installed headers* | the unit's install nodes | a dependent's module graph and compiles, whose CPP may include them |
 | the *interfaces* | the unit's compile nodes | a dependent's compiles |
-| the *libraries*, with the installed headers and data files | the unit's link and install nodes | a dependent's links, and its compiles that run splices |
+| the *libraries*, with the data files | the unit's link and install nodes | a dependent's links, and its compiles that run splices |
 
 - **The record comes first.** It is the provider rendered (above), so
   the register node reads nothing the unit's build writes, and runs
   before the unit's compiles. A record says that a unit is known, not
   that it is built.
-- **A module graph needs records only.** GHC's finder, in the mode the
-  discovery edge runs it in (§10), takes a module of another unit from
-  that unit's record without looking for its interface, when the record
-  names one import directory, as Lattice's do. So every workspace
-  unit's module graph is extracted before anything compiles, and an
-  import that no unit provides is reported then.
+- **A module graph needs the records, and the headers.** GHC's finder,
+  in the mode the discovery edge runs it in (§10), takes a module of
+  another unit from that unit's record without looking for its
+  interface, when the record names one import directory, as Lattice's
+  do. So every workspace unit's module graph is extracted before
+  anything compiles, and an import that no unit provides is reported
+  then. GHC preprocesses a module to read its imports, and gives CPP the
+  include directories of every unit the command exposes, so a header a
+  unit installs is there before a dependent's module graph is
+  extracted: the headers are copies, which wait for no compile, and the
+  closure node (below) reads them with the records.
+- **A compiler plugin is code.** GHC loads a plugin named on the
+  command line (`-fplugin`) before it reads a module, from the
+  interface and the library of the plugin's unit. The module graph of a
+  component whose options name one reads the stamps, below, of its
+  closure. A plugin a module names in its own `OPTIONS_GHC` is not
+  loaded for the module graph.
 - **A module's compile reads the interfaces of the modules it imports**,
   in its own unit and in others; the module graph names them (§10,
   §11). It starts when they are written, while the units they belong to
@@ -1512,8 +1524,22 @@ the module graph of a module that imports it; with `-include-pkg-deps`
 the makefile names the interface the import is to be read from; an
 import that no record provides is an error; `ghc -c` in the same state
 fails; and with two import directories in the record `ghc -M` fails
-too, looking for the interface. *Not checked:* a signature or a
-Backpack instantiation across the boundary, and other GHC versions.
+too, looking for the interface. A module that includes a header of the
+package through CPP fails under both until the header is in the
+record's include directory. With `-fplugin` naming a module of the
+package both fail, for want of its interface under `ghc -M` and of its
+library under the plugin; with the same plugin in the module's
+`OPTIONS_GHC` both write the graph. To load a plugin, the dependency
+plugin among them, GHC loads the shared library of each unit the
+command line exposes: it warns of one that is missing
+(`-Wmissed-extra-shared-lib`) and fails on one that a link is still
+writing (`file too short`), so the dependency plugin is given the
+closure's flags once it is loaded (§10). With Ninja, from
+an empty tree, every module graph of the `with-split`, `backpack` and
+`discovered` fixtures (`latti/test/projects`) is written with no unit
+compiled: a library that depends on a package from Hackage, an
+executable that instantiates a signature, and a module that includes a
+header its dependency installs. *Not checked:* other GHC versions.
 
 *Rejected: the registration as the one edge between units*, written
 after the unit's build with a stamp of everything it registers. A
@@ -1525,8 +1551,9 @@ and a workspace's module graphs are extracted one unit after another.
 the closure is the same for every node of a component: a `-package-db`
 for each unit of the closure, a `-package-id` for each direct
 dependency, and the closure's records as inputs. One *closure* node per
-component reads those records and writes a response file of the
-arguments and a stamp of the records' digests. The component's module
+component reads those records, and the headers the closure's units
+install, and writes a response file of the arguments and a stamp of
+the digests of what it read. The component's module
 graph, compiles and links pass the file as an `@file` of its own, before
 the response file of their other arguments, which may add a package db
 to the stack it holds, and read the node's two outputs in place of the
@@ -1877,10 +1904,10 @@ Per component, in the package's component order:
   preprocess under Lattice, which no package in latti's closure does, and how many on
   Hackage do is not measured.
 - *closure*: write the response file of the closure's `-package-db` and
-  `-package-id` arguments, and a stamp of the closure's records. Reads
-  the records; the component's module graph, compiles and links read its
-  two outputs in their place (above, "What a dependent reads of a
-  unit").
+  `-package-id` arguments, and a stamp of the closure's records and
+  installed headers. Reads them; the component's module graph, compiles
+  and links read its two outputs in their place (above, "What a
+  dependent reads of a unit").
 - *preprocess*: per module, and the main file, whose source is a `.hsc`,
   `.chs`, `.x`, `.y`, `.ly` or `.cpphs` file: `hsc2hs` (the C compiler as
   `--cc` and `--ld`, the include and library directories, libraries and
@@ -2151,6 +2178,18 @@ is given; with that, on `latti-parsing`'s sixteen modules by name, it
 writes the makefile `ghc -M` writes, line for line, and its JSON has
 every module.
 
+A second rule: to load any plugin, GHC's linker first loads the library
+of every unit the command line exposes with `-package-id`. A module
+graph is extracted before those units are built, beside the links that
+write them (§8, "What a dependent reads of a unit"). So the discovery
+edge keeps the closure's response file off the plugin's command line
+and names it in a frontend option, and the plugin gives the file's
+flags to its session once it is loaded, forgetting the package dbs the
+session read until then. A component whose options name a compiler
+plugin keeps the file on the command line: GHC loads that plugin from a
+unit of the closure before the frontend runs, and the component's module
+graph waits for the closure's stamps.
+
 **Planned. The module graph names what crosses a unit's boundary.** Per
 module: the modules of other units it imports, with the interface each
 is read from, and whether `TemplateHaskell` or `QuasiQuotes` is on for
@@ -2159,12 +2198,12 @@ dependent reads of a unit"). `ghc -M` gives the first with
 `-include-pkg-deps` and not the second, so under it every module of a
 workspace package is taken to run splices.
 
-**Planned. Ordering.** A unit's module graph is extracted once the
-records of its closure are written, before any unit of it compiles (§8,
-"What a dependent reads of a unit"). What it waits for is what its own
-sources need: the generated modules, and the preprocessors' outputs with
-the build tools that write them. §17 says what the `latti` package does
-instead. *Rejected:* a finder of Lattice's own in the plugin, answering
+**Implemented. Ordering.** A unit's module graph is extracted once the
+records of its closure are written and its headers installed, before
+any unit of it compiles (§8, "What a dependent reads of a unit"). What
+it waits for besides is what its own sources need: the generated
+modules, and the preprocessors' outputs with the build tools that write
+them. *Rejected:* a finder of Lattice's own in the plugin, answering
 from the target graph's `exposed-modules`, which is what GHC's does from
 the record.
 
@@ -3782,12 +3821,11 @@ and `latti/README.md` lists every difference from cabal-install.
   what replaces an inherited module (`PLAN.md`, "Before M0: text and
   order").
 - **A dependent reads every unit of its closure whole** (§8, "What a
-  dependent reads of a unit"). A dependent's module graph, compiles and
-  links read, with the closure node's outputs, the stamp of every unit
-  of the closure, each named on the edge.
-  So a unit's module graph is extracted after its dependencies are
-  built, and a dependent waits for the archive, the shared library and
-  the installs of a unit whose interfaces are written. A Configure
+  dependent reads of a unit"). A dependent's compiles and links read,
+  with the closure node's outputs, the stamp of every unit of the
+  closure, each named on the edge. So a dependent's compile waits for
+  the archive, the shared library and the installs of a unit whose
+  interfaces are written. A Configure
   unit's record is rendered at analysis time, from the `.buildinfo` the
   script wrote when the analysis ran it, so its register node reads no
   `.buildinfo`. A Setup-mode unit's stamp is of its record, the one file

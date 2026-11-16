@@ -78,6 +78,14 @@ data Step
       -- prints a plan, @latti build --locked@ builds it, and @latti plan
       -- --locked@ must print the same plan again.
       PlanStable
+    | -- | A unit is known before it is built (DESIGN.md §8, "What a
+      -- dependent reads of a unit"): with @.latti/build@ deleted and
+      -- this text of this file replaced by the other, so that the
+      -- file's unit does not compile, @latti build --locked
+      -- --keep-going@ must fail, and must still write the module graph
+      -- of the unit whose directory's name holds the last text, which
+      -- depends on the broken one. The file is put back.
+      GraphBeforeBuild FilePath String String String
     | -- | No action writes into a source tree (DESIGN.md §8): with
       -- @.latti/build@ deleted and the project's files and the unpacked
       -- dependencies under @.latti/src@ made read-only, @latti build
@@ -177,6 +185,11 @@ projects =
         , PlanStable
         , BuildReadOnly
         , Export [("discovered", "hello\nmessage\n42\n")]
+        , -- The executable's module graph needs the library's record
+          -- and the header the library installs, which its main module
+          -- includes, and nothing the library compiles.
+          GraphBeforeBuild "src/Discovered.hs" "greeting :: String" "greeting :: Int" "-e-discovered-"
+        , Latti ["build", "--locked"]
         , -- A file of the package that nothing reads is no input.
           Edit "NOTES.txt" "read by nothing" "still read by nothing"
         , UpToDate ["build", "--locked"]
@@ -351,6 +364,23 @@ runStep latti cache dir step = case step of
             "latti plan, latti build, latti plan (the same plan)"
             (all (== ExitSuccess) [c1, c2, c3] && before == after)
             (e1 ++ built ++ e3 ++ firstDifference before after)
+    GraphBeforeBuild file old new unit -> do
+        removePathForcibly (dir </> ".latti" </> "build")
+        let path = dir </> file
+        text <- readFile path
+        case length text `seq` breakOn old text of
+            Nothing -> report ("break " ++ file) False (show old ++ " not found")
+            Just (before, after) -> do
+                writeFile path (before ++ new ++ drop (length old) after)
+                (code, out) <- runLatti ["build", "--locked", "--keep-going"]
+                writeFile path text
+                let root = dir </> ".latti" </> "build"
+                units <- filter (unit `isInfixOf`) <$> listDirectory root
+                graphs <- filter ((== "modules.make") . takeFileName) . concat <$> mapM (walkFiles . (root </>)) units
+                report
+                    ("latti build --locked --keep-going, with " ++ file ++ " broken (must fail, with the module graph of " ++ unit ++ ")")
+                    (code /= ExitSuccess && not (null graphs))
+                    (out ++ "\nmodule graphs of " ++ unit ++ ": " ++ show graphs)
     BuildReadOnly -> do
         removePathForcibly (dir </> ".latti" </> "build")
         sources <- sourceTrees dir
@@ -464,6 +494,14 @@ sourceTrees dir = do
         if isDir
             then (path :) . concat <$> (mapM (walk . (path </>)) =<< listDirectory path)
             else return [path]
+
+-- | Every file under a directory.
+walkFiles :: FilePath -> IO [FilePath]
+walkFiles path = do
+    isDir <- doesDirectoryExist path
+    if isDir
+        then concat <$> (mapM (walkFiles . (path </>)) =<< listDirectory path)
+        else return [path]
 
 setWritable :: Bool -> FilePath -> IO ()
 setWritable w path = do

@@ -26,6 +26,7 @@
 module Latti.Analysis.Component (
     componentActions,
     Discovery (..),
+    namesCompilerPlugin,
 ) where
 
 import Latti.Action
@@ -35,7 +36,7 @@ import qualified Latti.Analysis.GhcStep as Ghc
 import Latti.Analysis.Link (linkSteps, runtimePaths)
 import Latti.Analysis.Sources
 import Latti.Analysis.UnitOptions
-import Latti.Cmd (Arg, inputArg, outputArg, pathArg, textArg)
+import Latti.Cmd (Arg, argText, inputArg, outputArg, pathArg, textArg)
 import Latti.Plugin (pluginModule, pluginPackage)
 
 import Distribution.PackageDescription as PD
@@ -56,6 +57,7 @@ import Distribution.Types.TargetInfo (TargetInfo (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.Path
 
+import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 import Distribution.Utils.NubList (fromNubListR)
 import System.FilePath (dropExtension, isAbsolute, joinPath, normalise, replaceExtension, splitDirectories, takeExtension)
@@ -200,14 +202,25 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
         -- looks for the plugin's static interface. The plugin's own
         -- session has no way, as @ghc -M@'s has none. The two write the
         -- same makefile.
+        --
+        -- To load the plugin GHC loads the library of every unit the
+        -- command line exposes, and fails on one that a link is still
+        -- writing; a module graph is extracted before the units of the
+        -- closure are built (DESIGN.md §8, §10). So the closure's file
+        -- is not on the plugin's command line: the plugin is told of
+        -- it, and gives its flags to the session once it is loaded.
+        -- Not when the command names a compiler plugin, which GHC loads
+        -- from one of those units before the frontend runs: the units
+        -- are built by then.
         depend =
             [ Depend
                 { dependCommand =
-                    ghcCommand (dependOptions opts)
+                    command
                         ++ concat
                             [ [textArg "-package-db", pathArg db, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
                             | Just (db, _) <- [discoveryPlugin]
                             ]
+                        ++ told
                         ++ [textArg "-include-cpp-deps", textArg "-dep-makefile", outputArg makefile]
                 , dependReads = maybe [] snd discoveryPlugin
                 , dependMakefile = makefile
@@ -221,6 +234,15 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
             , let dependOptions o = case discoveryPlugin of
                     Nothing -> o{ghcOptMode = Flag GhcModeDepAnalysis}
                     Just _ -> o{ghcOptMode = NoFlag, ghcOptDynLinkMode = Flag GhcDynamicOnly}
+                  whole = ghcCommand (dependOptions opts)
+                  (command, told) = case (discoveryPlugin, closure) of
+                    (Just _, Closure{closureArguments} : _)
+                        | ghcClosureArgs opts == closureArguments
+                        , not (namesCompilerPlugin whole) ->
+                            ( ghcArgsWith [] (optCompiler unitOpts) (optPlatform unitOpts) (dependOptions opts)
+                            , [textArg "-ffrontend-opt=@" <> inputArg closureFile]
+                            )
+                    _ -> (whole, [])
             ]
 
         -- The interface dumps, under the component's build directory.
@@ -421,3 +443,10 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
         | DynWay `elem` wantedModBuildWays = runtimePaths unitOpts target
         | otherwise = mempty
 
+-- | Whether a GHC command names a compiler plugin, which GHC loads, from
+-- the interface and the library of its unit, before it reads a module.
+-- One a module names in its own @OPTIONS_GHC@ is not on the command.
+namesCompilerPlugin :: [Arg p] -> Bool
+namesCompilerPlugin command = any names [s | Just s <- map argText command]
+  where
+    names s = s == "-fplugin" || any (`isPrefixOf` s) ["-fplugin=", "-fplugin-library"]

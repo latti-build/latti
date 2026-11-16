@@ -1,0 +1,1 @@
+#define DISCOVERED_INSTALLED 1
