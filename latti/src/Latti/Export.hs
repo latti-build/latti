@@ -119,7 +119,7 @@ import Distribution.Utils.Path hiding ((<.>), (</>))
 import qualified Distribution.Utils.Path as Path
 import Network.URI (uriToString)
 
-import Control.Monad (foldM, guard, void, when)
+import Control.Monad (foldM, guard, unless, void, when)
 import Control.Monad.State.Strict (StateT, evalStateT, get, gets, modify', put)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -636,6 +636,10 @@ data Registered = Registered
     , registeredHeaders :: [Rooted Root]
     -- ^ The headers it installs, which a module of a dependent may
     -- include through CPP: copies, which wait for no compile.
+    , registeredLibraries :: [Rooted Root]
+    -- ^ What a link reads of it: the libraries its actions archive and
+    -- link, or its stamp when a Setup builds it, whose phases declare
+    -- no library.
     , registeredStamp :: !(Rooted Root)
     -- ^ The unit's stamp ('unitStamp'): the unit whole.
     }
@@ -668,7 +672,7 @@ provide uid p@Provided{providedRegistered, providedLinked, providedData} Done{do
     units `seq` byPath `seq` dbs `seq` Done{doneUnits = units, doneByPath = byPath, doneDbs = dbs}
   where
     units = Map.insert uid p doneUnits
-    byPath = foldl' (flip Set.insert) doneByPath (concat [registeredRecord : registeredStamp : registeredHeaders | Just Registered{registeredRecord, registeredStamp, registeredHeaders} <- [providedRegistered]] ++ providedLinked ++ providedData)
+    byPath = foldl' (flip Set.insert) doneByPath (concat [registeredRecord : registeredStamp : registeredHeaders ++ registeredLibraries | Just Registered{registeredRecord, registeredStamp, registeredHeaders, registeredLibraries} <- [providedRegistered]] ++ providedLinked ++ providedData)
     dbs = maybe doneDbs (\registered' -> Map.insert (registeredDb registered') registered' doneDbs) providedRegistered
 
 -- | A file a unit reads of another.
@@ -1071,10 +1075,11 @@ inLibraryGraph
             -- stands for everything it does.
             built <- gets (reverse . declaredBuilt)
             headers <- gets (reverse . declaredHeaders)
+            libraries <- gets (reverse . declaredLibraries)
             db <- for unitRegister $ \RegisterStep{registerDB} -> do
                 record <- registration ctx registerDB (unitRecords ctxWorkDir lbi)
                 stamp <- unitStamp ctx built
-                return (unitRegistered ctx registerDB record headers stamp)
+                return (unitRegistered ctx registerDB record headers libraries stamp)
             for_ (maybe [] testRuns unitTest) (actionOf (unitScope ctx) Testing . testRunEdge ctx)
             linked <- gets (reverse . declaredLinked)
             copied <- gets (reverse . declaredData)
@@ -1180,6 +1185,8 @@ data Declared = Declared
     -- the latest first.
     , declaredHeaders :: [G.Artifact Root]
     -- ^ The headers they install there, the latest first.
+    , declaredLibraries :: [G.Artifact Root]
+    -- ^ The libraries they archive and link, the latest first.
     }
 
 -- | What an analysis names a path against.
@@ -1218,6 +1225,7 @@ runAnalysisOf what roots elsewhere configure analysis =
             , declaredLinked = []
             , declaredData = []
             , declaredHeaders = []
+            , declaredLibraries = []
             }
     layout = rootPath roots
     -- A path is spelled once for each artifact, and an edge that names
@@ -1269,6 +1277,8 @@ data Dependencies = Dependencies
     -- ^ The records of the units of its closure.
     , dependencyHeaders :: [G.Artifact Root]
     -- ^ The headers they install.
+    , dependencyLibraries :: [G.Artifact Root]
+    -- ^ What a link reads of them ('registeredLibraries').
     , dependencyStamps :: [G.Artifact Root]
     -- ^ Their stamps.
     , dependencyTools :: [G.Artifact Root]
@@ -1285,12 +1295,13 @@ dependencyArtifacts :: Context -> UnitAnalysis Dependencies
 dependencyArtifacts ctx@Context{ctxClosure, ctxTools} = do
     records <- mapM (lift . G.provided . registeredRecord) ctxClosure
     headers <- mapM (lift . G.provided) (concatMap registeredHeaders ctxClosure)
+    libraries <- mapM (lift . G.provided) (concatMap registeredLibraries ctxClosure)
     stamps <- mapM (lift . G.provided . registeredStamp) ctxClosure
     tools <- for ctxTools $ \dependency -> case dependency of
         Provides path -> lift (G.provided path)
         Installs path -> lift (G.undeclared path)
         Outside path -> artifactAt ctx path
-    return Dependencies{dependencyRecords = records, dependencyHeaders = headers, dependencyStamps = stamps, dependencyTools = tools}
+    return Dependencies{dependencyRecords = records, dependencyHeaders = headers, dependencyLibraries = libraries, dependencyStamps = stamps, dependencyTools = tools}
 
 -- | The file that says the unit's sources are unpacked, when they come
 -- from a repository: what its edges come after.
@@ -1354,10 +1365,11 @@ actionOf scope section e = actionIn scope section e (map At (edgeInputs e)) (map
 -- closure's file reads the node's two outputs in their place. The
 -- module graph reads no more of them, so it is written before any of
 -- them is built, unless its command names a compiler plugin, which GHC
--- loads before it reads a module. The other actions that run a program
--- also read the units' stamps. All of them read the unit's tools.
+-- loads before it reads a module. A link reads the units' libraries,
+-- and the other actions that run a program their stamps. All of them
+-- read the unit's tools.
 componentNodes :: Context -> Dependencies -> [G.Artifact Root] -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
-componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} Dependencies{dependencyRecords, dependencyHeaders, dependencyStamps, dependencyTools} orderOnly lbi target ComponentSources{sourcesFound} actions = do
+componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} Dependencies{dependencyRecords, dependencyHeaders, dependencyLibraries, dependencyStamps, dependencyTools} orderOnly lbi target ComponentSources{sourcesFound} actions = do
     -- Every output, declared.
     declared <- for steps $ \step -> (,) step <$> declarePaths (map cabalPath (actionOutputs step))
     let outputsOf p = [G.output o | (step, os) <- declared, p step, o <- os]
@@ -1469,12 +1481,14 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 (stripped archiveStrip True (r archiveTarget) (edge "ar" ("ar " ++ takeFileName (r archiveTarget) ++ ": " ++ what) [] [] (RemoveFile (r archiveTarget) : arCommands ctx progdb (r archiveTarget) (map r archiveObjects))))
                 ins{G.explicitInputs = objects}
                 (G.Outputs os [])
+            library os
         CombineObjects{combineTarget, combineObjects} -> do
             objects <- mapM art combineObjects
             node
                 (edge "ld" ("ld -r " ++ takeFileName (r combineTarget) ++ ": " ++ what) [] [] [Exec (ldRun ctx progdb (r combineTarget) (map r combineObjects))])
                 ins{G.explicitInputs = objects}
                 (G.Outputs os [])
+            library os
         Link{linkWay, linkCommand, linkInputs, linkOutput, linkReadsTree, linkStrip} -> do
             inputs <- mapM art linkInputs
             node
@@ -1485,17 +1499,20 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 )
                 ins
                     { G.explicitInputs = inputs
-                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ closureOf linkCommand ++ whole
+                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ closureOf linkCommand ++ dependencyLibraries ++ dependencyTools
                     , G.orderOnlyInputs = orderOnly
                     }
                 (G.Outputs os [])
             modify' (\d -> d{declaredLinked = reverse (map G.output os) ++ declaredLinked d})
+            -- A foreign library's is renamed, and is no file afterwards.
+            unless (r linkOutput `elem` [r renameFrom | Rename{renameFrom} <- steps]) (library os)
         Rename{renameFrom, renameTo} -> do
             from <- art renameFrom
             node
                 (edge "move" ("rename " ++ shortName renameFrom ++ ": " ++ what) [] [] [Move (r renameFrom) (r renameTo)])
                 ins{G.explicitInputs = [from]}
                 (G.Outputs os [])
+            library os
   where
     progdb = withPrograms lbi
     cname = showComponentName (componentLocalName (targetCLBI target))
@@ -1521,6 +1538,10 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
         args = concat [runArguments ++ fromMaybe [] runResponseFile | Exec Run{runArguments, runResponseFile} <- edgeCommands e]
 
     art = artifactAt ctx . cabalPath
+
+    -- What a dependent's link reads of the unit.
+    library :: [G.Output Root] -> UnitAnalysis ()
+    library os = modify' (\d -> d{declaredLibraries = reverse (map G.output os) ++ declaredLibraries d})
 
     -- @strip@ over the step's output, in place, as the edge's last
     -- command, when the step asks for it and the platform strips such a
@@ -1728,12 +1749,22 @@ theOutput (outputs, _) = case outputs of
     _ -> error "theOutput: the edge does not have one output"
 
 -- | What a dependent reads of a unit that registers into the db, from
--- the artifacts of its record, the headers it installs and its stamp.
-unitRegistered :: Context -> FilePath -> G.Artifact Root -> [G.Artifact Root] -> G.Artifact Root -> Registered
-unitRegistered ctx db record headers stamp =
-    foldr seq () installed `seq` Registered{registeredDb = rootAt ctx db, registeredRecord = G.artifactPath record, registeredHeaders = installed, registeredStamp = G.artifactPath stamp}
+-- the artifacts of its record, the headers it installs, what a link
+-- reads of it and its stamp.
+unitRegistered :: Context -> FilePath -> G.Artifact Root -> [G.Artifact Root] -> [G.Artifact Root] -> G.Artifact Root -> Registered
+unitRegistered ctx db record headers libraries stamp =
+    foldr seq () installed `seq`
+        foldr seq () linked `seq`
+            Registered
+                { registeredDb = rootAt ctx db
+                , registeredRecord = G.artifactPath record
+                , registeredHeaders = installed
+                , registeredLibraries = linked
+                , registeredStamp = G.artifactPath stamp
+                }
   where
     installed = map G.artifactPath headers
+    linked = map G.artifactPath libraries
 
 -- | The compiler's @ghc-pkg@, configured with the environment's programs.
 ghcPkgOf :: Context -> ConfiguredProgram
@@ -1893,7 +1924,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                         []
                         []
             stamp <- unitStamp ctx record
-            return (unitRegistered ctx registerDB cache [] stamp)
+            return (unitRegistered ctx registerDB cache [] [stamp] stamp)
         for_ unitTest $ \TestStep{testFlags, testArgs} ->
             let stamp = ctxUnitDir </> "test.stamp"
              in action

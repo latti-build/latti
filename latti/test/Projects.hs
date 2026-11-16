@@ -205,7 +205,7 @@ projects =
         , UpToDate ["build", "--locked"]
         , -- A header a C source includes, which the C compiler reports;
           -- only the library's objects change, and the executable
-          -- relinks through the library unit's stamp.
+          -- relinks through the library's archive.
           Edit "include/answer.h" "42" "43"
         , Latti ["build", "--locked"]
         , RunsAndPrints "discovered" "hello again\nanother message\n43\n"

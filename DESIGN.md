@@ -1451,11 +1451,11 @@ says what the `latti` package does instead.
 ### What a dependent reads of a unit
 
 **Partial.** A unit offers its dependents four things, each with its
-own producer, and a dependent's node reads the ones it uses. Built: the
-record written before the unit's build, the stamp node, the closure
-node (below), and the module graph reading the records and the headers
-alone. Missing: what a compile and a link take, which is the stamp of
-every unit of the closure for both (§17).
+own producer, and a dependent's node reads the ones it uses. Built:
+every node but a workspace module's compile, which is no node of its
+own until a workspace component compiles per module (§10): the
+component's one `--make` reads the stamp of every unit of its closure,
+as a dependency's does (§17).
 
 | what | written by | read by |
 |---|---|---|
@@ -3767,7 +3767,8 @@ and `latti/README.md` lists every difference from cabal-install.
   where they enter: the output declared at that path, a file another
   unit hands over, or a source. What a unit hands over
   (`Latti.Export.Provided`) is what its dependents' nodes read of it
-  today, its record, its stamp, what it links and
+  today, its record, the headers it installs, its libraries, its
+  stamp, what it links and
   the data files it copies; the interface and library directories of a
   provider are still paths in Cabal's records, which the commands spell.
   An executable that a Setup-mode unit installs is read undeclared,
@@ -3820,19 +3821,22 @@ and `latti/README.md` lists every difference from cabal-install.
   through the locale's encoding. For text and order, in `Latti.*` and in
   what replaces an inherited module (`PLAN.md`, "Before M0: text and
   order").
-- **A dependent reads every unit of its closure whole** (§8, "What a
-  dependent reads of a unit"). A dependent's compiles and links read,
-  with the closure node's outputs, the stamp of every unit of the
-  closure, each named on the edge. So a dependent's compile waits for
-  the archive, the shared library and the installs of a unit whose
-  interfaces are written. A Configure
+- **A workspace component's compile reads its closure whole** (§8,
+  "What a dependent reads of a unit"). It is one `--make` node (below),
+  which reads, with the closure node's outputs, the stamp of every unit
+  of the closure, each named on the edge, as a dependency's does. So it
+  waits for the archive, the shared library and the installs of a unit
+  whose interfaces are written. A link reads the libraries of every
+  unit of its closure, all of them whatever the way it links in, and
+  the stamp of one a Setup builds, whose phases declare no library. A
+  Configure
   unit's record is rendered at analysis time, from the `.buildinfo` the
   script wrote when the analysis ran it, so its register node reads no
   `.buildinfo`. A Setup-mode unit's stamp is of its record, the one file
   of the unit's that an action declares. The plugin's
   JSON does not name the interfaces a module imports from other units,
-  nor whether it runs splices (§10). Replaced through the graph
-  constructor (`PLAN.md`, "What a dependent reads of a unit").
+  nor whether it runs splices (§10). Replaced by the per-module split
+  (`PLAN.md`, M0, and "Imports from other units, and splices").
 - **`ghc --make` per component** (§3, §10): the compile node of a
   workspace component is one `--make` per component and way, made exact
   by the module graph's makefile (§11). For a workspace package, replaced

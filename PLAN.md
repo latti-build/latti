@@ -110,21 +110,20 @@ nothing up, its section says so.
 The order puts first the changes that other work is written against: a
 type every later item holds, the shape of the graph between units, the
 unit that analysis reads, the tasks planning is made of. Done late, each
-is done over in whatever was built on the old shape. They are the first
-three sections, and within them the items down to the one named:
+is done over in whatever was built on the old shape. They are in the
+second and third sections, the items down to the one named:
 
-1. The graph constructor: what a dependent reads of a unit.
-2. Planning in the engine: Lattice's own configured unit, then the
+1. Planning in the engine: Lattice's own configured unit, then the
    stages as tasks, with their traces.
-3. The dependency plugin: what it reports of a module's imports from
+2. The dependency plugin: what it reports of a module's imports from
    other units, which M0's per-module split reads, and its static build,
    which M0 needs on Windows.
 
-What comes after in those sections, and the four sections after them,
-holds nothing of that up. It is work that stays the same size whenever
-it is done: a rendering, a check, a measurement, a feature on top. It
-goes on beside the first three sections, and is taken in the order
-given unless a machine or a need puts one at hand.
+What comes after in those sections, and the other five sections, the
+graph constructor's among them, holds nothing of that up. It is work
+that stays the same size whenever it is done: a rendering, a check, a
+measurement, a feature on top. It goes on beside those two, and is
+taken in the order given unless a machine or a need puts one at hand.
 
 ### Before M0: the graph constructor in `latti/`
 
@@ -147,33 +146,15 @@ preprocessed and generated module of its component) is reproduced
 exactly, and tightened only by the split. A difference in the export is
 a finding to explain, not to accept.
 
-The section comes first because planning and M0 build on its graph. Its
-first item is the one other sections wait for: what a dependent reads
-of a unit decides the export that every later item is checked against
-and the edges M0's split adds to. Of the three after it, the first
-holds up one item of "text and order", and the others nothing. Of "Rooted paths in the rest of `Latti.*`", only the engine's
-keys wait for the store's relocatability (`DESIGN.md` §16, item 5),
-and only they hold up "The build graph kept in the engine's form"; a
-module of `Latti.*` can hold paths without them.
-The three items after it hold nothing up.
+Planning and M0 build on the section's graph, and the edges between
+units that they build on are made (`DESIGN.md` §8, "What a dependent
+reads of a unit"). Of the items left, the first holds up one item of
+"text and order", and the others nothing. Of "Rooted paths in the rest
+of `Latti.*`", only the engine's keys wait for the store's
+relocatability (`DESIGN.md` §16, item 5), and only they hold up "The
+build graph kept in the engine's form"; a module of `Latti.*` can hold
+paths without them. The three items after it hold nothing up.
 
-- [ ] **What a dependent reads of a unit** (`DESIGN.md` §8; the
-  departure is in §17). It changes the unit edges, which are made
-  through the constructor, and what a unit hands over
-  (`Latti.Export.Provided`), which gains the interfaces and the
-  libraries, with the directories a provider names them by. It moves
-  the export, which is
-  committed again with each step; the oracle is that `ninja` and `latti
-  build` still build every `latti-projects` fixture and this repository
-  from it, and that `mise run bootstrap-check` passes. Each step its own
-  commit:
-  - A link reads the libraries of its closure.
-
-  A workspace component's `--make` node reads its closure whole, as a
-  dependency's does. The per-module split (M0) is what gives a module's
-  compile the interfaces it imports from other units, and the stamps
-  only when it runs splices; it reads them from the plugin's JSON
-  ("Imports from other units, and splices", below).
 - [ ] **The preprocessors' invocations as commands.** They are text,
   built in the vendored `Distribution.Simple.PreProcess`. As commands,
   they let the Ninja renderer stop searching a preprocessor's arguments
@@ -370,8 +351,12 @@ nothing up.
   module that imports a package of which only the record exists. The
   `ghc -M` fallback passes `-include-pkg-deps` for the first, and has
   every module run splices. Needed by the per-module split (M0) for a
-  component with dependencies ("What a dependent reads of a unit",
-  above).
+  component with dependencies (`DESIGN.md` §8, "What a dependent reads
+  of a unit"): a module's compile then reads the interfaces it imports
+  from other units, which a unit hands over with its record, its headers
+  and its libraries (`Latti.Export.Registered`), and the units' stamps
+  only when it runs splices. A workspace component's `--make` node
+  reads the stamps of its closure, as a dependency's does.
 - [ ] **The static build**, for Windows.
 - [ ] **More GHC versions.** The `MIN_VERSION_ghc` range in the plugin's
   source, and the CI that compiles it per GHC.
