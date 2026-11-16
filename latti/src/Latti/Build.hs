@@ -50,11 +50,12 @@ module Latti.Build (
 
 import Latti.Analysis (Source (..), UnitBuild (..))
 import Latti.Cmd (renderArg)
+import qualified Latti.Cmd as Cmd
 import Latti.ConcretePlan
 import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, moduleSources, parseMakefile, renderDepfile, resolvePath)
 import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
-import Latti.Path (fromFilePath, toFilePath)
+import Latti.Path (fromFilePath, pathText, pathTextUtf8, toFilePath)
 import Latti.Export
 import Latti.Invocation (EnvValue (..), resolveEnvironment)
 import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause, logWarn)
@@ -99,6 +100,7 @@ import System.Directory
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath (normalise, takeDirectory, takeFileName, (<.>), (</>))
+import System.OsPath (OsPath)
 import System.IO (readFile', stderr)
 import System.Process (CreateProcess (..), proc)
 
@@ -164,20 +166,15 @@ unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball
 -- graph is a function of the plan; and what Ninja keys an edge by.
 type EdgeKey = Path
 
-edgeKey :: Edge FilePath -> EdgeKey
-edgeKey = enginePath . edgeOutput
+edgeKey :: Edge OsPath -> EdgeKey
+edgeKey = fromOsPath . edgeOutput
 
--- | A path of the graph as the engine holds one. The graph's paths are
--- 'FilePath's, so each is made a path where it is handed to the engine.
-enginePath :: FilePath -> Path
-enginePath = fromOsPath . fromFilePath
-
--- | A path of the engine's as the graph spells it, for a message.
-graphPath :: Path -> FilePath
-graphPath = toFilePath . toOsPath
+-- | A path of the engine's as text, for a message.
+graphPath :: Path -> String
+graphPath = pathText . toOsPath
 
 -- | An edge's first output.
-edgeOutput :: Edge FilePath -> FilePath
+edgeOutput :: Edge p -> p
 edgeOutput Edge{edgeOutputs} = case edgeOutputs of
     out : _ -> out
     [] -> error "edgeOutput: an edge without an output"
@@ -190,7 +187,7 @@ data Runtime = Runtime
     , rtUnitOf :: Map EdgeKey (ConcreteUnit, UnitBuild)
     , rtLogNames :: Map EdgeKey FilePath
     -- ^ The name of each unit edge's log in its unit's log directory.
-    , rtExtraInputs :: Map EdgeKey [FilePath]
+    , rtExtraInputs :: Map EdgeKey [Path]
     -- ^ The source tree of a workspace unit, as the inputs of its edges
     -- that read it (below).
     , rtStarted :: IORef (Set.Set UnitId)
@@ -208,19 +205,33 @@ data Runtime = Runtime
     }
 
 -- | The engine's rules for an edge.
-edgeRules :: Runtime -> Rules EdgeKey (Edge FilePath)
+edgeRules :: Runtime -> Rules EdgeKey (Edge OsPath)
 edgeRules rt =
     Rules
         { ruleKey = edgeKey
         , ruleCommand = edgeCommandDigest
-        , ruleInputs = \e -> map enginePath (edgeInputs e ++ edgeImplicitInputs e ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt))
-        , ruleOrderOnly = map enginePath . edgeOrderOnly
-        , ruleOutputs = \e -> map enginePath (edgeOutputs e ++ edgeImplicitOutputs e)
-        , ruleDiscovery = fmap enginePath . edgeDyndep
-        , ruleReadEdges = \e -> maybe (return []) (fmap (map enginePath) . readDyndep (edgeOutput e)) (edgeDyndep e)
-        , ruleRun = runEdge rt
-        , ruleDiscovered = fmap (map enginePath) . discoveredInputs
+        , ruleInputs = \e -> map fromOsPath (edgeInputs e ++ edgeImplicitInputs e) ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt)
+        , ruleOrderOnly = map fromOsPath . edgeOrderOnly
+        , ruleOutputs = \e -> map fromOsPath (edgeOutputs e ++ edgeImplicitOutputs e)
+        , ruleDiscovery = fmap fromOsPath . edgeDyndep
+        , ruleReadEdges = \e -> case edgeDyndep e of
+            Nothing -> return []
+            Just file -> do
+                target <- toFilePath (edgeOutput e)
+                enginePaths =<< readDyndep target =<< toFilePath file
+        , ruleRun = \e -> runEdge rt (edgeKey e) =<< spelled e
+        , ruleDiscovered = \e -> enginePaths =<< discoveredInputs =<< spelled e
         }
+
+-- | An edge as it is run: its paths spelled as the libraries its
+-- commands go through take them, 'process' and the code that reads and
+-- writes files by 'FilePath'. Only an edge that runs is spelled.
+spelled :: Edge OsPath -> IO (Edge FilePath)
+spelled = traverse toFilePath
+
+-- | Paths a file names, read as text, as the engine holds them.
+enginePaths :: [FilePath] -> IO [Path]
+enginePaths = traverse (fmap fromOsPath . fromFilePath)
 
 -- | What an edge does, for its trace (DESIGN.md §11, "Self-tracking"):
 -- its commands, with their directories, environments and the bytes a
@@ -231,46 +242,62 @@ edgeRules rt =
 -- The encoding is one no two edges share: a tag for each constructor,
 -- a count before each list and string, a length before each byte
 -- string. Every constructor is matched, so a new one cannot be left out.
-edgeCommandDigest :: Edge FilePath -> Digest
+--
+-- A path is digested as its text is ('pathTextUtf8'), and an argument
+-- as the text its pieces make, so that a trace made when an edge held
+-- its paths as text still stands.
+edgeCommandDigest :: Edge OsPath -> Digest
 edgeCommandDigest Edge{edgeCommands, edgeOutputs, edgeImplicitOutputs, edgeDiscovered} =
     hashLazyBytes . BB.toLazyByteString $
-        list command edgeCommands <> list str edgeOutputs <> list str edgeImplicitOutputs <> list discovered edgeDiscovered
+        list command edgeCommands <> list path edgeOutputs <> list path edgeImplicitOutputs <> list discovered edgeDiscovered
   where
+    -- Text: how many characters, then their UTF-8.
+    text :: (Int, BB.Builder) -> BB.Builder
+    text (n, utf8) = count n <> utf8
+    path :: OsPath -> BB.Builder
+    path = text . pathTextUtf8
     tag :: Int -> BB.Builder
     tag = BB.word8 . fromIntegral
     count :: Int -> BB.Builder
     count = BB.word64BE . fromIntegral
-    str s = count (length s) <> BB.stringUtf8 s
+    str s = text (length s, BB.stringUtf8 s)
     list :: (a -> BB.Builder) -> [a] -> BB.Builder
     list f xs = count (length xs) <> foldMap f xs
     optional f = maybe (tag 0) (\x -> tag 1 <> f x)
-    arg = str . renderArg id
+    arg a = text (sum (map fst spellings), foldMap snd spellings)
+      where
+        spellings = map piece (Cmd.pieces a)
+    piece p = case p of
+        Cmd.Text s -> (length s, BB.stringUtf8 s)
+        Cmd.Input file -> pathTextUtf8 file
+        Cmd.Output file -> pathTextUtf8 file
+        Cmd.Path file -> pathTextUtf8 file
 
     command c = case c of
         Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment, runAbsolute} ->
             tag 0
-                <> str runDirectory
+                <> path runDirectory
                 <> program runProgram
                 <> list arg runArguments
                 <> optional (list arg) runResponseFile
                 <> list environment runEnvironment
                 <> tag (fromEnum runAbsolute)
-        Write path bytes -> tag 1 <> str path <> count (fromIntegral (LBS.length bytes)) <> BB.lazyByteString bytes
-        Copy from to -> tag 2 <> str from <> str to
-        CopyTree from to -> tag 3 <> str from <> str to
-        Move from to -> tag 4 <> str from <> str to
-        RemoveFile path -> tag 5 <> str path
-        RemoveTree path -> tag 6 <> str path
-        Touch path -> tag 7 <> str path
-        Stamp path -> tag 8 <> str path
-        Fetch{fetchUrl, fetchSha256, fetchTo} -> tag 9 <> str fetchUrl <> optional str fetchSha256 <> str fetchTo
-        Unpack{unpackTarball, unpackInto, unpackExclude} -> tag 10 <> str unpackTarball <> str unpackInto <> optional str unpackExclude
+        Write file bytes -> tag 1 <> path file <> count (fromIntegral (LBS.length bytes)) <> BB.lazyByteString bytes
+        Copy from to -> tag 2 <> path from <> path to
+        CopyTree from to -> tag 3 <> path from <> path to
+        Move from to -> tag 4 <> path from <> path to
+        RemoveFile file -> tag 5 <> path file
+        RemoveTree dir -> tag 6 <> path dir
+        Touch file -> tag 7 <> path file
+        Stamp file -> tag 8 <> path file
+        Fetch{fetchUrl, fetchSha256, fetchTo} -> tag 9 <> str fetchUrl <> optional str fetchSha256 <> path fetchTo
+        Unpack{unpackTarball, unpackInto, unpackExclude} -> tag 10 <> path unpackTarball <> path unpackInto <> optional str unpackExclude
         MakefileDyndep{dyndepMakefile, dyndepDirectory, dyndepTargets, dyndepTo, dyndepDepfile} ->
-            tag 11 <> str dyndepMakefile <> str dyndepDirectory <> list str dyndepTargets <> str dyndepTo <> str dyndepDepfile
+            tag 11 <> path dyndepMakefile <> path dyndepDirectory <> list path dyndepTargets <> path dyndepTo <> path dyndepDepfile
 
     program p = case p of
-        Tool name path -> tag 0 <> str name <> str path
-        Path path -> tag 1 <> str path
+        Tool name file -> tag 0 <> str name <> str file
+        Path file -> tag 1 <> path file
 
     environment (name, value) =
         str name <> case value of
@@ -279,16 +306,16 @@ edgeCommandDigest Edge{edgeCommands, edgeOutputs, edgeImplicitOutputs, edgeDisco
             EnvAppendWords ws -> tag 2 <> str ws
 
     discovered d = case d of
-        Depfile file dir -> tag 0 <> str file <> str dir
-        InterfaceDumps{dumpsMakefile, dumpsDirectory, dumpsRunDirectory} -> tag 1 <> str dumpsMakefile <> str dumpsDirectory <> str dumpsRunDirectory
+        Depfile file dir -> tag 0 <> path file <> path dir
+        InterfaceDumps{dumpsMakefile, dumpsDirectory, dumpsRunDirectory} -> tag 1 <> path dumpsMakefile <> path dumpsDirectory <> path dumpsRunDirectory
 
 -- | The engine's graph: every unit's edges and the helpers' (the
 -- dependency plugin's). The fetch and unpack edges are left out (above).
-engineGraph :: Runtime -> Graph FilePath -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey (Edge FilePath))
+engineGraph :: Runtime -> Graph OsPath -> Either (GraphError EdgeKey) (Engine.Graph EdgeKey (Edge OsPath))
 engineGraph rt g = Engine.graph (edgeRules rt) (graphHelpers g ++ concatMap unitGraphEdges (graphUnits g))
 
 -- | The edges by their unit.
-unitsByEdge :: Graph FilePath -> Map EdgeKey (ConcreteUnit, UnitBuild)
+unitsByEdge :: Graph OsPath -> Map EdgeKey (ConcreteUnit, UnitBuild)
 unitsByEdge g =
     Map.fromList
         [ (edgeKey e, (unitGraphUnit u, unitGraphBuild u))
@@ -299,7 +326,7 @@ unitsByEdge g =
 -- | Each unit edge's log, named by its rule and its place among the
 -- unit's edges, which the plan fixes: @ghc-3.log@. One file per edge, so
 -- that two edges of a unit running at once never write the same file.
-logNames :: Graph FilePath -> Map EdgeKey FilePath
+logNames :: Graph OsPath -> Map EdgeKey FilePath
 logNames g =
     Map.fromList
         [ (edgeKey e, filter safe (edgeRule e) ++ "-" ++ show i ++ ".log")
@@ -317,17 +344,17 @@ logNames g =
 -- preprocessor, a configure script or a Setup does not say what it
 -- read. A tarball's sources do not change under the build: its hash is
 -- pinned by the plan.
-localSourceInputs :: Graph FilePath -> IO (Map EdgeKey [FilePath])
+localSourceInputs :: Graph OsPath -> IO (Map EdgeKey [Path])
 localSourceInputs g = do
     -- The graph's paths are absolute; the walk's must be too, or a
     -- package at the project root would find the build directory's
     -- files, its own outputs among them, and call them sources.
     dist <- makeAbsolute (graphDistDirectory g)
-    let written = Set.fromList (concat [edgeOutputs e ++ edgeImplicitOutputs e | u <- graphUnits g, e <- unitGraphEdges u])
+    let written = Set.fromList (map fromOsPath (concat [edgeOutputs e ++ edgeImplicitOutputs e | u <- graphUnits g, e <- unitGraphEdges u]))
     fmap (Map.fromList . concat) . sequence $
         [ do
             source <- makeAbsolute (getSymbolicPath unitWorkDir)
-            files <- filter (`Set.notMember` written) <$> sourceTree dist source
+            files <- filter (`Set.notMember` written) <$> (enginePaths =<< sourceTree dist source)
             return [(edgeKey e, files) | e <- unitGraphEdges u, edgeReadsSourceTree e]
         | u <- graphUnits g
         , UnitBuild{unitSource = LocalSource, unitWorkDir} <- [unitGraphBuild u]
@@ -364,12 +391,12 @@ sourceTree dist = go
 -- process writes to stdout, the progress; what it writes to stderr, the
 -- diagnostics, is printed above the area for a workspace unit or a helper,
 -- and only logged for a dependency.
-runEdge :: Runtime -> Edge FilePath -> IO ()
-runEdge rt@Runtime{rtLogger, rtStarted, rtReasons, rtConsole, rtUnitOf, rtLive} e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool, edgeDescription, edgeRule} = do
+runEdge :: Runtime -> EdgeKey -> Edge FilePath -> IO ()
+runEdge rt@Runtime{rtLogger, rtStarted, rtReasons, rtConsole, rtUnitOf, rtLive} key e@Edge{edgeOutputs, edgeImplicitOutputs, edgeCommands, edgePool, edgeDescription, edgeRule} = do
     for_ (Set.fromList (map takeDirectory (edgeOutputs ++ edgeImplicitOutputs))) (createDirectoryIfMissing True)
-    let run logger stdio = for_ edgeCommands (runCommand logger stdio rt e)
-        logFile = edgeLogFile rt e
-    for_ (Map.lookup (edgeKey e) rtUnitOf) $ \(unit, _) ->
+    let run logger stdio = for_ edgeCommands (runCommand logger stdio rt key e)
+        logFile = edgeLogFile rt key
+    for_ (Map.lookup key rtUnitOf) $ \(unit, _) ->
         -- A unit is building when the compiler starts on it, as cargo says
         -- Compiling: its first edge that runs GHC or a Setup, not the
         -- files it writes or its module graph, which run long before.
@@ -414,17 +441,17 @@ unitLogDirectory BuildTimeSettings{buildSettingLogDirectory} ElaboratedSharedCon
     | otherwise = fmap (\mk -> mk pkgConfigCompiler pkgConfigPlatform (packageId unit) (installedUnitId unit)) buildSettingLogDirectory
 
 -- | The log of a unit's edge, if the unit builds to log files.
-edgeLogFile :: Runtime -> Edge FilePath -> Maybe FilePath
-edgeLogFile Runtime{rtSettings, rtShared, rtUnitOf, rtLogNames} e = do
-    (unit, _) <- Map.lookup (edgeKey e) rtUnitOf
+edgeLogFile :: Runtime -> EdgeKey -> Maybe FilePath
+edgeLogFile Runtime{rtSettings, rtShared, rtUnitOf, rtLogNames} key = do
+    (unit, _) <- Map.lookup key rtUnitOf
     dir <- unitLogDirectory rtSettings rtShared unit
-    name <- Map.lookup (edgeKey e) rtLogNames
+    name <- Map.lookup key rtLogNames
     pure (dir </> name)
 
 -- | One command. A program that exits with a failure throws its exit
 -- code, which the failure report renders when it adds anything.
-runCommand :: Logger -> Stdio -> Runtime -> Edge FilePath -> Command FilePath -> IO ()
-runCommand logger stdio rt@Runtime{rtRoot, rtLive} e cmd = case cmd of
+runCommand :: Logger -> Stdio -> Runtime -> EdgeKey -> Edge FilePath -> Command FilePath -> IO ()
+runCommand logger stdio rt@Runtime{rtRoot, rtLive} key e cmd = case cmd of
     Exec Run{runDirectory, runProgram, runArguments, runResponseFile, runEnvironment, runAbsolute} -> do
         env <- getEnvironment
         let program = case runProgram of
@@ -440,7 +467,7 @@ runCommand logger stdio rt@Runtime{rtRoot, rtLive} e cmd = case cmd of
             colour = case (runProgram, rtLive) of
                 (Tool "ghc" _, Just con)
                     | envProfile (consoleEnv con) /= NoTTY
-                    , isNothing (edgeLogFile rt e) ->
+                    , isNothing (edgeLogFile rt key) ->
                         ["-fdiagnostics-color=always"]
                 _ -> []
             spell = map (renderArg (if runAbsolute then id else spellPath rtRoot runDirectory))
@@ -477,7 +504,7 @@ runCommand logger stdio rt@Runtime{rtRoot, rtLive} e cmd = case cmd of
                 LBS.writeFile path LBS.empty
     Stamp path -> do
         let inputs = ordNub (edgeInputs e ++ edgeImplicitInputs e)
-        digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> hashFile (fromFilePath f)) inputs
+        digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> (hashFile =<< fromFilePath f)) inputs
         createDirectoryIfMissing True (takeDirectory path)
         writeFileAtomic path (toUTF8LBS (unlines digests))
     Fetch{} -> notRun "fetch"
@@ -597,7 +624,7 @@ tracesFile layout = distProjectCacheFile layout "traces"
 -- cannot be read, which costs one rebuild and a warning.
 loadTraces :: Logger -> DistDirLayout -> IO (Database EdgeKey)
 loadTraces logger layout = do
-    r <- loadDatabase (fromFilePath (tracesFile layout))
+    r <- loadDatabase =<< fromFilePath (tracesFile layout)
     case r of
         Right db -> return db
         Left err -> do
@@ -608,11 +635,12 @@ loadTraces logger layout = do
 saveTraces :: DistDirLayout -> Database EdgeKey -> IO ()
 saveTraces layout db = do
     createDirectoryIfMissing True (takeDirectory (tracesFile layout))
-    saveDatabase (fromFilePath (tracesFile layout)) db
+    file <- fromFilePath (tracesFile layout)
+    saveDatabase file db
 
 -- | What the engine needs to run a graph, without a live area or reasons:
 -- the build adds those.
-newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Runtime
+newRuntime :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph OsPath -> IO Runtime
 newRuntime logger settings BuildEnvironment{envShared} g = do
     extra <- localSourceInputs g
     started <- newIORef Set.empty
@@ -623,29 +651,29 @@ newRuntime logger settings BuildEnvironment{envShared} g = do
 -- trees, the engine's graph, which checks the action graph, and the
 -- targets.
 data Prepared = Prepared
-    { preparedGraph :: Graph FilePath
+    { preparedGraph :: Graph OsPath
     , preparedRuntime :: Runtime
-    , preparedEngine :: Engine.Graph EdgeKey (Edge FilePath)
+    , preparedEngine :: Engine.Graph EdgeKey (Edge OsPath)
     , preparedTargets :: [EdgeKey]
     }
 
-prepareGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph FilePath -> IO Prepared
+prepareGraph :: Logger -> BuildTimeSettings -> BuildEnvironment -> Graph OsPath -> IO Prepared
 prepareGraph logger settings env g = do
     rt <- newRuntime logger settings env g
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     -- The targets whose producer the engine graph has: a unit's outputs
     -- are its edges', so all of them.
-    return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine . enginePath) (targetsOf g)}
+    return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine . fromOsPath) (targetsOf g)}
 
 -- | The targets: what building each unit means, and its test runs.
-targetsOf :: Graph FilePath -> [FilePath]
+targetsOf :: Graph OsPath -> [OsPath]
 targetsOf g = concat [unitGraphOutputs u ++ unitGraphTests u | u <- graphUnits g]
 
 -- | A test run is demanded every time it is asked for, as cabal runs tests
 -- every time: its stamp goes before the dry run and the build, so that
 -- the engine finds its output missing.
-demandTests :: Graph FilePath -> IO ()
-demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) removeFileForcibly
+demandTests :: Graph OsPath -> IO ()
+demandTests g = for_ (concatMap unitGraphTests (graphUnits g)) (\stamp -> removeFileForcibly =<< toFilePath stamp)
 
 -- | Build the graph: every unit's outputs and test runs. The reasons are
 -- why each unit builds, from 'checkGraph', which the unit's @Building@
@@ -688,7 +716,7 @@ logTailLines = 25
 -- one whose edges only waited on another unit's failure did not build
 -- because of that dependency, and one whose edges were stopped by a
 -- failure elsewhere was not built.
-unitOutcomes :: Runtime -> Graph FilePath -> Result EdgeKey -> BuildOutcomes
+unitOutcomes :: Runtime -> Graph OsPath -> Result EdgeKey -> BuildOutcomes
 unitOutcomes rt g result =
     Map.fromList
         [ (installedUnitId unit, outcome unit unitGraphEdges)
@@ -698,7 +726,7 @@ unitOutcomes rt g result =
     outcome unit edges =
         let failures = [(e, f) | e <- edges, Just (Failed f) <- [Map.lookup (edgeKey e) result]]
             -- An edge that failed on its own points at its log.
-            own = [(r, edgeLogFile rt e) | (e, f) <- failures, Just r <- [direct e f]]
+            own = [(r, edgeLogFile rt (edgeKey e)) | (e, f) <- failures, Just r <- [direct e f]]
             helpers = [(r, Nothing) | (_, Upstream k) <- failures, Just r <- [helperFailure k]]
             dependents =
                 [ (DependentFailed (packageId dep), Nothing)

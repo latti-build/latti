@@ -19,7 +19,7 @@ module Latti.Plan (
 import Latti.Analysis (analysePlan)
 import Latti.Build (ensureSources)
 import Latti.ConcretePlan
-import Latti.Export (planGraph, rootGraph)
+import Latti.Export (rootGraph, spelledGraph)
 import Latti.Export.Json (encodeGraph)
 import Latti.Export.Ninja (writeNinjaExport)
 import Latti.Logger (Logger, logInfo)
@@ -72,7 +72,8 @@ runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
     ensureSources logger ctxProjectConfig ctxBuildSettings plan builds
 
     root <- makeAbsolute (distProjectRootDirectory ctxDistDirLayout)
-    graph <- planGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings plan builds
+    -- The graph as spelled: both exports are text.
+    graph <- spelledGraph logger root (distDirectory ctxDistDirLayout) env ctxBuildSettings plan builds
     case format of
         PlanJson -> do
             let bytes = BB.toLazyByteString (J.encodeToBuilder (encodeGraph (envShared env) plan graph))

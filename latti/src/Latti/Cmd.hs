@@ -1,4 +1,6 @@
+{-# LANGUAGE DeriveFoldable #-}
 {-# LANGUAGE DeriveFunctor #-}
+{-# LANGUAGE DeriveTraversable #-}
 
 -- | A command's arguments as values (DESIGN.md §8, commands are values;
 -- Buck2's @cmd_args@). An argument is a list of pieces: text,
@@ -36,12 +38,12 @@ data Piece p
     | -- | A path the program is told, which is neither: a directory it
       -- searches or writes into, a file it may or may not read.
       Path p
-    deriving (Eq, Show, Functor)
+    deriving (Eq, Show, Functor, Foldable, Traversable)
 
 -- | One argument: its pieces, joined with nothing between them, as
 -- @-i@ and a directory make @-isrc@.
 newtype Arg p = Arg [Piece p]
-    deriving (Eq, Show, Functor)
+    deriving (Eq, Show, Functor, Foldable, Traversable)
 
 -- | Pieces join.
 instance Semigroup (Arg p) where

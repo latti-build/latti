@@ -11,7 +11,7 @@
 -- no separator: it is rendered with the platform's (DESIGN.md §14). A
 -- path is spelled as text, in a file or by code that holds 'FilePath's,
 -- and its segments become 'OsString's in one place, where it is rooted
--- ('relPath').
+-- ('relPath'), by the text's own encoding ('textPath').
 module Latti.Path (
     -- * Relative paths
     RelPath,
@@ -28,19 +28,26 @@ module Latti.Path (
     (/>),
     resolve,
 
+    -- * A path as text
+    textPath,
+    pathText,
+    pathTextUtf8,
+
     -- * Where a path meets a @FilePath@
     fromFilePath,
     toFilePath,
 ) where
 
+import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Short as SBS
-import Data.Char (isAscii)
+import Data.Char (chr, isAscii, ord)
 import Data.Coerce (coerce)
 import Data.List (isPrefixOf)
+import Data.Word (Word8)
 import System.FilePath (hasDrive, isAbsolute, isPathSeparator, joinPath, normalise, pathSeparator, splitDirectories)
-import System.IO.Unsafe (unsafePerformIO)
 import System.OsPath (OsPath, OsString)
 import qualified System.OsPath as OsPath
 
@@ -73,12 +80,12 @@ relPath :: FilePath -> Either PathError RelPath
 relPath path
     -- Nearly every path is spelled as a relative path is rendered, and
     -- its segments are then read off in one pass.
-    | Just plainParts <- plainSegments path = Right (RelPath (map fromFilePath plainParts))
+    | Just plainParts <- plainSegments path = Right (RelPath (map textPath plainParts))
     -- On Windows a drive (@C:foo@) or a leading separator (@\\foo@) is
     -- rooted elsewhere too, though neither is absolute.
     | isAbsolute path || hasDrive path || any isPathSeparator (take 1 path) = Left (Absolute path)
     | ".." `elem` parts = Left (Climbs path)
-    | otherwise = Right (RelPath (map fromFilePath parts))
+    | otherwise = Right (RelPath (map textPath parts))
   where
     parts = filter (`notElem` ["", "."]) (splitDirectories path)
 
@@ -176,37 +183,131 @@ separator :: OsString
 separator = OsPath.pack [OsPath.pathSeparator]
 
 --------------------------------------------------------------------------------
--- Where a path meets a FilePath
+-- A path as text
 
--- | The path a 'FilePath' names, for code that holds 'FilePath's and has
--- not been given paths yet: what the libraries that take a 'FilePath'
--- make of it, its encoding by the file system's encoding, which on POSIX
--- is the locale's (DESIGN.md §14). ASCII is the same in every such
--- encoding, and nearly every path is ASCII, so only another path asks
--- for the encoding, which is the process's and does not change under it.
+-- | The path a text spells: its UTF-8 on POSIX, a byte for an ASCII
+-- character, and its UTF-16 on Windows. This is what a path written in a
+-- file is (DESIGN.md §14), and what a path is made of where it is only
+-- named, compared and rendered again. Every 'Char' has a spelling, a
+-- surrogate too, so that 'pathText' gives back exactly the text that
+-- went in: GHC decodes a file-name byte that is no character to a
+-- surrogate, and the code that holds 'FilePath's hands those on.
 --
--- On POSIX an ASCII path is written straight into the path's array, a
--- byte a character, without a list of code units between: a plan
--- converts every path it names, several times.
-fromFilePath :: FilePath -> OsPath
-fromFilePath path
-    | not (all isAscii path) = unsafePerformIO (OsPath.encodeFS path)
-    | posix = coerce (SBS.toShort (BC.pack path))
-    | otherwise = OsPath.pack (map OsPath.unsafeFromChar path)
+-- It is not what the file system makes of a 'FilePath' under every
+-- locale: a path that reaches the file system is made by 'fromFilePath'.
+textPath :: String -> OsPath
+textPath text
+    | all isAscii text = asciiPath text
+    | posix = coerce (SBS.toShort (B.pack (concatMap utf8 text)))
+    | otherwise = OsPath.pack (map (OsPath.unsafeFromChar . chr) (concatMap utf16 text))
 
--- | The inverse of 'fromFilePath': the 'FilePath' the libraries that give
--- one make of the path, for code that takes a 'FilePath' or prints one.
-toFilePath :: OsPath -> FilePath
-toFilePath path
-    | posix = if B.all (< 0x80) bytes then BC.unpack bytes else decoded
-    | all isAscii units = units
-    | otherwise = decoded
+-- | The path of ASCII text, a code unit a character: the same in the
+-- text's encoding and in every encoding a file system has.
+asciiPath :: String -> OsPath
+asciiPath text
+    | posix = coerce (SBS.toShort (BC.pack text))
+    | otherwise = OsPath.pack (map OsPath.unsafeFromChar text)
+
+-- | The text of a path, the inverse of 'textPath': for a person, or for
+-- a file that names paths. What is no character's spelling is U+FFFD.
+pathText :: OsPath -> String
+pathText path
+    | posix = if B.all (< 0x80) bytes then BC.unpack bytes else fromUtf8 (B.unpack bytes)
+    | otherwise = fromUtf16 (map (ord . OsPath.toChar) (OsPath.unpack path))
   where
     bytes = SBS.fromShort (coerce path)
-    units = map OsPath.toChar (OsPath.unpack path)
-    decoded = unsafePerformIO (OsPath.decodeFS path)
+
+-- | The text of a path as a digest or a file takes text: how many
+-- characters it is, and their UTF-8. What 'pathText' gives, without
+-- making the text of an ASCII path on POSIX, whose array is that UTF-8
+-- already: a plan digests every path its commands name.
+pathTextUtf8 :: OsPath -> (Int, BB.Builder)
+pathTextUtf8 path
+    | posix && SBS.all (< 0x80) bytes = (SBS.length bytes, BB.shortByteString bytes)
+    | otherwise = (length text, BB.stringUtf8 text)
+  where
+    bytes = coerce path
+    text = pathText path
 
 -- | Whether a path's array is bytes, a byte an ASCII character: not on
 -- Windows, where it is UTF-16 code units.
 posix :: Bool
 posix = OsPath.pathSeparator == OsPath.unsafeFromChar '/'
+
+-- | UTF-8, without refusing the surrogates.
+utf8 :: Char -> [Word8]
+utf8 c
+    | n < 0x80 = [byte n]
+    | n < 0x800 = [0xC0 .|. byte (n `shiftR` 6), continuation n]
+    | n < 0x10000 = [0xE0 .|. byte (n `shiftR` 12), continuation (n `shiftR` 6), continuation n]
+    | otherwise = [0xF0 .|. byte (n `shiftR` 18), continuation (n `shiftR` 12), continuation (n `shiftR` 6), continuation n]
+  where
+    n = ord c
+    byte = fromIntegral
+    continuation m = 0x80 .|. byte (m .&. 0x3F)
+
+-- | The inverse of 'utf8' on what it wrote; any other byte, and a
+-- sequence that is not the shortest for its character, is U+FFFD.
+fromUtf8 :: [Word8] -> String
+fromUtf8 [] = []
+fromUtf8 (b : bs)
+    | b < 0x80 = chr (fromIntegral b) : fromUtf8 bs
+    | b >= 0xC2 && b < 0xE0 = multi 1 0x80 (fromIntegral b .&. 0x1F)
+    | b >= 0xE0 && b < 0xF0 = multi 2 0x800 (fromIntegral b .&. 0x0F)
+    | b >= 0xF0 && b < 0xF5 = multi 3 0x10000 (fromIntegral b .&. 0x07)
+    | otherwise = '\xFFFD' : fromUtf8 bs
+  where
+    multi :: Int -> Int -> Int -> String
+    multi k least lead = case splitAt k bs of
+        (cs, rest)
+            | length cs == k
+            , all (\w -> w .&. 0xC0 == 0x80) cs
+            , let n = foldl (\acc w -> (acc `shiftL` 6) .|. (fromIntegral w .&. 0x3F)) lead cs
+            , n >= least
+            , n <= 0x10FFFF ->
+                chr n : fromUtf8 rest
+        _ -> '\xFFFD' : fromUtf8 bs
+
+-- | UTF-16: a character beyond the first plane is two units, and a
+-- surrogate is itself.
+utf16 :: Char -> [Int]
+utf16 c
+    | n < 0x10000 = [n]
+    | otherwise = [0xD800 + (m `shiftR` 10), 0xDC00 + (m .&. 0x3FF)]
+  where
+    n = ord c
+    m = n - 0x10000
+
+-- | The inverse of 'utf16': two units that are a pair are one character,
+-- and any other unit is itself.
+fromUtf16 :: [Int] -> String
+fromUtf16 units = case units of
+    hi : lo : rest
+        | hi >= 0xD800 && hi < 0xDC00 && lo >= 0xDC00 && lo < 0xE000 ->
+            chr (0x10000 + ((hi - 0xD800) `shiftL` 10) + (lo - 0xDC00)) : fromUtf16 rest
+    u : rest -> chr u : fromUtf16 rest
+    [] -> []
+
+--------------------------------------------------------------------------------
+-- Where a path meets a FilePath
+
+-- | The path a 'FilePath' names, where code that holds 'FilePath's hands
+-- one over: what the libraries that take a 'FilePath' make of it, its
+-- encoding by the file system's encoding, which on POSIX is the locale's
+-- (DESIGN.md §14). So a path names the file its 'FilePath' named. ASCII
+-- is the same in every such encoding, and nearly every path is ASCII;
+-- another path asks the process for the encoding, which is why this is
+-- in 'IO'.
+fromFilePath :: FilePath -> IO OsPath
+fromFilePath path
+    | all isAscii path = return (asciiPath path)
+    | otherwise = OsPath.encodeFS path
+
+-- | The inverse of 'fromFilePath': the 'FilePath' the libraries that give
+-- one make of the path, for a library that takes one.
+toFilePath :: OsPath -> IO FilePath
+toFilePath path
+    | all isAscii text = return text
+    | otherwise = OsPath.decodeFS path
+  where
+    text = pathText path

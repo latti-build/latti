@@ -247,11 +247,11 @@ renderAnalysisError :: Layout root -> AnalysisError root -> String
 renderAnalysisError layout e = case e of
     NotBound p -> "no action writes the declared output " ++ at p
     BoundTwice p -> "more than one action writes " ++ at p
-    SourceUnderOutputs p owner -> "the source " ++ at p ++ " is under " ++ toFilePath (layout owner) ++ ", which holds outputs: no action declares it"
+    SourceUnderOutputs p owner -> "the source " ++ at p ++ " is under " ++ pathText (layout owner) ++ ", which holds outputs: no action declares it"
     NotAnInput f outs -> "the command of the action writing " ++ unwords (map at outs) ++ " reads " ++ at f ++ ", which is not one of its inputs"
     NotAnOutput f outs -> "the command of the action writing " ++ unwords (map at outs) ++ " writes " ++ at f ++ ", which is not one of its outputs"
   where
-    at = toFilePath . resolve layout
+    at = pathText . resolve layout
 
 failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}

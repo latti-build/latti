@@ -99,9 +99,11 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyDefinition 
 
     definition :: Key a -> Definition Key a
     definition = \case
-        FileContents path -> Input (readFileIfExists (fromFilePath (root </> path)))
+        FileContents path -> Input (readFileIfExists =<< fromFilePath (root </> path))
         -- In the order of the names as text, which is not the engine's.
-        DirectoryEntries path -> Input (fmap (sort . map toFilePath) <$> listDirectoryIfExists (fromFilePath (root </> path)))
+        DirectoryEntries path -> Input $ do
+            entries <- listDirectoryIfExists =<< fromFilePath (root </> path)
+            fmap sort <$> traverse (traverse toFilePath) entries
         Project -> Computed project
         Location entry -> Computed (location entry)
         PackageFile file -> Computed (packageFile file)

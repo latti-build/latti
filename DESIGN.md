@@ -1704,9 +1704,8 @@ and has a graph constructor of its own shape, below.
   export rendering each root once. Missing: the analysis making rooted
   paths itself, in place of the export rooting each absolute path by
   the deepest root it lies under; the rest of `Latti.*` holds
-  `FilePath`s past the boundary, and converts where it roots a path or
-  resolves one (§17; `PLAN.md`, "Rooted paths in the rest of
-  `Latti.*`").
+  `FilePath`s past the boundary (§17; `PLAN.md`, "Rooted paths in the
+  rest of `Latti.*`").
 - **Partial. The analysis declares artifacts.** A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
@@ -3730,15 +3729,20 @@ and `latti/README.md` lists every difference from cabal-install.
   refused. Replaced before M0's per-module split (`PLAN.md`, "Before M0:
   the graph constructor").
 - **Paths are `FilePath`s and text is `String`** (§14, *Paths, text and
-  order*). `latti-engine` holds `OsPath`s and no `FilePath`, and a
-  rooted path's segments are `OsString`s; the rest of `Latti.*` and
-  `latti-hackage` hold `FilePath`s. Where one of them roots a path,
-  resolves one, or hands one to the engine, it converts
-  (`Latti.Path.fromFilePath`, `toFilePath`) by the file system's
-  encoding, which is what the libraries it then calls apply to a
-  `FilePath`: ASCII as it is, and any other path through the locale on
-  POSIX, so a path that is not ASCII still names the file the locale
-  says. The inherited
+  order*). `latti-engine` holds `OsPath`s and no `FilePath`, and the
+  action graph a build runs is a graph of `OsPath`s. The graph is made
+  with its paths as Cabal's code spells them, `FilePath`s, and
+  `planGraph` turns each into the path it names, once and in `IO`
+  (`Latti.Path.fromFilePath`), by the file system's encoding, which is
+  what a library taking a `FilePath` applies: so a path names the file
+  it named under any locale. `Latti.Build` spells an edge again
+  (`toFilePath`) when it runs it, since `process` and the code that
+  writes files take `FilePath`s; the renderers take the graph as
+  spelled, since they write text. A rooted path's segments are
+  `OsString`s made from the spelling by the text's own encoding, UTF-8
+  on POSIX: those are compared and rendered again, and never opened.
+  The rest of `Latti.*` and `latti-hackage` hold `FilePath`s. The
+  inherited
   `Distribution.*` modules hold `FilePath`s and `Cabal-syntax`'s
   `SymbolicPath`. Messages, errors, arguments, the environment and the
   exports are `String`s, and several values with a meaning are bare

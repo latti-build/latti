@@ -154,10 +154,10 @@ which a unit's analysis as a task is made of, and what a dependent
 reads of a unit, which decides the export that every later item is
 checked against and the edges M0's split adds to. Of the two after
 them, the first holds up one item of "text and order", and the second
-nothing. "Rooted paths in the rest of `Latti.*`" waits for the
-store's
-relocatability (`DESIGN.md` §16, item 5), which decides the engine's
-keys, and holds up only "The build graph kept in the engine's form".
+nothing. Of "Rooted paths in the rest of `Latti.*`", only the engine's
+keys wait for the store's relocatability (`DESIGN.md` §16, item 5),
+and only they hold up "The build graph kept in the engine's form"; a
+module of `Latti.*` can hold paths without them.
 The three items after it hold nothing up.
 
 - [ ] **The units through it.** Providers carry artifacts (the db stamp,
@@ -216,7 +216,11 @@ The three items after it hold nothing up.
   (`rootIn`), because Cabal's code names the unit's build directory
   relative to the package, like its sources. The inventory (`Latti.Analysis.Sources`)
   leaves `SymbolicPath` with it; its reader is the vendored code, which
-  would only turn rooted paths back. The other modules that hold a
+  would only turn rooted paths back. The graph a build runs is already a
+  graph of `OsPath`s, made in one place from the graph as spelled
+  (`planGraph`), and `Latti.Build` spells an edge again to run it; both
+  conversions go when the analysis makes paths and the interpreter
+  reads and writes by them. The other modules that hold a
   `FilePath` past the boundary: `Latti.Build`'s interpreter,
   `Latti.ConcretePlan`, `Latti.Toolchain`, `Latti.Locking`,
   `Latti.Depfile`. A module that moves holds no `FilePath` afterwards

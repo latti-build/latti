@@ -1,6 +1,8 @@
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveFoldable #-}
 {-# LANGUAGE DeriveFunctor #-}
+{-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -47,6 +49,7 @@ module Latti.Export (
 
     -- * Computing it
     planGraph,
+    spelledGraph,
 
     -- * Paths
     relativePath,
@@ -76,7 +79,7 @@ import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, path
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
-import Latti.Path (RelPath, Rooted (..), dropSegments, fromFilePath, isPlain, relPath, renderRelPath, resolve, segments, toFilePath)
+import Latti.Path (RelPath, Rooted (..), dropSegments, fromFilePath, isPlain, pathText, relPath, renderRelPath, resolve, segments, textPath)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
@@ -135,10 +138,13 @@ import Text.PrettyPrint (render)
 --------------------------------------------------------------------------------
 -- The graph
 
--- | The action graph of a plan, its paths of type @p@: absolute
--- ('FilePath') as 'planGraph' makes it and the build and the JSON export
--- take it, rooted ('Rooted' 'Root') as 'rootGraph' gives it to the Ninja
--- export.
+-- | The action graph of a plan, its paths of type @p@. 'planGraph'
+-- gives it with paths ('OsPath'), absolute, which is what the build
+-- runs. It is made with its paths as the code that names them spells
+-- them ('FilePath', by 'spelledGraph'), since that code is Cabal's, and
+-- that is the graph a renderer takes, which writes text: the JSON
+-- export as it is, the Ninja export rooted ('Rooted' 'Root', by
+-- 'rootGraph').
 data Graph p = Graph
     { graphRoot :: FilePath
     -- ^ The project root, absolute. A path under it is the project's and
@@ -164,7 +170,7 @@ data Graph p = Graph
     , graphUnits :: [UnitGraph p]
     -- ^ The units, in the plan's order.
     }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | One unit's edges.
 data UnitGraph p = UnitGraph
@@ -176,7 +182,7 @@ data UnitGraph p = UnitGraph
     , unitGraphTests :: [p]
     -- ^ The stamps of its test runs.
     }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | One build statement: what it writes, what it reads, and the commands
 -- that do it, in Ninja's vocabulary. The explicit inputs are the files
@@ -208,7 +214,7 @@ data Edge p = Edge
     -- Setup phases, an extra source that is neither C nor C++, a link
     -- with a library directory inside the package.
     }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | A file an edge writes about what it read.
 data Discovered p
@@ -226,7 +232,7 @@ data Discovered p
         , dumpsDirectory :: p
         , dumpsRunDirectory :: p
         }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | An edge with nothing but its rule, description, outputs, inputs and
 -- commands; the rest is empty.
@@ -299,7 +305,7 @@ data Command p
         , dyndepTo :: p
         , dyndepDepfile :: p
         }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | A program run in a directory.
 data Run p = Run
@@ -319,7 +325,7 @@ data Run p = Run
     -- configure script and a Setup want their install directories: the
     -- shell supplies the root when the command runs.
     }
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 -- | What runs: a tool of the machine, named for the variable that stands
 -- for it in the export, with the path latti found it at; or a file the
@@ -327,7 +333,7 @@ data Run p = Run
 data Program p
     = Tool String FilePath
     | Path p
-    deriving (Functor)
+    deriving (Functor, Foldable, Traversable)
 
 --------------------------------------------------------------------------------
 -- Roots
@@ -359,8 +365,9 @@ data Root
 data Roots = Roots
     { rootsLayout :: Map Root FilePath
     , rootsPaths :: Map Root OsPath
-    -- ^ The layout as paths, which a rooted path resolves against: each
-    -- directory is made one once, not once for every path below it.
+    -- ^ The layout as a rooted path resolves against it, each directory
+    -- by its text ('textPath'), as a rooted path's segments are: these
+    -- paths are compared and spelled again, and never opened.
     , rootsByDirectory :: Directories
     , rootsUnder :: [(FilePath, Directories)]
     -- ^ The build directory and the project, the deeper first: each as
@@ -384,7 +391,7 @@ rootsFrom :: [(Root, FilePath)] -> Roots
 rootsFrom dirs =
     Roots
         { rootsLayout = layout
-        , rootsPaths = Map.map fromFilePath layout
+        , rootsPaths = Map.map textPath layout
         , rootsByDirectory = trie
         , rootsUnder =
             sortOn
@@ -409,7 +416,7 @@ rootsFrom dirs =
 
 -- | The segments of a directory as the trie keys them.
 directorySegments :: FilePath -> [OsString]
-directorySegments = map fromFilePath . splitDirectories
+directorySegments = map textPath . splitDirectories
 
 -- | Each root and its directory.
 rootDirectories :: Roots -> [(Root, FilePath)]
@@ -424,7 +431,7 @@ rootLayout Roots{rootsLayout} root = case root of
 -- | Where a root is, as a path.
 rootPath :: Roots -> Root -> OsPath
 rootPath Roots{rootsPaths} root = case root of
-    Unrooted path -> fromFilePath path
+    Unrooted path -> textPath path
     _ -> fromMaybe (error ("rootPath: no directory for " ++ show root)) (Map.lookup root rootsPaths)
 
 -- | Where the graph's roots are.
@@ -456,7 +463,7 @@ rootIn Roots{rootsByDirectory = Directories _ top, rootsUnder} path
     -- of the path below it.
     under below segs found = case segs of
         seg : rest
-            | Just (Directories here below') <- Map.lookup (fromFilePath seg) below ->
+            | Just (Directories here below') <- Map.lookup (textPath seg) below ->
                 under below' rest (maybe found (\root -> (root, rest) : found) here)
         _ -> found
 
@@ -489,6 +496,11 @@ rootGraph g = fmap (rootIn (graphRoots g)) g
 -- | The graph of a concrete plan, given the record of every unit in it.
 -- The sources of every unit must be in place: the inventory of each
 -- component reads them.
+--
+-- The code that names the graph's paths holds 'FilePath's, Cabal's among
+-- it, and here, once, each becomes the path it names, by the encoding
+-- the file system gives a 'FilePath' ('fromFilePath'). Past this point
+-- a path of the graph is an 'OsPath'.
 planGraph ::
     Logger ->
     -- | The project root, absolute.
@@ -499,8 +511,26 @@ planGraph ::
     BuildTimeSettings ->
     ConcreteInstallPlan ->
     Map UnitId UnitBuild ->
-    IO (Graph FilePath)
+    IO (Graph OsPath)
 planGraph logger root dist env settings plan builds = do
+    g <- spelledGraph logger root dist env settings plan builds
+    -- Without the fetch and unpack edges, which only an export runs
+    -- (DESIGN.md §8): a build fetches in-process, and working out what
+    -- each unpack edge writes is most of the cost of making them.
+    traverse fromFilePath g{graphSources = []}
+
+-- | The graph as it is made, its paths as spelled: for a renderer,
+-- which writes them as text and opens none.
+spelledGraph ::
+    Logger ->
+    FilePath ->
+    FilePath ->
+    BuildEnvironment ->
+    BuildTimeSettings ->
+    ConcreteInstallPlan ->
+    Map UnitId UnitBuild ->
+    IO (Graph FilePath)
+spelledGraph logger root dist env settings plan builds = do
     let provs = providers env plan
         units =
             [ (unit, build)
@@ -966,7 +996,7 @@ stepFilePath :: Context -> FilePath -> FilePath
 stepFilePath ctx@Context{ctxUnitPrefix, ctxSourcePrefix} path
     | Just rest <- stripPrefix ctxUnitPrefix path, isPlain rest = path
     | Just prefix <- ctxSourcePrefix, isPlain path = prefix ++ path
-    | otherwise = toFilePath (resolve (unitLayout ctx) (rootStepPath ctx path))
+    | otherwise = pathText (resolve (unitLayout ctx) (rootStepPath ctx path))
 
 -- | A unit's analysis: the constructor, with what the unit declared so
 -- far by path, since the inherited steps name what they read by path.
@@ -1000,7 +1030,7 @@ runUnitAnalysis ctx configure analysis =
             , edgeOrderOnly = map resolved nodeOrderOnly
             , edgeDyndep = fmap resolved nodeDyndep
             }
-    resolved = toFilePath . resolve layout
+    resolved = pathText . resolve layout
 
 -- | Declare an output at each path.
 declarePaths :: [Rooted Root] -> UnitAnalysis [G.Output Root]
@@ -1018,7 +1048,7 @@ artifactAt ctx path = do
         Just o -> return (G.output o)
         Nothing
             | Just wrote <- declaredConfigure d
-            , toFilePath (resolve (unitLayout ctx) path) `isUnder` ctxUnitDir ctx -> do
+            , pathText (resolve (unitLayout ctx) path) `isUnder` ctxUnitDir ctx -> do
                 o <- lift (G.declare path)
                 put d{declaredOutputs = Map.insert path o (declaredOutputs d), declaredConfigure = Just (o : wrote)}
                 return (G.output o)
@@ -1189,7 +1219,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- export holds no absolute path.
     shortName :: FilePath -> String
     shortName p = case cabalPath p of
-        Rooted Sources{} rel -> toFilePath (renderRelPath rel)
+        Rooted Sources{} rel -> pathText (renderRelPath rel)
         _ -> takeFileName (r p)
     wayName w = case w of
         StaticWay -> "static"

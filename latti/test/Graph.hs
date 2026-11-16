@@ -37,7 +37,7 @@ data Root = Project | Unit | Library | Installation
     deriving (Eq, Ord, Show)
 
 layout :: Layout Root
-layout root = fromFilePath $ case root of
+layout root = textPath $ case root of
     Project -> top </> "p"
     Unit -> top </> "p" </> "build" </> "u"
     Library -> top </> "p" </> "build" </> "u" </> "build" </> "lib"
