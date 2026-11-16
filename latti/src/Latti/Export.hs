@@ -24,7 +24,8 @@
 -- over it; the generated modules and headers are written at export time
 -- and copied into place; a dependency edge between units is every
 -- program-running edge of the dependent reading the dependency's
--- @package.cache@ and db stamp ('dbStamp'). The edges are made with
+-- @package.cache@, its record, and its stamp ('unitStamp'), which stands
+-- for what its build wrote. The edges are made with
 -- absolute paths, which the build and the JSON export take as they are;
 -- for the Ninja export, 'rootGraph' gives each its root ('Root'), and
 -- the renderer makes them relative to the project root.
@@ -602,8 +603,9 @@ data Provided = Provided
     { providedDirectory :: FilePath
     -- ^ The unit's directory.
     , providedDb :: Maybe (Rooted Root, [Rooted Root])
-    -- ^ Its package db, and what a dependent reads of it: the cache, and
-    -- the stamp ('dbStamp').
+    -- ^ Its package db, and what a dependent reads of the unit through
+    -- it: the cache, which is its record, and the unit's stamp
+    -- ('unitStamp').
     , providedLinked :: [Rooted Root]
     -- ^ What it links: an executable another unit runs as a build tool
     -- among them.
@@ -1045,9 +1047,13 @@ inLibraryGraph
                         G.noInputs{G.explicitInputs = inputs, G.implicitInputs = dependencies, G.orderOnlyInputs = unpacked}
                         (G.Outputs stamps (buildinfo ++ wrote))
                         (Configuring, e)
+            -- The record needs nothing the build writes; the stamp
+            -- stands for everything it does.
             built <- gets (reverse . declaredBuilt)
-            db <- for unitRegister $ \RegisterStep{registerDB} ->
-                (,) (rootAt ctx registerDB) <$> registration ctx registerDB built (unitRecords ctxWorkDir lbi)
+            db <- for unitRegister $ \RegisterStep{registerDB} -> do
+                record <- registration ctx registerDB (unitRecords ctxWorkDir lbi)
+                stamp <- unitStamp ctx built
+                return (rootAt ctx registerDB, record ++ stamp)
             for_ (maybe [] testRuns unitTest) (actionOf (unitScope ctx) Testing . testRunEdge ctx)
             linked <- gets (reverse . declaredLinked)
             copied <- gets (reverse . declaredData)
@@ -1584,13 +1590,13 @@ tool Context{ctxRoot} prog
   where
     path = programPath prog
 
--- | The registration of a unit's records into its db: each record
--- written @${pkgroot}@-relative, then the cache, which is what a
--- dependent's compile reads. The cache waits for the unit's build, given
--- as what its components wrote. Gives what a dependent reads of the db:
--- the cache and the stamp.
-registration :: Context -> FilePath -> [G.Artifact Root] -> [InstalledPackageInfo] -> UnitAnalysis [G.Artifact Root]
-registration ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db built records = do
+-- | The registration of a unit's records into its db (DESIGN.md §8,
+-- "What a dependent reads of a unit"): each record written
+-- @${pkgroot}@-relative, then the cache, which is the record as a
+-- dependent reads it. It reads nothing the unit's build writes, so the
+-- unit is known before it is built. Gives the cache.
+registration :: Context -> FilePath -> [InstalledPackageInfo] -> UnitAnalysis [G.Artifact Root]
+registration ctx@Context{ctxUnit, ctxUnitDir} db records = do
     written <- for confs $ \(conf, ipi) ->
         fst
             <$> actionOf
@@ -1601,32 +1607,36 @@ registration ctx@Context{ctxUnit, ctxUnitDir, ctxRoot} db built records = do
         <$> actionIn
             scope
             Registering
-            (edge "ghc-pkg" ("register " ++ what) [db </> "package.cache", dbStamp db] [] [Exec recache, Stamp (dbStamp db)])
+            (edge "ghc-pkg" ("register " ++ what) [db </> "package.cache"] [] [Exec (recacheRun ctx db)])
             (map Is (concat written))
-            (map Is built)
+            []
             []
   where
     scope = unitScope ctx
     what = prettyShow (packageId ctxUnit)
     confs = [(db </> prettyShow (IPI.installedUnitId ipi) <.> "conf", ipi) | ipi <- records]
-    recache =
-        Run
-            { runDirectory = ctxRoot
-            , runProgram = Tool "ghc-pkg" (programPath (ghcPkgOf ctx))
-            , runArguments = [textArg "recache", textArg "--package-db=" <> pathArg db]
-            , runResponseFile = Nothing
-            , runEnvironment = []
-            , runAbsolute = False
-            }
 
--- | What a dependent reads of a unit's db besides its @package.cache@:
--- a stamp the registration writes, which changes whenever what it
--- registers does. The records are the same when only the library's
--- objects or interfaces changed, and so is the cache @ghc-pkg recache@
--- writes, which would cut a dependent's link and compiles off from a
--- library they read through it.
-dbStamp :: FilePath -> FilePath
-dbStamp db = db <.> "stamp"
+-- | The stamp of a unit that registers (DESIGN.md §8): a file that
+-- changes whenever what the unit's build wrote does, after its links
+-- and its installs. It is what a dependent reads that cannot say which
+-- of the unit's files it reads. The unit's record does not do: it is
+-- the same when only the library's objects or interfaces changed, and
+-- so is the cache @ghc-pkg recache@ writes.
+unitStamp :: Context -> [G.Artifact Root] -> UnitAnalysis [G.Artifact Root]
+unitStamp ctx@Context{ctxUnit} built =
+    fst
+        <$> actionIn
+            (unitScope ctx)
+            Registering
+            (edge "stamp" ("built " ++ prettyShow (packageId ctxUnit)) [stamp] [] [Stamp stamp])
+            (map Is built)
+            []
+            []
+  where
+    stamp = unitStampFile ctx
+
+unitStampFile :: Context -> FilePath
+unitStampFile Context{ctxUnitDir} = ctxUnitDir </> "unit.stamp"
 
 -- | The compiler's @ghc-pkg@, configured with the environment's programs.
 ghcPkgOf :: Context -> ConfiguredProgram
@@ -1764,24 +1774,28 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                 (At setupExe : dependencies)
                 []
         -- The record is the one the Setup's register phase writes
-        -- (DESIGN.md §8), and the cache is made over it.
+        -- (DESIGN.md §8), after its build, and the cache is made over
+        -- it. The stamp is of the record, the one file of the unit's
+        -- that an action declares.
         db <- for unitRegister $ \RegisterStep{registerCommonFlags, registerDB} -> do
             let conf = registerDB </> prettyShow (installedUnitId unit) <.> "conf"
                 flags = filterRegisterFlags (setupHsRegisterFlags (unitPlan unit) registerCommonFlags conf) cabalVersion
-            _ <-
+            (record, _) <-
                 action
                     Registering
                     (edge "setup" ("setup register: " ++ what) [conf] [] [Exec (setupRun Cabal.registerCommand Cabal.registerCommonFlags flags [])])
                     [At buildStamp]
                     [At setupExe]
                     []
-            (,) (rootAt ctx registerDB) . fst
-                <$> action
+            (cache, _) <-
+                action
                     Registering
-                    (edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache", dbStamp registerDB] [] [Exec (recacheRun ctx registerDB), Stamp (dbStamp registerDB)])
-                    [At conf]
+                    (edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache"] [] [Exec (recacheRun ctx registerDB)])
+                    (map Is record)
                     []
                     []
+            stamp <- unitStamp ctx record
+            return (rootAt ctx registerDB, cache ++ stamp)
         for_ unitTest $ \TestStep{testFlags, testArgs} ->
             let stamp = ctxUnitDir </> "test.stamp"
              in action

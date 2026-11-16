@@ -1450,9 +1450,11 @@ says what the `latti` package does instead.
 
 ### What a dependent reads of a unit
 
-**Planned.** A unit offers its dependents three things, each with its
-own producer, and a dependent's node reads the ones it uses. §17 says
-what the `latti` package reads instead.
+**Partial.** A unit offers its dependents three things, each with its
+own producer, and a dependent's node reads the ones it uses. Built: the
+record written before the unit's build, and the stamp node. Missing:
+every reader but a unit's own register node, which read the record and
+the stamp of every unit of the closure (§17).
 
 | what | written by | read by |
 |---|---|---|
@@ -1954,14 +1956,13 @@ Per unit, after its components:
   *abi hash* node: the record's
   `abi` field is left empty, since no dependent reads it (GHC takes ABI
   hashes from interface files, above), and `ghc --abi-hash` is never run.
-  - **Planned.** It reads nothing the unit's build writes, so it runs
-    before the unit's compiles (above, "What a dependent reads of a
-    unit"; §17).
+  It reads nothing the unit's build writes, so it runs before the unit's
+  compiles (above, "What a dependent reads of a unit").
   - **Planned.** For a Configure unit the node also reads the
     `.buildinfo`, through the provider (above; §17).
-- *stamp*: **Planned.** Write the digests of the unit's interfaces,
-  libraries, installed headers and data files, after its links and
-  installs: what a reader of the unit whole takes (above; §17).
+- *stamp*: write the digests of the unit's interfaces, libraries,
+  installed headers and data files, after its links and installs: what a
+  reader of the unit whole takes (above).
 - *test*: per enabled test suite: run the executable with the build tools
   on `PATH`, data directories in the environment, `HPCTIXFILE` when
   coverage is on, and the closure's library directories on the loader
@@ -3725,7 +3726,7 @@ and `latti/README.md` lists every difference from cabal-install.
   where they enter: the output declared at that path, a file another
   unit hands over, or a source. What a unit hands over
   (`Latti.Export.Provided`) is what its dependents' nodes read of it
-  today, the cache and the stamp of its package db, what it links and
+  today, its record, its stamp, what it links and
   the data files it copies; the interface and library directories of a
   provider are still paths in Cabal's records, which the commands spell.
   An executable that a Setup-mode unit installs is read undeclared,
@@ -3778,18 +3779,18 @@ and `latti/README.md` lists every difference from cabal-install.
   through the locale's encoding. For text and order, in `Latti.*` and in
   what replaces an inherited module (`PLAN.md`, "Before M0: text and
   order").
-- **A unit's registration waits for its build, and stands for it** (§8,
-  "What a dependent reads of a unit"). The register edge reads the
-  unit's build outputs and writes, beside `package.cache`, a
-  `package.db.stamp` of everything it registers, since `ghc-pkg recache`
-  writes the same cache when only the library's objects or interfaces
-  changed. A dependent's module graph, compiles and links read the cache
-  and the stamp of every unit of the closure, each named on the edge,
-  with the closure's `-package-db` and `-package-id` arguments in the
-  edge's own response file; there is no closure node and no stamp node.
+- **A dependent reads every unit of its closure whole** (§8, "What a
+  dependent reads of a unit"). A dependent's module graph, compiles and
+  links read the record and the stamp of every unit of the closure, each
+  named on the edge, with the closure's `-package-db` and `-package-id`
+  arguments in the edge's own response file; there is no closure node.
   So a unit's module graph is extracted after its dependencies are
   built, and a dependent waits for the archive, the shared library and
-  the registration of a unit whose interfaces are written. The plugin's
+  the installs of a unit whose interfaces are written. A Configure
+  unit's record is rendered at analysis time, from the `.buildinfo` the
+  script wrote when the analysis ran it, so its register node reads no
+  `.buildinfo`. A Setup-mode unit's stamp is of its record, the one file
+  of the unit's that an action declares. The plugin's
   JSON does not name the interfaces a module imports from other units,
   nor whether it runs splices (§10). Replaced through the graph
   constructor (`PLAN.md`, "What a dependent reads of a unit").

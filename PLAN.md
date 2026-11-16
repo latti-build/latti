@@ -167,10 +167,6 @@ The three items after it hold nothing up.
   build` still build every `latti-projects` fixture and this repository
   from it, and that `mise run bootstrap-check` passes. Each step its own
   commit:
-  - The register edge reads the record alone, and a stamp edge per
-    unit, after its links and installs, takes `package.db.stamp`'s
-    readers. Every dependent still reads a stamp, so nothing else
-    moves.
   - A closure edge per component: the response file of the closure's
     `-package-db` and `-package-id` arguments and the stamp of its
     records, read by the component's module graph, compiles and links
