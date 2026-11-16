@@ -39,6 +39,7 @@ import Latti.Fields.Field (Name)
 import Latti.Fields.Position (Position)
 import Latti.Package (Package)
 import Latti.Package.Read (workspacePackage)
+import Latti.Path (fromFilePath, toFilePath)
 import Latti.ProjectFile (PackageEntry (..), ProjectFile (..), ProjectFileError, parseProjectFile)
 
 -- | What the project is made of, before anything is resolved.
@@ -98,8 +99,9 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyDefinition 
 
     definition :: Key a -> Definition Key a
     definition = \case
-        FileContents path -> Input (readFileIfExists (root </> path))
-        DirectoryEntries path -> Input (listDirectoryIfExists (root </> path))
+        FileContents path -> Input (readFileIfExists (fromFilePath (root </> path)))
+        -- In the order of the names as text, which is not the engine's.
+        DirectoryEntries path -> Input (fmap (sort . map toFilePath) <$> listDirectoryIfExists (fromFilePath (root </> path)))
         Project -> Computed project
         Location entry -> Computed (location entry)
         PackageFile file -> Computed (packageFile file)

@@ -43,10 +43,12 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
-import System.Directory (getFileSize, getModificationTime)
-import System.IO (IOMode (..), withBinaryFile)
+import System.Directory.OsPath (getFileSize, getModificationTime)
+import System.File.OsPath (withBinaryFile)
+import System.IO (IOMode (..))
+import System.OsPath (OsPath)
 
-import Latti.Engine.Path (Path, toFilePath)
+import Latti.Engine.Path (Path, toOsPath)
 
 -- | A SHA-256, 32 bytes.
 newtype Digest = Digest SBS.ShortByteString
@@ -81,7 +83,7 @@ hashDigests ds =
 -- | The digest of a file's bytes, read in chunks so that the whole file is
 -- never in memory and the handle is closed when the function returns, which
 -- Windows wants before the file can be replaced.
-hashFile :: FilePath -> IO Digest
+hashFile :: OsPath -> IO Digest
 hashFile path = withBinaryFile path ReadMode $ \h -> go h SHA256.init
   where
     go h ctx = do
@@ -114,7 +116,7 @@ newFileDigests cache = FileDigests <$> newTVarIO cache
 snapshotFileDigests :: FileDigests -> IO FileCache
 snapshotFileDigests (FileDigests var) = readTVarIO var
 
-stamp :: FilePath -> IO (Maybe FileStamp)
+stamp :: OsPath -> IO (Maybe FileStamp)
 stamp path = do
     r <- try $ do
         modified <- getModificationTime path
@@ -126,7 +128,7 @@ stamp path = do
 -- or 'Nothing' when there is no such file.
 fileDigest :: FileDigests -> Path -> IO (Maybe Digest)
 fileDigest files@(FileDigests var) p = do
-    mstamp <- stamp (toFilePath p)
+    mstamp <- stamp (toOsPath p)
     case mstamp of
         Nothing -> return Nothing
         Just st -> do
@@ -139,7 +141,7 @@ fileDigest files@(FileDigests var) p = do
 -- the stamp alone cannot tell a write within the clock's resolution.
 fileDigestAfterWrite :: FileDigests -> Path -> IO (Maybe Digest)
 fileDigestAfterWrite files p = do
-    mstamp <- stamp (toFilePath p)
+    mstamp <- stamp (toOsPath p)
     case mstamp of
         Nothing -> return Nothing
         Just st -> hashAndRecord files p st
@@ -150,7 +152,7 @@ fileDigestAfterWrite files p = do
 -- hash would pair the new stamp with the old bytes' digest.
 hashAndRecord :: FileDigests -> Path -> FileStamp -> IO (Maybe Digest)
 hashAndRecord (FileDigests var) p st = do
-    r <- try (hashFile (toFilePath p))
+    r <- try (hashFile (toOsPath p))
     case r of
         Left (_ :: IOException) -> return Nothing
         Right d -> do

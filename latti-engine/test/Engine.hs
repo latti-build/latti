@@ -14,11 +14,16 @@
 -- says what the build would do; and a changed command reruns its action
 -- and nothing whose inputs it left alone. Then the graph's refusals, and
 -- the engine's path type.
+--
+-- The toy's paths are 'OsPath's, as the engine's are, and its files hold
+-- ASCII text, an edge file's paths among it.
 module Main (main) where
 
 import Control.Concurrent.MVar
 import Control.Exception (throwIO, try)
+import Codec.Serialise (deserialise, serialise)
 import Control.Monad (unless)
+import Data.ByteString.Char8 qualified as B8
 import Data.Char (toUpper)
 import Data.IORef
 import Data.List (isInfixOf)
@@ -27,10 +32,10 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Time (UTCTime (..), fromGregorian)
 import Latti.Engine
-import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile, setModificationTime)
+import System.Directory.OsPath (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile, setModificationTime)
 import System.Exit (exitFailure)
-import System.FilePath (normalise, (</>))
-import System.IO (readFile')
+import System.File.OsPath qualified as File
+import System.OsPath (OsPath, decodeUtf, encodeUtf, normalise, unsafeEncodeUtf, (</>))
 
 -------------------------------------------------------------------------------
 -- The toy
@@ -40,12 +45,29 @@ import System.IO (readFile')
 -- directory; the engine sees the paths the rules hand it.
 data Toy = Toy
     { toyKey :: String
-    , toyInputs :: [FilePath]
-    , toyOrderOnly :: [FilePath]
-    , toyOutputs :: [FilePath]
-    , toyEdges :: Maybe FilePath
+    , toyInputs :: [OsPath]
+    , toyOrderOnly :: [OsPath]
+    , toyOutputs :: [OsPath]
+    , toyEdges :: Maybe OsPath
     , toyOp :: Op
     }
+
+-- | A name in the test directory, or in no directory at all.
+name :: String -> OsPath
+name = unsafeEncodeUtf
+
+readText :: OsPath -> IO String
+readText = fmap B8.unpack . File.readFile'
+
+writeText :: OsPath -> String -> IO ()
+writeText path = File.writeFile' path . B8.pack
+
+-- | An edge file: the paths it names, one a line.
+readEdges :: OsPath -> IO [OsPath]
+readEdges file = mapM encodeUtf . lines =<< readText file
+
+writeEdges :: OsPath -> [OsPath] -> IO ()
+writeEdges file paths = writeText file . unlines =<< mapM decodeUtf paths
 
 data Op
     = -- | Concatenate the inputs, static then added, into the first output.
@@ -55,7 +77,7 @@ data Op
       Upper
     | -- | Concat, plus the contents of this undeclared file, which the
       -- action then reports as discovered.
-      ConcatWith FilePath
+      ConcatWith OsPath
     | -- | Throw.
       Fail
     | -- | Wait until @bad@ has failed, then concat: an action already
@@ -72,14 +94,14 @@ rules Runs{runOrder, runCounts, runGate} =
     Rules
         { ruleKey = toyKey
         , ruleCommand = hashString . show . toyOp
-        , ruleInputs = toyInputs
-        , ruleOrderOnly = toyOrderOnly
-        , ruleOutputs = toyOutputs
-        , ruleDiscovery = toyEdges
-        , ruleReadEdges = \t -> maybe (return []) (fmap lines . readFile') (toyEdges t)
+        , ruleInputs = map fromOsPath . toyInputs
+        , ruleOrderOnly = map fromOsPath . toyOrderOnly
+        , ruleOutputs = map fromOsPath . toyOutputs
+        , ruleDiscovery = fmap fromOsPath . toyEdges
+        , ruleReadEdges = \t -> maybe (return []) (fmap (map fromOsPath) . readEdges) (toyEdges t)
         , ruleRun = run
         , ruleDiscovered = \t -> return $ case toyOp t of
-            ConcatWith extra -> [extra]
+            ConcatWith extra -> [fromOsPath extra]
             _ -> []
         }
   where
@@ -89,16 +111,16 @@ rules Runs{runOrder, runCounts, runGate} =
     run t = do
         atomicModifyIORef' runOrder (\ks -> (toyKey t : ks, ()))
         atomicModifyIORef' runCounts (\m -> (Map.insertWith (+) (toyKey t) 1 m, ()))
-        added <- maybe (return []) (fmap lines . readFile') (toyEdges t)
-        let out = concat (take 1 (toyOutputs t))
+        added <- maybe (return []) readEdges (toyEdges t)
+        let write text = mapM_ (\out -> writeText out text) (take 1 (toyOutputs t))
         case toyOp t of
-            Concat -> writeFile out . concat =<< mapM readFile' (toyInputs t ++ added)
-            Upper -> writeFile out . map toUpper . concat =<< mapM readFile' (take 1 (toyInputs t))
-            ConcatWith extra -> writeFile out . concat =<< mapM readFile' (toyInputs t ++ added ++ [extra])
+            Concat -> write . concat =<< mapM readText (toyInputs t ++ added)
+            Upper -> write . map toUpper . concat =<< mapM readText (take 1 (toyInputs t))
+            ConcatWith extra -> write . concat =<< mapM readText (toyInputs t ++ added ++ [extra])
             Fail -> throwIO (userError ("action " ++ toyKey t ++ " fails on purpose"))
             Gate -> do
                 readMVar runGate
-                writeFile out . concat =<< mapM readFile' (toyInputs t)
+                write . concat =<< mapM readText (toyInputs t)
 
 -- | The graph: sources a, b, c, list and hidden; actions on them.
 --
@@ -108,7 +130,7 @@ rules Runs{runOrder, runCounts, runGate} =
 -- > sem  = b;  s1 = sem.txt;  s2 = sem.txt
 -- > bad fails;  after-bad = bad.txt
 -- > gate = c, once bad failed;  after-gate = gate.txt
-toys :: FilePath -> [Toy]
+toys :: OsPath -> [Toy]
 toys dir =
     [ plain "cat" [f "a.txt", f "b.txt"] (f "cat.txt") Concat
     , plain "up" [f "a.txt"] (f "up.txt") Upper
@@ -127,7 +149,7 @@ toys dir =
     , plain "after-gate" [f "gate.txt"] (f "after-gate.txt") Concat
     ]
   where
-    f = (dir </>)
+    f = (dir </>) . name
     plain k ins out op = Toy k ins [] [out] Nothing op
 
 good :: [String]
@@ -138,7 +160,7 @@ good = ["cat", "both", "dyn", "th", "ord", "s1", "s2"]
 -------------------------------------------------------------------------------
 
 data World = World
-    { wDir :: FilePath
+    { wDir :: OsPath
     , wRules :: Rules String Toy
     , wGraph :: Graph String Toy
     , wRuns :: Runs
@@ -156,7 +178,7 @@ buildWorldWith keepGoing World{wDir, wRules, wGraph, wRuns, wEvents} targets = d
     writeIORef wEvents []
     -- The gate opens on bad's failure in this build, not an earlier one.
     _ <- tryTakeMVar (runGate wRuns)
-    db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> "db")
+    db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> name "db")
     let event e = do
             atomicModifyIORef' wEvents (\es -> (e : es, ()))
             case e of
@@ -164,7 +186,7 @@ buildWorldWith keepGoing World{wDir, wRules, wGraph, wRuns, wEvents} targets = d
                 _ -> return ()
         config = Config{configJobs = 4, configKeepGoing = keepGoing, configEvent = event}
     (result, db') <- build config wRules wGraph db targets
-    saveDatabase (wDir </> "db") db'
+    saveDatabase (wDir </> name "db") db'
     ran <- reverse <$> readIORef (runOrder wRuns)
     return (result, ran)
 
@@ -174,7 +196,7 @@ checkWorld w targets = fst <$> checkWorldDatabase w targets
 -- | The dry run with the database it returns, and the one it was given.
 checkWorldDatabase :: World -> [String] -> IO (Map String (Status String), (Database String, Database String))
 checkWorldDatabase World{wDir, wRules, wGraph} targets = do
-    db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> "db")
+    db <- either (\e -> fail ("database: " ++ e)) return =<< loadDatabase (wDir </> name "db")
     (statuses, db') <- check wRules wGraph db targets
     return (statuses, (db, db'))
 
@@ -202,10 +224,10 @@ outcomeIs result k p = maybe False p (Map.lookup k result)
 main :: IO ()
 main = do
     tmp <- getTemporaryDirectory
-    let dir = tmp </> "latti-engine-test"
+    let dir = tmp </> name "latti-engine-test"
     _ <- try (removeDirectoryRecursive dir) :: IO (Either IOError ())
     createDirectory dir
-    mapM_ (\(name, text) -> writeFile (dir </> name) text) sources
+    mapM_ (\(file, text) -> writeText (dir </> name file) text) sources
     runs <- Runs <$> newIORef [] <*> newIORef Map.empty <*> newEmptyMVar
     events <- newIORef []
     let r = rules runs
@@ -256,12 +278,12 @@ cases =
 -- the order-only one; two demands of sem share one run.
 firstBuild :: World -> IO Bool
 firstBuild w@World{wDir} = do
-    writeFile (wDir </> "list.txt") (wDir </> "b.txt")
+    writeEdges (wDir </> name "list.txt") [wDir </> name "b.txt"]
     (result, ran) <- buildWorld w good
     counts <- mapM (countOf w) ["cat", "up", "both", "edges", "dyn", "th", "ord", "sem", "s1", "s2"]
-    cat <- readFile' (wDir </> "cat.txt")
-    dyn <- readFile' (wDir </> "dyn.txt")
-    th <- readFile' (wDir </> "th.txt")
+    cat <- readText (wDir </> name "cat.txt")
+    dyn <- readText (wDir </> name "dyn.txt")
+    th <- readText (wDir </> name "th.txt")
     let before x y = case (lookup x (zip ran [0 :: Int ..]), lookup y (zip ran [0 ..])) of
             (Just i, Just j) -> i < j
             _ -> False
@@ -294,10 +316,10 @@ secondBuildIsFresh w = do
 -- that runs nothing can keep it without hashing a again.
 touchedSourceRefreshed :: World -> IO Bool
 touchedSourceRefreshed w@World{wDir} = do
-    let a = wDir </> "a.txt"
+    let a = wDir </> name "a.txt"
     setModificationTime a (UTCTime (fromGregorian 2001 1 1) 0)
     (statuses, (before, after)) <- checkWorldDatabase w good
-    let stampIn db = fst <$> Map.lookup (fromFilePath a) (databaseFiles db)
+    let stampIn db = fst <$> Map.lookup (fromOsPath a) (databaseFiles db)
     checkAll
         "touched source"
         [ ("every good key current", all (\k -> Map.lookup k statuses == Just Current) good)
@@ -309,27 +331,27 @@ touchedSourceRefreshed w@World{wDir} = do
 editReachesDependents :: World -> IO Bool
 editReachesDependents w@World{wDir} = do
     statuses <- do
-        writeFile (wDir </> "b.txt") "there"
+        writeText (wDir </> name "b.txt") "there"
         checkWorld w good
     (result, ran) <- buildWorld w good
     reasons <- reasonsOf w
     checkAll
         "edit b"
-        [ ("dry run: cat stale on b", Map.lookup "cat" statuses == Just (Stale (InputChanged (fromFilePath (wDir </> "b.txt")))))
-        , ("dry run: dyn stale on b, through the edge file", Map.lookup "dyn" statuses == Just (Stale (InputChanged (fromFilePath (wDir </> "b.txt")))))
+        [ ("dry run: cat stale on b", Map.lookup "cat" statuses == Just (Stale (InputChanged (fromOsPath (wDir </> name "b.txt")))))
+        , ("dry run: dyn stale on b, through the edge file", Map.lookup "dyn" statuses == Just (Stale (InputChanged (fromOsPath (wDir </> name "b.txt")))))
         , ("dry run: s1 downstream of sem", Map.lookup "s1" statuses == Just (Downstream "sem"))
         , ("dry run: both current", Map.lookup "both" statuses == Just Current)
         , ("ran exactly cat dyn sem s1 s2, ran " ++ show ran, Map.fromList (zip ran (repeat ())) == Map.fromList (zip ["cat", "dyn", "sem", "s1", "s2"] (repeat ())))
         , ("ord fresh", outcomeIs result "ord" isFresh)
         , ("th fresh", outcomeIs result "th" isFresh)
-        , ("reason for cat", Map.lookup "cat" reasons == Just (InputChanged (fromFilePath (wDir </> "b.txt"))))
+        , ("reason for cat", Map.lookup "cat" reasons == Just (InputChanged (fromOsPath (wDir </> name "b.txt"))))
         ]
 
 -- | a changes case only: up reruns and writes the same bytes, so both does
 -- not run; the others that read a do.
 earlyCutoff :: World -> IO Bool
 earlyCutoff w@World{wDir} = do
-    writeFile (wDir </> "a.txt") "HELLO "
+    writeText (wDir </> name "a.txt") "HELLO "
     (result, ran) <- buildWorld w good
     checkAll
         "early cutoff"
@@ -342,14 +364,14 @@ earlyCutoff w@World{wDir} = do
 -- | hidden changes: only th, which discovered it, reruns.
 discoveredInput :: World -> IO Bool
 discoveredInput w@World{wDir} = do
-    writeFile (wDir </> "hidden.txt") "(seen)"
+    writeText (wDir </> name "hidden.txt") "(seen)"
     (_, ran) <- buildWorld w good
     reasons <- reasonsOf w
-    th <- readFile' (wDir </> "th.txt")
+    th <- readText (wDir </> name "th.txt")
     checkAll
         "discovered input"
         [ ("only th ran", ran == ["th"])
-        , ("for the discovered file", Map.lookup "th" reasons == Just (DiscoveredChanged (fromFilePath (wDir </> "hidden.txt"))))
+        , ("for the discovered file", Map.lookup "th" reasons == Just (DiscoveredChanged (fromOsPath (wDir </> name "hidden.txt"))))
         , ("th.txt updated", th == "HELLO (seen)")
         ]
 
@@ -357,12 +379,12 @@ discoveredInput w@World{wDir} = do
 -- input and b no longer is.
 edgeFileAddsInputs :: World -> IO Bool
 edgeFileAddsInputs w@World{wDir} = do
-    writeFile (wDir </> "list.txt") (wDir </> "c.txt")
+    writeEdges (wDir </> name "list.txt") [wDir </> name "c.txt"]
     (_, ran1) <- buildWorld w good
-    dyn1 <- readFile' (wDir </> "dyn.txt")
-    writeFile (wDir </> "c.txt") "?"
+    dyn1 <- readText (wDir </> name "dyn.txt")
+    writeText (wDir </> name "c.txt") "?"
     (result2, ran2) <- buildWorld w good
-    writeFile (wDir </> "b.txt") "again"
+    writeText (wDir </> name "b.txt") "again"
     (result3, ran3) <- buildWorld w good
     checkAll
         "edge file"
@@ -414,14 +436,14 @@ failureStopsTheBuild w = do
 -- | up.txt is deleted: up reruns for the missing output, both stays fresh.
 deletedOutput :: World -> IO Bool
 deletedOutput w@World{wDir} = do
-    removeFile (wDir </> "up.txt")
+    removeFile (wDir </> name "up.txt")
     (result, ran) <- buildWorld w good
     reasons <- reasonsOf w
-    exists <- doesFileExist (wDir </> "up.txt")
+    exists <- doesFileExist (wDir </> name "up.txt")
     checkAll
         "deleted output"
         [ ("only up ran, ran " ++ show ran, ran == ["up"])
-        , ("for the missing output", Map.lookup "up" reasons == Just (OutputMissing (fromFilePath (wDir </> "up.txt"))))
+        , ("for the missing output", Map.lookup "up" reasons == Just (OutputMissing (fromOsPath (wDir </> name "up.txt"))))
         , ("up.txt is back", exists)
         , ("both fresh", outcomeIs result "both" isFresh)
         ]
@@ -433,8 +455,8 @@ missingSource w@World{wDir} = do
     (result, ran) <- buildWorld w ["no-source"]
     checkAll
         "missing source"
-        [ ("dry run says so", Map.lookup "no-source" statuses == Just (Stale (InputMissing (fromFilePath (wDir </> "missing.txt")))))
-        , ("build fails with the path", maybe False (\case Failed (MissingInput p) -> p == fromFilePath (wDir </> "missing.txt"); _ -> False) (Map.lookup "no-source" result))
+        [ ("dry run says so", Map.lookup "no-source" statuses == Just (Stale (InputMissing (fromOsPath (wDir </> name "missing.txt")))))
+        , ("build fails with the path", maybe False (\case Failed (MissingInput p) -> p == fromOsPath (wDir </> name "missing.txt"); _ -> False) (Map.lookup "no-source" result))
         , ("nothing ran", null ran)
         ]
 
@@ -461,11 +483,11 @@ commandChanged w@World{wDir, wRules} = do
     statuses <- checkWorld w' good
     (result, ran) <- buildWorld w' good
     reasons <- reasonsOf w'
-    a <- readFile' (wDir </> "a.txt")
-    b <- readFile' (wDir </> "b.txt")
-    changed <- readFile' (wDir </> "cat.txt")
+    a <- readText (wDir </> name "a.txt")
+    b <- readText (wDir </> name "b.txt")
+    changed <- readText (wDir </> name "cat.txt")
     (_, ranBack) <- buildWorld w good
-    back <- readFile' (wDir </> "cat.txt")
+    back <- readText (wDir </> name "cat.txt")
     checkAll
         "command changed"
         [ ("dry run says so", Map.lookup "cat" statuses == Just (Stale CommandChanged))
@@ -481,36 +503,31 @@ commandChanged w@World{wDir, wRules} = do
 graphRefusals :: IO Bool
 graphRefusals = do
     let r = rules (Runs undefined undefined undefined)
-        toy k ins out = Toy k ins [] [out] Nothing Concat
+        toy k ins out = Toy k (map name ins) [] [name out] Nothing Concat
         twoWriters = graph r [toy "x" ["a"] "out", toy "y" ["b"] "out"]
         cycle3 = graph r [toy "x" ["y.o"] "x.o", toy "y" ["z.o"] "y.o", toy "z" ["x.o"] "z.o"]
-        viaOrderOnly = graph r [toy "x" [] "x.o", (toy "y" [] "y.o"){toyOrderOnly = ["x.o"]}, (toy "x" [] "x.o"){toyOrderOnly = ["y.o"]}]
+        viaOrderOnly = graph r [toy "x" [] "x.o", (toy "y" [] "y.o"){toyOrderOnly = [name "x.o"]}, (toy "x" [] "x.o"){toyOrderOnly = [name "y.o"]}]
         cycleKeys = case cycle3 of
             Left (StaticCycle ks) -> Just ks
             _ -> Nothing
     checkAll
         "graph"
-        [ ("two writers", case twoWriters of Left (DuplicateProducer p "x" "y") | p == fromFilePath "out" -> True; _ -> False)
+        [ ("two writers", case twoWriters of Left (DuplicateProducer p "x" "y") | p == fromOsPath (name "out") -> True; _ -> False)
         , ("a cycle, closed", maybe False (\ks -> length ks == 4 && take 1 ks == drop 3 ks) cycleKeys)
         , ("a duplicate key", case viaOrderOnly of Left (DuplicateKey "x") -> True; _ -> False)
         ]
 
--- | Every character comes back from a 'Path' as it went in, the
--- surrogates among them, and 'Path's sort as their 'FilePath's do. The
--- separators and @.@ are left out: normalising changes those.
+-- | A path comes back from a 'Path' normalised, whether the engine
+-- normalised it or took it as it was: every spelling over these
+-- characters up to eight long. And a 'Path' comes back from the database
+-- as it went in.
 pathsRoundTrip :: IO Bool
 pathsRoundTrip = do
-    let named = [("d" </> [c, 'x'], c) | c <- [minBound .. maxBound], c `notElem` "/\\.\0"]
-        roundTrips = [c | (p, c) <- named, toFilePath (fromFilePath p) /= p]
-        ordered = and (zipWith (\(p, _) (q, _) -> compare (fromFilePath p) (fromFilePath q) == compare p q) named (drop 1 named))
-        -- Every spelling over these characters up to eight long: each
-        -- comes back as 'normalise' gives it, whether the engine
-        -- normalised it or took it as it was.
-        spellings = concat (take 9 (iterate (\ss -> [c : s | c <- "a/.", s <- ss]) [""]))
-        normalised = [p | p <- spellings, toFilePath (fromFilePath p) /= normalise p]
+    let spellings = concat (take 9 (iterate (\ss -> [c : s | c <- "a/.", s <- ss]) [""]))
+        normalised = [s | s <- spellings, toOsPath (fromOsPath (name s)) /= normalise (name s)]
+        stored = [s | s <- spellings, let p = fromOsPath (name s), deserialise (serialise p) /= p]
     checkAll
         "paths"
-        [ ("round trip, wrong for " ++ show (take 5 roundTrips), null roundTrips)
-        , ("order kept", ordered)
-        , ("normalised, wrong for " ++ show (take 5 normalised) ++ " of " ++ show (length spellings), null normalised)
+        [ ("normalised, wrong for " ++ show (take 5 normalised) ++ " of " ++ show (length spellings), null normalised)
+        , ("stored, wrong for " ++ show (take 5 stored), null stored)
         ]

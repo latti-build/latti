@@ -1701,12 +1701,12 @@ and has a graph constructor of its own shape, below.
   segments, each an `OsString`, and a rooted path resolves to an
   `OsPath` (§14, *Paths, text and order*). Built: the path type
   (`Latti.Path`), which the graph constructor and the export hold, the
-  export rendering each root once. Missing: `OsString` segments, where
-  it has `String`s; the analysis making rooted paths itself, in place
-  of the export rooting each absolute path by the deepest root it lies
-  under; the rest of `Latti.*` holds `FilePath`s past the boundary (§17;
-  `PLAN.md`, "`OsPath` in the two path types", "Rooted paths in the rest
-  of `Latti.*`").
+  export rendering each root once. Missing: the analysis making rooted
+  paths itself, in place of the export rooting each absolute path by
+  the deepest root it lies under; the rest of `Latti.*` holds
+  `FilePath`s past the boundary, and converts where it roots a path or
+  resolves one (§17; `PLAN.md`, "Rooted paths in the rest of
+  `Latti.*`").
 - **Partial. The analysis declares artifacts.** A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
@@ -3730,9 +3730,15 @@ and `latti/README.md` lists every difference from cabal-install.
   refused. Replaced before M0's per-module split (`PLAN.md`, "Before M0:
   the graph constructor").
 - **Paths are `FilePath`s and text is `String`** (§14, *Paths, text and
-  order*). `Latti.*`, `latti-engine` and `latti-hackage` hold
-  `FilePath`s; a rooted path's segments are `String`s, and the engine
-  keys its maps by the UTF-8 of a `FilePath`. The inherited
+  order*). `latti-engine` holds `OsPath`s and no `FilePath`, and a
+  rooted path's segments are `OsString`s; the rest of `Latti.*` and
+  `latti-hackage` hold `FilePath`s. Where one of them roots a path,
+  resolves one, or hands one to the engine, it converts
+  (`Latti.Path.fromFilePath`, `toFilePath`) by the file system's
+  encoding, which is what the libraries it then calls apply to a
+  `FilePath`: ASCII as it is, and any other path through the locale on
+  POSIX, so a path that is not ASCII still names the file the locale
+  says. The inherited
   `Distribution.*` modules hold `FilePath`s and `Cabal-syntax`'s
   `SymbolicPath`. Messages, errors, arguments, the environment and the
   exports are `String`s, and several values with a meaning are bare
@@ -3743,7 +3749,7 @@ and `latti/README.md` lists every difference from cabal-install.
   and `Latti.LockedPlan`, and the package model's `Validation` is
   turned back into an `Either` where the workspace keeps it. Where an
   output takes its order from a map's keys has not been looked for.
-  Replaced, for paths, in `Latti.*`, `latti-engine`, `latti-hackage` and
+  Replaced, for paths, in `Latti.*`, `latti-hackage` and
   the inherited modules alike, so that what stays a `FilePath` is what
   `Cabal-syntax`'s types hold (`PLAN.md`, "Before M0: the graph
   constructor"). The inherited modules are not left on `FilePath`

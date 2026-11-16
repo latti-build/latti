@@ -62,7 +62,9 @@ import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Typeable (Typeable)
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory.OsPath (doesDirectoryExist, doesFileExist, listDirectory)
+import qualified System.File.OsPath as File
+import System.OsPath (OsPath)
 
 -------------------------------------------------------------------------------
 -- Needs
@@ -238,14 +240,16 @@ fetchKey session@Session{sessionTasks, sessionSlots, sessionFetched} stack k
 -------------------------------------------------------------------------------
 
 -- | A file's contents, or 'Nothing' when there is no such file.
-readFileIfExists :: FilePath -> IO (Maybe BS.ByteString)
+readFileIfExists :: OsPath -> IO (Maybe BS.ByteString)
 readFileIfExists path = do
     exists <- doesFileExist path
-    if exists then Just <$> BS.readFile path else return Nothing
+    if exists then Just <$> File.readFile' path else return Nothing
 
--- | A directory's entries, sorted, or 'Nothing' when there is no such
--- directory.
-listDirectoryIfExists :: FilePath -> IO (Maybe [FilePath])
+-- | A directory's entries, or 'Nothing' when there is no such directory.
+-- They are sorted, so that a listing is one value however the file system
+-- hands its entries out, and by the platform's representation of a name
+-- (DESIGN.md §14): a reader that wants another order sorts again.
+listDirectoryIfExists :: OsPath -> IO (Maybe [OsPath])
 listDirectoryIfExists path = do
     exists <- doesDirectoryExist path
     if exists then Just . sort <$> listDirectory path else return Nothing

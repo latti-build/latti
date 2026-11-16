@@ -240,6 +240,16 @@
   (major1) == 2 && (major2) <  6 || \
   (major1) == 2 && (major2) == 6 && (minor) <= 4)
 #endif /* MIN_VERSION_network_uri */
+/* package os-string-2.0.7 */
+#ifndef VERSION_os_string
+#define VERSION_os_string "2.0.7"
+#endif /* VERSION_os_string */
+#ifndef MIN_VERSION_os_string
+#define MIN_VERSION_os_string(major1,major2,minor) (\
+  (major1) <  2 || \
+  (major1) == 2 && (major2) <  0 || \
+  (major1) == 2 && (major2) == 0 && (minor) <= 7)
+#endif /* MIN_VERSION_os_string */
 /* package parsec-3.1.18.0 */
 #ifndef VERSION_parsec
 #define VERSION_parsec "3.1.18.0"
@@ -433,10 +443,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-0300202490f31729"
+#define CURRENT_PACKAGE_KEY "latti-0.1.0.0-c7977dc6cc64e5bf"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-0300202490f31729"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-c7977dc6cc64e5bf"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

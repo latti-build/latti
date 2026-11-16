@@ -113,8 +113,8 @@ unit that analysis reads, the tasks planning is made of. Done late, each
 is done over in whatever was built on the old shape. They are the first
 three sections, and within them the items down to the one named:
 
-1. The graph constructor: the two path types, the unit edges made
-   through the constructor, and what a dependent reads of a unit.
+1. The graph constructor: the unit edges made through the
+   constructor, and what a dependent reads of a unit.
 2. Planning in the engine: Lattice's own configured unit, then the
    stages as tasks, with their traces.
 3. The dependency plugin: what it reports of a module's imports from
@@ -139,40 +139,27 @@ paths (`Latti.Path`) and commands as values (`Latti.Cmd`); the unit
 edges are not.
 
 Each item is one or more commits that build and pass `cabal test all`
-and `latti-projects`. For "`OsPath` in the two path types", "The units
-through it" and "The preprocessors' invocations as commands" the oracle
-is that nothing moves: `latti plan --format json` and the Ninja export
-are byte-identical on the `latti-projects` fixtures, and `mise run
+and `latti-projects`. For "The units through it" and "The
+preprocessors' invocations as commands" the oracle is that nothing
+moves: `latti plan --format json` and the Ninja export are
+byte-identical on the `latti-projects` fixtures, and `mise run
 bootstrap-check` passes; the coarse wiring (every compile reads every
 preprocessed and generated module of its component) is reproduced
 exactly, and tightened only by the split. A difference in the export is
 a finding to explain, not to accept.
 
-The section comes first because the executor and planning build on its
-paths: "`OsPath` in the two path types" changes the engine's path, which
-the engine's no-op check and the traces of planning tasks then hold.
-Its first three items are the ones other sections wait for: the path
-types, the unit edges, which a unit's analysis as a task is made of, and
-what a dependent reads of a unit, which decides the export that every
-later item is checked against and the edges M0's split adds to. Of the
-two after them, the first holds up one item of "text and order", and the
-second nothing. "Rooted paths in the rest of `Latti.*`" waits for the
+The section comes first because planning and M0 build on its graph. Its
+first two items are the ones other sections wait for: the unit edges,
+which a unit's analysis as a task is made of, and what a dependent
+reads of a unit, which decides the export that every later item is
+checked against and the edges M0's split adds to. Of the two after
+them, the first holds up one item of "text and order", and the second
+nothing. "Rooted paths in the rest of `Latti.*`" waits for the
 store's
 relocatability (`DESIGN.md` §16, item 5), which decides the engine's
 keys, and holds up only "The build graph kept in the engine's form".
 The three items after it hold nothing up.
 
-- [ ] **`OsPath` in the two path types** (`DESIGN.md` §14, *Paths, text
-  and order*). `Latti.Path`'s segments become `OsString`s and `resolve`
-  gives an `OsPath`. `Latti.Engine.Path` becomes a newtype over
-  `OsPath`, in place of its own UTF-8 of a `FilePath`; `latti-engine`'s
-  rules, digests and traces take it, and reach the file system through
-  `System.Directory.OsPath` and `System.File.OsPath`. Literals are made
-  with `unsafeEncodeUtf`, and `filepath`'s lower bound rises to a
-  version that has it. Where the
-  export or a trace took its order from the order of paths, the order is
-  stated. It comes first so that every item below makes paths of the
-  type that stays; until its own item, a caller converts at the call.
 - [ ] **The units through it.** Providers carry artifacts (the db stamp,
   the interface and library directories, a Configure unit's
   `.buildinfo`), with their paths rooted, and `ctxImplicit` and
@@ -278,13 +265,9 @@ Each item but the last leaves the exports byte-identical (`mise run
 export-diff`), and is measured as the engine's check is ("The engine's
 no-op check", below). The share is of the allocation of a no-op `latti
 build`. Of the graph
-constructor's items, above, "Traces and kept values", the oracle and
-"The lock and the toolchain as inputs" need "`OsPath` in the
-two path types", so that a file input's key and what the traces keep
-are of the path type that stays (`Latti.Engine.Task` reads its inputs
-by `FilePath`); a unit's analysis needs "The units through it"; and the
-build graph needs "Rooted paths in the rest of `Latti.*`", and waits
-with it.
+constructor's items, above, a unit's analysis needs "The units through
+it"; and the build graph needs "Rooted paths in the rest of
+`Latti.*`", and waits with it.
 
 Lattice's own configured unit comes first, before any trace: it is
 plain code, a function of the resolved plan and the configured package
@@ -439,8 +422,7 @@ costs more the later it is found (`DESIGN.md` §16, item 13).
 `latti build` runs the exported action graph through `latti-engine`
 (`DESIGN.md` §8, §11), in place of cabal-install's builder and file
 monitors. Neither item changes a shape that other work holds: the first
-adds edges, and the second makes the engine's check cheaper, with one
-part that waits for "`OsPath` in the two path types", above.
+adds edges, and the second makes the engine's check cheaper.
 
 - [ ] **The rest of a test run.** The package log of a test run and the
   `hpc markup` report, which cabal-install's test phase wrote, as edges.

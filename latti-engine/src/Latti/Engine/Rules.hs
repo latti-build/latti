@@ -25,7 +25,6 @@ module Latti.Engine.Rules (
     lookupAction,
     lookupNode,
     producer,
-    producerOf,
 ) where
 
 import Control.Monad (foldM)
@@ -47,32 +46,32 @@ data Rules k a = Rules
     -- action that decides what it writes but is not a file it reads. A
     -- trace of another command does not match, so a change to the
     -- command alone runs the action again.
-    , ruleInputs :: a -> [FilePath]
+    , ruleInputs :: a -> [Path]
     -- ^ The paths it reads, known before it runs. Each is an output of
     -- another action or a source file; its digest goes into the trace.
-    , ruleOrderOnly :: a -> [FilePath]
+    , ruleOrderOnly :: a -> [Path]
     -- ^ Paths whose producers must have run first, but which it does not
     -- read: an ordering that is not a data dependency (§8). Not traced.
-    , ruleOutputs :: a -> [FilePath]
+    , ruleOutputs :: a -> [Path]
     -- ^ The paths it writes. Every one must exist after it ran.
-    , ruleDiscovery :: a -> Maybe FilePath
+    , ruleDiscovery :: a -> Maybe Path
     -- ^ The edge file it reads before running, written by a discovery
     -- action (§8): a dynamic output that adds inputs. The file is an input
     -- itself, and the paths it names are fetched like static inputs.
-    , ruleReadEdges :: a -> IO [FilePath]
+    , ruleReadEdges :: a -> IO [Path]
     -- ^ Read the edge file, once it is up to date.
     , ruleRun :: a -> IO ()
     -- ^ Run it. Throws on failure.
-    , ruleDiscovered :: a -> IO [FilePath]
+    , ruleDiscovered :: a -> IO [Path]
     -- ^ After it ran: the files it discovered it read, which it could not
     -- know before (Template Haskell's @addDependentFile@, §11). Their
     -- digests complete its trace.
     }
 
 -- | The actions, by key, each with its paths, and the producer of every
--- output path. Every path becomes a 'Path' once, here, so that the build
--- and the dry run, which look each one up several times, never convert
--- or normalise a path the graph names.
+-- output path. An action's rules are asked for its paths once, here, so
+-- that the build and the dry run, which look each one up several times,
+-- never make a path the graph names again.
 data Graph k a = Graph
     { graphNodes :: Map k (a, Paths)
     , graphProducers :: Map Path k
@@ -113,10 +112,10 @@ graph rules actions = do
          in if Map.member k m then Left (DuplicateKey k) else Right (Map.insert k (a, pathsOf a) m)
     pathsOf a =
         Paths
-            { pathsInputs = map fromFilePath (ruleInputs rules a)
-            , pathsOrderOnly = map fromFilePath (ruleOrderOnly rules a)
-            , pathsOutputs = map fromFilePath (ruleOutputs rules a)
-            , pathsDiscovery = fromFilePath <$> ruleDiscovery rules a
+            { pathsInputs = ruleInputs rules a
+            , pathsOrderOnly = ruleOrderOnly rules a
+            , pathsOutputs = ruleOutputs rules a
+            , pathsDiscovery = ruleDiscovery rules a
             }
     addOutputs m (k, (_, paths)) = foldM (addOutput k) m (pathsOutputs paths)
     addOutput k m p = case Map.lookup p m of
@@ -135,12 +134,8 @@ lookupNode :: Ord k => Graph k a -> k -> Maybe (a, Paths)
 lookupNode Graph{graphNodes} k = Map.lookup k graphNodes
 
 -- | The action that writes a path, if any; otherwise the path is a source.
-producer :: Ord k => Graph k a -> FilePath -> Maybe k
-producer g = producerOf g . fromFilePath
-
--- | 'producer' of a 'Path'.
-producerOf :: Ord k => Graph k a -> Path -> Maybe k
-producerOf Graph{graphProducers} p = Map.lookup p graphProducers
+producer :: Ord k => Graph k a -> Path -> Maybe k
+producer Graph{graphProducers} p = Map.lookup p graphProducers
 
 -- | A depth-first search over the static edges. The result is the cycle,
 -- closed: the first key appears at both ends.
@@ -163,5 +158,5 @@ staticCycle g@Graph{graphNodes} = go Set.empty (Map.keys graphNodes)
     dependencies k = case Map.lookup k graphNodes of
         Nothing -> []
         Just (_, Paths{pathsInputs, pathsOrderOnly, pathsDiscovery}) ->
-            mapMaybe (producerOf g) $
+            mapMaybe (producer g) $
                 pathsInputs ++ pathsOrderOnly ++ maybeToList pathsDiscovery

@@ -70,6 +70,16 @@
   (major1) == 1 && (major2) <  3 || \
   (major1) == 1 && (major2) == 3 && (minor) <= 9)
 #endif /* MIN_VERSION_directory */
+/* package file-io-0.1.5 */
+#ifndef VERSION_file_io
+#define VERSION_file_io "0.1.5"
+#endif /* VERSION_file_io */
+#ifndef MIN_VERSION_file_io
+#define MIN_VERSION_file_io(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  1 || \
+  (major1) == 0 && (major2) == 1 && (minor) <= 5)
+#endif /* MIN_VERSION_file_io */
 /* package filepath-1.5.4.0 */
 #ifndef VERSION_filepath
 #define VERSION_filepath "1.5.4.0"
@@ -80,6 +90,16 @@
   (major1) == 1 && (major2) <  5 || \
   (major1) == 1 && (major2) == 5 && (minor) <= 4)
 #endif /* MIN_VERSION_filepath */
+/* package os-string-2.0.7 */
+#ifndef VERSION_os_string
+#define VERSION_os_string "2.0.7"
+#endif /* VERSION_os_string */
+#ifndef MIN_VERSION_os_string
+#define MIN_VERSION_os_string(major1,major2,minor) (\
+  (major1) <  2 || \
+  (major1) == 2 && (major2) <  0 || \
+  (major1) == 2 && (major2) == 0 && (minor) <= 7)
+#endif /* MIN_VERSION_os_string */
 /* package serialise-0.2.6.1 */
 #ifndef VERSION_serialise
 #define VERSION_serialise "0.2.6.1"
@@ -173,10 +193,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-engine-0.1.0.0-43766239399c140b"
+#define CURRENT_PACKAGE_KEY "latti-engine-0.1.0.0-86cc21a855f08a9b"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-engine-0.1.0.0-43766239399c140b"
+#define CURRENT_COMPONENT_ID "latti-engine-0.1.0.0-86cc21a855f08a9b"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

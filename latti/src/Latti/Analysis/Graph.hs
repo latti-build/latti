@@ -57,7 +57,7 @@ import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import System.FilePath (normalise, splitDirectories)
+import System.OsPath (OsPath, normalise, splitDirectories)
 
 --------------------------------------------------------------------------------
 -- Artifacts
@@ -93,7 +93,7 @@ output Output{outputId, outputPath} = Artifact outputPath (Produced outputId)
 
 -- | Where each root is (in the export: the project, the build directory,
 -- a unit's directory, a package's sources).
-type Layout root = root -> FilePath
+type Layout root = root -> OsPath
 
 -- | An analysis over roots @root@, making nodes that carry an @n@: what
 -- the action runs, which the constructor never looks inside.
@@ -245,11 +245,13 @@ checkedAction reading writing Inputs{explicitInputs, implicitInputs, orderOnlyIn
 -- bug in the analysis, and its reader wants the files.
 renderAnalysisError :: Layout root -> AnalysisError root -> String
 renderAnalysisError layout e = case e of
-    NotBound p -> "no action writes the declared output " ++ resolve layout p
-    BoundTwice p -> "more than one action writes " ++ resolve layout p
-    SourceUnderOutputs p owner -> "the source " ++ resolve layout p ++ " is under " ++ layout owner ++ ", which holds outputs: no action declares it"
-    NotAnInput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " reads " ++ resolve layout f ++ ", which is not one of its inputs"
-    NotAnOutput f outs -> "the command of the action writing " ++ unwords (map (resolve layout) outs) ++ " writes " ++ resolve layout f ++ ", which is not one of its outputs"
+    NotBound p -> "no action writes the declared output " ++ at p
+    BoundTwice p -> "more than one action writes " ++ at p
+    SourceUnderOutputs p owner -> "the source " ++ at p ++ " is under " ++ toFilePath (layout owner) ++ ", which holds outputs: no action declares it"
+    NotAnInput f outs -> "the command of the action writing " ++ unwords (map at outs) ++ " reads " ++ at f ++ ", which is not one of its inputs"
+    NotAnOutput f outs -> "the command of the action writing " ++ unwords (map at outs) ++ " writes " ++ at f ++ ", which is not one of its outputs"
+  where
+    at = toFilePath . resolve layout
 
 failWith :: AnalysisError root -> State (St root n) ()
 failWith e = modify' $ \st -> st{stErrors = e : stErrors st}

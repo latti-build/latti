@@ -48,7 +48,7 @@ import Latti.Cmd (Arg, renderArg, textArg)
 import qualified Latti.Cmd as Cmd
 import Latti.Export
 import Latti.Invocation (EnvValue (..))
-import Latti.Path (Rooted (..), renderRelPath, resolve, segments)
+import Latti.Path (Rooted (..), renderRelPath, resolve, segments, toFilePath)
 
 import Distribution.Package (UnitId, installedUnitId)
 import Distribution.Simple.Compiler (CompilerId (..))
@@ -65,6 +65,7 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.FilePath (takeDirectory, takeFileName, (<.>), (</>))
+import System.OsPath (OsPath)
 import qualified System.FilePath as FilePath
 
 -- | Write the export into the directory: @build.ninja@, @vars.ninja@,
@@ -174,7 +175,7 @@ data Renderer = Renderer
     { rRoot :: FilePath
     , rOS :: OS
     , rExport :: FilePath
-    , rLayout :: Root -> FilePath
+    , rLayout :: Root -> OsPath
     -- ^ Where each root is, for a command's paths, which are relative to
     -- the directory it runs in.
     , rPrefixes :: Map Root FilePath
@@ -316,8 +317,8 @@ generatedInputs r c = case c of
 -- version control by its name (@.latti/@), at any depth.
 stored :: Renderer -> Rooted Root -> FilePath
 stored r@Renderer{rRoot, rExport, rDist} rooted@(Rooted root rel) = case root of
-    UnitDir unit -> rExport </> unitName unit </> renderRelPath rel
-    BuildDir -> rExport </> renderRelPath rel
+    UnitDir unit -> rExport </> unitName unit </> toFilePath (renderRelPath rel)
+    BuildDir -> rExport </> toFilePath (renderRelPath rel)
     _
         | path `isUnder` rDist -> rExport </> relativePath rDist path
         | otherwise -> rExport </> "gen" </> relativePath rRoot path
@@ -655,8 +656,8 @@ npath r@Renderer{rPrefixes} (Rooted root rel) = escapePath $ case root of
     Unrooted path -> relativeToRoot r path
     _ -> case (Map.lookup root rPrefixes, segments rel) of
         (Just prefix, []) -> prefix
-        (Just ".", _) -> renderRelPath rel
-        (Just prefix, _) -> prefix </> renderRelPath rel
+        (Just ".", _) -> toFilePath (renderRelPath rel)
+        (Just prefix, _) -> prefix </> toFilePath (renderRelPath rel)
         (Nothing, _) -> error ("npath: no directory for " ++ show root)
 
 -- | A file of the export in a build statement: relative to the root,
@@ -666,7 +667,7 @@ npathFile r = escapePath . relativeToRoot r
 
 -- | Where a path is.
 absolute :: Renderer -> Rooted Root -> FilePath
-absolute Renderer{rLayout} = resolve rLayout
+absolute Renderer{rLayout} = toFilePath . resolve rLayout
 
 -- | A path in a command run in a directory, relative to it and quoted.
 spath :: Renderer -> FilePath -> FilePath -> String

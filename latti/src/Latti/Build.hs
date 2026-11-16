@@ -54,6 +54,7 @@ import Latti.ConcretePlan
 import Latti.Depfile (Rule (..), dependentFiles, dumpFiles, moduleDependencies, moduleSources, parseMakefile, renderDepfile, resolvePath)
 import Latti.Engine hiding (Graph, graph)
 import qualified Latti.Engine as Engine
+import Latti.Path (fromFilePath, toFilePath)
 import Latti.Export
 import Latti.Invocation (EnvValue (..), resolveEnvironment)
 import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause, logWarn)
@@ -164,7 +165,16 @@ unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball
 type EdgeKey = Path
 
 edgeKey :: Edge FilePath -> EdgeKey
-edgeKey = fromFilePath . edgeOutput
+edgeKey = enginePath . edgeOutput
+
+-- | A path of the graph as the engine holds one. The graph's paths are
+-- 'FilePath's, so each is made a path where it is handed to the engine.
+enginePath :: FilePath -> Path
+enginePath = fromOsPath . fromFilePath
+
+-- | A path of the engine's as the graph spells it, for a message.
+graphPath :: Path -> FilePath
+graphPath = toFilePath . toOsPath
 
 -- | An edge's first output.
 edgeOutput :: Edge FilePath -> FilePath
@@ -203,13 +213,13 @@ edgeRules rt =
     Rules
         { ruleKey = edgeKey
         , ruleCommand = edgeCommandDigest
-        , ruleInputs = \e -> edgeInputs e ++ edgeImplicitInputs e ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt)
-        , ruleOrderOnly = edgeOrderOnly
-        , ruleOutputs = \e -> edgeOutputs e ++ edgeImplicitOutputs e
-        , ruleDiscovery = edgeDyndep
-        , ruleReadEdges = \e -> maybe (return []) (readDyndep (edgeOutput e)) (edgeDyndep e)
+        , ruleInputs = \e -> map enginePath (edgeInputs e ++ edgeImplicitInputs e ++ Map.findWithDefault [] (edgeKey e) (rtExtraInputs rt))
+        , ruleOrderOnly = map enginePath . edgeOrderOnly
+        , ruleOutputs = \e -> map enginePath (edgeOutputs e ++ edgeImplicitOutputs e)
+        , ruleDiscovery = fmap enginePath . edgeDyndep
+        , ruleReadEdges = \e -> maybe (return []) (fmap (map enginePath) . readDyndep (edgeOutput e)) (edgeDyndep e)
         , ruleRun = runEdge rt
-        , ruleDiscovered = discoveredInputs
+        , ruleDiscovered = fmap (map enginePath) . discoveredInputs
         }
 
 -- | What an edge does, for its trace (DESIGN.md §11, "Self-tracking"):
@@ -467,7 +477,7 @@ runCommand logger stdio rt@Runtime{rtRoot, rtLive} e cmd = case cmd of
                 LBS.writeFile path LBS.empty
     Stamp path -> do
         let inputs = ordNub (edgeInputs e ++ edgeImplicitInputs e)
-        digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> hashFile f) inputs
+        digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> hashFile (fromFilePath f)) inputs
         createDirectoryIfMissing True (takeDirectory path)
         writeFileAtomic path (toUTF8LBS (unlines digests))
     Fetch{} -> notRun "fetch"
@@ -587,7 +597,7 @@ tracesFile layout = distProjectCacheFile layout "traces"
 -- cannot be read, which costs one rebuild and a warning.
 loadTraces :: Logger -> DistDirLayout -> IO (Database EdgeKey)
 loadTraces logger layout = do
-    r <- loadDatabase (tracesFile layout)
+    r <- loadDatabase (fromFilePath (tracesFile layout))
     case r of
         Right db -> return db
         Left err -> do
@@ -598,7 +608,7 @@ loadTraces logger layout = do
 saveTraces :: DistDirLayout -> Database EdgeKey -> IO ()
 saveTraces layout db = do
     createDirectoryIfMissing True (takeDirectory (tracesFile layout))
-    saveDatabase (tracesFile layout) db
+    saveDatabase (fromFilePath (tracesFile layout)) db
 
 -- | What the engine needs to run a graph, without a live area or reasons:
 -- the build adds those.
@@ -625,7 +635,7 @@ prepareGraph logger settings env g = do
     engine <- either (die' . ("the action graph is not a graph: " ++) . show) return (engineGraph rt g)
     -- The targets whose producer the engine graph has: a unit's outputs
     -- are its edges', so all of them.
-    return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine) (targetsOf g)}
+    return Prepared{preparedGraph = g, preparedRuntime = rt, preparedEngine = engine, preparedTargets = mapMaybe (producer engine . enginePath) (targetsOf g)}
 
 -- | The targets: what building each unit means, and its test runs.
 targetsOf :: Graph FilePath -> [FilePath]
@@ -653,7 +663,7 @@ buildGraph live reasons Prepared{preparedGraph = g, preparedRuntime, preparedEng
                     Finished k (Failed failure) -> logDebug logger (describe k ++ " failed: " ++ show failure)
                     Finished _ _ -> return ()
                 }
-        describe k = maybe (toFilePath k) edgeDescription (lookupAction engine k)
+        describe k = maybe (graphPath k) edgeDescription (lookupAction engine k)
     (result, db') <- build config (edgeRules rt) engine db targets
     outcomes <- traverse (either (fmap Left . withLogTail) (pure . Right)) (unitOutcomes rt g result)
     return (outcomes, db')
@@ -713,10 +723,10 @@ unitOutcomes rt g result =
 
     direct e f = case f of
         ActionFailed ex -> Just (phase e ex)
-        OutputNotWritten p -> Just (GracefulFailure (edgeDescription e ++ " did not write " ++ toFilePath p))
-        MissingInput p -> Just (GracefulFailure (edgeDescription e ++ " reads " ++ toFilePath p ++ ", which does not exist"))
-        Cycle ks -> Just (GracefulFailure ("the action graph has a cycle through the edges a discovery added: " ++ unwords (map toFilePath ks)))
-        UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ toFilePath k))
+        OutputNotWritten p -> Just (GracefulFailure (edgeDescription e ++ " did not write " ++ graphPath p))
+        MissingInput p -> Just (GracefulFailure (edgeDescription e ++ " reads " ++ graphPath p ++ ", which does not exist"))
+        Cycle ks -> Just (GracefulFailure ("the action graph has a cycle through the edges a discovery added: " ++ unwords (map graphPath ks)))
+        UnknownKey k -> Just (GracefulFailure ("no edge produces " ++ graphPath k))
         Interrupted -> Just (GracefulFailure "interrupted")
         Upstream _ -> Nothing
         Stopped -> Nothing
@@ -795,7 +805,7 @@ showReason root reason = case reason of
     OutputChanged p -> rel p ++ " changed"
     InputMissing p -> rel p ++ " does not exist"
   where
-    rel = relativePath root . toFilePath
+    rel = relativePath root . graphPath
 
 ------------------------------------------------------------------------------
 -- Build outcomes: what building the plan's units came to, the outcome of

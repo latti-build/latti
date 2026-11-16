@@ -76,7 +76,7 @@ import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, path
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
-import Latti.Path (RelPath, Rooted (..), dropSegments, isPlain, relPath, renderRelPath, resolve, segments)
+import Latti.Path (RelPath, Rooted (..), dropSegments, fromFilePath, isPlain, relPath, renderRelPath, resolve, segments, toFilePath)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
@@ -127,6 +127,7 @@ import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import Data.Traversable (for)
 import System.Directory (doesFileExist)
+import System.OsPath (OsPath, OsString)
 import System.FilePath (dropTrailingPathSeparator, hasTrailingPathSeparator, isAbsolute, joinPath, normalise, pathSeparator, splitDirectories, takeDirectory, takeFileName, (<.>), (</>))
 import System.IO (stderr)
 import Text.PrettyPrint (render)
@@ -357,6 +358,9 @@ data Root
 -- | Where each root is, absolute, and the root of each such directory.
 data Roots = Roots
     { rootsLayout :: Map Root FilePath
+    , rootsPaths :: Map Root OsPath
+    -- ^ The layout as paths, which a rooted path resolves against: each
+    -- directory is made one once, not once for every path below it.
     , rootsByDirectory :: Directories
     , rootsUnder :: [(FilePath, Directories)]
     -- ^ The build directory and the project, the deeper first: each as
@@ -370,7 +374,7 @@ data Roots = Roots
 -- root at this directory, if any, and the directories below it. Every
 -- path of the graph is rooted, so a path is looked up a segment at a
 -- time, once, rather than by each of its prefixes in turn.
-data Directories = Directories (Maybe Root) (Map FilePath Directories)
+data Directories = Directories (Maybe Root) (Map OsString Directories)
 
 -- | The roots at these directories. Where two share a directory (a
 -- package at the project root), the earlier is the directory's root. A
@@ -380,6 +384,7 @@ rootsFrom :: [(Root, FilePath)] -> Roots
 rootsFrom dirs =
     Roots
         { rootsLayout = layout
+        , rootsPaths = Map.map fromFilePath layout
         , rootsByDirectory = trie
         , rootsUnder =
             sortOn
@@ -388,12 +393,12 @@ rootsFrom dirs =
                 | root <- [BuildDir, Project]
                 , Just dir <- [Map.lookup root layout]
                 , not (hasTrailingPathSeparator dir)
-                , Just below <- [descend trie (splitDirectories dir)]
+                , Just below <- [descend trie (directorySegments dir)]
                 ]
         }
   where
     layout = Map.fromList [(root, directory dir) | (root, dir) <- dirs]
-    trie = foldl (\t (root, dir) -> insert root (splitDirectories (directory dir)) t) (Directories Nothing Map.empty) dirs
+    trie = foldl (\t (root, dir) -> insert root (directorySegments (directory dir)) t) (Directories Nothing Map.empty) dirs
     descend d segs = case segs of
         [] -> Just d
         seg : rest | Directories _ below <- d -> Map.lookup seg below >>= \d' -> descend d' rest
@@ -401,6 +406,10 @@ rootsFrom dirs =
     insert root segs (Directories here below) = case segs of
         [] -> Directories (Just (fromMaybe root here)) below
         seg : rest -> Directories here (Map.insert seg (insert root rest (Map.findWithDefault (Directories Nothing Map.empty) seg below)) below)
+
+-- | The segments of a directory as the trie keys them.
+directorySegments :: FilePath -> [OsString]
+directorySegments = map fromFilePath . splitDirectories
 
 -- | Each root and its directory.
 rootDirectories :: Roots -> [(Root, FilePath)]
@@ -412,9 +421,15 @@ rootLayout Roots{rootsLayout} root = case root of
     Unrooted path -> path
     _ -> fromMaybe (error ("rootLayout: no directory for " ++ show root)) (Map.lookup root rootsLayout)
 
+-- | Where a root is, as a path.
+rootPath :: Roots -> Root -> OsPath
+rootPath Roots{rootsPaths} root = case root of
+    Unrooted path -> fromFilePath path
+    _ -> fromMaybe (error ("rootPath: no directory for " ++ show root)) (Map.lookup root rootsPaths)
+
 -- | Where the graph's roots are.
-graphLayout :: Graph p -> Root -> FilePath
-graphLayout = rootLayout . graphRoots
+graphLayout :: Graph p -> Root -> OsPath
+graphLayout = rootPath . graphRoots
 
 -- | An absolute path under the deepest root it lies under, without
 -- climbing; the whole path, 'Unrooted' and normalised, under none.
@@ -441,14 +456,14 @@ rootIn Roots{rootsByDirectory = Directories _ top, rootsUnder} path
     -- of the path below it.
     under below segs found = case segs of
         seg : rest
-            | Just (Directories here below') <- Map.lookup seg below ->
+            | Just (Directories here below') <- Map.lookup (fromFilePath seg) below ->
                 under below' rest (maybe found (\root -> (root, rest) : found) here)
         _ -> found
 
 -- | The directory of the trie at an absolute directory, if any root is
 -- at it or below it.
 directoryAt :: Roots -> FilePath -> Maybe Directories
-directoryAt Roots{rootsByDirectory} dir = go rootsByDirectory (splitDirectories (dropTrailingPathSeparator (normalise dir)))
+directoryAt Roots{rootsByDirectory} dir = go rootsByDirectory (directorySegments (dropTrailingPathSeparator (normalise dir)))
   where
     go d [] = Just d
     go (Directories _ below) (seg : rest) = Map.lookup seg below >>= \d -> go d rest
@@ -917,7 +932,7 @@ withInstallDirTemplates f lbi =
 
 -- | Where a path of a unit's analysis is.
 unitLayout :: Context -> G.Layout Root
-unitLayout = rootLayout . ctxRoots
+unitLayout = rootPath . ctxRoots
 
 -- | A path the inherited code names, rooted where it enters.
 rootAt :: Context -> FilePath -> Rooted Root
@@ -951,7 +966,7 @@ stepFilePath :: Context -> FilePath -> FilePath
 stepFilePath ctx@Context{ctxUnitPrefix, ctxSourcePrefix} path
     | Just rest <- stripPrefix ctxUnitPrefix path, isPlain rest = path
     | Just prefix <- ctxSourcePrefix, isPlain path = prefix ++ path
-    | otherwise = resolve (unitLayout ctx) (rootStepPath ctx path)
+    | otherwise = toFilePath (resolve (unitLayout ctx) (rootStepPath ctx path))
 
 -- | A unit's analysis: the constructor, with what the unit declared so
 -- far by path, since the inherited steps name what they read by path.
@@ -985,7 +1000,7 @@ runUnitAnalysis ctx configure analysis =
             , edgeOrderOnly = map resolved nodeOrderOnly
             , edgeDyndep = fmap resolved nodeDyndep
             }
-    resolved = resolve layout
+    resolved = toFilePath . resolve layout
 
 -- | Declare an output at each path.
 declarePaths :: [Rooted Root] -> UnitAnalysis [G.Output Root]
@@ -1003,7 +1018,7 @@ artifactAt ctx path = do
         Just o -> return (G.output o)
         Nothing
             | Just wrote <- declaredConfigure d
-            , resolve (unitLayout ctx) path `isUnder` ctxUnitDir ctx -> do
+            , toFilePath (resolve (unitLayout ctx) path) `isUnder` ctxUnitDir ctx -> do
                 o <- lift (G.declare path)
                 put d{declaredOutputs = Map.insert path o (declaredOutputs d), declaredConfigure = Just (o : wrote)}
                 return (G.output o)
@@ -1174,7 +1189,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxImplicit, ctxOrderOnly, ctxPlatf
     -- export holds no absolute path.
     shortName :: FilePath -> String
     shortName p = case cabalPath p of
-        Rooted Sources{} rel -> renderRelPath rel
+        Rooted Sources{} rel -> toFilePath (renderRelPath rel)
         _ -> takeFileName (r p)
     wayName w = case w of
         StaticWay -> "static"

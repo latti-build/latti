@@ -21,7 +21,11 @@ import Latti.Engine.Digest
 import Latti.Engine.Path (Path)
 import Latti.Engine.Trace
 
--- | Why an action has to run. The first difference found, for the report.
+-- | Why an action has to run. The first difference found, for the report:
+-- where several paths differ, the least of them in the order of 'Path's
+-- ("Latti.Engine.Path"), which is the platform's. Any of them is a true
+-- reason, and the engine names one; which one may differ between
+-- platforms.
 data Reason
     = -- | No trace at all.
       NeverBuilt

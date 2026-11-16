@@ -25,14 +25,17 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Traversable (for)
 import Latti.Engine.Task
-import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory.OsPath (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.File.OsPath qualified as File
+import System.OsPath (OsPath, decodeUtf, unsafeEncodeUtf, (</>))
 
 -------------------------------------------------------------------------------
 -- The toy
 -------------------------------------------------------------------------------
 
+-- | The keys name files as the project file writes them, relative to the
+-- root and with @/@: text, made a path where an input reads it.
 data Key a where
     -- | A file's contents.
     File :: FilePath -> Key (Maybe B8.ByteString)
@@ -56,7 +59,7 @@ data Key a where
 -- | How often each input was read.
 type Reads = IORef (Map String Int)
 
-tasks :: FilePath -> Reads -> Tasks Key
+tasks :: OsPath -> Reads -> Tasks Key
 tasks root readCounts = Tasks{keyName = KeyName . name, keyDefinition = definition}
   where
     name :: Key a -> String
@@ -74,15 +77,15 @@ tasks root readCounts = Tasks{keyName = KeyName . name, keyDefinition = definiti
 
     definition :: Key a -> Definition Key a
     definition k = case k of
-        File path -> Input (counted k >> readFileIfExists (root </> path))
-        Listing path -> Input (counted k >> listDirectoryIfExists (root </> path))
+        File path -> Input (counted k >> readFileIfExists (root </> unsafeEncodeUtf path))
+        Listing path -> Input (counted k >> (listDirectoryIfExists (root </> unsafeEncodeUtf path) >>= traverse (traverse decodeUtf)))
         Project -> Computed $ compute (need (File "project")) (maybe [] (lines . B8.unpack))
         -- Two rounds: the listing names the file.
         Package dir -> Computed $
             needing (need (Listing dir)) $ \case
                 Nothing -> done (Left "no such directory")
                 Just entries -> case filter (".pkg" `isSuffixOf`) entries of
-                    [file] -> compute (need (File (dir </> file))) (maybe (Left "gone") (Right . B8.unpack))
+                    [file] -> compute (need (File (dir ++ "/" ++ file))) (maybe (Left "gone") (Right . B8.unpack))
                     _ -> done (Left "not one package file")
         -- Two rounds: the project names the packages.
         Workspace -> Computed $
@@ -104,15 +107,16 @@ tasks root readCounts = Tasks{keyName = KeyName . name, keyDefinition = definiti
 main :: IO ()
 main = do
     tmp <- getTemporaryDirectory
-    let root = tmp </> "latti-engine-task-test"
+    let root = tmp </> unsafeEncodeUtf "latti-engine-task-test"
+        file path = File.writeFile' (root </> unsafeEncodeUtf path) . B8.pack
     _ <- try (removeDirectoryRecursive root) :: IO (Either IOError ())
     createDirectory root
-    writeFile (root </> "project") "one\ntwo\nmissing\n"
-    createDirectory (root </> "one")
-    writeFile (root </> "one" </> "one.pkg") "the first"
-    createDirectory (root </> "two")
-    writeFile (root </> "two" </> "a.pkg") "a"
-    writeFile (root </> "two" </> "b.pkg") "b"
+    file "project" "one\ntwo\nmissing\n"
+    createDirectory (root </> unsafeEncodeUtf "one")
+    file "one/one.pkg" "the first"
+    createDirectory (root </> unsafeEncodeUtf "two")
+    file "two/a.pkg" "a"
+    file "two/b.pkg" "b"
     results <- sequence [values root, shared root, failures root]
     removeDirectoryRecursive root
     let failed = length (filter not results)
@@ -127,7 +131,7 @@ checkAll label cs =
 
 -- | The workspace, what its task needs before it runs, and what each
 -- task fetched, round by round.
-values :: FilePath -> IO Bool
+values :: OsPath -> IO Bool
 values root = do
     readCounts <- newIORef Map.empty
     let ts = tasks root readCounts
@@ -157,7 +161,7 @@ values root = do
 
 -- | A key is computed once in a session, whoever asks and however many
 -- at once.
-shared :: FilePath -> IO Bool
+shared :: OsPath -> IO Bool
 shared root = do
     readCounts <- newIORef Map.empty
     session <- newSession (tasks root readCounts)
@@ -172,7 +176,7 @@ shared root = do
         ]
 
 -- | What goes wrong is said, to everyone who asked.
-failures :: FilePath -> IO Bool
+failures :: OsPath -> IO Bool
 failures root = do
     readCounts <- newIORef Map.empty
     session <- newSession (tasks root readCounts)

@@ -36,14 +36,14 @@ module Latti.Engine.Trace (
 
 import Codec.Serialise (Serialise, deserialiseOrFail, serialise)
 import Control.Exception (IOException, try)
-import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
 import GHC.Generics (Generic)
-import System.Directory (doesFileExist, renameFile)
-import System.FilePath ((<.>))
+import System.Directory.OsPath (doesFileExist, renameFile)
+import qualified System.File.OsPath as File
+import System.OsPath (OsPath, unsafeEncodeUtf, (<.>))
 
 import Latti.Engine.Digest
 import Latti.Engine.Path (Path)
@@ -107,7 +107,7 @@ databaseFormat = 3
 -- | Read the database. A missing file is an empty database; a file that
 -- does not decode, or decodes to another format, is 'Left', and the caller
 -- may go on with an empty one.
-loadDatabase :: (Ord k, Serialise k) => FilePath -> IO (Either String (Database k))
+loadDatabase :: (Ord k, Serialise k) => OsPath -> IO (Either String (Database k))
 loadDatabase path = do
     exists <- doesFileExist path
     if not exists
@@ -117,7 +117,7 @@ loadDatabase path = do
             -- asking for the end of the file, so a lazy read would leave the
             -- file open until a collection, and on Windows 'saveDatabase'
             -- cannot rename over an open file.
-            r <- try (LBS.fromStrict <$> BS.readFile path)
+            r <- try (LBS.fromStrict <$> File.readFile' path)
             case r of
                 Left (e :: IOException) -> return (Left (show e))
                 Right bytes -> case deserialiseOrFail bytes of
@@ -128,8 +128,8 @@ loadDatabase path = do
 
 -- | Write the database, to a temporary name first and then over the old
 -- one, so that an interrupted write leaves the old database in place.
-saveDatabase :: (Ord k, Serialise k) => FilePath -> Database k -> IO ()
+saveDatabase :: (Ord k, Serialise k) => OsPath -> Database k -> IO ()
 saveDatabase path db = do
-    let tmp = path <.> "tmp"
-    LBS.writeFile tmp (serialise (databaseFormat, db))
+    let tmp = path <.> unsafeEncodeUtf "tmp"
+    File.writeFile tmp (serialise (databaseFormat, db))
     renameFile tmp path
