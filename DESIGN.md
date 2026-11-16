@@ -1452,9 +1452,10 @@ says what the `latti` package does instead.
 
 **Partial.** A unit offers its dependents three things, each with its
 own producer, and a dependent's node reads the ones it uses. Built: the
-record written before the unit's build, and the stamp node. Missing:
-every reader but a unit's own register node, which read the record and
-the stamp of every unit of the closure (§17).
+record written before the unit's build, the stamp node, and the closure
+node (below). Missing: what each reader takes, which is the closure
+node's outputs and the stamp of every unit of the closure for all of
+them (§17).
 
 | what | written by | read by |
 |---|---|---|
@@ -1520,15 +1521,16 @@ dependent's modules then wait for the archive, the shared library and
 the registration of a unit whose interfaces they could already read,
 and a workspace's module graphs are extracted one unit after another.
 
-**Planned. A component's closure is one node.** What a node takes of
+**Implemented. A component's closure is one node.** What a node takes of
 the closure is the same for every node of a component: a `-package-db`
 for each unit of the closure, a `-package-id` for each direct
 dependency, and the closure's records as inputs. One *closure* node per
 component reads those records and writes a response file of the
 arguments and a stamp of the records' digests. The component's module
-graph, compiles and links pass the file as an `@file` of its own, beside
-the response file of their other arguments, and read the node's two
-outputs in place of the records. A graph with a compile node per module
+graph, compiles and links pass the file as an `@file` of its own, before
+the response file of their other arguments, which may add a package db
+to the stack it holds, and read the node's two outputs in place of the
+records. A graph with a compile node per module
 (§10) then grows with the modules plus the closures, not with their
 product, and it is the graph a no-op run reads (below). Buck2 shares
 such sets between targets as transitive sets, projected into each
@@ -1874,11 +1876,11 @@ Per component, in the package's component order:
   between machines; a package testing `MIN_TOOL_VERSION_gcc` fails to
   preprocess under Lattice, which no package in latti's closure does, and how many on
   Hackage do is not measured.
-- *closure*: **Planned.** Write the response file of the closure's
-  `-package-db` and `-package-id` arguments, and a stamp of the
-  closure's records. Reads the records; the component's module graph,
-  compiles and links read its two outputs in their place (above, "What a
-  dependent reads of a unit"; §17).
+- *closure*: write the response file of the closure's `-package-db` and
+  `-package-id` arguments, and a stamp of the closure's records. Reads
+  the records; the component's module graph, compiles and links read its
+  two outputs in their place (above, "What a dependent reads of a
+  unit").
 - *preprocess*: per module, and the main file, whose source is a `.hsc`,
   `.chs`, `.x`, `.y`, `.ly` or `.cpphs` file: `hsc2hs` (the C compiler as
   `--cc` and `--ld`, the include and library directories, libraries and
@@ -3781,9 +3783,8 @@ and `latti/README.md` lists every difference from cabal-install.
   order").
 - **A dependent reads every unit of its closure whole** (§8, "What a
   dependent reads of a unit"). A dependent's module graph, compiles and
-  links read the record and the stamp of every unit of the closure, each
-  named on the edge, with the closure's `-package-db` and `-package-id`
-  arguments in the edge's own response file; there is no closure node.
+  links read, with the closure node's outputs, the stamp of every unit
+  of the closure, each named on the edge.
   So a unit's module graph is extracted after its dependencies are
   built, and a dependent waits for the archive, the shared library and
   the installs of a unit whose interfaces are written. A Configure

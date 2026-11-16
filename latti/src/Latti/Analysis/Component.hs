@@ -35,7 +35,7 @@ import qualified Latti.Analysis.GhcStep as Ghc
 import Latti.Analysis.Link (linkSteps, runtimePaths)
 import Latti.Analysis.Sources
 import Latti.Analysis.UnitOptions
-import Latti.Cmd (outputArg, pathArg, textArg)
+import Latti.Cmd (Arg, inputArg, outputArg, pathArg, textArg)
 import Latti.Plugin (pluginModule, pluginPackage)
 
 import Distribution.PackageDescription as PD
@@ -48,7 +48,7 @@ import Distribution.Simple.Flag (Flag, fromFlagOrDefault, pattern Flag, pattern 
 import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, objectFilePath, withDynFLib)
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
-import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs)
+import Distribution.Simple.Program.GHC (GhcDynLinkMode (..), GhcMode (..), GhcOptions (..), ghcArgs, ghcArgsWith, ghcClosureArgs, ghcReadsResponseFiles)
 import Distribution.Types.ComponentLocalBuildInfo (componentIsIndefinite)
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.ParStrat (ParStrat)
@@ -167,8 +167,28 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
             _ : _ -> discovery
             [] -> Nothing
 
-        -- The module graph's files, in the component's build directory.
+        -- The component's closure (DESIGN.md §8): what its GHC actions
+        -- are told of the units it depends on, in a response file of
+        -- its own, which each passes in place of the arguments. A
+        -- compiler that reads no response file is given the arguments.
         componentDir = path buildTargetDir
+        closureFile = componentDir FilePath.</> "closure.rsp"
+        closureArgs = fmap ghcClosureArgs (firstOptions (compile ++ extras ++ link))
+        closure =
+            [ Closure{closureFile = closureFile, closureStamp = componentDir FilePath.</> "closure.stamp", closureArguments = args}
+            | ghcReadsResponseFiles (optCompiler unitOpts)
+            , Just args <- [closureArgs]
+            ]
+        -- A GHC action's arguments, with the closure's file where the
+        -- closure's arguments go, when they are the component's.
+        ghcCommand :: GhcOptions -> [Arg FilePath]
+        ghcCommand opts = case closure of
+            Closure{closureArguments} : _
+                | ghcClosureArgs opts == closureArguments ->
+                    ghcArgsWith [textArg "@" <> inputArg closureFile] (optCompiler unitOpts) (optPlatform unitOpts) opts
+            _ -> ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts
+
+        -- The module graph's files, in the component's build directory.
         makefile = componentDir FilePath.</> "modules.make"
         moduleJson = componentDir FilePath.</> "modules.json"
         dyndepFile = componentDir FilePath.</> "modules.dyndep"
@@ -183,7 +203,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
         depend =
             [ Depend
                 { dependCommand =
-                    ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) (dependOptions opts)
+                    ghcCommand (dependOptions opts)
                         ++ concat
                             [ [textArg "-package-db", pathArg db, textArg "-plugin-package", textArg pluginPackage, textArg "--frontend", textArg pluginModule, textArg "-ffrontend-opt", outputArg moduleJson]
                             | Just (db, _) <- [discoveryPlugin]
@@ -226,7 +246,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
                     { compileWays = ways
                     , compileModules = modules
                     , compileCommand =
-                        ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts
+                        ghcCommand opts
                             ++ concat [[textArg "-ddump-hi", textArg "-ddump-to-file", textArg "-dumpdir", pathArg dumpDirectory] | Dumps{dumpDirectory} <- dumps]
                     , compileOutputs = compileOutputsOf ways modules opts
                     , compileDumps = case dumps of
@@ -262,7 +282,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
                  in CompileExtra
                         { extraSource = path src
                         , extraWay = way
-                        , extraCommand = ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts'
+                        , extraCommand = ghcCommand opts'
                         , extraObject = path obj
                         , extraDepfile = fmap path written
                         , extraReadsTree = readsTree
@@ -274,7 +294,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
             Ghc.Link{Ghc.linkWay = way, Ghc.linkOptions = opts} ->
                 Link
                     { linkWay = way
-                    , linkCommand = ghcArgs (optCompiler unitOpts) (optPlatform unitOpts) opts
+                    , linkCommand = ghcCommand opts
                     , linkInputs = map path (fromNubListR (ghcOptInputFiles opts))
                     , linkOutput = case ghcOptOutputFile opts of
                         Flag out -> path out
@@ -288,7 +308,8 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
 
     let steps =
             concat
-                [ depend
+                [ closure
+                , depend
                 , [Autogen{autogenFiles = [(file, path autogenDir FilePath.</> autogenFileName file, contents) | (file, contents) <- generated]}]
                 , preprocess
                 , map (strip . ghcStep) (compile ++ extras ++ link)
@@ -301,6 +322,18 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
     -- directory, or absolute.
     path :: SymbolicPath Pkg to -> FilePath
     path = getSymbolicPath
+
+    -- The options of the first GHC action among the steps.
+    firstOptions :: [Ghc.GhcStep] -> Maybe GhcOptions
+    firstOptions steps =
+        case [opts | step <- steps, opts <- stepOptions step] of
+            opts : _ -> Just opts
+            [] -> Nothing
+    stepOptions step = case step of
+        Ghc.Compile{Ghc.compileOptions = opts} -> [opts]
+        Ghc.CompileExtra{Ghc.extraOptions = opts} -> [opts]
+        Ghc.Link{Ghc.linkOptions = opts} -> [opts]
+        _ -> []
     autogenDir = autogenComponentModulesDir lbi clbi
 
     -- A compile's objects and interfaces per way, or its interfaces

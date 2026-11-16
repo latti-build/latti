@@ -1,0 +1,11 @@
+-no-user-package-db
+-package-db
+../../build/hashable-1.5.1.0-f11b47b834a5b4a9/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+hashable-1.5.1.0-f11b47b834a5b4a9
+-package-id
+template-haskell-2.23.0.0-41f7

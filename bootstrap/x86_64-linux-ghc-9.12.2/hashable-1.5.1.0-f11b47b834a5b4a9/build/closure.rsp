@@ -1,0 +1,15 @@
+-no-user-package-db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+bytestring-0.12.2.0-3523
+-package-id
+containers-0.7-40d4
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+filepath-1.5.4.0-04d4
+-package-id
+os-string-2.0.7-6e72
+-package-id
+text-2.1.2-255a

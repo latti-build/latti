@@ -1,0 +1,13 @@
+-no-user-package-db
+-package-db
+../../build/th-compat-0.1.7-22eaee7429312ecc/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+parsec-3.1.18.0-f2be
+-package-id
+template-haskell-2.23.0.0-41f7
+-package-id
+th-compat-0.1.7-22eaee7429312ecc

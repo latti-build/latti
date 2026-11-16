@@ -1,0 +1,11 @@
+-no-user-package-db
+-package-db
+../.latti/build/latti-parsing-0.1.0.0-df8044bd2160dc79/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+bytestring-0.12.2.0-3523
+-package-id
+containers-0.7-40d4
+-package-id
+latti-parsing-0.1.0.0-df8044bd2160dc79

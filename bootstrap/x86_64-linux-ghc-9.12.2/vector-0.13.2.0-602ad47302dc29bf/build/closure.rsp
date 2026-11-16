@@ -1,0 +1,13 @@
+-no-user-package-db
+-package-db
+../../build/primitive-0.9.1.0-7101d8a06a75c9ba/package.db
+-package-db
+../../build/vector-stream-0.1.0.1-46c54d28bbafa284/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+primitive-0.9.1.0-7101d8a06a75c9ba
+-package-id
+vector-stream-0.1.0.1-46c54d28bbafa284

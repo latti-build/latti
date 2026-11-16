@@ -1,0 +1,5 @@
+-no-user-package-db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+template-haskell-2.23.0.0-41f7

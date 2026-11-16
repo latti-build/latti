@@ -62,7 +62,7 @@ import Latti.Logger (Logger, Status (..), logDebug, logStatus, logStatusBecause,
 import Latti.Console (Console, closeWindow, consoleEnv, openWindow, printAbove, suspended, windowLine)
 import Latti.Process (Lines (..), Stdio, detached, piped, runProcess, terminal, withBuildLog, withLogFile)
 import Lipstick (ColorProfile (NoTTY), envProfile)
-import Latti.ResponseFile (withResponseFile)
+import Latti.ResponseFile (escapeResponseFileArg, withResponseFile)
 import Latti.Tarball (extractTarGzFile)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
@@ -290,6 +290,8 @@ edgeCommandDigest Edge{edgeCommands, edgeOutputs, edgeImplicitOutputs, edgeDisco
         RemoveTree dir -> tag 6 <> path dir
         Touch file -> tag 7 <> path file
         Stamp file -> tag 8 <> path file
+        ResponseFile{responseFileTo, responseFileDirectory, responseFileArguments} ->
+            tag 12 <> path responseFileTo <> path responseFileDirectory <> list arg responseFileArguments
         Fetch{fetchUrl, fetchSha256, fetchTo} -> tag 9 <> str fetchUrl <> optional str fetchSha256 <> path fetchTo
         Unpack{unpackTarball, unpackInto, unpackExclude} -> tag 10 <> path unpackTarball <> path unpackInto <> optional str unpackExclude
         MakefileDyndep{dyndepMakefile, dyndepDirectory, dyndepTargets, dyndepTo, dyndepDepfile} ->
@@ -507,6 +509,10 @@ runCommand logger stdio rt@Runtime{rtRoot, rtLive} key e cmd = case cmd of
         digests <- mapM (\f -> (\d -> digestHex d ++ " " ++ f) <$> (hashFile =<< fromFilePath f)) inputs
         createDirectoryIfMissing True (takeDirectory path)
         writeFileAtomic path (toUTF8LBS (unlines digests))
+    ResponseFile{responseFileTo, responseFileDirectory, responseFileArguments} -> do
+        createDirectoryIfMissing True (takeDirectory responseFileTo)
+        writeFileAtomic responseFileTo . toUTF8LBS . unlines $
+            map (escapeResponseFileArg . renderArg (spellPath rtRoot responseFileDirectory)) responseFileArguments
     Fetch{} -> notRun "fetch"
     Unpack{} -> notRun "unpack"
     MakefileDyndep{..} -> do

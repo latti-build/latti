@@ -103,6 +103,12 @@ commandToJ c = case c of
     RemoveTree path -> J.object ["remove-tree" J..= J.String path]
     Touch path -> J.object ["touch" J..= J.String path]
     Stamp path -> J.object ["stamp" J..= J.String path]
+    ResponseFile{..} ->
+        J.object
+            [ "response-file" J..= J.String responseFileTo
+            , "directory" J..= J.String responseFileDirectory
+            , "arguments" J..= map (J.String . renderArg id) responseFileArguments
+            ]
     Fetch{..} -> J.object ["fetch" J..= J.String fetchUrl, "sha256" J..= fmap J.String fetchSha256, "to" J..= J.String fetchTo]
     Unpack{..} -> J.object ["unpack" J..= J.String unpackTarball, "into" J..= J.String unpackInto, "exclude" J..= fmap J.String unpackExclude]
     MakefileDyndep{..} ->

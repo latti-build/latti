@@ -1,0 +1,5 @@
+-no-user-package-db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+ghc-prim-0.13.0-ca1e

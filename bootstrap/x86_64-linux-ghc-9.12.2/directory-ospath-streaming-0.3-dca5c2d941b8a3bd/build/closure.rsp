@@ -1,0 +1,15 @@
+-no-user-package-db
+-package-db
+../../build/atomic-counter-0.1.2.4-fded0a66301dd09e/package.db
+-package-id
+atomic-counter-0.1.2.4-fded0a66301dd09e
+-package-id
+base-4.21.0.0-5b43
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+filepath-1.5.4.0-04d4
+-package-id
+os-string-2.0.7-6e72
+-package-id
+unix-2.8.6.0-402c

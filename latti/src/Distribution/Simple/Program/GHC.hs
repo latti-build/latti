@@ -18,6 +18,9 @@ module Distribution.Simple.Program.GHC
   , GhcProfAuto (..)
   , renderGhcOptions
   , ghcArgs
+  , ghcArgsWith
+  , ghcClosureArgs
+  , ghcReadsResponseFiles
   , splitRTSArgs
   , splitRTSArgsBy
   , normaliseGhcArgs
@@ -676,7 +679,34 @@ renderGhcOptions comp platform opts = map (renderArg id) (ghcArgs comp platform 
 -- tagged as inputs and the output file as an output. 'renderGhcOptions'
 -- is what Cabal rendered: these, spelled as they are.
 ghcArgs :: Compiler -> Platform -> GhcOptions -> [Arg FilePath]
-ghcArgs comp _platform@(Platform _arch os) opts
+ghcArgs comp platform opts = ghcArgsWith (ghcClosureArgs opts) comp platform opts
+
+-- | What an invocation is told of the units it depends on: its package
+-- db stack, and a @-package-id@ for each unit it sees. It is the same
+-- for every invocation of a component (DESIGN.md §8, "A component's
+-- closure is one node").
+ghcClosureArgs :: GhcOptions -> [Arg FilePath]
+ghcClosureArgs opts =
+  packageDbArgs (interpretPackageDBStack Nothing (ghcOptPackageDBs opts))
+    ++ concat
+      [ [textArg "-package-id", textArg (prettyShow ipkgid ++ space (prettyShow rns))]
+      | (ipkgid, rns) <- fromNubListR (ghcOptPackages opts)
+      ]
+  where
+    space "" = ""
+    space xs = ' ' : xs
+
+-- | Whether the compiler takes its arguments from a response file, as
+-- Cabal decides it.
+ghcReadsResponseFiles :: Compiler -> Bool
+ghcReadsResponseFiles comp = case compilerCompatVersion GHC comp of
+  Just version -> version >= mkVersion [9, 4]
+  Nothing -> False
+
+-- | 'ghcArgs' with these arguments where 'ghcClosureArgs' go: the
+-- response file that holds them, for one.
+ghcArgsWith :: [Arg FilePath] -> Compiler -> Platform -> GhcOptions -> [Arg FilePath]
+ghcArgsWith closure comp _platform@(Platform _arch os) opts
   | compilerFlavor comp `notElem` [GHC, GHCJS] =
       error $
         "Distribution.Simple.Program.GHC.renderGhcOptions: "
@@ -862,13 +892,7 @@ ghcArgs comp _platform@(Platform _arch os) opts
         , [t "-hide-all-packages" | flagBool ghcOptHideAllPackages]
         , [t "-Wmissing-home-modules" | flagBool ghcOptWarnMissingHomeModules]
         , [t "-no-auto-link-packages" | flagBool ghcOptNoAutoLinkPackages]
-        , packageDbArgs (interpretPackageDBStack Nothing (ghcOptPackageDBs opts))
-        , concat $
-            let space "" = ""
-                space xs = ' ' : xs
-             in [ [t "-package-id", t (prettyShow ipkgid ++ space (prettyShow rns))]
-                | (ipkgid, rns) <- flags ghcOptPackages
-                ]
+        , closure
         , ----------------------------
           -- Language and extensions
 

@@ -76,7 +76,8 @@ import Latti.Analysis.Autogen (generatedFiles, generatedModules)
 import Latti.Analysis.Component (Discovery (..), componentActions)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
 import Latti.Analysis.UnitOptions (UnitOptions (..), unitOptions)
-import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, textArg)
+import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, pieces, textArg)
+import qualified Latti.Cmd as Cmd
 import Latti.ConcretePlan
 import Latti.Invocation (EnvValue (..))
 import Latti.Logger (Logger)
@@ -102,7 +103,7 @@ import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (ghcArgs, splitRTSArgsBy)
+import Distribution.Simple.Program.GHC (ghcArgs, ghcReadsResponseFiles, splitRTSArgsBy)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -116,7 +117,6 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.LogProgress (runLogProgress)
 import Distribution.Utils.Path hiding ((<.>), (</>))
 import qualified Distribution.Utils.Path as Path
-import Distribution.Version (mkVersion)
 import Network.URI (uriToString)
 
 import Control.Monad (foldM, guard, void, when)
@@ -124,7 +124,7 @@ import Control.Monad.State.Strict (StateT, evalStateT, get, gets, modify', put)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import qualified Data.ByteString.Lazy as LBS
-import Data.List (dropWhileEnd, isPrefixOf, sortOn, stripPrefix)
+import Data.List (dropWhileEnd, isPrefixOf, partition, sortOn, stripPrefix)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList)
@@ -281,6 +281,14 @@ data Command p
       -- build@ writes their digests into it, since the engine compares
       -- contents; the export touches it, since Ninja compares times.
       Stamp p
+    | -- | Write a response file of these arguments, for programs that
+      -- run in the directory: an argument's path is spelled from it, as
+      -- it would be on their command lines.
+      ResponseFile
+        { responseFileTo :: p
+        , responseFileDirectory :: p
+        , responseFileArguments :: [Arg p]
+        }
     | -- | Download the URL to the file, which exists afterwards only if
       -- its SHA-256 is the one given.
       Fetch
@@ -602,10 +610,9 @@ unitsGraph logger root dist env settings plan builds = do
 data Provided = Provided
     { providedDirectory :: FilePath
     -- ^ The unit's directory.
-    , providedDb :: Maybe (Rooted Root, [Rooted Root])
-    -- ^ Its package db, and what a dependent reads of the unit through
-    -- it: the cache, which is its record, and the unit's stamp
-    -- ('unitStamp').
+    , providedRegistered :: Maybe Registered
+    -- ^ What a dependent reads of it as a unit of its closure, when it
+    -- registers.
     , providedLinked :: [Rooted Root]
     -- ^ What it links: an executable another unit runs as a build tool
     -- among them.
@@ -618,17 +625,26 @@ data Provided = Provided
     -- ('G.undeclared').
     }
 
+-- | What a dependent reads of a unit that registers (DESIGN.md §8, "What
+-- a dependent reads of a unit").
+data Registered = Registered
+    { registeredDb :: !(Rooted Root)
+    -- ^ The unit's package db.
+    , registeredRecord :: !(Rooted Root)
+    -- ^ The db's cache, which is the unit's record as GHC reads it:
+    -- written before the unit's build.
+    , registeredStamp :: !(Rooted Root)
+    -- ^ The unit's stamp ('unitStamp'): the unit whole.
+    }
+
 -- | What a unit provides, from the artifacts its actions wrote, and
 -- evaluated: it outlives the unit's analysis, and a list left
 -- unevaluated would keep the whole of the analysis's state with it, for
 -- every unit of the plan.
-unitProvides :: FilePath -> Maybe (Rooted Root, [G.Artifact Root]) -> [G.Artifact Root] -> [G.Artifact Root] -> Bool -> Provided
-unitProvides directory db linked copied bySetup =
-    db' `seq` each linked' `seq` each copied' `seq` Provided{providedDirectory = directory, providedDb = db', providedLinked = linked', providedData = copied', providedBySetup = bySetup}
+unitProvides :: FilePath -> Maybe Registered -> [G.Artifact Root] -> [G.Artifact Root] -> Bool -> Provided
+unitProvides directory registered' linked copied bySetup =
+    registered' `seq` each linked' `seq` each copied' `seq` Provided{providedDirectory = directory, providedRegistered = registered', providedLinked = linked', providedData = copied', providedBySetup = bySetup}
   where
-    db' = case db of
-        Just (path, artifacts) -> let files = map G.artifactPath artifacts in path `seq` each files `seq` Just (path, files)
-        Nothing -> Nothing
     linked' = map G.artifactPath linked
     copied' = map G.artifactPath copied
     each = foldr seq ()
@@ -639,17 +655,18 @@ data Done = Done
     , doneByPath :: Set.Set (Rooted Root)
     -- ^ Every file they provide, and the plugin's: for a path a step
     -- holds.
-    , doneDbs :: Map (Rooted Root) [Rooted Root]
-    -- ^ What a dependent reads of each package db they register into.
+    , doneDbs :: Map (Rooted Root) Registered
+    -- ^ The unit that registers into each package db, as a dependent
+    -- reads it.
     }
 
 provide :: UnitId -> Provided -> Done -> Done
-provide uid p@Provided{providedDb, providedLinked, providedData} Done{doneUnits, doneByPath, doneDbs} =
+provide uid p@Provided{providedRegistered, providedLinked, providedData} Done{doneUnits, doneByPath, doneDbs} =
     units `seq` byPath `seq` dbs `seq` Done{doneUnits = units, doneByPath = byPath, doneDbs = dbs}
   where
     units = Map.insert uid p doneUnits
-    byPath = foldl' (flip Set.insert) doneByPath (maybe [] snd providedDb ++ providedLinked ++ providedData)
-    dbs = maybe doneDbs (\(db, artifacts) -> Map.insert db artifacts doneDbs) providedDb
+    byPath = foldl' (flip Set.insert) doneByPath (concat [[registeredRecord, registeredStamp] | Just Registered{registeredRecord, registeredStamp} <- [providedRegistered]] ++ providedLinked ++ providedData)
+    dbs = maybe doneDbs (\registered' -> Map.insert (registeredDb registered') registered' doneDbs) providedRegistered
 
 -- | A file a unit reads of another.
 data Reads
@@ -676,21 +693,20 @@ data Context = Context
     -- tarball's sources are pinned by its hash, which the plan holds.
     , ctxPlatform :: Platform
     , ctxCompiler :: Compiler
-    , ctxDependencies :: [Reads]
-    -- ^ What every edge of the unit that runs a program reads of the
-    -- units it depends on: the cache and the stamp of each db of its
-    -- stack that the plan builds, and the executables it depends on
-    -- with their data files. Each is what its unit provides
-    -- ('Provided').
+    , ctxClosure :: [Registered]
+    -- ^ The units of its closure that the plan builds, by the dbs of
+    -- its stack: what an edge of the unit reads of the units it depends
+    -- on, each what its unit provides ('Provided').
+    , ctxTools :: [Reads]
+    -- ^ The executables it depends on, with their data files.
     , ctxUnpacked :: Maybe FilePath
     -- ^ What must be in place first: the unpacked sources, by the file
     -- that says they are.
     , ctxProvided :: Set.Set (Rooted Root)
     -- ^ Every file the units before this one provide: for a path a step
     -- holds.
-    , ctxDbs :: Map (Rooted Root) [Rooted Root]
-    -- ^ What a dependent reads of each package db those units register
-    -- into.
+    , ctxDbs :: Map (Rooted Root) Registered
+    -- ^ The unit that registers into each package db, of those.
     , ctxElsewhere :: Set.Set Root
     -- ^ The directories of the other units: a file under one that its
     -- unit does not provide is no source.
@@ -735,7 +751,7 @@ unitGraph logger root roots unitRoots env settings plan provs plugin done@Done{d
     -- provides: the dbs of its stack that the plan builds; a build tool
     -- the plan builds, its executable and the data files its unit
     -- copies, which the tool reads through its @<pkg>_datadir@ variable.
-    dbs <- for [db | SpecificPackageDB db <- unitPackageDBStack unit, db `isUnder` root] (registered roots done)
+    closure <- for [db | SpecificPackageDB db <- unitPackageDBStack unit, db `isUnder` root] (registered roots done)
     exes <- for [exe | (_, exe, _) <- unitExeDependencies plan unit] $ \exe ->
         let path = rootIn roots exe
          in case path of
@@ -763,7 +779,8 @@ unitGraph logger root roots unitRoots env settings plan provs plugin done@Done{d
                     TarballSource{} -> False
                 , ctxPlatform = pkgConfigPlatform (envShared env)
                 , ctxCompiler = pkgConfigCompiler (envShared env)
-                , ctxDependencies = map Provides (concat dbs) ++ exes ++ dataFiles
+                , ctxClosure = closure
+                , ctxTools = exes ++ dataFiles
                 , ctxUnpacked = unpackedStamp unit build
                 , ctxProvided = doneByPath
                 , ctxDbs = doneDbs
@@ -793,9 +810,9 @@ unitGraph logger root roots unitRoots env settings plan provs plugin done@Done{d
 
 -- | What a dependent reads of a package db under the project: what the
 -- unit that registers into it provides.
-registered :: Roots -> Done -> FilePath -> IO [Rooted Root]
+registered :: Roots -> Done -> FilePath -> IO Registered
 registered roots Done{doneDbs} db = case Map.lookup (rootIn roots db) doneDbs of
-    Just files -> return files
+    Just unit -> return unit
     Nothing -> die' ("the package db " ++ db ++ " is under the project, and no unit of the plan registers into it")
 
 -- | The file whose existence says a tarball unit's sources are unpacked:
@@ -1044,7 +1061,7 @@ inLibraryGraph
                 inputs <- mapM (artifactAt ctx . rootAt ctx) (edgeInputs e)
                 lift $
                     G.action
-                        G.noInputs{G.explicitInputs = inputs, G.implicitInputs = dependencies, G.orderOnlyInputs = unpacked}
+                        G.noInputs{G.explicitInputs = inputs, G.implicitInputs = dependenciesWhole dependencies, G.orderOnlyInputs = unpacked}
                         (G.Outputs stamps (buildinfo ++ wrote))
                         (Configuring, e)
             -- The record needs nothing the build writes; the stamp
@@ -1053,7 +1070,7 @@ inLibraryGraph
             db <- for unitRegister $ \RegisterStep{registerDB} -> do
                 record <- registration ctx registerDB (unitRecords ctxWorkDir lbi)
                 stamp <- unitStamp ctx built
-                return (rootAt ctx registerDB, record ++ stamp)
+                return (unitRegistered ctx registerDB record stamp)
             for_ (maybe [] testRuns unitTest) (actionOf (unitScope ctx) Testing . testRunEdge ctx)
             linked <- gets (reverse . declaredLinked)
             copied <- gets (reverse . declaredData)
@@ -1238,13 +1255,32 @@ artifactIn Scope{scopeRoots, scopeProvided, scopeUnitDir} path = do
 artifactAt :: Context -> Rooted Root -> UnitAnalysis (G.Artifact Root)
 artifactAt = artifactIn . unitScope
 
--- | What every edge of the unit that runs a program reads of the units it
--- depends on.
-dependencyArtifacts :: Context -> UnitAnalysis [G.Artifact Root]
-dependencyArtifacts ctx@Context{ctxDependencies} = for ctxDependencies $ \dependency -> case dependency of
-    Provides path -> lift (G.provided path)
-    Installs path -> lift (G.undeclared path)
-    Outside path -> artifactAt ctx path
+-- | What the edges of a unit read of the units it depends on, each an
+-- artifact made once.
+data Dependencies = Dependencies
+    { dependencyRecords :: [G.Artifact Root]
+    -- ^ The records of the units of its closure.
+    , dependencyStamps :: [G.Artifact Root]
+    -- ^ Their stamps.
+    , dependencyTools :: [G.Artifact Root]
+    -- ^ The executables it runs, with their data files.
+    }
+
+-- | All of it: what an edge reads that cannot say what it reads of the
+-- unit's dependencies, a configure script or a Setup phase.
+dependenciesWhole :: Dependencies -> [G.Artifact Root]
+dependenciesWhole Dependencies{dependencyRecords, dependencyStamps, dependencyTools} =
+    concat (zipWith (\record stamp -> [record, stamp]) dependencyRecords dependencyStamps) ++ dependencyTools
+
+dependencyArtifacts :: Context -> UnitAnalysis Dependencies
+dependencyArtifacts ctx@Context{ctxClosure, ctxTools} = do
+    records <- mapM (lift . G.provided . registeredRecord) ctxClosure
+    stamps <- mapM (lift . G.provided . registeredStamp) ctxClosure
+    tools <- for ctxTools $ \dependency -> case dependency of
+        Provides path -> lift (G.provided path)
+        Installs path -> lift (G.undeclared path)
+        Outside path -> artifactAt ctx path
+    return Dependencies{dependencyRecords = records, dependencyStamps = stamps, dependencyTools = tools}
 
 -- | The file that says the unit's sources are unpacked, when they come
 -- from a repository: what its edges come after.
@@ -1301,10 +1337,14 @@ actionOf scope section e = actionIn scope section e (map At (edgeInputs e)) (map
 -- name what Template Haskell read; a C or C++ source's compile writes
 -- the C compiler's dependency file.
 --
--- What every action that runs a program reads of the unit's
--- dependencies, and what the actions come after, are given.
-componentNodes :: Context -> [G.Artifact Root] -> [G.Artifact Root] -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
-componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} implicit orderOnly lbi target ComponentSources{sourcesFound} actions = do
+-- What the actions read of the unit's dependencies, and what they come
+-- after, are given. The closure node reads the records of the closure's
+-- units (DESIGN.md §8, "A component's closure is one node"), and a GHC
+-- action whose command passes the closure's file reads the node's two
+-- outputs in their place. An action that runs a program also reads the
+-- units' stamps and the unit's tools.
+componentNodes :: Context -> Dependencies -> [G.Artifact Root] -> LocalBuildInfo -> TargetInfo -> ComponentSources -> [Action FilePath] -> UnitAnalysis ()
+componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceDir} Dependencies{dependencyRecords, dependencyStamps, dependencyTools} orderOnly lbi target ComponentSources{sourcesFound} actions = do
     -- Every output, declared.
     declared <- for steps $ \step -> (,) step <$> declarePaths (map cabalPath (actionOutputs step))
     let outputsOf p = [G.output o | (step, os) <- declared, p step, o <- os]
@@ -1318,8 +1358,24 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
         dyndepOf = case [o | (Depend{}, o : _) <- declared] of
             o : _ -> Just (G.output o)
             [] -> Nothing
+        -- What a GHC action reads to know the units of the closure.
+        closureOutputs = outputsOf (\s -> case s of Closure{} -> True; _ -> False)
+        closureFiles = [cabalPath closureFile | Closure{closureFile} <- steps]
+        closureOf command
+            | any (`elem` closureFiles) (map cabalPath (argInputs command)) = closureOutputs
+            | otherwise = dependencyRecords
+        whole = dependencyStamps ++ dependencyTools
 
     for_ declared $ \(step, os) -> case step of
+        -- Not among what the unit's build writes for its dependents.
+        Closure{closureFile, closureStamp, closureArguments} ->
+            lift $
+                G.action
+                    ins{G.explicitInputs = dependencyRecords}
+                    (G.Outputs os [])
+                    ( Building
+                    , edge "closure" ("closure: " ++ what) [] [] [ResponseFile (r closureFile) ctxSourceDir (map (fmap r) closureArguments), Stamp (r closureStamp)]
+                    )
         Depend{dependCommand, dependReads, dependMakefile, dependJson, dependDyndep, dependDepfile, dependTargets} -> do
             plugin <- mapM art dependReads
             let dyndep =
@@ -1334,7 +1390,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 (edge "depend" (maybe "ghc -M: " (const "module graph: ") dependJson ++ what) [] [] ([RemoveFile (r dependMakefile)] ++ [RemoveFile (r json) | Just json <- [dependJson]] ++ [Exec (ghcRun ctx progdb (map (fmap r) dependCommand)), dyndep]))
                     { edgeDiscovered = [Depfile (r dependDepfile) ctxRoot]
                     }
-                ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ plugin, G.orderOnlyInputs = orderOnly}
+                ins{G.explicitInputs = compileInputs, G.implicitInputs = closureOf dependCommand ++ whole ++ plugin, G.orderOnlyInputs = orderOnly}
                 (G.Outputs (take 1 os) (drop 1 os))
         Autogen{autogenFiles} ->
             sequence_
@@ -1348,7 +1404,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 (edge "preprocess" (preprocessorName ppPreprocessor ++ " " ++ shortName ppSource ++ ": " ++ what) [] [] (map RemoveFile optional ++ [Exec (invocationRun ctx ppInvocation)] ++ map Touch optional))
                     { edgeReadsSourceTree = True
                     }
-                ins{G.explicitInputs = [source], G.implicitInputs = autogenOutputs ++ implicit, G.orderOnlyInputs = orderOnly}
+                ins{G.explicitInputs = [source], G.implicitInputs = autogenOutputs ++ whole, G.orderOnlyInputs = orderOnly}
                 (G.Outputs os [])
         CopyFile{copyFileFrom, copyFileTo} -> do
             from <- art copyFileFrom
@@ -1365,7 +1421,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 )
                     { edgeDiscovered = [InterfaceDumps{dumpsMakefile = r dumpMakefile, dumpsDirectory = r dumpDirectory, dumpsRunDirectory = ctxSourceDir} | Just Dumps{dumpMakefile, dumpDirectory} <- [compileDumps]]
                     }
-                ins{G.explicitInputs = compileInputs, G.implicitInputs = implicit ++ maybeToList dyndepOf, G.orderOnlyInputs = orderOnly, G.dyndepInput = dyndepOf}
+                ins{G.explicitInputs = compileInputs, G.implicitInputs = closureOf compileCommand ++ whole ++ maybeToList dyndepOf, G.orderOnlyInputs = orderOnly, G.dyndepInput = dyndepOf}
                 (G.Outputs os [])
         CopyDirectory{copyFrom, copyTo} ->
             node
@@ -1381,7 +1437,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                     }
                 ins
                     { G.explicitInputs = [source]
-                    , G.implicitInputs = autogenOutputs ++ compileOutputs ++ implicit
+                    , G.implicitInputs = autogenOutputs ++ compileOutputs ++ closureOf extraCommand ++ whole
                     , G.orderOnlyInputs = orderOnly
                     }
                 (G.Outputs os [])
@@ -1407,7 +1463,7 @@ componentNodes ctx@Context{ctxRoot, ctxUnit, ctxUnitDir, ctxPlatform, ctxSourceD
                 )
                 ins
                     { G.explicitInputs = inputs
-                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ implicit
+                    , G.implicitInputs = ordNub (compileOutputs ++ extraOutputs ++ compileInputs) ++ closureOf linkCommand ++ whole
                     , G.orderOnlyInputs = orderOnly
                     }
                 (G.Outputs os [])
@@ -1487,7 +1543,7 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
     Run
         { runDirectory = ctxSourceDir
         , runProgram = tool ctx ghc
-        , runArguments = if responseFiles then rtsArgs else args
+        , runArguments = if responseFiles then rtsArgs ++ files else args
         , runResponseFile = if responseFiles then Just otherArgs else Nothing
         , runEnvironment = []
         , runAbsolute = False
@@ -1496,10 +1552,15 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
     ghc = programOf ghcProgram progdb
     unitArgs = map textArg (filter (/= "-hide-all-packages") (programOverrideArgs ghc))
     args = command ++ unitArgs
-    (rtsArgs, otherArgs) = splitRTSArgsBy argText args
-    responseFiles = case compilerCompatVersion GHC ctxCompiler of
-        Just version -> version >= mkVersion [9, 4]
-        Nothing -> False
+    (rtsArgs, rest) = splitRTSArgsBy argText args
+    -- A response file the command names, the closure's, stays on the
+    -- command line, before the file of the other arguments: it holds
+    -- the package db stack, which the arguments after it add to.
+    (files, otherArgs) = partition namesResponseFile rest
+    namesResponseFile a = case pieces a of
+        [Cmd.Text "@", Cmd.Input _] -> True
+        _ -> False
+    responseFiles = ghcReadsResponseFiles ctxCompiler
 
 -- | A preprocessor's invocation as a run in the source directory. The
 -- data directories of the plan's units are in its environment: a
@@ -1595,7 +1656,7 @@ tool Context{ctxRoot} prog
 -- @${pkgroot}@-relative, then the cache, which is the record as a
 -- dependent reads it. It reads nothing the unit's build writes, so the
 -- unit is known before it is built. Gives the cache.
-registration :: Context -> FilePath -> [InstalledPackageInfo] -> UnitAnalysis [G.Artifact Root]
+registration :: Context -> FilePath -> [InstalledPackageInfo] -> UnitAnalysis (G.Artifact Root)
 registration ctx@Context{ctxUnit, ctxUnitDir} db records = do
     written <- for confs $ \(conf, ipi) ->
         fst
@@ -1603,7 +1664,7 @@ registration ctx@Context{ctxUnit, ctxUnitDir} db records = do
                 scope
                 Registering
                 (edge "write" ("write " ++ takeFileName conf ++ ": " ++ what) [conf] [] [Write conf (toUTF8LBS (showInstalledPackageInfo (relocatableRecord ctxUnitDir ipi)))])
-    fst
+    theOutput
         <$> actionIn
             scope
             Registering
@@ -1622,9 +1683,9 @@ registration ctx@Context{ctxUnit, ctxUnitDir} db records = do
 -- of the unit's files it reads. The unit's record does not do: it is
 -- the same when only the library's objects or interfaces changed, and
 -- so is the cache @ghc-pkg recache@ writes.
-unitStamp :: Context -> [G.Artifact Root] -> UnitAnalysis [G.Artifact Root]
+unitStamp :: Context -> [G.Artifact Root] -> UnitAnalysis (G.Artifact Root)
 unitStamp ctx@Context{ctxUnit} built =
-    fst
+    theOutput
         <$> actionIn
             (unitScope ctx)
             Registering
@@ -1637,6 +1698,18 @@ unitStamp ctx@Context{ctxUnit} built =
 
 unitStampFile :: Context -> FilePath
 unitStampFile Context{ctxUnitDir} = ctxUnitDir </> "unit.stamp"
+
+-- | The one named output of an action that has one.
+theOutput :: ([G.Artifact Root], [G.Artifact Root]) -> G.Artifact Root
+theOutput (outputs, _) = case outputs of
+    [o] -> o
+    _ -> error "theOutput: the edge does not have one output"
+
+-- | What a dependent reads of a unit that registers into the db, from
+-- the artifacts of its record and its stamp.
+unitRegistered :: Context -> FilePath -> G.Artifact Root -> G.Artifact Root -> Registered
+unitRegistered ctx db record stamp =
+    Registered{registeredDb = rootAt ctx db, registeredRecord = G.artifactPath record, registeredStamp = G.artifactPath stamp}
 
 -- | The compiler's @ghc-pkg@, configured with the environment's programs.
 ghcPkgOf :: Context -> ConfiguredProgram
@@ -1726,7 +1799,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
     -- their units provide.
     setupDbs <- for [db | SpecificPackageDB db <- usePackageDB options, db `isUnder` ctxRoot] $ \db ->
         case Map.lookup (rootIn ctxRoots db) ctxDbs of
-            Just files -> return files
+            Just Registered{registeredRecord, registeredStamp} -> return [registeredRecord, registeredStamp]
             Nothing -> die' ("the package db " ++ db ++ " is under the project, and no unit of the plan registers into it")
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
         compileEdge = edge "ghc" ("ghc setup: " ++ what) [setupExe] [] [Exec (ghcRun ctx (useProgramDb options) (map (fmap (normalise . (ctxSourceDir </>))) (ghcArgs ctxCompiler ctxPlatform (setupCompileOptions options buildType deps))))]
@@ -1750,7 +1823,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
         action section e = actionIn scope section (readsTree e)
 
     (provides, sectioned) <- runUnitAnalysis ctx False $ do
-        dependencies <- map Is <$> dependencyArtifacts ctx
+        dependencies <- map Is . dependenciesWhole <$> dependencyArtifacts ctx
         unpacked <- map Is <$> unpackedArtifact ctx
         for_ scriptEdges (actionOf scope Building . readsTree)
         _ <- actionOf scope Building (readsTree macrosEdge)
@@ -1787,15 +1860,16 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
                     [At buildStamp]
                     [At setupExe]
                     []
-            (cache, _) <-
-                action
-                    Registering
-                    (edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache"] [] [Exec (recacheRun ctx registerDB)])
-                    (map Is record)
-                    []
-                    []
+            cache <-
+                theOutput
+                    <$> action
+                        Registering
+                        (edge "ghc-pkg" ("register " ++ what) [registerDB </> "package.cache"] [] [Exec (recacheRun ctx registerDB)])
+                        (map Is record)
+                        []
+                        []
             stamp <- unitStamp ctx record
-            return (rootAt ctx registerDB, cache ++ stamp)
+            return (unitRegistered ctx registerDB cache stamp)
         for_ unitTest $ \TestStep{testFlags, testArgs} ->
             let stamp = ctxUnitDir </> "test.stamp"
              in action

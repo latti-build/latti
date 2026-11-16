@@ -1,0 +1,11 @@
+-no-user-package-db
+-package-db
+../../build/co-log-core-0.3.2.7-54c745a5f5f38c62/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+co-log-core-0.3.2.7-54c745a5f5f38c62
+-package-id
+containers-0.7-40d4
+-package-id
+text-2.1.2-255a

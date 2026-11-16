@@ -1,0 +1,7 @@
+-no-user-package-db
+-package-db
+../../build/colour-2.3.7-3e33754bab659309/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+colour-2.3.7-3e33754bab659309

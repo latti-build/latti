@@ -305,6 +305,7 @@ statement r Edge{..} =
 generatedInputs :: Renderer -> Command (Rooted Root) -> [FilePath]
 generatedInputs r c = case c of
     Write path _ -> [stored r path]
+    ResponseFile{responseFileTo} -> [stored r responseFileTo]
     MakefileDyndep{dyndepTo} -> [stored r dyndepTo <.> "sh"]
     _ -> []
 
@@ -335,6 +336,13 @@ command r@Renderer{rOS, rRoot} cwd rspFile c = case c of
     Write path contents ->
         let (text, _, cwd') = commandAt r cwd rspFile (Copy (stored r path) (absolute r path))
          in (text, [(stored r path, contents)], cwd')
+    -- A response file is stored too, with its paths spelled from the
+    -- directory of the programs that read it. Ninja keeps no response
+    -- file of its own after the command that reads it.
+    ResponseFile{..} ->
+        let (text, _, cwd') = commandAt r cwd rspFile (Copy (stored r responseFileTo) (absolute r responseFileTo))
+            spelled = escapeResponseFileArg . spellArg r (absolute r responseFileDirectory) . fmap (absolute r)
+         in (text, [(stored r responseFileTo, toUTF8LBS (unlines (map spelled responseFileArguments)))], cwd')
     MakefileDyndep{..} ->
         ( (if cwd `sameDirectory` rRoot then "" else cd (spath r cwd rRoot) ++ " && ")
             ++ tool "sh"
@@ -388,6 +396,7 @@ commandAt r@Renderer{rOS, rRoot} cwd rspFile c = case c of
         , cwd
         )
     Write{} -> error "commandAt: a write is rendered from its root"
+    ResponseFile{} -> error "commandAt: a response file is rendered from its root"
     MakefileDyndep{} -> error "commandAt: a dyndep script is rendered from its root"
   where
     windows = rOS == Windows

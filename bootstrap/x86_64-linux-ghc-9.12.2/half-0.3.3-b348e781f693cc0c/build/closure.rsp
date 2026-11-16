@@ -1,0 +1,9 @@
+-no-user-package-db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+binary-0.8.9.3-a29d
+-package-id
+deepseq-1.5.1.0-d09f
+-package-id
+template-haskell-2.23.0.0-41f7

@@ -1,0 +1,13 @@
+-no-user-package-db
+-package-db
+../../build/hashable-1.5.1.0-f11b47b834a5b4a9/package.db
+-package-db
+../../build/unordered-containers-0.2.21-4c6219ef124f8e93/package.db
+-package-id
+base-4.21.0.0-5b43
+-package-id
+hashable-1.5.1.0-f11b47b834a5b4a9
+-package-id
+stm-2.5.3.1-4700
+-package-id
+unordered-containers-0.2.21-4c6219ef124f8e93

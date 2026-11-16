@@ -57,7 +57,16 @@ data Dumps p = Dumps
 -- | What an action does. The vocabulary of DESIGN.md §8, per component;
 -- the per-unit kinds are the unit record's ("Latti.Analysis").
 data Step p
-    = -- | The module graph of a workspace component, from the dependency
+    = -- | The closure of a component (DESIGN.md §8, "A component's
+      -- closure is one node"): what every GHC action of the component
+      -- is told of the units it depends on, as a response file each of
+      -- them passes, and a stamp of those units' records.
+      Closure
+        { closureFile :: p
+        , closureStamp :: p
+        , closureArguments :: [Arg p]
+        }
+    | -- | The module graph of a workspace component, from the dependency
       -- plugin or @ghc -M@ (DESIGN.md §11): the makefile (and
       -- the plugin's JSON), and the dyndep file that gives every compile
       -- of the component its modules' sources and CPP includes.
@@ -180,6 +189,7 @@ data Step p
 actionName :: Action FilePath -> String
 actionName Action{actionComponent, actionStep} =
     showComponentName actionComponent ++ ": " ++ case actionStep of
+        Closure{} -> "closure"
         Depend{dependJson} -> maybe "ghc -M" (const "module graph") dependJson
         Autogen{autogenFiles} -> "autogen " ++ unwords [autogenFileName file | (file, _, _) <- autogenFiles]
         Preprocess{ppPreprocessor, ppSource} -> "preprocess " ++ ppSource ++ " with " ++ preprocessorName ppPreprocessor
@@ -206,6 +216,7 @@ actionName Action{actionComponent, actionStep} =
 -- dyndep file, then its makefile and JSON.
 actionOutputs :: Step p -> [p]
 actionOutputs step = case step of
+    Closure{closureFile, closureStamp} -> [closureFile, closureStamp]
     Depend{dependDyndep, dependMakefile, dependJson} -> dependDyndep : dependMakefile : maybeToList dependJson
     Autogen{autogenFiles} -> [path | (_, path, _) <- autogenFiles]
     Preprocess{ppOutput, ppExtraOutputs, ppOptionalOutputs} -> ppOutput : ppExtraOutputs ++ ppOptionalOutputs
