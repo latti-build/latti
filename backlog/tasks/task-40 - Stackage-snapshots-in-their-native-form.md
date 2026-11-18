@@ -1,14 +1,13 @@
 ---
 id: TASK-40
 title: Stackage snapshots in their native form
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - sources
-dependencies:
-  - TASK-25
+dependencies: []
 priority: low
 ordinal: 89000
 ---

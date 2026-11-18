@@ -4,12 +4,11 @@ title: The toolchain layer
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - toolchain
 milestone: m-1
 dependencies:
-  - TASK-19
   - TASK-12
 ordinal: 70000
 ---

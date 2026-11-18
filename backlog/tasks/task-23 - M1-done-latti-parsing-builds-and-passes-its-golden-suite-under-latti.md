@@ -4,11 +4,10 @@ title: 'M1 done: latti-parsing builds and passes its golden suite under latti'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels: []
 milestone: m-1
 dependencies:
-  - TASK-20
   - TASK-21
   - TASK-22
 ordinal: 72000

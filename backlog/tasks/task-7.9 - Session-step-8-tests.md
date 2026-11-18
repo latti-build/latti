@@ -1,10 +1,10 @@
 ---
 id: TASK-7.9
 title: 'Session step 8: tests'
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels: []
 dependencies:
   - TASK-7.7

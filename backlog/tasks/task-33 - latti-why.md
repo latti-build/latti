@@ -1,10 +1,10 @@
 ---
 id: TASK-33
 title: latti why
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - cli
   - solver

@@ -4,13 +4,12 @@ title: The ordered source list with shadowing
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - solver
   - sources
 milestone: m-3
-dependencies:
-  - TASK-24
+dependencies: []
 ordinal: 80000
 ---
 

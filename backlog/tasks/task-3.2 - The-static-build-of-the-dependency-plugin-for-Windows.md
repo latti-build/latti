@@ -1,10 +1,10 @@
 ---
 id: TASK-3.2
 title: The static build of the dependency plugin, for Windows
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - module-graph
   - windows

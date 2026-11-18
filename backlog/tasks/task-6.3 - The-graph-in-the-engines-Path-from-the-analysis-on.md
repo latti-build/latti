@@ -4,11 +4,10 @@ title: The graph in the engine's Path from the analysis on
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - engine
-dependencies:
-  - TASK-1.4
+dependencies: []
 parent_task_id: TASK-6
 ordinal: 34000
 ---
@@ -16,7 +15,7 @@ ordinal: 34000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The analysis makes a graph of `FilePath`s, which is converted for the engine every run; making the engine's graph is a twelfth of the allocation of a no-op `latti build`. The conversion goes when the analysis makes paths itself (TASK-1.4).
+The analysis makes a graph of `FilePath`s, which is converted for the engine every run; making the engine's graph is a twelfth of the allocation of a no-op `latti build`. Rooted paths in the rest of `Latti.*` (TASK-1.4) removes the same conversion from the analysis's side; either can come first.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

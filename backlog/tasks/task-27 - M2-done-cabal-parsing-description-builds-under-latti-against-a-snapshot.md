@@ -4,11 +4,10 @@ title: 'M2 done: cabal-parsing-description builds under latti against a snapshot
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels: []
 milestone: m-2
 dependencies:
-  - TASK-23
   - TASK-24
   - TASK-25
   - TASK-26

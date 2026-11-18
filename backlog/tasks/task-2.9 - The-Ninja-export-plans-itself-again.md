@@ -4,11 +4,10 @@ title: The Ninja export plans itself again
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - cli
-dependencies:
-  - TASK-2.7
+dependencies: []
 parent_task_id: TASK-2
 ordinal: 19000
 ---
@@ -16,7 +15,7 @@ ordinal: 19000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-An export follows its project only by the fixpoint check of `mise run bootstrap-check`: nothing in `build.ninja` knows that the plan it was made from has changed. `build.ninja` gets a generator rule that runs `latti plan --format ninja`, with a dependency file of planning's inputs, which the stages as tasks name (TASK-2.7).
+An export follows its project only by the fixpoint check of `mise run bootstrap-check`: nothing in `build.ninja` knows that the plan it was made from has changed. `build.ninja` gets a generator rule that runs `latti plan --format ninja`, with a dependency file of planning's inputs. Once the stages are tasks (TASK-2.7), the inputs are the ones they name.
 
 This is the one subtask of planning in the engine that changes the export.
 <!-- SECTION:DESCRIPTION:END -->

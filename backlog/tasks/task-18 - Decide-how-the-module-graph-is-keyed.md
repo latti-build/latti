@@ -1,16 +1,15 @@
 ---
 id: TASK-18
 title: Decide how the module graph is keyed
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - engine
   - module-graph
 milestone: m-0
-dependencies:
-  - TASK-15
+dependencies: []
 type: spike
 ordinal: 67000
 ---
@@ -18,7 +17,7 @@ ordinal: 67000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Whether the module graph fits as one key whose value is the graph, or needs special treatment. A question M0 must answer, on the per-module build (TASK-15).
+Whether the module graph fits as one key whose value is the graph, or needs special treatment. A question M0 must answer; the per-module split (TASK-15) is where it shows.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

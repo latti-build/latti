@@ -1,15 +1,14 @@
 ---
 id: TASK-7.7
 title: 'Session step 6: latti ide hie-bios'
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - cli
 dependencies:
   - TASK-7.1
-  - TASK-7.2
   - TASK-7.6
 parent_task_id: TASK-7
 type: feature

@@ -1,14 +1,13 @@
 ---
 id: TASK-7.8
 title: 'Session step 7: latti repl'
-status: To Do
+status: Scoping
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:02:00Z'
 labels:
   - cli
 dependencies:
-  - TASK-7.2
   - TASK-7.6
 parent_task_id: TASK-7
 type: feature

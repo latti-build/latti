@@ -322,6 +322,22 @@ you expect.
 - Bash-tool commands run under non-interactive zsh. Quote globs and `^`/`~`
   in revisions. Use `rg`, not `grep -r`.
 
+## The backlog
+
+Tasks are in `backlog/`, read and changed with the `backlog` CLI (below).
+
+- **Statuses.** `Scoping` is for work that has been thought about and has
+  no design we are confident in: the task says what is known and what has
+  to be settled. `To Do` is reserved for tasks we know how to do. A new
+  task starts in `Scoping`, and moves to `To Do` when its design is
+  settled; then `In Progress` and `Done`.
+- **A dependency is a hard prerequisite.** The task cannot be done, or
+  its acceptance criteria checked, without the other. An order that only
+  avoids rework, or that is merely preferred, goes in the description and
+  the priority, never in a dependency.
+- **Milestones are not sequential.** A milestone's done-when task depends
+  on the tasks it needs, never on another milestone's.
+
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.55.3 -->
 <CRITICAL_INSTRUCTION>
