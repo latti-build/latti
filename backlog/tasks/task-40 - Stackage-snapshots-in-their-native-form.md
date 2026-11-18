@@ -4,11 +4,12 @@ title: Stackage snapshots in their native form
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - sources
 dependencies: []
 priority: low
+type: feature
 ordinal: 89000
 ---
 

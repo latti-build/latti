@@ -4,11 +4,12 @@ title: 'Package sources: local paths, the Hackage index, tarball fetch and hash'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - sources
 milestone: m-2
 dependencies: []
+type: enhancement
 ordinal: 73000
 ---
 

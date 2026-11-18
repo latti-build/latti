@@ -4,11 +4,12 @@ title: The CI check for FilePath and String-taking imports
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - repo-ci
 dependencies: []
 parent_task_id: TASK-8
+type: chore
 ordinal: 57000
 ---
 

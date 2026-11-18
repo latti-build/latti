@@ -4,12 +4,13 @@ title: The dependency plugin on more GHC versions
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - module-graph
   - repo-ci
 dependencies: []
 parent_task_id: TASK-3
+type: feature
 ordinal: 23000
 ---
 

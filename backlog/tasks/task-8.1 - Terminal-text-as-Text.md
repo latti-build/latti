@@ -4,10 +4,11 @@ title: Terminal text as Text
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-8
+type: enhancement
 ordinal: 49000
 ---
 

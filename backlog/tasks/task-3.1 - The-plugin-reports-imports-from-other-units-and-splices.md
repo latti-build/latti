@@ -4,12 +4,13 @@ title: The plugin reports imports from other units, and splices
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - module-graph
 dependencies: []
 parent_task_id: TASK-3
 priority: high
+type: feature
 ordinal: 21000
 ---
 

@@ -4,12 +4,13 @@ title: Environments as store outputs
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:48:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - environment
 milestone: m-1
 dependencies:
   - TASK-12
+type: feature
 ordinal: 71000
 ---
 

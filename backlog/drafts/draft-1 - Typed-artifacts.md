@@ -1,14 +1,15 @@
 ---
 id: DRAFT-1
 title: Typed artifacts
-status: To Do
+status: Draft
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:29:00Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-1
 priority: low
+type: enhancement
 ordinal: 23000
 ---
 

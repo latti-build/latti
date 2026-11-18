@@ -4,7 +4,7 @@ title: 'Session step 5: Latti.Session, the session made and written'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels: []
 dependencies:
   - TASK-7.1
@@ -12,6 +12,7 @@ dependencies:
   - TASK-7.4
   - TASK-7.5
 parent_task_id: TASK-7
+type: feature
 ordinal: 96000
 ---
 

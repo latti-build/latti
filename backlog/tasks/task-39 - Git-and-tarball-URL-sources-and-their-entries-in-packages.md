@@ -4,11 +4,12 @@ title: 'Git and tarball URL sources, and their entries in packages:'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - sources
   - project
 dependencies: []
+type: feature
 ordinal: 88000
 ---
 

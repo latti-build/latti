@@ -4,11 +4,12 @@ title: 'Session step 4: Latti.Session.Select, the home units'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels: []
 dependencies:
   - TASK-7.1
 parent_task_id: TASK-7
+type: feature
 ordinal: 95000
 ---
 

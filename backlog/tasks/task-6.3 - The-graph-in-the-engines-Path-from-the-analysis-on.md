@@ -4,11 +4,12 @@ title: The graph in the engine's Path from the analysis on
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - engine
 dependencies: []
 parent_task_id: TASK-6
+type: enhancement
 ordinal: 34000
 ---
 

@@ -4,11 +4,12 @@ title: Typed keys and tasks in the paper's form in latti-engine
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - engine
 milestone: m-0
 dependencies: []
+type: enhancement
 ordinal: 60000
 ---
 

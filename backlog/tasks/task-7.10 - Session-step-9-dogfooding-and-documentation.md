@@ -4,12 +4,13 @@ title: 'Session step 9: dogfooding and documentation'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - windows
 dependencies:
   - TASK-7.9
 parent_task_id: TASK-7
+type: docs
 ordinal: 100000
 ---
 

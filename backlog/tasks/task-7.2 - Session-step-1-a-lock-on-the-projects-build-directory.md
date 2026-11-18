@@ -4,11 +4,12 @@ title: 'Session step 1: a lock on the project''s build directory'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - cli
 dependencies: []
 parent_task_id: TASK-7
+type: feature
 ordinal: 39000
 ---
 

@@ -4,11 +4,12 @@ title: The Ninja export plans itself again
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - cli
 dependencies: []
 parent_task_id: TASK-2
+type: feature
 ordinal: 19000
 ---
 

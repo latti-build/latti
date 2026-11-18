@@ -4,12 +4,13 @@ title: 'Session step 8: tests'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:11:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels: []
 dependencies:
   - TASK-7.7
   - TASK-7.8
 parent_task_id: TASK-7
+type: chore
 ordinal: 99000
 ---
 

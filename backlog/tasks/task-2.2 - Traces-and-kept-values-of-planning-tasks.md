@@ -4,12 +4,13 @@ title: Traces and kept values of planning tasks
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - engine
 dependencies: []
 parent_task_id: TASK-2
 priority: high
+type: enhancement
 ordinal: 12000
 ---
 

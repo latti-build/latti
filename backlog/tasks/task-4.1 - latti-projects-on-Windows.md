@@ -4,12 +4,13 @@ title: latti-projects on Windows
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels:
   - windows
   - repo-ci
 dependencies: []
 parent_task_id: TASK-4
+type: chore
 ordinal: 26000
 ---
 

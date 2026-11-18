@@ -4,9 +4,10 @@ title: The graph constructor in latti
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:28:00Z'
 labels: []
 dependencies: []
+type: task
 ordinal: 1000
 ---
 

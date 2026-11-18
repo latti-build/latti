@@ -333,6 +333,25 @@ is left to do and why, and points at the section it builds.
 
 - **A task is something we know how to do.** The statuses are `To Do`,
   `In Progress` and `Done`; there is none for work that is not designed.
+- **Every task has a type** (`--type`), and the type says what finishes
+  it:
+  - `spike`: something to figure out (next rule);
+  - `feature`: `latti` does something it did not: a command, a field, an
+    output, a kind of source, a shape of the graph;
+  - `enhancement`: what `latti` does stays the same and is done better:
+    faster, stricter, or by Lattice's own code in place of inherited
+    code. Its oracle is usually that the exports do not move;
+  - `chore`: the repository, CI, tests and tooling, with no change to
+    what `latti` does;
+  - `docs`: documentation only;
+  - `bug`: `latti` does something `DESIGN.md` or its own documentation
+    says it does not;
+  - `task`: a task that gathers others and has no work of its own, a
+    section's parent or a milestone's done-when. It is done when what it
+    gathers is done.
+
+  A task of any type but `spike` and `task` carries the Definition of
+  Done defaults.
 - **What needs figuring out is a spike** (`--type spike`). Its acceptance
   criteria are that a design is produced, in `DESIGN.md`, and that new
   actionable feature tasks are created for it. Whatever depended on the
