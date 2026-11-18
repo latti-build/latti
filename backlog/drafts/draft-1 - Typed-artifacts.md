@@ -1,5 +1,5 @@
 ---
-id: TASK-1.8
+id: DRAFT-1
 title: Typed artifacts
 status: To Do
 assignee: []

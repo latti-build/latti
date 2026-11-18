@@ -338,8 +338,9 @@ is left to do and why, and points at the section it builds.
   actionable feature tasks are created for it. Whatever depended on the
   spike then depends on those tasks. A spike has no Definition of Done
   items (`--no-dod-defaults`).
-- **Drafts** (`backlog draft create`) are the inbox, and the place for
-  something we are not sure is a task yet. A draft has an ID of its own
+- **Drafts** (`backlog draft create`) are the inbox, the place for
+  something we are not sure is a task yet, and the place for something
+  we need to review before it is one. A draft has an ID of its own
   (`DRAFT-1`): promoting or demoting changes the ID and drops the
   dependencies on it, so a task that `DESIGN.md` cites or another task
   depends on is not demoted without fixing both.
