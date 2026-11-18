@@ -1,10 +1,10 @@
 ---
 id: TASK-44
 title: Decide whether Lattice honours preferred and deprecated versions
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - solver
 dependencies: []
@@ -22,10 +22,6 @@ Options (`DESIGN.md` §16, item 16): ignore them; try a preferred version first,
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §5 says what resolution does with a package's `preferred-versions`
+- [ ] #1 `DESIGN.md` §5 says what resolution does with a package's `preferred-versions`, as planned; §16 item 16 is closed, with every reference to it fixed
+- [ ] #2 Actionable feature tasks that build the design are created in the backlog, and whatever depended on this spike depends on them
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 The answer is in `DESIGN.md` §5 as planned, and §16 item 16 is closed, with every reference to it fixed
-<!-- DOD:END -->

@@ -1,6 +1,6 @@
 project_name: "Lattice"
-default_status: "Scoping"
-statuses: ["Scoping", "To Do", "In Progress", "Done"]
+default_status: "To Do"
+statuses: ["To Do", "In Progress", "Done"]
 labels: ["engine", "toolchain", "module-graph", "worker", "sources", "solver", "project", "setup", "environment", "cli", "repo-ci", "windows"]
 date_format: yyyy-mm-dd
 max_column_width: 20

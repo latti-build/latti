@@ -1,10 +1,10 @@
 ---
 id: TASK-9
 title: Decide store relocatability
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels:
   - engine
 dependencies: []
@@ -22,10 +22,6 @@ The engine's rooted keys wait for it (TASK-1.5), and through them the form of th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §9 says which outputs are shareable across store roots, and how
+- [ ] #1 `DESIGN.md` §9 says which outputs are shareable across store roots, and how, as planned; §16 item 5 is closed, with every reference to it fixed
+- [ ] #2 Actionable feature tasks that build the design are created in the backlog, and the engine's rooted keys (TASK-1.5) are rewritten to what was decided
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 The answer is in `DESIGN.md` §9 as planned, and §16 item 5 is closed, with every reference to it fixed
-<!-- DOD:END -->

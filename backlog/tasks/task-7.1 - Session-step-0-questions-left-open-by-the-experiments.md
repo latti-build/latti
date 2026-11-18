@@ -4,7 +4,7 @@ title: 'Session step 0: questions left open by the experiments'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-7
@@ -29,9 +29,6 @@ The first question decides whether the helper returns one session for every file
 - [ ] #5 Answered: HLS over the `backpack` fixture's session (it typechecks in GHC; HLS is untested)
 - [ ] #6 Answered: what HLS does when the bios program fails, and whether it reloads when a file in `HIE_BIOS_DEPS` changes after a failure (a `.cabal` file being edited fails to parse half of the time)
 - [ ] #7 Answered: the interpreter's way: whether a session on this machine's dynamic GHC loads the dependencies' shared libraries as built (`-static -dynamic-too`), and what fails if a dependency was built without them
+- [ ] #8 The session's design in `DESIGN.md` §13 has every answer
+- [ ] #9 Session steps 4 to 9 (TASK-7.5 to TASK-7.10) are rewritten to follow the answers, each actionable as written, and tasks are created for what the answers add
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 Each answer is in `DESIGN.md` §13
-<!-- DOD:END -->

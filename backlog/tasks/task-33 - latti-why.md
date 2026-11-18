@@ -1,16 +1,16 @@
 ---
 id: TASK-33
-title: latti why
-status: Scoping
+title: Design latti why
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - cli
   - solver
 milestone: m-3
 dependencies: []
-type: feature
+type: spike
 ordinal: 109000
 ---
 
@@ -22,14 +22,6 @@ PubGrub's incompatibility explanations become the text of resolution errors, and
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `latti why PKG` says why a package is in the plan, per namespace
-- [ ] #2 `DESIGN.md` §13 marks it implemented
+- [ ] #1 `DESIGN.md` §13 has `latti why` as planned: what `latti why PKG` prints, per namespace, with its name and flags reviewed against clig.dev
+- [ ] #2 Actionable feature tasks that build the design are created in the backlog, and whatever depended on this spike depends on them
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
-<!-- DOD:END -->

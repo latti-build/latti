@@ -1,15 +1,16 @@
 ---
 id: TASK-28
-title: The project-file field narrowing the declared platforms
-status: Scoping
+title: 'Decide the declared platforms: the narrowing field and the default set'
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - project
   - solver
 milestone: m-3
 dependencies: []
+type: spike
 ordinal: 108000
 ---
 
@@ -21,14 +22,6 @@ With the default six platforms and no field, a project that reaches `unix` uncon
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §4 has the field's name and syntax and the default set, and §16 item 2 is closed
-- [ ] #2 `Latti.ProjectFile` reads the field, and the lock's `platforms` header records the declared platforms
+- [ ] #1 `DESIGN.md` §4 has the field's name and syntax and the default set, as planned; §16 item 2 is closed, with every reference to it fixed
+- [ ] #2 An actionable feature task is created for `Latti.ProjectFile` reading the field and the lock's `platforms` header recording the declared platforms, and whatever depended on this spike depends on it
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
-<!-- DOD:END -->

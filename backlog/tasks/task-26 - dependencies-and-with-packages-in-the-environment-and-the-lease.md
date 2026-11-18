@@ -1,10 +1,10 @@
 ---
 id: TASK-26
 title: 'dependencies: and --with packages in the environment, and the lease'
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels:
   - environment
   - project

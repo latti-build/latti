@@ -1,10 +1,10 @@
 ---
 id: TASK-7.5
 title: 'Session step 4: Latti.Session.Select, the home units'
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels: []
 dependencies:
   - TASK-7.1

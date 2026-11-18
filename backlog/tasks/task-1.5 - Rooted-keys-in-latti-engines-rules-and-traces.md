@@ -1,10 +1,10 @@
 ---
 id: TASK-1.5
 title: Rooted keys in latti-engine's rules and traces
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels:
   - engine
 dependencies:

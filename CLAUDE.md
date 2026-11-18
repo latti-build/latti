@@ -331,11 +331,18 @@ The work that remains is tasks in `backlog/`, read and changed with the
 `backlog` CLI (below). `DESIGN.md` says what Lattice is; a task says what
 is left to do and why, and points at the section it builds.
 
-- **Statuses.** `Scoping` is for work that has been thought about and has
-  no design we are confident in: the task says what is known and what has
-  to be settled. `To Do` is reserved for tasks we know how to do. A new
-  task starts in `Scoping`, and moves to `To Do` when its design is
-  settled; then `In Progress` and `Done`.
+- **A task is something we know how to do.** The statuses are `To Do`,
+  `In Progress` and `Done`; there is none for work that is not designed.
+- **What needs figuring out is a spike** (`--type spike`). Its acceptance
+  criteria are that a design is produced, in `DESIGN.md`, and that new
+  actionable feature tasks are created for it. Whatever depended on the
+  spike then depends on those tasks. A spike has no Definition of Done
+  items (`--no-dod-defaults`).
+- **Drafts** (`backlog draft create`) are the inbox, and the place for
+  something we are not sure is a task yet. A draft has an ID of its own
+  (`DRAFT-1`): promoting or demoting changes the ID and drops the
+  dependencies on it, so a task that `DESIGN.md` cites or another task
+  depends on is not demoted without fixing both.
 - **A dependency is a hard prerequisite.** The task cannot be done, or
   its acceptance criteria checked, without the other. An order that only
   avoids rework, or that is merely preferred, goes in the description and

@@ -1,14 +1,15 @@
 ---
 id: TASK-41
-title: latti-hooks and its protocol
-status: Scoping
+title: Design latti-hooks and its protocol
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - setup
 dependencies: []
 priority: low
+type: spike
 ordinal: 90000
 ---
 
@@ -22,14 +23,7 @@ Two open questions settle with it: the provenance and locking of `latti-hooks` (
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Hooks package builds through `latti-hooks`, with no Setup executable
-- [ ] #2 `DESIGN.md` §16 items 3 and 4 are closed for `latti-hooks`
+- [ ] #1 `DESIGN.md` §3 has `latti-hooks` and its protocol as planned: a Hooks package builds through it, with no Setup executable
+- [ ] #2 `DESIGN.md` §16 items 3 and 4 are closed for `latti-hooks`, with every reference to them fixed
+- [ ] #3 Actionable feature tasks that build the design are created in the backlog, and whatever depended on this spike depends on them
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
-<!-- DOD:END -->

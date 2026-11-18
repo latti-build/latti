@@ -1,10 +1,10 @@
 ---
 id: TASK-18
 title: Decide how the module graph is keyed
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - engine
   - module-graph
@@ -22,10 +22,6 @@ Whether the module graph fits as one key whose value is the graph, or needs spec
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §11 says how the module graph is keyed: one key whose value is the graph, or what else
+- [ ] #1 `DESIGN.md` §11 says how the module graph is keyed: one key whose value is the graph, or what else, with the reason
+- [ ] #2 Actionable feature tasks are created for what the answer changes in the engine and in the per-module build
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 The answer is in `DESIGN.md` §11, with its reason
-<!-- DOD:END -->

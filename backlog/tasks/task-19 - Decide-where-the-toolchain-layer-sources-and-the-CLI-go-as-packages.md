@@ -1,14 +1,15 @@
 ---
 id: TASK-19
 title: Decide where the toolchain layer, sources and the CLI go as packages
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:12:00Z'
 labels:
   - repo-ci
 milestone: m-0
 dependencies: []
+type: spike
 ordinal: 105000
 ---
 
@@ -20,10 +21,6 @@ ordinal: 105000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The repository layout names a package for the toolchain layer, for package sources and for the CLI, and says what each depends on
+- [ ] #1 `DESIGN.md` names a package for the toolchain layer, for package sources and for the CLI, and says what each depends on; `CLAUDE.md`'s repository layout agrees with it
+- [ ] #2 The toolchain layer (TASK-21) and package sources (TASK-24) are rewritten to the layout, and actionable tasks are created for what it adds
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 The layout is in `DESIGN.md`, and `CLAUDE.md`'s repository layout agrees with it
-<!-- DOD:END -->

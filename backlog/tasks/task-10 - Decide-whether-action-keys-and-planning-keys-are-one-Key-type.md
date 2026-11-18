@@ -1,10 +1,10 @@
 ---
 id: TASK-10
 title: Decide whether action keys and planning keys are one Key type
-status: Scoping
+status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:02:00Z'
+updated_date: '2026-11-18T09:11:00Z'
 labels:
   - engine
 milestone: m-0
@@ -22,9 +22,5 @@ Whether an action's key and a planning key (`Latti.Engine.Task`) are one `Key` t
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 `DESIGN.md` §11 says whether an action's key and a planning key are one `Key` type, and what a planning task that fetches an action's output does
+- [ ] #2 The typed keys (TASK-11) are rewritten to what was decided, and actionable feature tasks are created for what it adds
 <!-- AC:END -->
-
-## Definition of Done
-<!-- DOD:BEGIN -->
-- [ ] #1 The answer is in `DESIGN.md` §11, with its reason
-<!-- DOD:END -->
