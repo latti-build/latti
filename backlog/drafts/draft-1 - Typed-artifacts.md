@@ -1,16 +1,16 @@
 ---
 id: DRAFT-1
 title: Typed artifacts
-status: Draft
+status: To Do
 assignee: []
-created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:29:00Z'
-labels: []
+created_date: '2026-11-18T09:40:00Z'
+updated_date: '2026-11-18T09:40:00Z'
+labels:
+  - graph-constructor
 dependencies: []
-parent_task_id: TASK-1
 priority: low
 type: enhancement
-ordinal: 23000
+ordinal: 120000
 ---
 
 ## Description

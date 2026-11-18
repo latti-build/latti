@@ -7,8 +7,9 @@ are working titles.
 This document is the authoritative statement of what Lattice is and why.
 `CLAUDE.md` covers how to work in the repository; the backlog (`backlog/`,
 read with the `backlog` CLI) holds the work that remains, as tasks, which
-this document cites by their IDs (`TASK-15`). Inspirations, in order of
-how much they have shaped the
+this document cites by their IDs (`TASK-15`) or by the label a group of
+them shares (the `planning` tasks). Inspirations, in order of how much
+they have shaped the
 design: Buck2, uv, cargo. The theory follows *Build Systems à la Carte*
 (Mokhov, Mitchell, Peyton Jones; ICFP 2018 and JFP 2020).
 
@@ -1737,7 +1738,7 @@ and has a graph constructor of its own shape, below.
   export rendering each root once. Missing: the analysis making rooted
   paths itself, in place of the export rooting each absolute path by
   the deepest root it lies under; the rest of `Latti.*` holds
-  `FilePath`s past the boundary (§17; `TASK-1.4`).
+  `FilePath`s past the boundary (§17; `TASK-48`).
 - **Partial. The analysis declares artifacts.** A unit's analysis makes
   its nodes through an internal eDSL in Buck2's shape: a monad in which an
   action declares its outputs and binds them, and gets back an
@@ -1774,7 +1775,7 @@ and has a graph constructor of its own shape, below.
   unpack nodes; a unit hands over what its dependents' nodes read of it.
   Missing: the rest of a provider's files as artifacts, its interface
   and library directories; and the check of a discovery edge's file
-  (§17; `TASK-1`).
+  (§17; the `graph-constructor` tasks).
 
   Why: building the IR by hand means every consumer recomputes its
   producers' paths, by kind (every compile reads every preprocessed and
@@ -1814,7 +1815,7 @@ and has a graph constructor of its own shape, below.
   options record, and the check of the pieces against the inputs and
   outputs. Missing: a preprocessor's invocation, which is text
   (`Latti.Invocation`), so the export searches its arguments for the root
-  (§17; `TASK-1.1`).
+  (§17; `TASK-45`).
 
 *Rejected: a GHC action keeps its options record*, because the record's
 paths become text when it is rendered, so the export has to find them
@@ -2250,7 +2251,7 @@ project, under the project's build directory, not into the store, so its
 digest is not the store's; its source covers GHC 9.12 alone
 (`pluginSupported`), with no `MIN_VERSION_ghc` range and no CI compiling
 it per version; and the static build, so a static GHC gets `ghc -M`
-(§17; `TASK-3`).
+(§17; the `plugin` tasks).
 
 *Rejected:* a published package, which would need a version, a lock
 entry and a release per GHC API change for code only latti runs; a
@@ -2299,7 +2300,7 @@ Lattice is **cloud Shake**:
   tasks", below). Built: the monadic fetch of a discovery edge's file and
   of the discovered inputs (the executor, below). Missing: the bound,
   that a discovery edge's file names only declared artifacts and sources
-  (§8; §17; `TASK-1.3`).
+  (§8; §17; `TASK-47`).
 - **Implemented. Rebuilder: constructive traces.** Verifying traces give
   early cutoff (a comment change alters the source hash but not the
   interface hash); constructive traces add the content-addressed cache of
@@ -2394,8 +2395,8 @@ unit).
 **Implemented.** The primitives above, applied to the action graph of §8,
 replace cabal-install's `Rebuild` monad, its file monitors, its dry run
 and its two-level job control. It is its own package, `latti-engine`,
-and `latti` runs its actions through it (`TASK-5` and `TASK-6` are what is
-left).
+and `latti` runs its actions through it (`TASK-5` and the `no-op` tasks are what
+is left).
 
 - *One scheduler over the whole graph.* The paper's `Tasks` function is a
   lookup in the graph. A unit boundary is ordinary edges (§8, "What a
@@ -2462,7 +2463,7 @@ declared needs, and their running, a key claimed or waited for and a
 round fetched concurrently, with what each task fetched recorded round
 by round. Missing: the traces and the kept values, so every task
 computes on every run, and a file input digested by its stamp
-(`TASK-2`).
+(the `planning` tasks).
 
 - *A key names an input or a task.* An input is read from the world: a
   file's contents, a directory's listing, a register (§8), a probe of
@@ -3102,7 +3103,7 @@ command that edits a file (`add` and `remove` are open: §16, item 12).
 ### The session, `latti repl` and the editor helper
 
 **Open.** The experiments that answer its questions are at the end of
-this list; `TASK-7` holds the steps.
+this list; the `session` tasks hold the steps.
 
 - *One query, the session.* A session is a set of home units, one unit
   file of GHC arguments per home unit, and the package-db stack, computed
@@ -3484,7 +3485,7 @@ and deletes it here.
     for universal resolution (§5; item 2). **Two-way**: a process
     gap, not a design choice, but the longer it stays open the more Unix
     assumptions accumulate. *Settle with the first Windows export
-    (`TASK-4`).*
+    (the `windows-export` tasks).*
 14. **Data directories under `latti test`** (§13, §9). `latti run` points
     `<pkg>_datadir` at the source directory; a unit's dependents see the
     copied `data/`. Which one `latti test` and `latti run pkg:test:foo`
@@ -3703,7 +3704,7 @@ and `latti/README.md` lists every difference from cabal-install.
   only as Cabal's `GhcOptions`, made for each action from the unit's
   options (`Latti.Analysis.UnitOptions`), where §8 has them in the
   configured unit. Replaced with the configured unit of
-  Lattice's own (`TASK-2.1`), whose analysis reads the model. The
+  Lattice's own (`TASK-53`), whose analysis reads the model. The
   inherited code that stays past that (Cabal's Backpack configure, the
   `LocalBuildInfo` of `Latti.Provider`) reads the rendered description.
   `description-differential` compares
@@ -3786,7 +3787,8 @@ and `latti/README.md` lists every difference from cabal-install.
   so the Ninja renderer searches its arguments for the project root, as
   it does a configure script's and a Setup's. A path in a discovery
   edge's file that no node declares is taken for a source rather than
-  refused. Replaced before M0's per-module split (`TASK-1`).
+  refused. Replaced before M0's per-module split (the `graph-constructor`
+  tasks).
 - **Paths are `FilePath`s and text is `String`** (§14, *Paths, text and
   order*). `latti-engine` holds `OsPath`s and no `FilePath`, and the
   action graph a build runs is a graph of `OsPath`s. The graph is made
@@ -3814,11 +3816,11 @@ and `latti/README.md` lists every difference from cabal-install.
   output takes its order from a map's keys has not been looked for.
   Replaced, for paths, in `Latti.*`, `latti-hackage` and
   the inherited modules alike, so that what stays a `FilePath` is what
-  `Cabal-syntax`'s types hold (`TASK-1.4`, `TASK-1.6`). The inherited modules are not left on `FilePath`
+  `Cabal-syntax`'s types hold (`TASK-48`, `TASK-50`). The inherited modules are not left on `FilePath`
   behind a conversion where they meet `Latti.*`: they read and write
   files too, and their paths would go on reaching the file system
   through the locale's encoding. For text and order, in `Latti.*` and in
-  what replaces an inherited module (`TASK-8`).
+  what replaces an inherited module (the `text-order` tasks).
 - **A workspace component's compile reads its closure whole** (§8,
   "What a dependent reads of a unit"). It is one `--make` node (below),
   which reads, with the closure node's outputs, the stamp of every unit
@@ -3834,7 +3836,7 @@ and `latti/README.md` lists every difference from cabal-install.
   of the unit's that an action declares. The plugin's
   JSON does not name the interfaces a module imports from other units,
   nor whether it runs splices (§10). Replaced by the per-module split
-  (`TASK-15`, and `TASK-3.1`).
+  (`TASK-15`, and `TASK-62`).
 - **`ghc --make` per component** (§3, §10): the compile node of a
   workspace component is one `--make` per component and way, made exact
   by the module graph's makefile (§11). For a workspace package, replaced
@@ -3936,7 +3938,7 @@ and `latti/README.md` lists every difference from cabal-install.
   planning tasks: the configured target graph in place of
   `ProjectPlanning`'s, a unit's analysis over the listings of its source
   directories, and the build graph kept in the engine's form
-  (`TASK-2`).
+  (the `planning` tasks).
 - **An action's trace is keyed by its first output** (§9, §11), not by
   its action digest. The trace holds a digest of the action's command,
   its outputs and where it says what it read, beside the digests of the

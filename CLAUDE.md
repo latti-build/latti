@@ -31,7 +31,8 @@ use partial only where splitting would break up one idea. Keep this file
 for how to work in the repository; keep `DESIGN.md` for what Lattice is.
 **The backlog** (`backlog/`) is the implementation plan: the work that
 remains, as tasks with their dependencies and milestones ("The backlog",
-below). Other files cite a task by its ID (`TASK-15`).
+below). Other files cite a task by its ID (`TASK-15`), or a
+group of tasks by the label they share (the `planning` tasks).
 
 Rules for this phase:
 
@@ -346,12 +347,8 @@ is left to do and why, and points at the section it builds.
   - `docs`: documentation only;
   - `bug`: `latti` does something `DESIGN.md` or its own documentation
     says it does not;
-  - `task`: a task that gathers others and has no work of its own, a
-    section's parent or a milestone's done-when. It is done when what it
-    gathers is done.
 
-  A task of any type but `spike` and `task` carries the Definition of
-  Done defaults.
+  A task of any type but `spike` carries the Definition of Done defaults.
 - **What needs figuring out is a spike** (`--type spike`). Its acceptance
   criteria are that a design is produced, in `DESIGN.md`, and that new
   actionable feature tasks are created for it. Whatever depended on the
@@ -367,8 +364,12 @@ is left to do and why, and points at the section it builds.
   its acceptance criteria checked, without the other. An order that only
   avoids rework, or that is merely preferred, goes in the description and
   the priority, never in a dependency.
-- **Milestones are not sequential.** A milestone's done-when task depends
-  on the tasks it needs, never on another milestone's.
+- **The backlog is flat.** No task has subtasks, and none exists only to
+  gather others. Tasks that belong together share a label (`planning`,
+  `session`), which is also how another file cites them.
+- **Milestones are not sequential.** A milestone's done-when is a `chore`,
+  the work of running its acceptance test; it depends on the tasks it
+  needs, never on another milestone's.
 - **Done tasks** stay on the board until their milestone lands, and are
   archived then (`backlog task archive`).
 - **A task that closes a `DESIGN.md` §16 item, or moves an item between

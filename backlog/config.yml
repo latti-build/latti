@@ -1,7 +1,7 @@
 project_name: "Lattice"
 default_status: "To Do"
 statuses: ["To Do", "In Progress", "Done"]
-labels: ["engine", "toolchain", "module-graph", "worker", "sources", "solver", "project", "setup", "environment", "cli", "repo-ci", "windows"]
+labels: ["engine", "toolchain", "module-graph", "worker", "sources", "solver", "project", "setup", "environment", "cli", "repo-ci", "windows", "graph-constructor", "planning", "plugin", "windows-export", "no-op", "session", "text-order"]
 date_format: yyyy-mm-dd
 max_column_width: 20
 default_editor: "hx"

@@ -45,7 +45,7 @@ and comes with per-module compilation.
   Lattice uses, about 950 lines with comments, over a graph it already has.
 - **Not yet a rebuilder for planning.** A planning task has no trace and
   no kept value: a session computes each key once, and the next session
-  computes it again (DESIGN.md §11, "Planning tasks"; `TASK-2`). The action graph is still handed in whole.
+  computes it again (DESIGN.md §11, "Planning tasks"; the backlog's `planning` tasks). The action graph is still handed in whole.
 - **Not an incremental query engine over arbitrary functions.** Planning's
   keys are a closed set of a few kinds, and a task declares what it
   needs before it computes (DESIGN.md §8).

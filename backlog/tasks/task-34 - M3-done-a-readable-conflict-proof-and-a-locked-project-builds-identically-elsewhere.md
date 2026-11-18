@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-18T09:41:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -16,7 +16,7 @@ dependencies:
   - TASK-31
   - TASK-32
   - TASK-33
-type: task
+type: chore
 ordinal: 83000
 ---
 

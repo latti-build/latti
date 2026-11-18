@@ -4,7 +4,7 @@ title: The toolchain layer
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-18T09:41:00Z'
 labels:
   - toolchain
 milestone: m-1
@@ -17,7 +17,7 @@ ordinal: 70000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Lattice's own toolchain layer, designed for more than one compiler and implemented for GHC (`DESIGN.md` §10): GHC discovery and fingerprinting via `ghc --info`; one-shot compile and link invocations through response files; package database writing; and the mechanism that builds a GHC-side helper against the project's GHC into the store. The dependency plugin and the worker are the first two helpers; `latti/` builds the plugin under the project's build directory (TASK-3.4). What `latti/` does in its place, with the Cabal build code it carries as source, is in `DESIGN.md` §17.
+Lattice's own toolchain layer, designed for more than one compiler and implemented for GHC (`DESIGN.md` §10): GHC discovery and fingerprinting via `ghc --info`; one-shot compile and link invocations through response files; package database writing; and the mechanism that builds a GHC-side helper against the project's GHC into the store. The dependency plugin and the worker are the first two helpers; `latti/` builds the plugin under the project's build directory (TASK-65). What `latti/` does in its place, with the Cabal build code it carries as source, is in `DESIGN.md` §17.
 
 M0 takes the least of it, the one-shot compile (TASK-15). M1 needs a library compiled, its package database entry written and an executable linked. Its package is where TASK-19 puts it. Coarse: split it when it is picked up.
 <!-- SECTION:DESCRIPTION:END -->

@@ -4,7 +4,7 @@ title: Universal resolution over the declared platforms
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-18T09:41:00Z'
 labels:
   - solver
 milestone: m-3
@@ -21,7 +21,7 @@ ordinal: 78000
 
 Missing: one resolution for every declared platform (TASK-28), and with it the union over platform conditionals, buildability on each platform as a constraint, and the error naming the conditional.
 
-The committed Windows export waits for a lock that covers Windows (TASK-4.4): on Windows the plan adds `temporary` and `zlib-clib`.
+The committed Windows export waits for a lock that covers Windows (TASK-69): on Windows the plan adds `temporary` and `zlib-clib`.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

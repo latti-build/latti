@@ -4,7 +4,7 @@ title: 'M0 done: latti-parsing builds module by module from a shared store'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-18T09:41:00Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -18,8 +18,8 @@ dependencies:
   - TASK-17
   - TASK-18
   - TASK-19
-  - TASK-3.2
-type: task
+  - TASK-63
+type: chore
 ordinal: 69000
 ---
 
