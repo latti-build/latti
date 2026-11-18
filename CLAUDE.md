@@ -364,9 +364,18 @@ is left to do and why, and points at the section it builds.
   its acceptance criteria checked, without the other. An order that only
   avoids rework, or that is merely preferred, goes in the description and
   the priority, never in a dependency.
-- **The backlog is flat.** No task has subtasks, and none exists only to
-  gather others. Tasks that belong together share a label (`planning`,
-  `session`), which is also how another file cites them.
+- **No task exists only to gather others.** Tasks that belong together
+  share a label (`planning`, `session`), which is also how another file
+  cites them.
+- **A subtask is a step of its task's implementation plan**
+  (`backlog task create -p`), one that would make no sense as a task by
+  itself. A task that involves many changes, or delicate ones, is broken
+  into steps, so that we know where we are and every step ends with the
+  build and the tests passing. The parent is the piece of work: it holds
+  the acceptance criteria, the milestone and the dependencies, and it is
+  done when its own criteria hold. A subtask has its parent's type.
+  Nothing outside the task depends on a subtask or cites it: a step that
+  something else needs, or that makes sense by itself, is a task.
 - **Milestones are not sequential.** A milestone's done-when is a `chore`,
   the work of running its acceptance test; it depends on the tasks it
   needs, never on another milestone's.
