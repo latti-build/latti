@@ -1,0 +1,21 @@
+project_name: "Lattice"
+default_status: "To Do"
+statuses: ["To Do", "In Progress", "Done"]
+labels: ["engine", "toolchain", "module-graph", "worker", "sources", "solver", "project", "setup", "environment", "cli", "repo-ci", "windows"]
+date_format: yyyy-mm-dd
+max_column_width: 20
+default_editor: "hx"
+auto_open_browser: true
+default_port: 6420
+remote_operations: false
+auto_commit: false
+filesystem_only: false
+bypass_git_hooks: false
+check_active_branches: false
+active_branch_days: 30
+task_prefix: "task"
+definition_of_done:
+  - "`cabal build all` and `cabal test all` pass"
+  - "`cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`"
+  - "`mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit"
+  - "`DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17"
