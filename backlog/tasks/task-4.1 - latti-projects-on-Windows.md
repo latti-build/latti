@@ -1,0 +1,34 @@
+---
+id: TASK-4.1
+title: latti-projects on Windows
+status: To Do
+assignee: []
+created_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T08:47:00Z'
+labels:
+  - windows
+  - repo-ci
+dependencies: []
+parent_task_id: TASK-4
+ordinal: 26000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`latti-projects` has not run on Windows: the Windows rendering of the Ninja export is checked by hand, for latti's own export only. Every fixture exported, built and tested with `ninja` there is what checks the rendering of a Setup-mode unit, a Hooks unit, a preprocessor's data directory and a test run.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 On Windows, `latti-projects` exports, builds and tests every fixture with `ninja`
+- [ ] #2 CI runs it on Windows
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 `cabal build all` and `cabal test all` pass
+- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+<!-- DOD:END -->

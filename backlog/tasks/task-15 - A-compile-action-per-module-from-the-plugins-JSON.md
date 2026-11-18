@@ -1,0 +1,47 @@
+---
+id: TASK-15
+title: A compile action per module from the plugin's JSON
+status: To Do
+assignee: []
+created_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T08:47:00Z'
+labels:
+  - module-graph
+  - toolchain
+milestone: m-0
+dependencies:
+  - TASK-11
+  - TASK-3.1
+  - TASK-2.1
+  - TASK-2.7
+ordinal: 64000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`latti/` compiles a workspace component with one `ghc --make`, not per module. The dependency plugin runs as the component's discovery edge (TASK-3), and nothing reads its JSON.
+
+M0 parses the JSON and emits a compile action per module: the one dynamic output (`DESIGN.md` §8). It splits a workspace component's compile node per module, on the graph constructor (TASK-1); a dependency keeps its `--make` node (`DESIGN.md` §10). Compiles are one-shot `ghc -c` through response files, the least of the toolchain layer (TASK-21). A module's compile reads the interfaces it imports from other units, and the units' stamps only when it runs splices (TASK-3.1). It tightens the coarse wiring, in which every compile reads every preprocessed and generated module of its component.
+
+The Ninja export of the per-module plan (static compile edges, one dyndep edge per unit from the plugin's JSON) is the oracle: the engine's build and the Ninja build of one plan must agree.
+
+Why it waits. The split multiplies the places where a consumer names a producer's path, so it is written on Lattice's own configured unit (TASK-2.1) and on a unit's analysis as a planning task (TASK-2.7): done before them, it is done over on the new shape.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A workspace component's compile node is one action per module, made from the plugin's JSON through one monadic fetch
+- [ ] #2 A dependency keeps its `--make` node
+- [ ] #3 A compile is a one-shot `ghc -c` through a response file
+- [ ] #4 The Ninja export of the per-module plan has static compile edges and one dyndep edge per unit
+- [ ] #5 The engine's build and the Ninja build of one plan agree
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 `cabal build all` and `cabal test all` pass
+- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+<!-- DOD:END -->

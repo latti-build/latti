@@ -1,0 +1,34 @@
+---
+id: TASK-31
+title: The ordered source list with shadowing
+status: To Do
+assignee: []
+created_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-18T08:48:00Z'
+labels:
+  - solver
+  - sources
+milestone: m-3
+dependencies:
+  - TASK-24
+ordinal: 80000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+The solver takes one source, not an ordered list. `DESIGN.md` §5 has an ordered list of sources, an earlier one shadowing a later one.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Resolution takes an ordered list of sources, and a package in an earlier source shadows the same package in a later one
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 `cabal build all` and `cabal test all` pass
+- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+<!-- DOD:END -->
