@@ -31,7 +31,7 @@
 -- other.
 --
 -- The host platform only, as cabal-install's solver; universal resolution
--- follows (@PLAN.md@ M3).
+-- follows (TASK-29 of the backlog).
 module Latti.Solve (
     World (..),
     solve,

@@ -11,15 +11,14 @@ mise run sync      # only regenerate content/ and static/
 ```
 
 `zola serve` does not notice a change made outside `www/`. Run `mise run
-sync` again after editing `DESIGN.md`, `PLAN.md` or a README.
+sync` again after editing `DESIGN.md` or a README.
 
 ## What sync.py does
 
 - splits `DESIGN.md` at its `##` headings into one page per section under
   `content/design/`, with the preamble as the section's index, and raises
   every heading inside a section by one level;
-- copies `PLAN.md` to `content/plan/_index.md`, and the package READMEs
-  listed in `PACKAGE_PAGES` (plus `EXACT.md`, `GRAMMAR.md`,
+- copies the package READMEs listed in `PACKAGE_PAGES` (plus `EXACT.md`, `GRAMMAR.md`,
   `latti/test/projects/README.md` and `harness/README.md`) to
   `content/packages/`;
 - takes each page's title from its first `#` heading;
@@ -28,7 +27,7 @@ sync` again after editing `DESIGN.md`, `PLAN.md` or a README.
   so `zola build` fails on a link that has gone stale. A link to a file the
   site does not carry goes to GitHub;
 - turns every `§N` outside code into a link. A file name right before it
-  (`` `PLAN.md` §3 ``) says which document it numbers; otherwise it is
+  (`` `EXACT.md` §3 ``) says which document it numbers; otherwise it is
   `DESIGN.md`, except in `EXACT.md` and the `latti-parsing` README, where it
   is `EXACT.md`. `SECTION_OVERRIDES` lists the few bare references that mean
   something else. Writing the file name in the source is better than adding

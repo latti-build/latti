@@ -360,8 +360,7 @@ data Program p
 -- resolved for the edge; the others, most of a command's arguments, are
 -- only made absolute ('stepFilePath'). An edge of a unit written by
 -- hand is rooted the same way where it enters ('actionIn'). Rooted
--- paths in the analysis itself are the item "Rooted paths in the rest
--- of @Latti.*@" of PLAN.md, "Before M0: the graph constructor".
+-- paths in the analysis itself are TASK-1.4 of the backlog.
 data Root
     = Project
     | BuildDir

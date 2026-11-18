@@ -30,6 +30,5 @@ repo_url = "https://github.com/latti-build/latti"
 # creates these from the repository's own markdown; keep the two in step.
 doc_sections = [
   { path = "design/_index.md", name = "Design" },
-  { path = "plan/_index.md", name = "Plan" },
   { path = "packages/_index.md", name = "Packages" },
 ]

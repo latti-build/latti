@@ -11,7 +11,7 @@ dependencies:
   - TASK-7.6
 parent_task_id: TASK-7
 type: feature
-ordinal: 45000
+ordinal: 98000
 ---
 
 ## Description

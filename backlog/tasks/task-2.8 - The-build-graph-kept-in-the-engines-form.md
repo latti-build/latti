@@ -12,7 +12,7 @@ dependencies:
   - TASK-1.5
 parent_task_id: TASK-2
 priority: high
-ordinal: 18000
+ordinal: 11000
 ---
 
 ## Description

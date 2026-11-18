@@ -9,7 +9,8 @@ graph of actions with declared inputs and outputs; an action whose inputs
 did not change is reused, and a lock file pins every dependency. The
 design takes its shape from Buck2, uv and cargo, and its theory from
 *Build Systems à la Carte*. [`DESIGN.md`](DESIGN.md) says what Lattice is
-and why; [`PLAN.md`](PLAN.md) says what remains to build.
+and why; the backlog ([`backlog/`](backlog/), read with the
+[Backlog.md](https://backlog.md) CLI) says what remains to build.
 
 **Status.** Lattice is a design and a working prototype. There is no
 release. `DESIGN.md` marks every feature as Implemented, Partial, Planned
@@ -75,8 +76,8 @@ every way the prototype differs from cabal-install.
 | [`bootstrap/`](bootstrap/bootstrap.sh) | The committed Ninja export of `latti:exe:latti`, one directory per platform and GHC, and the scripts that build from it, rewrite it and check that the `latti` it builds writes it back unchanged. |
 | [`www/`](www/README.md) | The website: a Zola site with its own home page; every other page is this repository's markdown, mirrored by `sync.py`. |
 
-`DESIGN.md` is the authoritative record of the design, `PLAN.md` the
-order of the remaining work, and [`CLAUDE.md`](CLAUDE.md) the rules for
+`DESIGN.md` is the authoritative record of the design, the backlog the
+remaining work, and [`CLAUDE.md`](CLAUDE.md) the rules for
 working in the repository. Each package README says what changed relative
 to the code it replaces and, where it reimplements something, whether it
 is the same and whether it is faster, with measured numbers.

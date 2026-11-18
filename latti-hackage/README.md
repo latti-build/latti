@@ -7,7 +7,7 @@ instead of parsing it.
 One module, `Latti.Hackage.Store`. The name is meant for more: Hackage access
 that today goes through the inherited `IndexUtils` (the incremental index
 fetch, revisions, preferred versions, index states) belongs here as it is
-replaced (`PLAN.md`, "Inventory").
+replaced (`TASK-37`).
 
 ## Where it comes from
 

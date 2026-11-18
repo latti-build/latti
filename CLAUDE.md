@@ -29,8 +29,9 @@ part of it built: the item says what works and what is missing),
 reasons. Prefer splitting a feature into implemented and planned items;
 use partial only where splitting would break up one idea. Keep this file
 for how to work in the repository; keep `DESIGN.md` for what Lattice is.
-**`PLAN.md`** is the implementation plan: the work that remains, in order.
-Delete an item when it lands, and update the order when it changes.
+**The backlog** (`backlog/`) is the implementation plan: the work that
+remains, as tasks with their dependencies and milestones ("The backlog",
+below). Other files cite a task by its ID (`TASK-15`).
 
 Rules for this phase:
 
@@ -57,11 +58,13 @@ Rules for this phase:
   design stays planned, and §17 says what the prototype does.
 - **No file carries its own history.** Every file states its current
   content only: no dates of decisions or changes, no "rewritten",
-  "clarified", "was X, now Y", "until DATE", no changelog sections, no
-  done items in `PLAN.md`. The history is in jj. Dates that are data stay:
+  "clarified", "was X, now Y", "until DATE", no changelog sections. The
+  history is in jj. Dates that are data stay:
   index states, the dataset a measurement used, fixtures and examples.
   `latti-parsing/CHANGELOG.md` is a release changelog, which is its job;
   its entries describe the net change of a release, not how it was made.
+  `backlog/` is a tracker, which is its job too: a task carries its
+  status, its dates, its notes and its final summary.
 - Avoid inheriting cabal's implementation choices by reflex. When a design
   question comes up (store layout, project file, optional stanzas, …), ask
   what Buck2, `uv`, `cargo` and Go do before assuming cabal's answer.
@@ -130,7 +133,7 @@ Rules for keeping `DESIGN.md` coherent:
 - Evidence tables keep the index date they were measured on.
 - Before ending a design session: re-read every section the session's
   decisions touch, not only the paragraph written.
-- Every milestone in `PLAN.md` that lands triggers a consistency review
+- Every milestone of the backlog that lands triggers a consistency review
   of `DESIGN.md`: re-read it whole for sentences that later decisions
   contradict, and rewrite them.
 
@@ -165,7 +168,7 @@ inputs. Paths are relative to the parent of this repository.
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
-| `haskell-tuf/` | A TUF client: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`. The index over TUF is to be built on it (`PLAN.md` piece 5). Not needed to build anything. |
+| `haskell-tuf/` | A TUF client: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`. The index over TUF is to be built on it (`TASK-37`). Not needed to build anything. |
 | `build-env/` | A reference for computing, fetching and building a plan into a package database through `Setup`. Not needed to build anything. |
 
 ## Building and testing
@@ -324,7 +327,9 @@ you expect.
 
 ## The backlog
 
-Tasks are in `backlog/`, read and changed with the `backlog` CLI (below).
+The work that remains is tasks in `backlog/`, read and changed with the
+`backlog` CLI (below). `DESIGN.md` says what Lattice is; a task says what
+is left to do and why, and points at the section it builds.
 
 - **Statuses.** `Scoping` is for work that has been thought about and has
   no design we are confident in: the task says what is known and what has
@@ -337,6 +342,11 @@ Tasks are in `backlog/`, read and changed with the `backlog` CLI (below).
   the priority, never in a dependency.
 - **Milestones are not sequential.** A milestone's done-when task depends
   on the tasks it needs, never on another milestone's.
+- **Done tasks** stay on the board until their milestone lands, and are
+  archived then (`backlog task archive`).
+- **A task that closes a `DESIGN.md` §16 item, or moves an item between
+  open, planned and implemented**, updates `DESIGN.md` in the same
+  session, and every task that cites what changed (`backlog search`).
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.55.3 -->

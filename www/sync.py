@@ -6,7 +6,6 @@ into www/content/, adding the TOML front matter Zola needs:
 
 - DESIGN.md is split at its `##` headings, one page per section, under
   content/design/.  Its preamble becomes the section's index page.
-- PLAN.md becomes content/plan/_index.md.
 - The package READMEs, and the few documents they lean on, become pages
   under content/packages/.
 
@@ -40,7 +39,7 @@ REPO_URL = "https://github.com/latti-build/latti"
 
 # Generated content directories.  content/_index.md (the home page) is not
 # generated; it is checked in.
-GENERATED = ["design", "plan", "packages"]
+GENERATED = ["design", "packages"]
 
 # Repository documents carried as pages under content/packages/, in
 # navigation order: (source, slug).  A link to any other file in the
@@ -225,24 +224,6 @@ def design_pages():
     return pages, sections
 
 
-def plan_pages():
-    text = (ROOT / "PLAN.md").read_text(encoding="utf-8")
-    title, body = split_title(text)
-    return [
-        Page(
-            "PLAN.md",
-            "plan/_index.md",
-            title or "Implementation plan",
-            body,
-            {
-                "template": "doc-section.html",
-                "weight": 2,
-                "extra": {"kind": "Plan", "blurb": "The work that remains, in order."},
-            },
-        )
-    ]
-
-
 def package_pages():
     pages = [
         Page(
@@ -304,16 +285,10 @@ class Site:
                 self.anchors.setdefault((p.source, gh), (p.dest, zo))
 
         # Section numbers -> (dest, anchor), per document that numbers its
-        # sections.  DESIGN.md's are its pages; PLAN.md's are its `## N.`
-        # headings; EXACT.md numbers its `##` headings in its contents list.
+        # sections.  DESIGN.md's are its pages; EXACT.md numbers its `##`
+        # headings in its contents list.
         self.numbered = {"DESIGN.md": {n: (d, "") for n, d in sections.items()}}
         for p in pages:
-            if p.source == "PLAN.md":
-                self.numbered["PLAN.md"] = {
-                    int(m.group(1)): (p.dest, zola_slug(text))
-                    for level, text in headings(p.body)
-                    if level == 2 and (m := re.match(r"(\d+)\.", text))
-                }
             if p.source == "latti-parsing/EXACT.md":
                 h2 = [t for level, t in headings(p.body) if level == 2 and t != "Contents"]
                 self.numbered["EXACT.md"] = {i: (p.dest, zola_slug(t)) for i, t in enumerate(h2, start=1)}
@@ -352,7 +327,7 @@ class Site:
     def section_link(self, number: int, page: Page, text: str, before: str) -> str:
         """Link a `§N`.  Which document it numbers: a file name right before
         it, else an override, else the default for the page's source."""
-        m = re.search(r"\b(DESIGN|PLAN|EXACT)\.md`?\s*$", before)
+        m = re.search(r"\b(DESIGN|EXACT)\.md`?\s*$", before)
         if m:
             doc = m.group(1) + ".md"
         else:
@@ -379,10 +354,8 @@ SECTION_DEFAULT = {
 # Bare `§N` that do not mean the default, recognised by the text just before
 # them: (source, text ending right before the §, document).  If the text
 # changes the override stops matching and the default applies, so prefer
-# writing the file name in the source (`PLAN.md` §3) to adding a line here.
-SECTION_OVERRIDES = [
-    ("PLAN.md", "the order here is not the build order (see ", "PLAN.md"),
-]
+# writing the file name in the source (`EXACT.md` §3) to adding a line here.
+SECTION_OVERRIDES = []
 
 
 # One pass over prose.  Code spans, existing links, reference definitions and
@@ -566,7 +539,7 @@ def main() -> int:
             shutil.rmtree(CONTENT / name)
 
     design, sections = design_pages()
-    pages = design + plan_pages() + package_pages()
+    pages = design + package_pages()
     site = Site(pages, sections)
     for page in pages:
         write_page(site, page)
