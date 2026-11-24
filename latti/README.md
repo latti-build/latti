@@ -19,7 +19,8 @@ This package is a **prototype**, and it contradicts several decisions in
 
 Those decisions still stand. The package itself stays: its inherited code is
 replaced piece by piece by Lattice's own `Latti.*` modules, and new pieces go
-in as such modules (§17). The inherited code is not the design.
+in as such modules ("Is it the design?", below). The inherited code is
+not the design.
 
 ## Using it
 
@@ -143,7 +144,7 @@ every reader to the model. The one exception is the derived index, which
 | Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each would rewrite the other's if they shared it. `latti update` downloads the index there |
 | build logs of dependencies | `logs/COMPILER/UNIT/` under `$LATTI_CACHE_DIR`, default `~/.cache/latti`, one file per edge (`ghc-4.log`), so that edges of one unit running at once never share a file |
 | what a build keeps between runs | `.latti/cache/`: `plan.json`, `toolchain` (the probes, `Latti.Toolchain`), `traces` (the engine's, `Latti.Build`) and `environments/` (`latti run`'s) |
-| every unit's build | `.latti/` in the project root: the project's packages and every dependency alike (`DESIGN.md` §17). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
+| every unit's build | `.latti/` in the project root: the project's packages and every dependency alike ("Is it the design?"). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
 
 ## The package model at the solver's boundary
 
@@ -248,7 +249,7 @@ differences are deliberate:
 - **`hackage:NAME` packages are targets.** A bare `latti build` builds their
   libraries and executables too. They build like any dependency, and their
   test suites are never built.
-- **One build style, no store** (`DESIGN.md` §17). Every unit,
+- **One build style, no store** ("Is it the design?"). Every unit,
   workspace package or dependency, builds in its own directory under
   `.latti/`, from its checkout or its unpacked tarball, and registers a
   record pointing there; nothing is copied into an image and nothing is
@@ -314,13 +315,427 @@ differences are deliberate:
   the `latti` executable that made it; the toolchain record's format is
   versioned and an older one is probed over.
 
+## Is it the design?
+
+Not yet. Section numbers (§N) in this section are `DESIGN.md`'s.
+
+The repository holds the `latti` executable as a package built from
+cabal-install's planner (`ProjectPlanning`) and Cabal's build code, with
+the rest of cabal-install cut away; `latti-engine` runs the build in
+place of cabal-install's builder (below). It is a ship of Theseus, not a throwaway: the
+package is the long-lived home of the executable, and what gets replaced,
+plank by plank, is the code it inherited (the `Distribution.*` modules)
+by Lattice's own (`Latti.*`). New pieces go into `latti/` as `Latti.*`
+modules rather than into new packages, unless a piece has a reason of its
+own to stand apart (as `latti-parsing` does, being a boot package
+candidate, and `latti-engine` does, being generic). "Prototype" means the
+inherited code, not the package. Its departures from `DESIGN.md` are
+temporary exceptions, not changes to it; the backlog's tasks remove
+them. The sections after this one list every difference from
+cabal-install.
+
+### Where it follows the design
+
+- Every `.cabal` and `.buildinfo` file it plans with is read by the
+  package model (§2, §7). The only dependency from the Cabal family is
+  `Cabal-syntax`, whose `.cabal` parser
+  (`Distribution.PackageDescription.Parsec`) the library and the
+  executable hide (`mixins`), so the compiler holds them to the model;
+  the derived index's reading is a library of its own (below).
+- It reads the §4 fields of `cabal.project` (`Latti.ProjectFile`) and
+  rejects every other field and every section; workspace test suites and
+  benchmarks are always enabled (§6).
+- The lock (§5): `Latti.Lock`, `Latti.LockedPlan` (the authoritative
+  lock), `Latti.Solve` (solving around it), `Latti.Namespace`, the
+  index-state rule, the tarball check, and PubGrub (`pubgrub` and
+  `pubgrub-cabal`, from Hackage) as the solver. The index is verified
+  with hackage-security (§5).
+- The plan is pure. The elaborated plan and its nodes hold what to build
+  for one compiler and platform and nothing about the machine; the unit
+  hash is a function of the node alone. The build environment (configured
+  programs, install-dir templates, package dbs, scratch directory, what
+  `pkg-config` said) is a separate value that is never locked. The
+  project's build directory is project configuration, consumed when the
+  concrete plan is made; the builder reads the concrete plan, the
+  environment, and from the layout only the project root and the build
+  directory, which root the graph's paths and hold the traces. This is cargo's `Unit`/`CompilationFiles` split and the static
+  target graph of §8.
+- Providers and no configure step (§8): a unit's `LocalBuildInfo` is
+  projected from its plan node and the build environment by
+  `Latti.Provider`; nothing is read from a package db at build time and
+  nothing is persisted between runs. Not carried over from cabal-install:
+  the per-project installed package index kept in a shared variable, the
+  flattening of a plan node into `ConfigFlags` and Cabal's
+  `configureFinal`, the `setup-config` file and the inherited configure
+  pipeline. While the inherited build code remains, the projection
+  produces a full `LocalBuildInfo`, because the inherited code
+  `Latti.Analysis.Component` and the export call (the preprocessors'
+  invocations, the generated modules, the inventory of a component's
+  sources, the configure script's invocation) and `Register` consume it.
+  A component's GHC options are not among them: its compile,
+  extra-source and link steps (`Latti.Analysis.Compile`,
+  `ExtraSources`, `Link`) read the unit's options
+  (`Latti.Analysis.UnitOptions`), made from the plan node, the build
+  environment, the unit's programs and its dependencies' providers, and
+  its components as Cabal's Backpack configure made them.
+- Configure is native (§3): units build in-library through Cabal's
+  `runConfigureScript`, with the `.buildinfo` read by the package model
+  (`Latti.PackageDescription`) and merged by Cabal's
+  `updatePackageDescription` after the projection, which stays pure.
+- `custom-setup` is required (§3): the implicit setup-dependency
+  machinery (the implicit setup style, the synthesised default
+  dependencies with their legacy package list, the solver pass that adds
+  them, the global Cabal minimum and maximum constraints for Setup
+  scripts, the shared cache of generic Setup executables) is not carried
+  over; in its place `checkCustomSetup` rejects a plan that uses a Custom
+  or Hooks package without the stanza, solved or read from the lock; the
+  builder adds the closure's `Cabal` to a Hooks Setup compile.
+- Logging (§13): rebuilt, not bridged. Cabal's `Verbosity` is not
+  carried over: `Distribution.Verbosity` keeps only `VerbosityLevel`, how
+  chatty the tools latti runs are, and `Latti.Logger` and
+  `Latti.Process` replace the rest. Every inherited function that takes
+  a `Verbosity` upstream takes a logger, a `Stdio`, or the tool
+  verbosity level, whichever it uses. Bridged, it
+  would be the one piece of inherited code that every new `Latti.*`
+  module has to take on.
+- The action graph (§8): the builder is defunctionalised into
+  first-order actions, top down, and `latti plan --format ninja` exports
+  them (§13). Each unit registers into its own package db (§9); the GHC
+  invocation carries no build-tool paths or data directories as
+  environment overrides, since the closure runs no build tool from
+  Template Haskell and a committed export can name no helper; the
+  per-unit program lookup stays in the interpreter.
+- The executor (§11): `latti-engine` replaces the `Rebuild` monad, the
+  package file monitors, the dry run and the two-level job control; the
+  module graph is the discovery edge of each workspace component, from
+  the bundled dependency plugin (§10) or `ghc -M`, interface dumps carry
+  Template Haskell's inputs, and the C compiler's dependency files carry
+  headers.
+- Scripts (§15) and `repl` are not carried over, nor are the repl
+  targets, the in-memory build style, the multi-repl pruning and the
+  promised-dependency flags that serve only `repl`. `repl` is to be
+  rebuilt on the session (§13), not on that code.
+- The planner is staged: each planning phase (solver output, project
+  configuration, component dependencies, identity and linking,
+  instantiation, the per-invocation targets) attaches its own data to
+  the build graph when it becomes available, instead of filling one large
+  record through knot-tying and later rewrites, as cabal-install's does.
+  Module names may follow cabal-install, but no effort is spent on
+  keeping `diff` against upstream small; the staged shape is the one the
+  target graph of §8 needs.
+
+### Where it departs, and what replaces each departure
+
+- **It contains and runs Cabal's build code** (§1, §7). The modules it
+  runs from `Cabal` are source in `latti/`, under their original names,
+  cut down the same way as the cabal-install modules (no other
+  compilers, no `defaultMain`, no package checker, no haddock, bench or
+  sdist); of `cabal-install-solver`, only the types the plan is made of.
+  The departure is that the package *contains and runs* that code, not
+  that it links the package: the whole build path is in one place and is
+  replaced function by function as the milestones land. `Cabal` is built
+  from source as a Setup dependency under the project's build directory,
+  not in a store (§7, §9). Replaced plank by plank, starting with the
+  per-module build of workspace packages (M0, M1).
+- **The inherited code reads the model through a rendered description**
+  (§2, §7). A source package carries the package model
+  (`Latti.Package.Read`): a workspace package's errors and its warning
+  are the model's; a release of the index has its model parsed when
+  read, a pinned one as the index by version reads it; `allow-newer:`
+  and `allow-older:` relax it (`Latti.Relax`). Resolution, the lock and
+  the planner read the model: the solver reads its conversion
+  (`Latti.Package.Solver`) where the derived index has no stored form; a
+  package's namespaces, the plan built from a resolution or a lock and
+  the plan's check read the package as the model configures it; the
+  planner configures each package of the plan for the solver's flags,
+  the platform and the compiler, and reads the build type, the
+  `cabal-version`, whether there are test suites or benchmarks and a
+  component's `pkgconfig-depends` from the configured package; and
+  writing the lock reads a package's revision and automatic flags from
+  the model. The rest of the planner (the component graph, Cabal's
+  Backpack configure, the program arguments the unit id hashes) and
+  everything after it (the `LocalBuildInfo` of `Latti.Provider`, the
+  analysis, the exports) read the `PackageDescription` rendered from the
+  configured package (`Latti.PackageDescription`), once per package.
+  The one `.cabal` reading by `Cabal-syntax` left is the derived index's:
+  `latti update` stores `pubgrub-cabal`'s reduction of
+  `cabal-parsing-description`'s reading, in a library of its own,
+  `latti:cabal-reduce` (§7, TASK-104). The lock and the plan name
+  `Cabal-syntax`'s types. The plan's node is cabal-install's
+  `ElaboratedConfiguredPackage`, and a component's options are data
+  only as Cabal's `GhcOptions`, made for each action from the unit's
+  options (`Latti.Analysis.UnitOptions`), where §8 has them in the
+  configured unit. Replaced with the configured unit of
+  Lattice's own (`TASK-53`), whose analysis reads the model. The
+  inherited code that stays past that (Cabal's Backpack configure, the
+  `LocalBuildInfo` of `Latti.Provider`) reads the rendered description.
+  `description-differential` compares
+  it with `finalizePD`'s on every field the model holds, over the
+  packages this repository pins, every revision in the index
+  (2026-11-09) and the cabal repository, on four platforms and
+  compilers and with each automatic flag flipped. No file disagrees;
+  they differ only where the model's form is not cabal's. A path cabal
+  keeps as written (`src/`, `./src`) is rendered in the model's form:
+  7,382 revisions, and `alex` and `hsc2hs` among the pinned packages,
+  whose export already writes `-isrc` and `data/AlexTemplate.hs`. A
+  value one block repeats, which cabal keeps when no other block holds,
+  the model never keeps: 876 revisions. The ranges of a
+  dependency named in nested blocks are intersected in cabal's order but
+  not its nesting: 18 revisions. The descriptive fields, the licence (as
+  `Cabal-syntax`'s parser reads the model's text at the file's
+  `cabal-version`), `x-revision` (as the lock, the plan JSON and the
+  Ninja export read it), a main library's `exposed` and the `build-tools`
+  entries naming no executable are compared with the rest. A
+  `detailed-0.9` test suite (491) is rendered unsupported, which its one
+  reader refuses as it refuses the suite itself. The fields the model
+  does not hold are left at their defaults (next item).
+- **The inherited readers of a field the model does not hold see none**
+  (§2). Of those a reader acts on: `Latti.Provider`'s check that the
+  compiler supports a component's extensions sees `default-extensions`
+  and not `other-extensions` (20,622 revisions in the index), so a
+  component listing one GHC lacks is planned and fails where a module
+  uses it; `js-sources` (140), which the analysis compiles for the
+  JavaScript backend only, are none; a test suite's `code-generators`
+  (2 revisions), which the analysis runs (§8), are none, so the modules
+  they would write are missing; and a `foreign-library` (72) is neither
+  built nor refused. Replaced, for the extensions, by no check (TASK-113): §2
+  leaves `other-extensions` out, and an extension GHC does not know is
+  GHC's error. `js-sources` and `code-generators` join the model when a
+  feature first reads them (§2, *Membership*): the JavaScript backend
+  (§10) and programs run at analysis time (TASK-96). A foreign
+  library waits for §15's deferral to end.
+- **A package the model cannot configure is a planning error, after
+  resolution** (§2, §5). The 5 revisions whose `main-is` is outside the
+  package (`hledger` 0.24 to 0.25.1, §2) are read and resolved like any
+  other, and a plan that holds one fails to plan, naming the package,
+  where cabal configures it. §2 refuses such a component where it is
+  configured, but §5 does not say whether resolution avoids a release
+  that cannot be configured, so the solver can still pick one; the
+  replacement is that rule, once §5 has it (TASK-108).
+- **An index release the model cannot read is a release with no
+  component** (§2, §5). A revision the model refuses (26 of the 57 files
+  `Cabal-syntax` patches before reading, the 3 with a path outside the
+  package, and any of a newer `cabal-version` than it reads) is a
+  placeholder (`Latti.Package.Read.placeholder`): build type Custom, no
+  component, nothing a solve can use, as cabal makes of a file of a
+  newer `cabal-version`. Where the derived index holds a stored form of
+  the same revision, which it does for a file `Cabal-syntax` reads, the
+  solver reads that instead, so the solver and the planner can disagree
+  on those revisions until the derived index stores the model
+  (TASK-104). A workspace package the model cannot read is an error. The
+  replacement is a rule in §5 for a release the model refuses, with the
+  same answer from the derived index (TASK-108).
+- **The graph is made from paths as Cabal's code names them** (§8).
+  Every node is made by the constructor (`Latti.Analysis.Graph`), but
+  from steps and edges that name their paths, which become artifacts
+  where they enter: the output declared at that path, a file another
+  unit hands over, or a source. What a unit hands over
+  (`Latti.Export.Provided`) is what its dependents' nodes read of it
+  today, its record, the headers it installs, its libraries, its
+  stamp, what it links and
+  the data files it copies; the interface and library directories of a
+  provider are still paths in Cabal's records, which the commands spell.
+  An executable that a Setup-mode unit installs is read undeclared,
+  since no action of that unit says it writes it. The unpack node's
+  outputs are worked out after the fact, from what the package's units
+  read of its sources. A Configure unit's node takes for the script's
+  whatever the components read under the unit's directory that no other
+  action writes. Nodes are made with absolute paths, which the build
+  takes as they are and the Ninja export gives their roots in one place,
+  by the deepest root each lies under, rather than the code that makes
+  them giving them; the rest of `Latti.*` holds
+  `FilePath`s past the boundary. Commands are values (§8) for the GHC
+  actions only: a preprocessor's invocation is text (`Latti.Invocation`),
+  so the Ninja renderer searches its arguments for the project root, as
+  it does a configure script's and a Setup's. A path in a discovery
+  edge's file that no node declares is taken for a source rather than
+  refused. Replaced before M0's per-module split (the `graph-constructor`
+  tasks).
+- **Paths are `FilePath`s and text is `String`** (§14, *Paths, text and
+  order*). `latti-engine` holds `OsPath`s and no `FilePath`, and the
+  action graph a build runs is a graph of `OsPath`s. The graph is made
+  with its paths as Cabal's code spells them, `FilePath`s, and
+  `planGraph` turns each into the path it names, once and in `IO`
+  (`Latti.Path.fromFilePath`), by the file system's encoding, which is
+  what a library taking a `FilePath` applies: so a path names the file
+  it named under any locale. `Latti.Build` spells an edge again
+  (`toFilePath`) when it runs it, since `process` and the code that
+  writes files take `FilePath`s; the renderers take the graph as
+  spelled, since they write text. A rooted path's segments are
+  `OsString`s made from the spelling by the text's own encoding, UTF-8
+  on POSIX: those are compared and rendered again, and never opened.
+  The rest of `Latti.*` and `latti-hackage` hold `FilePath`s. The
+  inherited
+  `Distribution.*` modules hold `FilePath`s and `Cabal-syntax`'s
+  `SymbolicPath`. Messages, errors, arguments, the environment and the
+  exports are `String`s, and several values with a meaning are bare
+  ones: a fetch's hash, a program's name, an edge's rule, which the
+  build reads to tell a failed configure from a failed test. Errors
+  accumulate in an `Either [e]` in `Latti.Lock`, which has an
+  applicative of its own for it, `Latti.ProjectFile`, `Latti.Targets`
+  and `Latti.LockedPlan`, and the package model's `Validation` is
+  turned back into an `Either` where the workspace keeps it. Where an
+  output takes its order from a map's keys has not been looked for.
+  Replaced, for paths, in `Latti.*`, `latti-hackage` and
+  the inherited modules alike, so that what stays a `FilePath` is what
+  `Cabal-syntax`'s types hold (`TASK-48`, `TASK-50`). The inherited modules are not left on `FilePath`
+  behind a conversion where they meet `Latti.*`: they read and write
+  files too, and their paths would go on reaching the file system
+  through the locale's encoding. For text and order, in `Latti.*` and in
+  what replaces an inherited module (the `text-order` tasks).
+- **A workspace component's compile reads its closure whole** (§8,
+  "What a dependent reads of a unit"). It is one `--make` node (below),
+  which reads, with the closure node's outputs, the stamp of every unit
+  of the closure, each named on the edge, as a dependency's does. So it
+  waits for the archive, the shared library and the installs of a unit
+  whose interfaces are written. A link reads the libraries of every
+  unit of its closure, all of them whatever the way it links in, and
+  the stamp of one a Setup builds, whose phases declare no library. A
+  Configure
+  unit's record is rendered at analysis time, from the `.buildinfo` the
+  script wrote when the analysis ran it, so its register node reads no
+  `.buildinfo`. A Setup-mode unit's stamp is of its record, the one file
+  of the unit's that an action declares. The plugin's
+  JSON does not name the interfaces a module imports from other units,
+  nor whether it runs splices (§10). Replaced by the per-module split
+  (`TASK-15`, and `TASK-62`).
+- **`ghc --make` per component** (§3, §10): the compile node of a
+  workspace component is one `--make` per component and way, made exact
+  by the module graph's makefile (§11). For a workspace package, replaced
+  at M0 by one module-graph node and one compile node per module, which
+  reads the plugin's JSON; a dependency's `--make` node is the design.
+- **The dependency plugin is built per project, for one GHC** (§10). Its
+  edges build it under the project's build directory
+  (`.latti/helpers/latti-make-deps/`), not into the store (§9), and only
+  for a dynamic GHC 9.12 (`Latti.Plugin.pluginSupported`): a static GHC,
+  the usual one on Windows, gets `ghc -M`, since the plugin's static
+  build is untested, and so does any other version, since its source
+  covers GHC 9.12 alone. The `MIN_VERSION_ghc` range and the CI that
+  compiles it per version are to come.
+- **No store; one build style under the project's build directory**
+  (§9). Every unit, workspace package or dependency, has a directory
+  `.latti/build/<unit>/`, where `<unit>` is the unit id (§8, short for
+  Windows' path limit, §14), as cargo names `deps/<crate>-<hash>`.
+  Inside it, `build/`
+  holds what the compiler writes, `bin/` the executables, test suites and
+  benchmarks (the unit's install `bindir`, where a Setup's `copy`
+  installs one and where a dependent's PATH points), beside
+  `package.db/`, `include/` and `data/`. A dependency's tarball is
+  unpacked under `.latti/src/` and built there as a checkout is. Not
+  carried over with cabal-install's two build styles: the unit-level
+  store, its incoming directory, locks and `cabal-hash.txt`, the copy
+  phase and the image, the `Installed` improvement of the plan, the
+  `-inplace` unit ids and the `BuildStyle` field. A unit id hashes
+  cabal-install's inputs, except for a `pkgconfig-depends` version (§8);
+  a workspace package has no source hash, so its id is stable across edits, as an `-inplace` id is,
+  and distinct per configuration, as an `-inplace` id is not. Reasons:
+  cabal-install's layout nests a package's other components inside its
+  library's directory, so a unit's `${pkgroot}` is not self-contained and
+  two units' outputs are not disjoint, which the export needs; its layers
+  are only some of the unit id's inputs, so two configurations of a
+  component share one directory and rebuild over each other; and the
+  distinction between the styles hides a second build path, a second
+  record shape and a second notion of being up to date, while the store
+  it serves is not the §9 store, which is action-keyed and needs a
+  completion protocol worth designing once, with the real one. This is
+  cargo's model for the interim: sources cached globally, builds per
+  project. The cost, a cold build of every dependency per checkout, is
+  measured on the self-host build as input to §9. The register phase
+  writes `<unit>.conf` and runs `ghc-pkg recache`; a unit's compile stack
+  is the compiler's global db, the project's extra dbs, and the db of
+  every unit in its dependency closure that registers a library. An
+  in-library unit's records are `${pkgroot}`-relative; the exclusions are
+  the absolute rpaths of dynamic ways and the absolute directories
+  `Paths_<pkg>` bakes (§9, known limit). A Custom or Hooks unit's record
+  is the one its Setup writes with `register --inplace --gen-pkg-config`
+  into the unit's db, which latti does not rewrite. The engine's traces live in `.latti/cache/traces` and
+  the toolchain probes in `.latti/cache/toolchain`. Whether to copy the
+  project's executables somewhere shorter, as cargo copies them up to
+  `target/debug/`, is left open with TASK-98.
+- **A Custom package is one per-package unit**, as cabal-install builds
+  it. Per-component Setup mode (§3) is M4 work.
+- **Configure runs per unit**, in the build directory of the main library
+  and of each executable, as cabal-install does, rather than once per
+  package (§3). The script also runs while the graph is made, so that
+  what the `.buildinfo` adds is in the actions and in the record the
+  unit registers; the unit's provider does not carry the `.buildinfo`
+  (§3, §8), and its dependents see it only through that record, which is
+  what GHC links from. The script is given what Cabal's
+  `runConfigureScript` gives it, the C compiler and its flags, the flag
+  assignment and `extra-prog-path`, and not the closure's include and
+  library directories. Replaced by one run per package, whose
+  `.buildinfo` the provider carries (TASK-112).
+- **Resolution is for the host platform only** (§5). The solver resolves
+  for the platform latti runs on, and the lock declares that one
+  platform. Universal resolution is M3 work (`TASK-29`).
+- **`latti run` has no store environment** (§9, §13). The environment
+  file is written under `.latti/cache/environments/`, named by the
+  digest of its contents, and lists the package db of every unit the
+  plan built rather than one assembled view; nothing holds a lease on
+  it, since nothing collects; there is no `--with`, and no
+  `dependencies:` (§4).
+- **Planning runs whole on every invocation, mostly outside the engine**
+  (§8, §11). Of the four stages, the first is planning tasks: the
+  project file and the workspace `.cabal` files are read through the
+  engine (`Latti.Workspace`), whose tasks it runs with no trace and no
+  stored value, so they compute on every run. Everything after is
+  `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
+  reads the engine does not see. The toolchain's probe is a memo of its
+  own, read from `.latti/cache/toolchain` when the installation's
+  fingerprint matches (§10). So a no-op build takes most of a second,
+  most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
+  packages, index state 2026-11-09T09:46:15Z), a no-op build of one
+  executable, `latti build latti:exe:latti`, takes about 0.7 s and
+  allocates 1.3 GB; of one package, `latti build latti`, 0.8 s and
+  1.6 GB; and of every workspace component, `latti build`, 1.4 s and
+  2.6 GB. A third of the time is in the garbage collector, and a
+  larger allocation area makes it slower. By allocation, for every
+  workspace component, three-fifths is making the action graph, a tenth
+  resolving and elaborating the plan (a fortieth reading the pinned
+  `.cabal` files into the package model), and a quarter the dry run,
+  the engine's graph and its traces. No part of the action graph
+  stands out: the generated files, the inventory of the sources,
+  Cabal's `LocalBuildInfo` for each unit and resolving rooted paths to
+  `String`s are each a twelfth to a fifteenth of the run. Replaced
+  stage by stage, as Lattice's own code for a stage is written as
+  planning tasks: the configured target graph in place of
+  `ProjectPlanning`'s, a unit's analysis over the listings of its source
+  directories, and the build graph kept in the engine's form
+  (the `planning` tasks).
+- **An action's trace is keyed by its first output** (§9, §11), not by
+  its action digest. The trace holds a digest of the action's command,
+  its outputs and where it says what it read, beside the digests of the
+  files it reads and writes, so a change to the command alone runs it
+  again; but the traces are the project's, kept under its build
+  directory by output path, and no other project can use them. Replaced
+  by the action digest of the store (§9).
+- **HTTP goes through cabal-install's transports**
+  (`Distribution.Client.HttpUtils`: `curl`, `wget` or `powershell` on
+  `PATH`, then plain HTTP), against §5. Replaced by one in-process
+  client (TASK-109).
+- **Windows is verified through cabal only** (§14). The Windows CI job
+  builds every package with cabal and runs `cabal test all`, so the
+  Windows branches of the code moved out of `Distribution.Compat`
+  compile there; but neither the bootstrap nor `latti-projects` runs on
+  Windows, so no build by latti is checked there, and the Windows
+  rendering of the Ninja export is checked by hand only (§13; the
+  `windows-export` tasks). Compiler arguments do go through
+  response files, and `latti run` appends `.exe` on lookup.
+- **It keeps its own package cache:** the Hackage index and downloaded
+  tarballs live under `packages/` in latti's cache root, never in
+  cabal-install's, because the two tools write the index cache in
+  different formats and each would rewrite the other's. This one is not a
+  departure but a consequence of §9 and §13 (cache under the platform's
+  directories); it is recorded here because it costs one extra download
+  of the index.
+
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
 cabal-install is 90 modules and about 45,000 lines. latti keeps 35 of them
 under their cabal-install module names, plus one split out of
 `ProjectPlanning` (`ProjectBuilding.SetupFlags`): 36 modules, about 12,500
-lines. They are not kept diffable against upstream (`DESIGN.md` §17): the
+lines. They are not kept diffable against upstream ("Is it the design?"): the
 planner's node type and its elaboration are restructured, and the plan is
 split from the build environment, see [The plan node](#the-plan-node).
 latti adds about 18,800 lines of its own: the 49 `Latti.*` modules of the
@@ -397,7 +812,7 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `ProjectConfig.Types` | fields for removed features dropped |
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders are in `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over a `GenericPackageDescription`, which no plan node carries: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, Backpack's configure and the unit hash's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase builds the plan from the lock (`Latti.LockedPlan`), from the versions it pins alone (`Latti.IndexByVersion`), solves around it when it does not fit, or solves when there is none, reading the whole index only to solve; elaboration takes the source hashes from the lock and looks up only the rest; `solverParams`, in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
-| `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps nothing between runs but the toolchain (`Latti.Toolchain`); the project file, the `.cabal` files, the index (with a lock, the pinned versions) and the plan are read and computed every run, until planning's tasks have traces (`DESIGN.md` §17) |
+| `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps nothing between runs but the toolchain (`Latti.Toolchain`); the project file, the `.cabal` files, the index (with a lock, the pinned versions) and the plan are read and computed every run, until planning's tasks have traces ("Is it the design?") |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | the engine runs the export's edges (`Latti.Build`). `ProjectBuilding`, `PackageFileMonitor` and `SourceFiles` are **removed**, and with them `Client.SrcDist` and `Simple.SrcDist`, the repl phase and the running installed package index that `ProjectBuilding` keeps in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration); the unpacking is `Latti.Build.unpackSources`, the build's outcomes (`ProjectBuilding.Types`, `Types.BuildResults`) are `Latti.Build`'s, and a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `ProjectPlanOutput` keeps `plan.json` only; `UnpackedPackage` keeps `unitProgramDb` (the environment's programs with the unit's build tools at the paths the plan gives them; nothing searched but a `build-tools` entry the plan does not build) and the Setup executable's options (`SetupScriptOptions`, its compile options, command line and environment), which the export reads, and runs nothing. Both run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; neither imports `DistDirLayout`: a unit's build and source directories are fields of the concrete unit, and `plan.json`'s path is passed in |
 | `InLibrary` | `configureAction` and `componentTargets`, for the export. `configureAction` is the configure action of a Configure unit: Cabal's `runConfigureScript`, then the `.buildinfo`, read by `Latti.PackageDescription`, merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do. No configure step, no hooks, and no build phase: `Latti.Analysis.Component` lists a component's actions, and Cabal's `build_setupHooks` and `buildComponent` are not kept. Nothing is carried between components: Cabal registers each library of a per-package build into an internal package db and puts the package's own build tools on the path, which no in-library unit needs (a unit is one component, or a pre-1.8 package) |
 | `ProjectBuilding.SetupFlags` | the `setupHs*` flag builders of `ProjectPlanning`, with its sanity checks and `determineCoverageFor`, rendering a concrete unit as Setup flags |
@@ -610,7 +1025,7 @@ package's flags and enabled stanzas, and profiled dynamic libraries.
 `Latti.Solve` holds locked packages itself, not through constraints.
 `SourcePackage` carries the package model (`srcpkgModel`), lazy, in place
 of the description; resolution, the lock and the planner read it
-(`DESIGN.md` §17).
+("Is it the design?").
 
 **Changed in Cabal:** `cabal_macros.h`, which `Latti.Analysis.Autogen`
 writes, defines `TOOL_VERSION_` and `MIN_TOOL_VERSION_` macros for the
@@ -792,17 +1207,17 @@ to its kind and to what latti has in its place.
 | `Link.linkOrLoadComponent`, `linkLibrary`, `linkExecutable`, `linkFLib`, `Ar.createArLibArchive`, `Ld.combineObjectFiles` | link | `Latti.Analysis.Link.linkSteps`, pure: `Archive`, `CombineObjects`, `Link` and `Rename` steps per wanted way; the objects are a pure list, without `getHaskellObjects` (no `-split-objs`); `runtimePaths` is pure (`getRPaths` and `depLibraryPaths` without canonicalisation), and the `extra-lib-dirs` go to the linker as written |
 | `Build.buildComponent`, the `CLib` inplace registration | register inplace | not in latti: no in-library unit has a later component that needs its library registered (see `createInternalPackageDB`), and a unit registers once, into its own db, by its registration edge |
 | `Install.install_setupHooks`, `copyPackage`, `copyComponent`, `installDataFiles`, `installIncludeFiles`, `GHC.installLib`, `installExe`, `installFLib` | copy | not in latti: outputs land in the unit's directory and the record points there; `install-includes` and `data-files` are planning queries of the inventory, with one `CopyFile` step per file into the unit's `include/` and `data/`; stripping, when it is on, is a field of the link or archive step |
-| `UnpackedPackage.copyPkgFiles`, `Store.newStoreEntry` | executor bookkeeping | not in latti: there is no store, no image and no commit (`DESIGN.md` §17) |
+| `UnpackedPackage.copyPkgFiles`, `Store.newStoreEntry` | executor bookkeeping | not in latti: there is no store, no image and no commit ("Is it the design?") |
 | `Register.register`, `generateRegistrationInfo`, `GHC.libAbiHash`, `HcPkg.register`, `recache` | abi hash, register | no ABI hash, since nothing reads it; the registration edge writes the unit's records (`Latti.Provider.unitRecords`, one shape, `${pkgroot}`-relative) into its own db and runs `ghc-pkg recache`, with no Setup round trip in-library |
 | `Test.test`, `ExeV10.runTest`, `Hpc.markupPackage` | test | the unit record's `TestRun`s; each is the export's `test` edge, run by `Latti.Build`, and reached in the Ninja export through its `test` target. `Hpc.markupPackage` and `Program.Hpc` are not in latti: the `hpc markup` report is not an edge (`TASK-5`) |
-| `UnpackedPackage.unitProgramDb`, `ConcretePlan.buildEnvironment`, `queryPkgConfig`, `GHC.configure`, `Internal.configureLd`, `getGhcInfo`, `getExtensions` | toolchain probes, planning queries | the build environment, from the probes `Latti.Toolchain` keeps; `unitProgramDb`, a unit's programs projected from the environment's, with its build tools at the plan's paths, built or not, so that the plan is the same before a build and after one. GHC's invocation is pure: latti puts neither the build tools' directories on its `PATH` nor the data-dir variables in its environment (`DESIGN.md` §17) |
+| `UnpackedPackage.unitProgramDb`, `ConcretePlan.buildEnvironment`, `queryPkgConfig`, `GHC.configure`, `Internal.configureLd`, `getGhcInfo`, `getExtensions` | toolchain probes, planning queries | the build environment, from the probes `Latti.Toolchain` keeps; `unitProgramDb`, a unit's programs projected from the environment's, with its build tools at the plan's paths, built or not, so that the plan is the same before a build and after one. GHC's invocation is pure: latti puts neither the build tools' directories on its `PATH` nor the data-dir variables in its environment ("Is it the design?") |
 
 ## What has been checked
 
 Each of these is run, not inferred, on Linux with GHC 9.12.
 
 - `cabal build all` from the repository root builds with zero warnings,
-  and `cabal test latti` passes its nine suites: `projectfile` (91
+  and `cabal test latti` passes its nine suites: `projectfile` (94
   cases), `lock` (70), `buildtools` (8), `depfile` (14), `cmd` (8),
   `path` (18), `graph` (12), `indexbyversion` (336) and `relax`
   (106,467 ranges).
@@ -853,7 +1268,15 @@ Each of these is run, not inferred, on Linux with GHC 9.12.
 Not checked: Windows, and the export's `cmd` rendering with it; macOS's
 `shasum` in the export's download edge; a package with
 `pkgconfig-depends`; coverage (`--enable-coverage`), whose report path is
-kept but was not run.
+kept but was not run; a tarball that ships a `dist/` of preprocessed
+sources (`DESIGN.md` §8), which no fixture has. Of solving around a lock
+(`Latti.Solve.resolveAroundLock`), `latti-projects` checks on
+`with-split` that adding `splitmix` adds one entry and moves nothing,
+and that tightening `split`'s bound moves `split` only, and the `lock`
+suite that the pin check passes a package that left the workspace; that
+requiring a newer `splitmix` releases `splitmix` alone, and keeps
+`random` at its locked version although a newer one is in the index, is
+in no suite.
 
 ## Building
 
@@ -868,7 +1291,7 @@ cabal run latti -- --help
 cabal run latti-projects
 ```
 
-latti also builds itself, without cabal (`DESIGN.md` §17, "Self-hosting"):
+latti also builds itself, without cabal ("Self-hosting", below):
 `bootstrap/<platform>-<compiler>/` holds the Ninja export of
 `latti:exe:latti` from the repository's `latti.lock`, and
 `bootstrap/bootstrap.sh` runs `ninja` on the one for the machine's GHC
@@ -891,3 +1314,45 @@ push. The export is about 2.3 MB, most of it
 `build.ninja` (1.7 MB); the exports are regenerated and committed whenever the
 plan, the lock or the exporter changes. Only the Linux export exists; the
 Windows one has to be made on Windows (the backlog's `windows-export` tasks).
+
+### Self-hosting
+
+The Ninja export is how latti comes to build itself.
+The `latti` executable's Hackage closure is 32 libraries and two build
+tools, `alex` (for `Cabal-syntax`'s lexer) and `hsc2hs`, all `Simple` but
+`network`, which is `Configure` and uses `hsc2hs`; no Custom or Hooks
+package; no happy or pkg-config. `cabal.project` turns off zlib's
+`pkg-config` flag, so zlib links `-lz` from the default search path:
+what pkg-config says (a library directory, C flags) differs between
+Linux distributions, and the export would carry it, belonging to one
+distribution as well as one GHC installation. So the bootstrap needs
+build tools built from Hackage, alex and hsc2hs preprocessing and the
+configure action from the first export, and never a Setup executable or
+the `Cabal` library. `mise run bootstrap` is
+`ninja` on the committed export for the host's OS and GHC installation
+(`bootstrap/`, made by `latti plan --format ninja` from `latti.lock`),
+and CI checks the fixpoint: the export the bootstrapped latti produces
+must equal the committed one, which proves the export fresh and the
+exporter deterministic, as the §9 digests need. The check is a script,
+`bootstrap/check.sh`, rather than a Ninja validation: the export names
+its own directory in its header and its `include` line, so the check
+copies the committed directory aside, has the bootstrapped latti write
+the export over it from the committed `latti.lock`, and compares the two;
+a validation inside the build file could not compare a directory with
+itself. The committed export is the Linux one; the Windows one has to be
+made on Windows, from a lock that covers it (the `windows-export` tasks).
+Section numbers (§N) below are `DESIGN.md`'s.
+
+An export belongs to one GHC installation, not only to a platform and a
+GHC version. Its commands and records name the boot packages by unit id
+(§8), and GHC compiles those ids into the code it generates, so a build
+of a unit against one installation's `base` does not link against
+another's; two binary distributions of one GHC version have different
+ids. The export lists them in `ghc-packages`, which `export.sh` writes
+from the installation it ran on, and names that installation's binary
+distribution in `ghc-bindist`; `bootstrap.sh` compares `ghc-packages`
+with the GHC on the PATH and refuses a different one, saying how to
+install the right one or build with cabal, and CI installs that
+distribution with ghcup. `DESIGN.md` §13 has the alternatives this
+rejects. Lattice provisioning GHC (§10, §15) is what would make an
+installation a pinned input instead of a requirement.

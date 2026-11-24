@@ -1,6 +1,6 @@
 #!/bin/sh
 # Write the export for this machine's GHC from latti.lock, with the latti
-# given or the bootstrapped one (DESIGN.md §17, "Self-hosting"). The
+# given or the bootstrapped one (latti/README.md, "Self-hosting"). The
 # export is what bootstrap.sh builds; commit it when the plan, the lock or
 # the exporter changes. Run from anywhere; everything happens in the
 # repository root.
@@ -28,5 +28,5 @@ fi
 # The installation the export was made with: the unit ids of its boot
 # packages, which the export's commands and records name, and which differ
 # between two builds of one GHC version. bootstrap.sh refuses any other
-# installation (DESIGN.md §17, "Self-hosting").
+# installation (latti/README.md, "Self-hosting").
 sh bootstrap/bootstrap.sh --ghc-packages > "$export/ghc-packages"

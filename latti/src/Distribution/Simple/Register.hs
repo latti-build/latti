@@ -16,7 +16,7 @@
 -- scripts and three record shapes (inplace, absolute, relocatable); latti
 -- has no Setup command or scripts, and one shape ('unitInstalledPackageInfo'), written
 -- @${pkgroot}@-relative ('relocatableRecord') into the unit's own db by
--- the register phase (DESIGN.md §9, §17).
+-- the register phase (DESIGN.md §9; latti/README.md).
 module Distribution.Simple.Register
   ( unitInstalledPackageInfo
   , relocatableRecord
@@ -175,7 +175,7 @@ generalInstalledPackageInfo adjustRelIncDirs pkg abi_hash lib lbi clbi installDi
     expectLibraryComponent Nothing = error "generalInstalledPackageInfo: Expected a library component, got something else."
 
 
--- | The registration record of a unit's library (DESIGN.md §17): what a
+-- | The registration record of a unit's library (latti/README.md): what a
 -- dependent sees, the same whether the unit came from
 -- a source distribution or from a checkout. The interfaces and libraries
 -- are in the component's build directory; the @install-includes@ headers
@@ -225,7 +225,7 @@ unitInstalledPackageInfo pkgDir pkg lib lbi clbi =
 -- | The record as written into the unit's db: every path under the
 -- unit's directory, which holds the db and is what @${pkgroot}@ expands
 -- to, made @${pkgroot}@-relative, so that the tree can move and the
--- export holds no absolute path (DESIGN.md §17, §13). Paths elsewhere (a
+-- export holds no absolute path (DESIGN.md §13; latti/README.md). Paths elsewhere (a
 -- system @extra-lib-dirs@) stay as they are. GHC expands @${pkgroot}@ in
 -- the import, library, include and framework directories and in the
 -- haddock paths; the data directory it reads as it is, and nothing reads

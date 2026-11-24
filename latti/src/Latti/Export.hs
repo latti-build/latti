@@ -1005,7 +1005,7 @@ inLibraryGraph
         -- The export's @Paths_<pkg>@ names its directories relative to
         -- the project root, where the export runs: a committed export
         -- holds no absolute path (DESIGN.md §13). The build's bakes them
-        -- absolute (§17); @<pkg>_datadir@ overrides both.
+        -- absolute (latti/README.md); @<pkg>_datadir@ overrides both.
         let exportTemplates = fmap (toPathTemplate . relativeToRoot ctxRoot . fromPathTemplate)
             lbiExport = withInstallDirTemplates exportTemplates lbi
             pathsDirs = fmap (relativeToRoot ctxRoot) (unitInstallDirs unit)

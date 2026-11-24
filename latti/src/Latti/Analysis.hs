@@ -273,7 +273,7 @@ analyseUnit
             ElabComponent _ -> False
 
         -- Where the sources are, or go, and the build directory relative
-        -- to there: one layout for every unit (DESIGN.md §17).
+        -- to there: one layout for every unit (latti/README.md).
         unitSource = case elabPkgSourceLocation pkg of
             LocalUnpackedPackage _ -> LocalSource
             loc@RepoTarballPackage{} -> TarballSource loc (elabPkgSourceHash pkg)
@@ -356,7 +356,7 @@ analyseUnit
 -- ('Distribution.Client.ProjectBuilding.UnpackedPackage.hooksSetupScript')
 -- imports it, and @setup-depends@ need not name it. That is a dependency
 -- of code latti writes, not a guess about the author's, so it is added
--- here rather than to the solver's input (DESIGN.md §17).
+-- here rather than to the solver's input (latti/README.md).
 setupDependencies :: ConcreteInstallPlan -> ElaboratedConfiguredPackage -> Either String [(ComponentId, PackageId)]
 setupDependencies plan pkg
     | PD.buildType (elabPkgDescription pkg) /= Hooks = Right direct

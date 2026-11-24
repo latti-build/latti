@@ -76,7 +76,7 @@ data ComponentSources = ComponentSources
     -- ^ A library's @install-includes@: each header's name under the
     -- unit's @include/@, and where it was found, in the package's
     -- include directories or the build directory, as Cabal's install
-    -- looks (DESIGN.md §17). Empty for other components.
+    -- looks (latti/README.md). Empty for other components.
     , sourcesDataFiles :: [(SymbolicPath Pkg File, FilePath)]
     -- ^ The package's @data-files@, as the globs match them: each file
     -- and its name under the unit's @data/@.
@@ -108,7 +108,7 @@ library is written beside its artifacts.
 
 \* For executables, test suites and benchmarks, targetDir is the unit's
 bin/, where the executable is linked, so a unit's executables are at
-<unit>/bin/<name> (DESIGN.md §17).
+<unit>/bin/<name> (latti/README.md).
 
 Cabal links an executable into its build directory, <buildDir>/<name>,
 and has to move the artifacts one level down, to <buildDir>/<name>/<name>-tmp,

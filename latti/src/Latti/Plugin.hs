@@ -60,7 +60,7 @@ pluginDependencies = map mkPackageName ["base", "containers", "directory", "file
 -- @ghc -M@: the GHC API it is written against, GHC 9.12, and a compiler
 -- that loads plugins as shared libraries. A static GHC, the usual one on
 -- Windows, would need the plugin built static, which is untested
--- (DESIGN.md §17).
+-- (latti/README.md).
 pluginSupported :: Compiler -> Bool
 pluginSupported comp =
     compilerFlavor comp == GHC

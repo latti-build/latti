@@ -18,21 +18,23 @@ cabal-install's planner and Cabal's build code (see [Repository layout](#reposit
 The package is a ship of Theseus: it stays, and its inherited code is
 replaced piece by piece with Lattice's own `Latti.*` modules, which is where
 new pieces go. The inherited code is not the design, and it knowingly
-departs from several planned items (`DESIGN.md` §17).
+departs from it in several places (`latti/README.md`, "Is it the
+design?").
 
 **`DESIGN.md` is the authoritative record of what Lattice is.** Read it before
-any design discussion. It marks each item as **implemented** (built and
-working in `latti`, as the design describes), **partial** (complete design,
-part of it built: the item says what works and what is missing),
-**planned** (not built, with a complete and coherent design) or **open**
-(proposed, without a complete design), and lists the non-goals with their
-reasons. Prefer splitting a feature into implemented and planned items;
-use partial only where splitting would break up one idea. Keep this file
-for how to work in the repository; keep `DESIGN.md` for what Lattice is.
-**The backlog** (`backlog/`) is the implementation plan: the work that
-remains, as tasks with their dependencies and milestones ("The backlog",
-below). Other files cite a task by its ID (`TASK-15`), or a
-group of tasks by the label they share (the `planning` tasks).
+any design discussion. It states the design, and the non-goals with
+their reasons, and it says nothing about progress: no item is marked as
+built or not built, and it changes only when the design does. Where the
+design is not decided, it says so in one line and names the spike. Keep
+this file for how to work in the repository; keep `DESIGN.md` for what
+Lattice is.
+**The backlog** (`backlog/`) holds the work: what remains, as tasks with
+their dependencies and milestones, and the questions not yet decided, as
+spikes ("The backlog", below). **`latti/README.md`** says what the
+`latti` package does today, and where that is not the design ("Is it the
+design?"). Other files cite a task by its ID (`TASK-15`), or a group of
+tasks by the label they share (the `planning` tasks); `DESIGN.md` cites
+a task only where the design is undecided.
 
 Rules for this phase:
 
@@ -41,8 +43,8 @@ Rules for this phase:
 - When proposing a feature, say what cabal and stack do today, what Buck2,
   `cargo` or `uv` do, and what Lattice should do and why. Prefer one
   recommendation to a survey of options.
-- Items marked implemented, partial or planned in `DESIGN.md` are the
-  current answer, not a fixed constraint. Do not reopen one by accident or without a reason. When
+- What `DESIGN.md` states is the current answer, not a fixed constraint.
+  Do not reopen a decision by accident or without a reason. When
   there is a reason (new evidence, a better design, a cost the decision
   did not foresee), say plainly that it would change the decision,
   recommend the change, and let the user decide. Do not design around a
@@ -51,12 +53,10 @@ Rules for this phase:
 - Feature cuts are decisions too. When something is deliberately left out,
   record it in `DESIGN.md` with the reason, so the question is not reopened
   by accident.
-- When a decision is made in conversation, update `DESIGN.md` in the same
-  session. Move items between open, planned and implemented rather than
-  duplicating them: an open item becomes planned when its design is
-  complete, partial when `latti` does part of it as designed, and
-  implemented when `latti` does all of it and it works. Something the prototype does differently from the
-  design stays planned, and §17 says what the prototype does.
+- When a design decision is made in conversation, update `DESIGN.md` in
+  the same session: write the answer where it lives, and remove or
+  narrow the line that said the point was undecided. The work a decision
+  creates is a task in the backlog, never a note in `DESIGN.md`.
 - **No file carries its own history.** Every file states its current
   content only: no dates of decisions or changes, no "rewritten",
   "clarified", "was X, now Y", "until DATE", no changelog sections. The
@@ -83,11 +83,11 @@ this repository:
   spread that dependency. The package takes the value parsers over field
   by field, each with the differential at zero; a field Lattice does not
   act on is never parsed, and accepting more than cabal is never a problem
-  (`DESIGN.md` §7). Lattice's package model is its own (partial,
-  `DESIGN.md` §2): the fields Lattice acts on, not a
+  (`DESIGN.md` §7). Lattice's package model is its own
+  (`DESIGN.md` §2): the fields Lattice acts on, not a
   `GenericPackageDescription`, and `latti` reads every `.cabal` file it
   plans with by it. `latti-hackage` uses `Cabal-syntax` for types only
-  (`DESIGN.md` §7). The `latti/` prototype (`DESIGN.md` §17) uses it for
+  (`DESIGN.md` §7). The `latti/` prototype (`latti/README.md`) uses it for
   the types of the solver, the lock and the plan, and for the
   `PackageDescription` it renders from the model for its inherited Cabal
   code; its library and executable hide `Cabal-syntax`'s `.cabal` parser
@@ -103,8 +103,9 @@ this repository:
   Unix-only features or semantics. `DESIGN.md` §14 lists the concrete rules.
 - **Per-module compilation of workspace packages (dependencies compile per
   component with `ghc --make`), a global action-keyed store, no per-project
-  build directory.** These are planned; designs that assume a
-  `dist-newstyle` equivalent are wrong.
+  build directory.** These are the design, and `latti` does not do them
+  yet (`latti/README.md`); designs that assume a `dist-newstyle`
+  equivalent are wrong.
 
 Rules for keeping `DESIGN.md` coherent:
 
@@ -128,10 +129,13 @@ Rules for keeping `DESIGN.md` coherent:
   the spike; an item that depends on it names the spike too.
 - Closing a spike: write the answer into its section, and remove the
   lines that named the spike (`rg 'TASK-N\b'`).
-- Section numbers §1 to §17 never change; add `###` subsections instead.
-- The design sections (§1 to §15) state the design. What the `latti`
-  package does differently goes in §17 only, with a one-line pointer
-  from the section it departs from.
+- Section numbers §1 to §15 never change; add `###` subsections instead.
+- `DESIGN.md` says nothing about progress: no status on an item, no
+  sentence saying what `latti` does or does not do yet, no task cited
+  for work that remains, no milestone. What the `latti` package does
+  differently goes in `latti/README.md` ("Is it the design?"), and what
+  remains to be built is a task. A measurement or a check that supports
+  a decision is evidence, and stays, with what it was measured on.
 - Evidence tables keep the index date they were measured on.
 - Before ending a design session: re-read every section the session's
   decisions touch, not only the paragraph written.
@@ -152,7 +156,7 @@ root). `differential/` has its own `cabal.project`.
 | `latti-hackage/` | The derived index: every `.cabal` revision in a repository's index, reduced to the form the solver reads and keyed by its tar block. A copy of `pubgrub-hs`'s store, kept in step with it until latti is published. Depends on `Cabal-syntax` for types only (`DESIGN.md` §7). |
 | `latti-engine/` | The build engine (`DESIGN.md` §11): a suspending scheduler on STM and a rebuilder on constructive traces, over a first-order action graph whose edges are paths (§8). Generic in the action type; nothing of Cabal or GHC in it. `latti build` runs its action graph through it (`Latti.Build`). It also runs planning's tasks (`Latti.Engine.Task`; §11, "Planning tasks"): keys, inputs, and tasks that declare what they need before they compute. |
 | `differential/` | Runs `latti-parsing` and `Cabal-syntax`'s field parser side by side over a corpus and reports every disagreement. Also holds the field-layer benchmark. |
-| `latti/` | Prototype `latti` (`build`, `test`, `run`, `plan`, `lock`, `update`): cabal-install's `ProjectPlanning` with the rest of cabal-install cut away, its builds run through `latti-engine`, a reader for a subset of `cabal.project`, and the package model (`latti-package`) for every `.cabal` file it plans with, rendered as Cabal's `PackageDescription` for the inherited code. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only, with its `.cabal` parser hidden. Its sublibrary `cabal-reduce` is the derived index's reading through `cabal-parsing-description`, the one `.cabal` parse by `Cabal-syntax` in `latti`. Module names follow upstream, but diffability against upstream is not maintained (`DESIGN.md` §17). |
+| `latti/` | Prototype `latti` (`build`, `test`, `run`, `plan`, `lock`, `update`): cabal-install's `ProjectPlanning` with the rest of cabal-install cut away, its builds run through `latti-engine`, a reader for a subset of `cabal.project`, and the package model (`latti-package`) for every `.cabal` file it plans with, rendered as Cabal's `PackageDescription` for the inherited code. Carries the build code of `Cabal` and the types of `cabal-install-solver` as source, cut down the same way; resolves with PubGrub (`pubgrub` and `pubgrub-cabal` from Hackage); depends on `Cabal-syntax` only, with its `.cabal` parser hidden. Its sublibrary `cabal-reduce` is the derived index's reading through `cabal-parsing-description`, the one `.cabal` parse by `Cabal-syntax` in `latti`. Module names follow upstream, but diffability against upstream is not maintained (`latti/README.md`). |
 
 Each package but `differential/` has a README that explains what changed
 relative to the original and why; `differential/cabal.project` says how to
@@ -289,7 +293,7 @@ Observed in the existing code; follow them in new code.
   copy of `validation-micro`), never an `Either [e]`. An output's order
   is sorted by a named comparison, or the code says that it takes a
   map's keys' order and why. The existing code does not follow these yet
-  (`DESIGN.md` §17); new code does.
+  (`latti/README.md`); new code does.
 - **Vendor rather than depend** when a dependency would disqualify the package
   from being a GHC boot package. Keep the vendored slice minimal, internal,
   and licensed correctly.
@@ -342,9 +346,12 @@ project:
 - **The design doc is `DESIGN.md`.** A spike's design goes there; an
   open question is the spike itself, and `DESIGN.md` names it where the
   design has the hole.
-- **A task that moves an item between open, planned and implemented**
-  updates `DESIGN.md` in the same session, and every task that cites
-  what changed (`backlog search`).
+- **A task changes `DESIGN.md` only when it changes the design.** A
+  spike that closes writes its answer there and removes the line that
+  named it. A task that builds what is designed leaves `DESIGN.md`
+  alone, and updates `latti/README.md` where that says `latti` departs
+  from the design. Either way, update every task that cites what
+  changed (`backlog search`).
 - **The types** mean here:
   - `feature`: `latti` does something it did not: a command, a field, an
     output, a kind of source, a shape of the graph;

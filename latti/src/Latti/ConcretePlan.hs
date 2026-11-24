@@ -23,7 +23,7 @@
 -- the traces. The planner never sees the concrete plan, and the
 -- environment is never serialised.
 --
--- There is one build style (DESIGN.md §17): every unit,
+-- There is one build style (latti/README.md): every unit,
 -- workspace package or dependency, builds in a directory of its own under
 -- the project's build directory, and its record points there. A
 -- dependency's tarball is unpacked under the build directory and built
@@ -221,7 +221,7 @@ data ConcreteUnit = ConcreteUnit
     , unitBuildDirectory :: FilePath
     -- ^ Its directory under the project's build directory: the @dist@
     -- directory its build writes into, which holds its package db, its
-    -- @include/@ and @data/@ (DESIGN.md §17).
+    -- @include/@ and @data/@ (latti/README.md).
     , unitCacheDirectory :: FilePath
     -- ^ @cache/@ under its directory. Set, and read by nothing.
     , unitSourceDirectory :: FilePath
@@ -383,7 +383,7 @@ unitExecutable ConcreteUnit{unitPlan, unitBuildDirectory, unitInstallDirs} compo
 -- under @build/@ and links executables, test suites and benchmarks into
 -- @bin/@, the register writes into @package.db/@, the install-includes
 -- copies into @include/@ and the data-files copies into @data/@
--- (DESIGN.md §17); the others are named and never written.
+-- (latti/README.md); the others are named and never written.
 unitDirs :: FilePath -> InstallDirs.InstallDirs FilePath
 unitDirs dir =
     InstallDirs.InstallDirs
@@ -438,7 +438,7 @@ registeredPackageDBs plan =
 -- | The environment that makes the data files of the plan's units
 -- findable wherever the tree is: one @<pkg>_datadir@ variable per unit
 -- with @data-files@, pointing at the unit's @data/@, where the build
--- copies them (DESIGN.md §17). @Paths_<pkg>@ bakes the same directory
+-- copies them (latti/README.md). @Paths_<pkg>@ bakes the same directory
 -- in; the variable is what makes a relocated tree work.
 dataDirsEnvironment :: ConcreteInstallPlan -> [(String, Maybe FilePath)]
 dataDirsEnvironment =

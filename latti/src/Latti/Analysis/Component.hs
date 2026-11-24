@@ -139,7 +139,7 @@ componentActions numJobs distPref copyDataFiles discovery generated target0 unit
     -- What an installed package exposes beyond its libraries, copied
     -- into the unit's directory so that a dependent sees the same
     -- whether the unit came from a source distribution or a checkout
-    -- (DESIGN.md §17): the install-includes into include/,
+    -- (latti/README.md): the install-includes into include/,
     -- the data-files into data/.
     let installIncludes =
             [ CopyFile{copyFileFrom = path found, copyFileTo = path (distPref </> makeRelativePathEx ("include" FilePath.</> name))}

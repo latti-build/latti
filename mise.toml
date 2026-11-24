@@ -1,6 +1,6 @@
 # Dogfooding: `mise run bootstrap` builds latti from the committed Ninja
 # export under bootstrap/ and installs it into .local/bin, which mise puts
-# on PATH inside this checkout (DESIGN.md §17, "Self-hosting"). It needs
+# on PATH inside this checkout (latti/README.md, "Self-hosting"). It needs
 # ghc, ninja, curl and tar, not cabal. Run it again to pick up changes;
 # nothing rebuilds it automatically.
 #

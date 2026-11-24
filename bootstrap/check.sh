@@ -1,9 +1,9 @@
 #!/bin/sh
-# The fixpoint check (DESIGN.md §17): the latti that the committed export
-# builds must write that export back byte for byte. That proves the
-# export is fresh, and the exporter deterministic. Builds and installs
-# latti first, as bootstrap.sh does, then exports again over the
-# committed directory and compares. Run from anywhere.
+# The fixpoint check (latti/README.md, "Self-hosting"): the latti that
+# the committed export builds must write that export back byte for byte.
+# That proves the export is fresh, and the exporter deterministic. Builds
+# and installs latti first, as bootstrap.sh does, then exports again over
+# the committed directory and compares. Run from anywhere.
 #
 #     sh bootstrap/check.sh
 set -eu

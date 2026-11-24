@@ -5,7 +5,7 @@
 -- cabal-install: the package cache holds files the two tools write in
 -- different formats, and each rewrites the other's index cache
 -- (@01-index.cache@) when they share it. There is no store: every unit
--- builds under the project's build directory (DESIGN.md §17).
+-- builds under the project's build directory (latti/README.md).
 module Latti.Directories (
     defaultLattiCacheDir,
     defaultLogsDir,

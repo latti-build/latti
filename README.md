@@ -13,10 +13,11 @@ and why; the backlog ([`backlog/`](backlog/), read with the
 [Backlog.md](https://backlog.md) CLI) says what remains to build.
 
 **Status.** Lattice is a design and a working prototype. There is no
-release. `DESIGN.md` marks every feature as Implemented, Partial, Planned
-or Open. The prototype, `latti`, builds real projects today, itself
-included, but it still runs code inherited from cabal-install and the
-Cabal library, which is being replaced piece by piece (`DESIGN.md` §17).
+release. `DESIGN.md` states the design, and the backlog says what of it
+is built and what is not decided. The prototype, `latti`, builds real
+projects today, itself included, but it still runs code inherited from
+cabal-install and the Cabal library, which is being replaced piece by
+piece ([`latti/README.md`](latti/README.md), "Is it the design?").
 The parts that make Lattice different from cabal-install, per-module
 compilation of workspace packages, a global action-keyed store and no
 per-project build directory, are designed and not built.

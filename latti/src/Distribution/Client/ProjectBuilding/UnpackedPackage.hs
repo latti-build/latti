@@ -93,9 +93,10 @@ import Latti.Analysis
 -- The programs run with the environment latti has. cabal-install also
 -- puts the unit's path and the data directories of the plan's inplace
 -- units into every program's environment, so that a Template Haskell
--- splice can run a build tool the plan built; latti does not (DESIGN.md
--- §17): no action carries an environment, and a committed export can
--- name no helper. A Setup executable gets both, 'setupEnvironment'.
+-- splice can run a build tool the plan built; latti does not
+-- (latti/README.md): no action carries an environment, and a committed
+-- export can name no helper. A Setup executable gets both,
+-- 'setupEnvironment'.
 unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
 unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} built = do
     progdb <-

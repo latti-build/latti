@@ -238,7 +238,7 @@ rebuildProjectConfig ::
         )
 rebuildProjectConfig logger distDirLayout cliConfig = do
     -- Read every run, through the engine, whose tasks keep nothing
-    -- between runs yet (DESIGN.md §17).
+    -- between runs yet (latti/README.md).
     (projectConfig, sourcePackages) <- readWorkspace logger distDirLayout
 
     case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
@@ -1690,7 +1690,7 @@ notPerComponentReasons ctx model g =
             -- A Configure package builds in-library, per component, like
             -- a Simple one (DESIGN.md §3). The units of its main library
             -- and its executables each run the configure script first,
-            -- where §3 runs it once per package (§17).
+            -- where §3 runs it once per package (latti/README.md).
             Model.Configure -> []
             Model.Custom -> [CuzBuildType CuzCustomBuildType]
             Model.Make -> error "build-type: Make is no longer supported"

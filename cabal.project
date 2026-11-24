@@ -14,6 +14,6 @@ packages:
 -- zlib links -lz from the default search path instead of asking
 -- pkg-config, whose answer (library directory, C flags) differs between
 -- Linux distributions and would be baked into the bootstrap export
--- (DESIGN.md §17, "Self-hosting"). On Windows zlib uses its bundled C
+-- (latti/README.md, "Self-hosting"). On Windows zlib uses its bundled C
 -- sources either way.
 constraints: zlib -pkg-config
