@@ -9,8 +9,8 @@
 --
 -- * @packages:@ — the project's packages; see 'PackageEntry'.
 -- * @with-compiler:@ — the compiler, a single path or program name.
--- * @constraints:@ and @allow-newer:@ — comma-separated lists, returned as
---   raw strings.
+-- * @constraints:@, @allow-newer:@ and @allow-older:@ — comma-separated
+--   lists, returned as raw strings.
 --
 -- Any other field, and any section, is an error naming it and its line.
 --
@@ -62,6 +62,8 @@ data ProjectFile = ProjectFile
     -- ^ every @constraints:@ element, trimmed, in file order
     , pfAllowNewer :: [String]
     -- ^ every @allow-newer:@ element, trimmed, in file order
+    , pfAllowOlder :: [String]
+    -- ^ every @allow-older:@ element, trimmed, in file order
     }
     deriving (Eq, Show)
 
@@ -131,6 +133,7 @@ data Item
     | ItemWithCompiler Int FilePath
     | ItemConstraint String
     | ItemAllowNewer String
+    | ItemAllowOlder String
 
 -- | Put the contributions together in file order. The only rule that spans
 -- fields is that @with-compiler:@ is given at most once; the later
@@ -144,6 +147,7 @@ assemble items =
             [] -> Nothing
         , pfConstraints = [c | ItemConstraint c <- items]
         , pfAllowNewer = [a | ItemAllowNewer a <- items]
+        , pfAllowOlder = [a | ItemAllowOlder a <- items]
         }
     , case compilers of
         (firstLine, _) : rest ->
@@ -175,6 +179,7 @@ readField (Field (Name (Position row _) name) ls) = case map toLower (decode nam
     "with-compiler" -> [withCompilerField row ls]
     "constraints" -> map (Right . ItemConstraint) (commaList ls)
     "allow-newer" -> map (Right . ItemAllowNewer) (commaList ls)
+    "allow-older" -> map (Right . ItemAllowOlder) (commaList ls)
     other -> [Left (ProjectFileError row ("field '" ++ other ++ "' is not supported"))]
 
 -------------------------------------------------------------------------------
@@ -266,7 +271,7 @@ withCompilerField row ls = case concatMap (\(FieldLine _ bs) -> words (decode bs
                 ++ " words"
 
 -------------------------------------------------------------------------------
--- constraints: and allow-newer:
+-- constraints:, allow-newer: and allow-older:
 -------------------------------------------------------------------------------
 
 -- | A comma-separated list over any number of lines. An element may itself

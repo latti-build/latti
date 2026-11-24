@@ -11,10 +11,10 @@
 --
 -- * The project file is read by "Latti.ProjectFile", which accepts a small
 --   subset of @cabal.project@ (@packages:@, @with-compiler:@, @constraints:@,
---   @allow-newer:@) and rejects everything else. There are no conditionals,
---   no imports, no @cabal.project.local@ or @.freeze@ files, and no
---   user-wide config file: everything cabal-install's global config
---   supplies is a fixed default ('defaultProjectConfig').
+--   @allow-newer:@, @allow-older:@) and rejects everything else. There are
+--   no conditionals, no imports, no @cabal.project.local@ or @.freeze@
+--   files, and no user-wide config file: everything cabal-install's global
+--   config supplies is a fixed default ('defaultProjectConfig').
 -- * Workspace packages are local directories, local @.cabal@ files, or
 --   packages by name from Hackage. Globs, tarballs and source repositories
 --   are not supported.
@@ -530,7 +530,7 @@ readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectF
 -- Cabal's value parsers.
 projectFileToConfig :: FilePath -> ProjectFile -> Either [String] ProjectConfig
 projectFileToConfig projectFile ProjectFile{..} =
-    case (concat [lefts named, lefts constraints, lefts allowNewer]) of
+    case (concat [lefts named, lefts constraints, lefts allowNewer, lefts allowOlder]) of
         [] ->
             Right
                 mempty
@@ -543,6 +543,7 @@ projectFileToConfig projectFile ProjectFile{..} =
                             , projectConfigConstraints =
                                 [(c, ConstraintSourceProjectConfig configPath) | c <- rights constraints]
                             , projectConfigAllowNewer = AllowNewer <$> listToMaybe (rights allowNewer)
+                            , projectConfigAllowOlder = AllowOlder <$> listToMaybe (rights allowOlder)
                             }
                     }
         errs -> Left errs
@@ -562,23 +563,27 @@ projectFileToConfig projectFile ProjectFile{..} =
         | c <- pfConstraints
         ]
 
-    -- The elements are parsed together, as cabal-install parses the field,
-    -- so that @allow-newer: all@ and @none@ mean what they mean there.
-    allowNewer :: [Either String RelaxDeps]
-    allowNewer = case pfAllowNewer of
-        [] -> []
-        xs ->
-            let joined = intercalate ", " xs
-             in [ maybe
-                    ( Left $
-                        "allow-newer: cannot parse '"
-                            ++ joined
-                            ++ "': expected a comma-separated list of DEP, PKG:DEP, *:DEP "
-                            ++ "or PKG:^DEP, or 'all' or 'none'"
-                    )
-                    Right
-                    (simpleParsec joined)
-                ]
+    allowNewer = relaxDeps "allow-newer" pfAllowNewer
+    allowOlder = relaxDeps "allow-older" pfAllowOlder
+
+    -- The elements of a field are parsed together, as cabal-install parses
+    -- it, so that @all@ and @none@ mean what they mean there. A field that
+    -- is not given, or has no elements, relaxes nothing.
+    relaxDeps :: String -> [String] -> [Either String RelaxDeps]
+    relaxDeps _ [] = []
+    relaxDeps field xs =
+        let joined = intercalate ", " xs
+         in [ maybe
+                ( Left $
+                    field
+                        ++ ": cannot parse '"
+                        ++ joined
+                        ++ "': expected a comma-separated list of DEP, PKG:DEP, *:DEP "
+                        ++ "or PKG:^DEP, or 'all' or 'none'"
+                )
+                Right
+                (simpleParsec joined)
+            ]
 
     mapLeft :: (e -> e') -> Either e a -> Either e' a
     mapLeft f = either (Left . f) Right

@@ -55,7 +55,7 @@ checkRender
 -------------------------------------------------------------------------------
 
 empty :: ProjectFile
-empty = ProjectFile [] Nothing [] []
+empty = ProjectFile [] Nothing [] [] []
 
 packages :: [PackageEntry] -> Either a ProjectFile
 packages ps = Right empty{pfPackages = ps}
@@ -109,9 +109,13 @@ cases =
     , Case "empty constraints" ["constraints:"] (Right empty)
     , Case "allow-newer" ["allow-newer: base, foo:bar, *:template-haskell"] (Right empty{pfAllowNewer = ["base", "foo:bar", "*:template-haskell"]})
     , Case "allow-newer repeat and accumulate" ["allow-newer: all", "allow-newer:", "  foo,", "  bar"] (Right empty{pfAllowNewer = ["all", "foo", "bar"]})
-    , Case "all fields together" ["packages: .", "with-compiler: ghc", "constraints: a < 2", "allow-newer: b"] (Right (ProjectFile (local ["."]) (Just "ghc") ["a < 2"] ["b"]))
+    , Case "allow-older" ["allow-older: base, foo:bar, *:template-haskell, baz:^qux"] (Right empty{pfAllowOlder = ["base", "foo:bar", "*:template-haskell", "baz:^qux"]})
+    , Case "allow-older repeat and accumulate" ["allow-older: all", "allow-older:", "  foo,", "  bar"] (Right empty{pfAllowOlder = ["all", "foo", "bar"]})
+    , Case "allow-newer and allow-older are kept apart" ["allow-older: a", "allow-newer: b", "allow-older: c"] (Right empty{pfAllowNewer = ["b"], pfAllowOlder = ["a", "c"]})
+    , Case "empty allow-older" ["allow-older:"] (Right empty)
+    , Case "all fields together" ["packages: .", "with-compiler: ghc", "constraints: a < 2", "allow-newer: b", "allow-older: c"] (Right (ProjectFile (local ["."]) (Just "ghc") ["a < 2"] ["b"] ["c"]))
     , -- Case-insensitive field names.
-      Case "upper-case field names" ["PACKAGES: a", "With-Compiler: ghc", "Constraints: c", "ALLOW-NEWER: d"] (Right (ProjectFile (local ["a"]) (Just "ghc") ["c"] ["d"]))
+      Case "upper-case field names" ["PACKAGES: a", "With-Compiler: ghc", "Constraints: c", "ALLOW-NEWER: d", "Allow-Older: e"] (Right (ProjectFile (local ["a"]) (Just "ghc") ["c"] ["d"] ["e"]))
     , -- Errors in packages entries.
       Case "git url" ["packages: git+https://github.com/haskell/text@main"] (Left [(1, "packages: entry 'git+https://github.com/haskell/text@main': 'git+https:' entries are not supported yet")])
     , Case "https tarball" ["packages: https://example.org/foo-1.0.tar.gz"] (Left [(1, "packages: entry 'https://example.org/foo-1.0.tar.gz': 'https:' entries are not supported yet")])
@@ -154,7 +158,6 @@ cases =
     , Case "unknown field reported lower-cased" ["Optimization: 2"] (Left [(1, "field 'optimization' is not supported")])
     , Case "import is unsupported" ["import: cabal.project.local"] (Left [(1, "field 'import' is not supported")])
     , Case "extra-packages is unsupported" ["extra-packages: foo"] (Left [(1, "field 'extra-packages' is not supported")])
-    , Case "allow-older is unsupported" ["allow-older: foo"] (Left [(1, "field 'allow-older' is not supported")])
     , Case "package section" ["package foo", "  ghc-options: -O2"] (Left [(1, "section 'package foo' is not supported")])
     , Case "package star section" ["package *", "  optimization: 2"] (Left [(1, "section 'package *' is not supported")])
     , Case "source-repository-package section" ["source-repository-package", "  type: git", "  location: https://github.com/haskell/text"] (Left [(1, "section 'source-repository-package' is not supported")])
@@ -206,6 +209,7 @@ typicalProject =
     , "  , bytestring ^>= 0.12"
     , ""
     , "allow-newer: aeson:ghc-prim"
+    , "allow-older: server:containers"
     ]
 
 typicalExpected :: ProjectFile
@@ -215,4 +219,5 @@ typicalExpected =
         , pfWithCompiler = Just "ghc-9.12.4"
         , pfConstraints = ["text >= 2.1", "bytestring ^>= 0.12"]
         , pfAllowNewer = ["aeson:ghc-prim"]
+        , pfAllowOlder = ["server:containers"]
         }

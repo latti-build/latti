@@ -58,7 +58,8 @@ index, the downloaded tarballs and the dependencies' build logs go under
 (`~/.cache/latti` on Linux), never cabal's.
 
 `latti` reads a subset of `cabal.project` (`packages:`, `with-compiler:`,
-`constraints:`, `allow-newer:`) and rejects every other field, naming it.
+`constraints:`, `allow-newer:`, `allow-older:`) and rejects every other
+field, naming it.
 [`latti/README.md`](latti/README.md) lists the commands, the options, and
 every way the prototype differs from cabal-install.
 

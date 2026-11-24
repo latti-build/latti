@@ -120,7 +120,8 @@ newtype Version = Version [Int]
   deriving (Eq, Ord, Show)
 
 -- | A version range, as written: @==1.2.*@ and @^>=1.2@ are not expanded,
--- because @allow-newer:@ relaxes a bound by its form (DESIGN.md §4).
+-- because @allow-newer:@ and @allow-older:@ relax a bound by its form
+-- (DESIGN.md §4).
 data VersionRange
   = AnyVersion
   | NoVersion

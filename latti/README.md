@@ -118,6 +118,7 @@ this repository's `latti-parsing`:
 | `with-compiler:` | the GHC to use; `-w` on the command line wins |
 | `constraints:` | as in cabal-install |
 | `allow-newer:` | as in cabal-install |
+| `allow-older:` | as in cabal-install |
 
 Any other field or section is an error that names it and its line. So are
 globs, URLs and quoted entries in `packages:`. This follows `DESIGN.md` §4.

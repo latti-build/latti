@@ -159,11 +159,12 @@ component's fields in guarded blocks, the configuring of a component, a
 Configure package's `.buildinfo` and the unknown-field warning. `latti`
 reads every `.cabal` and `.buildinfo` file it plans with into it,
 warning about a workspace package's unknown fields, and relaxes it for
-`allow-newer:`; resolution, the lock and the planner read it (§5): the
-solver reads a release's conversion at the solver's boundary where the
-derived index has no stored form (§7), and a package's namespaces, its
-edges and the plan's units come from the package configured. Not built:
-an analysis of a configured unit that reads the configured component;
+`allow-newer:` and `allow-older:`; resolution, the lock and the planner
+read it (§5): the solver reads a release's conversion at the solver's
+boundary where the derived index has no stored form (§7), and a
+package's namespaces, its edges and the plan's units come from the
+package configured. Not built: an analysis of a configured unit that
+reads the configured component;
 the inherited analysis reads it rendered as the description
 `finalizePD` makes (§17). The model reads every revision in the
 Hackage index (2026-11-09) as `Cabal-syntax` does, but 44 of the 57 that
@@ -271,10 +272,10 @@ narrowing.
   well-formed UTF-8 sequence is U+FFFD. A `license` is kept as written
   and read where the registration record is made, as cabal reads it. A
   version range is kept as written (`^>=` is not expanded), because
-  `allow-newer:` (§4) relaxes by the form of the bound. A language and
-  an extension are names, which Lattice turns into `-X` flags: there is
-  no table of known extensions to fall behind the compiler's, and a name
-  GHC does not know is GHC's error.
+  `allow-newer:` and `allow-older:` (§4) relax by the form of the bound.
+  A language and an extension are names, which Lattice turns into `-X`
+  flags: there is no table of known extensions to fall behind the
+  compiler's, and a name GHC does not know is GHC's error.
 - **Paths.** A path to a source of the package is below the package,
   never absolute and never climbing out of it (`hs-source-dirs`, the
   source lists, `data-dir`, and `data-files` below `data-dir`); it is a
@@ -710,10 +711,11 @@ The fields:
   - **Open.** Globs in paths, as cabal allows (§16, item 12).
 - **Implemented. `with-compiler:`** selects the toolchain (§10), given
   once; `-w` on the command line overrides it.
-- **Implemented. `constraints:` and `allow-newer:`**, with cabal-install's
-  syntax and meaning: `constraints:` adds version and flag constraints to
-  the solve (§5), and `allow-newer:` drops the upper bounds it names
-  (`all`, `none`, `DEP`, `PKG:DEP`, `*:DEP`, `PKG:^DEP`).
+- **Implemented. `constraints:`, `allow-newer:` and `allow-older:`**, with
+  cabal-install's syntax and meaning: `constraints:` adds version and flag
+  constraints to the solve (§5), `allow-newer:` drops the upper bounds it
+  names and `allow-older:` the lower ones (`all`, `none`, `DEP`,
+  `PKG:DEP`, `*:DEP`, `PKG:^DEP`).
 - **Planned. `dependencies:`** (experimental). The project is treated as a
   virtual package and this field lists its direct dependencies, with the
   same entry syntax as `packages:`. Each entry is resolved, locked, built
@@ -728,8 +730,8 @@ The fields:
   benchmarks are never built (§6), and they do not match target patterns.
   Cabal's `optional-packages` field is not read. Whether the shadowing
   also applies in the setup and tool namespaces is open (§16, item 15).
-- **Open. Fields to add later:** `allow-older:`, and the field narrowing
-  the platforms the lock covers (§5; §16, item 2).
+- **Open. A field to add later:** the one narrowing the platforms the
+  lock covers (§5; §16, item 2).
 - **Open.** Snapshots are sets of packages, not dependencies, so they do
   not belong in `dependencies:`. Naming a snapshot as a package source
   needs its own field, to be designed when snapshot support arrives (§16,
