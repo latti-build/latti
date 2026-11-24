@@ -332,11 +332,18 @@ The work that remains is tasks in `backlog/`, read and changed with the
 `backlog` CLI (below). `DESIGN.md` says what Lattice is; a task says what
 is left to do and why, and points at the section it builds.
 
-- **A task is something we know how to do.** The statuses are `To Do`,
-  `In Progress` and `Done`; there is none for work that is not designed.
-- **Every task has a type** (`--type`), and the type says what finishes
-  it:
-  - `spike`: something to figure out (next rule);
+How work becomes tasks is the `backlog-workflow` skill's: the statuses,
+the types, spikes, drafts, dependencies, labels, subtasks, milestones and
+what happens to Done tasks. Use it for any work on the backlog. It lives
+in `~/.claude/skills/`, not in this repository. What it leaves to the
+project:
+
+- **The design doc is `DESIGN.md`**, and its open questions are the §16
+  items. A spike's design goes there.
+- **A task that closes a `DESIGN.md` §16 item, or moves an item between
+  open, planned and implemented**, updates `DESIGN.md` in the same
+  session, and every task that cites what changed (`backlog search`).
+- **The types** mean here:
   - `feature`: `latti` does something it did not: a command, a field, an
     output, a kind of source, a shape of the graph;
   - `enhancement`: what `latti` does stays the same and is done better:
@@ -344,46 +351,12 @@ is left to do and why, and points at the section it builds.
     code. Its oracle is usually that the exports do not move;
   - `chore`: the repository, CI, tests and tooling, with no change to
     what `latti` does;
-  - `docs`: documentation only;
   - `bug`: `latti` does something `DESIGN.md` or its own documentation
     says it does not;
 
-  A task of any type but `spike` carries the Definition of Done defaults.
-- **What needs figuring out is a spike** (`--type spike`). Its acceptance
-  criteria are that a design is produced, in `DESIGN.md`, and that new
-  actionable feature tasks are created for it. Whatever depended on the
-  spike then depends on those tasks. A spike has no Definition of Done
-  items (`--no-dod-defaults`).
-- **Drafts** (`backlog draft create`) are the inbox, the place for
-  something we are not sure is a task yet, and the place for something
-  we need to review before it is one. A draft has an ID of its own
-  (`DRAFT-1`): promoting or demoting changes the ID and drops the
-  dependencies on it, so a task that `DESIGN.md` cites or another task
-  depends on is not demoted without fixing both.
-- **A dependency is a hard prerequisite.** The task cannot be done, or
-  its acceptance criteria checked, without the other. An order that only
-  avoids rework, or that is merely preferred, goes in the description and
-  the priority, never in a dependency.
-- **No task exists only to gather others.** Tasks that belong together
-  share a label (`planning`, `session`), which is also how another file
-  cites them.
-- **A subtask is a step of its task's implementation plan**
-  (`backlog task create -p`), one that would make no sense as a task by
-  itself. A task that involves many changes, or delicate ones, is broken
-  into steps, so that we know where we are and every step ends with the
-  build and the tests passing. The parent is the piece of work: it holds
-  the acceptance criteria, the milestone and the dependencies, and it is
-  done when its own criteria hold. A subtask has its parent's type.
-  Nothing outside the task depends on a subtask or cites it: a step that
-  something else needs, or that makes sense by itself, is a task.
-- **Milestones are not sequential.** A milestone's done-when is a `chore`,
-  the work of running its acceptance test; it depends on the tasks it
-  needs, never on another milestone's.
-- **Done tasks** stay on the board until their milestone lands, and are
-  archived then (`backlog task archive`).
-- **A task that closes a `DESIGN.md` §16 item, or moves an item between
-  open, planned and implemented**, updates `DESIGN.md` in the same
-  session, and every task that cites what changed (`backlog search`).
+  `spike` and `docs` are as the skill has them.
+- **The labels and the Definition of Done defaults** are in
+  `backlog/config.yml`.
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.55.3 -->
