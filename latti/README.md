@@ -668,6 +668,16 @@ cabal-install.
 - **Resolution is for the host platform only** (§5). The solver resolves
   for the platform latti runs on, and the lock declares that one
   platform. Universal resolution is M3 work (`TASK-29`).
+- **A lock is not checked against `constraints:`** (§5). A constraint
+  of the project that a locked package does not meet is no mismatch:
+  `latti lock` keeps the pin and `--locked` plans it, with no message,
+  so a constraint added after locking is ignored until the lock is
+  deleted. A bug (TASK-116).
+- **`allow-newer:` and `allow-older:` relax the index's releases only**
+  (§4). A workspace package's own bounds stay as written, where
+  cabal-install relaxes them too: the solver reads a workspace package
+  from the specifiers as given, not from the relaxed source index. A
+  bug (TASK-117).
 - **Preferred versions are not consulted** (§5). The index reader parses
   each package's `preferred-versions` and nothing reads them: the solver
   chooses a deprecated version like any other, and no command warns of

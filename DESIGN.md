@@ -782,7 +782,9 @@ apart. Below, a version outside its package's range is *deprecated*.
   no exit status. Each warning says how to move the package: the command
   that moves a locked version, `latti upgrade PKG` (§13; undecided,
   TASK-106), which solves again for that package in the order above, and
-  whose error says what asks for the version when nothing else fits.
+  whose error says what asks for the version when nothing else fits; or
+  a `constraints:` entry that rules the version out, which the lock then
+  does not fit (`latti.lock`, below).
 
 *Rejected: ignoring them*, because deprecating a version is how a
 maintainer on Hackage says it should not be used, and a resolver that
@@ -1010,8 +1012,10 @@ or behind; without it, the whole index is read.
 
 **A lock that does not fit the project is solved around**, as
 cargo and uv do. Planning from the lock names each mismatch (a dependency
-with no locked or installed package, an automatic flag with no value,
-another compiler, a platform the lock does not cover), and the solver then
+with no locked or installed package, a constraint of the project that a
+locked package's version or flags do not meet, an automatic flag with no
+value, another compiler, a platform the lock does not cover), and the
+solver then
 runs with every locked package *held*: allowed only its locked version,
 from source, with its locked automatic flags. When it finds no plan, the
 held packages in its conflict set are released and it runs again, until

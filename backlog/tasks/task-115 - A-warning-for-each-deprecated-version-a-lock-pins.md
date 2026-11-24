@@ -4,11 +4,12 @@ title: A warning for each deprecated version a lock pins
 status: To Do
 assignee: []
 created_date: '2026-11-24T08:54:50Z'
-updated_date: '2026-11-24T08:55:26Z'
+updated_date: '2026-11-24T09:08:19Z'
 labels:
   - solver
   - cli
-dependencies: []
+dependencies:
+  - TASK-116
 type: feature
 ordinal: 187000
 ---
@@ -20,7 +21,7 @@ ordinal: 187000
 
 The range is the one the local index holds at its newest entry, not at the lock's index state, which would never show a deprecation made since. With a lock, planning reads only the versions the lock pins (`Latti.IndexByVersion`), so that lookup has to carry each package's range for the warning to read no more of the index than planning does.
 
-The design names `latti upgrade PKG` as how to move a package, which is not designed (TASK-106). Until it exists nothing moves one locked package but deleting `latti.lock`, which moves every package. A `constraints:` entry does not: the lock is not checked against the project's `constraints:`, so with `constraints: split < 0.2.5` and a lock that pins `split-0.2.5.1`, `latti lock` keeps the pin and `latti build --locked` plans it, with no message. So the second criterion waits for `latti upgrade`, or for a lock that a constraint can make not fit.
+The design names `latti upgrade PKG` as how to move a package, which is not designed (TASK-106). Until it exists nothing moves one locked package but deleting `latti.lock`, which moves every package. A `constraints:` entry does not: the lock is not checked against the project's `constraints:`, so with `constraints: split < 0.2.5` and a lock that pins `split-0.2.5.1`, `latti lock` keeps the pin and `latti build --locked` plans it, with no message. So the second criterion waits for a lock that a constraint can make not fit (TASK-116), which the warning can then name; `latti upgrade` takes its place when it exists.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
