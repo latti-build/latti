@@ -668,6 +668,13 @@ cabal-install.
 - **Resolution is for the host platform only** (§5). The solver resolves
   for the platform latti runs on, and the lock declares that one
   platform. Universal resolution is M3 work (`TASK-29`).
+- **Preferred versions are not consulted** (§5). The index reader parses
+  each package's `preferred-versions` and nothing reads them: the solver
+  chooses a deprecated version like any other, and no command warns of
+  one that the lock pins. On the `hls` harness that is the one
+  difference from cabal-install's plan, `open-browser` 0.4.0.0 for
+  0.3.0.1. Replaced by the provider's order and its warning (TASK-114), and
+  by the warning for a lock (TASK-115).
 - **`latti run` has no store environment** (§9, §13). The environment
   file is written under `.latti/cache/environments/`, named by the
   digest of its contents, and lists the package db of every unit the

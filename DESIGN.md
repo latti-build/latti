@@ -743,14 +743,60 @@ gives. The hashes a lock copies from the index (`latti.lock`, below) are
 therefore verified ones.
 
 **Preferred and deprecated versions.** Lattice honours the index's
-`preferred-versions` files, which is how Hackage publishes the versions a
-maintainer deprecated: resolution does not choose a deprecated version
-like any other. How, by preferring the other versions or by excluding
-the deprecated ones, is undecided (TASK-44).
+`preferred-versions` files. Hackage publishes one version range per
+package there, which holds both what a maintainer prefers and what they
+deprecated: a deprecated version is a hole in the range (`open-browser
+<0.4.0.0 || >0.4.0.0 && <0.5.0.0 || >0.5.0.0`), and nothing tells the two
+apart. Below, a version outside its package's range is *deprecated*.
+
+- **A deprecated version is a last resort.** Where the solver chooses
+  among a package's source releases, it takes the newest inside the
+  range that the constraints admit, and a deprecated one only when they
+  admit none inside it: a constraint or a dependency's bounds ask for
+  it, or every other version has been ruled out. This is a preference of
+  the provider, as a namespace's is (The solver, below): the provider's
+  choice of value, never an incompatibility, so it cannot make a solve
+  fail. It is cabal-install's rule. It orders one package's releases and
+  does not minimise the deprecated versions of a plan: an earlier choice
+  can leave only a deprecated version of a later package.
+- **What comes before it is unchanged.** A held package takes its locked
+  version (`latti.lock`, below), a setup or tool namespace prefers what
+  the main plan chose, and an installed package is preferred over a
+  source build (The solver, below).
+- **The range is read at the solve's index state**, as the releases are,
+  so a resolution is the same wherever it is made.
+- **A lock keeps what it pins.** A version deprecated after it was locked
+  stays locked, and the lock still fits: a build does not change because
+  Hackage did. cargo keeps a yanked version that is in `Cargo.lock`.
+- **A deprecated version in use is always reported.** A solve that
+  chooses one warns, naming the package, the version and the range. And
+  every command that plans from a lock warns of each entry from the
+  index whose version is deprecated, each time it runs, since the people
+  who build from a lock are not only the one who wrote it. For a lock
+  the range is the one the local index holds at its newest entry, not at
+  the lock's index state: a deprecation is published after the release
+  it concerns, and usually after the lock was written, so the lock's own
+  state would never show it. The lookup that finds a locked version
+  (below) carries the range, so the warning reads no more of the index
+  than planning does. It stays a warning under `--locked`, and changes
+  no exit status. Each warning says how to move the package: the command
+  that moves a locked version, `latti upgrade PKG` (§13; undecided,
+  TASK-106), which solves again for that package in the order above, and
+  whose error says what asks for the version when nothing else fits.
 
 *Rejected: ignoring them*, because deprecating a version is how a
 maintainer on Hackage says it should not be used, and a resolver that
 picks it like any other undoes that for every user of the package.
+
+*Rejected: excluding deprecated versions unless a constraint names one*,
+cargo's and uv's rule for a yanked release. They have a mark on each
+release; Hackage's index has a range, so the rule would also shut out a
+version a maintainer merely does not prefer, "a constraint names one"
+has no meaning for a range that admits several, and projects that
+cabal-install resolves would fail to lock.
+
+*Rejected: a warning only when the lock is written.* A version is
+usually deprecated after that.
 
 ### The solver
 
@@ -775,7 +821,7 @@ with a map from variable to value that becomes lock entries;
   set is its own namespace and its own solve, run only when the compiler's
   installed packages do not satisfy it. Its provider *prefers* the versions
   and flags the main plan chose, then installed instances, then the
-  newest; a preference is the provider's choice of value, never an
+  newest, a deprecated version last (above); a preference is the provider's choice of value, never an
   incompatibility, so it cannot make a solve fail, and a Setup or tool
   that genuinely needs another version gets it without touching the
   project's resolution. Every closure joins the lock as ordinary entries,
@@ -957,7 +1003,8 @@ holds, not what Hackage holds, which is what keeps planning cheap
 (§8). cargo reads only the index files of the crates its lock names; uv
 reads no index when its lock satisfies the project. The lookup is a
 file beside the index cache: every version in the index with the tar
-block and timestamp of each revision, sorted by version, made from the
+block and timestamp of each revision, sorted by version, and each
+package's preferred range as of the newest entry, made from the
 cache by `latti update` or by the first planning that finds it missing
 or behind; without it, the whole index is read.
 
@@ -972,7 +1019,7 @@ it finds a plan or the conflict set holds no held package, in which case
 no change to the lock would help and the solver's error stands. A
 released package is tried at its locked version first all the same, because a
 conflict set names the packages on the path to a conflict as well as
-those in it. That ordering is the only preference in the design, and it
+those in it. That ordering is the only preference a lock gives, and it
 applies only to packages the solver has had to release. Workspace
 packages are not held, since their `.cabal` files give their versions. New
 packages come from the index at the lock's index state, and so does a
