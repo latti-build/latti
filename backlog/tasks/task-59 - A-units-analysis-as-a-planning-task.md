@@ -4,7 +4,7 @@ title: A unit's analysis as a planning task
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:01:24Z'
 labels:
   - planning
 dependencies:
@@ -22,7 +22,7 @@ The inventory of a component's sources (`Latti.Analysis.Sources`) comes from the
 
 One task per configured unit, its value the unit's provider and actions, so that units that do not depend on each other are analysed in parallel. Its function is the one the session's step 3 factors out of `Latti.Export.inLibraryGraph` (TASK-78), whichever lands first.
 
-A Configure unit is the exception: its script runs while the graph is made (`DESIGN.md` §17), which no task can do. It stays outside the tasks until its provider carries the `.buildinfo` as an artifact (`DESIGN.md` §8) or programs at analysis time are settled (§16, item 4).
+A Configure unit is the exception: its script runs while the graph is made (`DESIGN.md` §17), which no task can do. It stays outside the tasks until its provider carries the `.buildinfo` as an artifact (`DESIGN.md` §8) or programs at analysis time are settled (TASK-96).
 
 The engine's check walks the same source directories for its inputs; one listing is to serve both (TASK-74).
 

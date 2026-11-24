@@ -8,7 +8,7 @@
 -- reads the model of a release the store lacks, converted at the solver's
 -- boundary to what 'toStored' makes of the same file
 -- (@solver-differential@); the store keeps this reading until a change of
--- its format replaces it (DESIGN.md §16).
+-- its format replaces it (TASK-104).
 module Latti.DerivedIndex.Reduce (
     reduce,
 ) where

@@ -4,7 +4,7 @@ title: Per-component Setup mode with our own driver
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-24T08:01:19Z'
 labels:
   - setup
 milestone: m-4
@@ -18,7 +18,7 @@ ordinal: 85000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Setup mode, for Custom packages, with a driver of Lattice's own (`DESIGN.md` §3, "The Setup contract"): compile `Setup.hs` against Cabal from the store; drive configure, build, copy and register with our component and unit ids, one component at a time when that Cabal is 2.0 or newer; read outputs only from `copy` and `register`. `../build-env` is a reference for computing, fetching and building a plan into a package database through `Setup`.
 
-Open (`DESIGN.md` §16, item 8): per-component Setup mode on a package whose hooks reach across components, `cabal-doctest` first: whether it works unchanged, and if not, how a package that needs per-package Setup mode is recognised.
+Undecided (`DESIGN.md` §3): per-component Setup mode on a package whose hooks reach across components, `cabal-doctest` first: whether it works unchanged, and if not, how a package that needs per-package Setup mode is recognised. Two-way: a fallback inside the planner.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -26,7 +26,7 @@ Open (`DESIGN.md` §16, item 8): per-component Setup mode on a package whose hoo
 - [ ] #1 `Setup.hs` is compiled against Cabal from the store
 - [ ] #2 configure, build, copy and register are driven with our component and unit ids, one component at a time when that Cabal is 2.0 or newer
 - [ ] #3 Outputs are read only from `copy` and `register`
-- [ ] #4 A `cabal-doctest` package builds through per-component Setup mode, or `DESIGN.md` §3 says how a package that needs per-package Setup mode is recognised; §16 item 8 is closed
+- [ ] #4 A `cabal-doctest` package builds through per-component Setup mode, or `DESIGN.md` §3 says how a package that needs per-package Setup mode is recognised
 <!-- AC:END -->
 
 ## Definition of Done

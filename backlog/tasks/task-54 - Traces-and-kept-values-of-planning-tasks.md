@@ -4,7 +4,7 @@ title: Traces and kept values of planning tasks
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:01:24Z'
 labels:
   - planning
   - engine
@@ -19,7 +19,7 @@ ordinal: 122000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 The task layer runs planning's tasks with no trace and no kept value, so every run plans from nothing.
 
-A verifying trace per task: round by round, the keys it fetched with the digests of their values, and the digest of its own value; a trace that stands gives the value's digest without computing it. A value is serialised by its key's codec, hashed in that form and kept by key and digests, in the engine's database until its format is settled (`DESIGN.md` §16, item 10; TASK-16); a key without a codec computes every run. A file input digests from the engine's stamp cache, without being read. `latti`'s own version is an input of every task.
+A verifying trace per task: round by round, the keys it fetched with the digests of their values, and the digest of its own value; a trace that stands gives the value's digest without computing it. A value is serialised by its key's codec, hashed in that form and kept by key and digests, in the engine's database until its format is settled (TASK-16); a key without a codec computes every run. A file input digests from the engine's stamp cache, without being read. `latti`'s own version is an input of every task.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

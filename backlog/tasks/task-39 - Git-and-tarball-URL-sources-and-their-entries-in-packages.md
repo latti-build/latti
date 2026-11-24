@@ -4,7 +4,7 @@ title: 'Git and tarball URL sources, and their entries in packages:'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-24T08:01:22Z'
 labels:
   - sources
   - project
@@ -18,7 +18,7 @@ ordinal: 88000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `packages:` takes paths and `hackage:NAME[@VERSION]`. Git repositories and tarball URLs are sources too (`DESIGN.md` §5), with entry schemes of their own in `packages:` (`DESIGN.md` §4), fetched by the package sources (TASK-24). No milestone's scope names them.
 
-Open beside it (`DESIGN.md` §16, item 6): whether such an entry is a workspace package in every respect.
+Undecided beside it (TASK-97): whether such an entry is a workspace package in every respect.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

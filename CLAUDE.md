@@ -121,12 +121,13 @@ Rules for keeping `DESIGN.md` coherent:
 - Use the terms in the Vocabulary section. Do not introduce synonyms
   (local package, project package) for a defined term (workspace
   package).
-- An item that depends on an open one is open itself, or splits the open
-  part out with a pointer to its §16 item. Every §16 entry has: the sections it touches, the
-  options, one-way or two-way with the reason, what settles it, when.
-- Closing an open question: move the answer into its section as planned,
-  delete it from §16, renumber, and fix every reference
-  (`rg '§16' --glob '!DESIGN.md'`).
+- An open question is a spike in the backlog, never an entry of
+  `DESIGN.md`. The spike has the sections the question touches, the
+  options, one-way or two-way with the reason, what settles it and when.
+  The section keeps one line saying the point is undecided and naming
+  the spike; an item that depends on it names the spike too.
+- Closing a spike: write the answer into its section, and remove the
+  lines that named the spike (`rg 'TASK-N\b'`).
 - Section numbers §1 to §17 never change; add `###` subsections instead.
 - The design sections (§1 to §15) state the design. What the `latti`
   package does differently goes in §17 only, with a one-line pointer
@@ -338,11 +339,12 @@ what happens to Done tasks. Use it for any work on the backlog. It lives
 in `~/.claude/skills/`, not in this repository. What it leaves to the
 project:
 
-- **The design doc is `DESIGN.md`**, and its open questions are the §16
-  items. A spike's design goes there.
-- **A task that closes a `DESIGN.md` §16 item, or moves an item between
-  open, planned and implemented**, updates `DESIGN.md` in the same
-  session, and every task that cites what changed (`backlog search`).
+- **The design doc is `DESIGN.md`.** A spike's design goes there; an
+  open question is the spike itself, and `DESIGN.md` names it where the
+  design has the hole.
+- **A task that moves an item between open, planned and implemented**
+  updates `DESIGN.md` in the same session, and every task that cites
+  what changed (`backlog search`).
 - **The types** mean here:
   - `feature`: `latti` does something it did not: a command, a field, an
     output, a kind of source, a shape of the graph;

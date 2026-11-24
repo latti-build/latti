@@ -4,7 +4,7 @@ title: 'dependencies: and --with packages in the environment, and the lease'
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:28:00Z'
+updated_date: '2026-11-24T08:01:20Z'
 labels:
   - environment
   - project
@@ -20,7 +20,7 @@ ordinal: 107000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 What M2 adds to environments as store outputs (TASK-22; `DESIGN.md` §9, §13): `latti run ghci` sees the environment, with the project file's `dependencies:` and the `--with` packages exposed and their executables on the PATH, one environment per invocation shape; the lease that keeps an environment from collection while a command runs; the Windows library path. `Latti.ProjectFile` does not read `dependencies:` yet (`DESIGN.md` §4).
 
-Open beside it: how a running `latti run`'s lease on its environment is represented (`DESIGN.md` §16, item 7), and whether `dependencies:` shadows in the setup and tool namespaces (§16, item 15).
+Undecided beside it: how a running `latti run`'s lease on its environment is represented (TASK-98), and whether `dependencies:` shadows in the setup and tool namespaces (TASK-102).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

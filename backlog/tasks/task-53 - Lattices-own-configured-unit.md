@@ -4,7 +4,7 @@ title: Lattice's own configured unit
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:40:00Z'
+updated_date: '2026-11-24T08:01:25Z'
 labels:
   - planning
   - project
@@ -19,7 +19,7 @@ ordinal: 121000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 The planner configures every package with the package model, but still builds each node with `ProjectPlanning`'s elaboration (the component graph, Cabal's Backpack configure and linking) over the `PackageDescription` rendered from it (`DESIGN.md` §17). Lattice's own configured unit is made from the resolved plan and the configured package model, in place of `ElaboratedConfiguredPackage`.
 
-It is plain code and needs no task to be written, and it comes first among the `planning` tasks: done late, whatever was built on the inherited node is done over. Everything that reads a unit is written against it: the analysis, the session's unit files (TASK-80) and the stages as tasks (TASK-58, TASK-59). It is also what the target-level record would print (`DESIGN.md` §16, item 19), which is not built here.
+It is plain code and needs no task to be written, and it comes first among the `planning` tasks: done late, whatever was built on the inherited node is done over. Everything that reads a unit is written against it: the analysis, the session's unit files (TASK-80) and the stages as tasks (TASK-58, TASK-59). It is also what the target-level record would print (TASK-105), which is not built here.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

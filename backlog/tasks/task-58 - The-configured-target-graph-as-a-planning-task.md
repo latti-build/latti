@@ -4,7 +4,7 @@ title: The configured target graph as a planning task
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:01:23Z'
 labels:
   - planning
   - project
@@ -21,7 +21,7 @@ ordinal: 126000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 The configured target graph as a task, over Lattice's own configured unit (TASK-53), in place of `ProjectPlanning`'s, which costs a tenth of the allocation of a no-op `latti build` for resolving and elaborating, and a twelfth for Cabal's `LocalBuildInfo`. Its value is the configured units and their edges, and it reads the resolution (TASK-57), the registers and the models of the pinned revisions.
 
-Reading the pinned `.cabal` files is a fortieth of it, the package model parsing them: a pinned revision's model is a function of its hash, and storing it in the derived index (`DESIGN.md` §16, item 18) parses none.
+Reading the pinned `.cabal` files is a fortieth of it, the package model parsing them: a pinned revision's model is a function of its hash, and storing it in the derived index (TASK-104) parses none.
 
 A stage is not wrapped in a task while its code still reads the file system by itself: it lands as the inherited code of the stage is replaced by Lattice's own, written as tasks.
 <!-- SECTION:DESCRIPTION:END -->
