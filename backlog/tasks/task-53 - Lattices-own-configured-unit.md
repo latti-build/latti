@@ -1,11 +1,11 @@
 ---
 id: TASK-53
 title: Lattice's own configured unit
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T12:47:40Z'
+updated_date: '2026-11-24T13:21:07Z'
 labels:
   - planning
   - project
@@ -25,7 +25,7 @@ It is plain code and needs no task to be written, and it comes first among the `
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A configured unit is Lattice's own value, a function of the resolved plan and the configured package models, in place of `ElaboratedConfiguredPackage`
+- [x] #1 A configured unit is Lattice's own value, a function of the resolved plan and the configured package models, in place of `ElaboratedConfiguredPackage`
 - [x] #2 The unit ids stay exactly as they are
 - [x] #3 It holds its modules, sources and options as data, with rooted paths (`DESIGN.md` §8)
 - [x] #4 The analysis renders each command from it, in place of a `GhcOptions` made for each action
@@ -75,4 +75,18 @@ The three steps are done (TASK-53.1, TASK-53.2, TASK-53.3), each its own change,
 Criterion 1 is left unchecked for a decision. The unit is in place of `ElaboratedConfiguredPackage` for everything after planning. The inherited planner still works on its own node, and three readers of the plan before it is pruned still hold it: `Latti.Locking` (the lock written from the plan), `Latti.Targets` (target selection) and `Latti.Run`'s choice of a default executable; `Latti.Unit.Planned` reads the unit off the node. I took that boundary from TASK-58, whose criterion is that `ProjectPlanning` builds no configured unit, and from TASK-57, where the lock is written from the resolution. If the criterion means those three readers too, they are what is left.
 
 What the unit does not hold as its own data: how its components are linked (the units each sees, with renamings) and its registration records come from Cabal's Backpack configure and the `LocalBuildInfo` of `Latti.Provider`, which stay, over the rendered description the unit carries for them. A component's steps still spell their paths (TASK-48).
+
+Criterion 1: the boundary is confirmed by the user on 2026-11-24. The unit is in place of the planner's node for everything after planning; the planner, `Latti.Locking`, `Latti.Targets` and `Latti.Run`'s choice of a default executable keep the node until TASK-57 and TASK-58.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Lattice's own configured unit, in three changes (TASK-53.1, TASK-53.2, TASK-53.3).
+
+`Latti.Unit` is the configured unit of `DESIGN.md` §8: its identity, source, phases, profile, edges and targets, what the analysis reads of its package, and its components as data from the configured package model, with rooted paths. `Latti.Unit.Planned` reads it off a node of the pruned plan, and everything after planning reads the unit: the concrete plan, the providers, the analysis, the exports, the build, `latti run` and `plan.json`. The analysis renders each GHC command from the unit's component in one place (`Latti.Analysis.Ghc`), and the inventory, the generated files and the preprocessors' invocations read the unit too; `GhcOptions` is deleted.
+
+What stays inherited: the planner works on its own node, with the lock, target selection and the default executable reading the plan before it is pruned (TASK-57, TASK-58); Cabal's Backpack configure and the `LocalBuildInfo` of `Latti.Provider` give the links and the registration records, over the rendered description the unit carries for them; a component's steps still spell their paths (TASK-48).
+
+Unit ids are unchanged. Exports byte-identical against main at de6adc6 on the 9 projects and on haskell-language-server 2.15.0.0 (341 units); 14 test suites, 8 `latti-projects` fixtures and the bootstrap fixpoint pass. A no-op `latti build latti:exe:latti` reads 0.7% fewer instructions and allocates 0.9% less; a no-op `latti build`, 0.9% and 0.7%.
+<!-- SECTION:FINAL_SUMMARY:END -->

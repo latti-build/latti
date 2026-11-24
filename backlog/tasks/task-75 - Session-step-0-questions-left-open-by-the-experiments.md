@@ -4,7 +4,7 @@ title: 'Session step 0: questions left open by the experiments'
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:15:30Z'
+updated_date: '2026-11-24T13:22:05Z'
 labels:
   - session
 dependencies: []
@@ -21,9 +21,9 @@ The first question decides whether the helper returns one session for every file
 
 Context for the session's steps (the `session` tasks). A sketch: the session is undecided in `DESIGN.md` §13, which names this task, a multiple-home-unit session made from the plan, with `latti repl` and `latti ide hie-bios` as its two consumers. The prototype's inherited code stays as it is where the session can use it; everything new is `Latti.*`. A step that adds modules to `latti.cabal` rewrites the bootstrap export in the same commit, since the module list is in the plan. Nothing changes what `latti build` produces, except TASK-76, which makes it wait for another latti on the same project.
 
-The session holds nothing up, and meets planning in the engine in two places. TASK-78's function is the one a unit's analysis as a planning task (TASK-59) is made of, whichever lands first. TASK-80's unit files are rendered from the compile step's `GhcOptions`, and from Lattice's own configured unit once TASK-53 has landed (`DESIGN.md` §8, §13).
+The session holds nothing up, and meets planning in the engine in two places. TASK-78's function is the one a unit's analysis as a planning task (TASK-59) is made of, whichever lands first. TASK-80's unit files are rendered from Lattice's own configured unit (`Latti.Unit`; `DESIGN.md` §8, §13), as the build's commands are.
 
-What exists. The compile of a component is data: the `Compile` step of `Latti.Action` holds its command, rendered from the `GhcOptions` of `Latti.Analysis.GhcStep.GhcStep`, made by `Latti.Analysis.Component.componentActions` from the unit's options (`Latti.Analysis.UnitOptions.unitOptions`), its projected `LocalBuildInfo` (`Latti.Provider.localBuildInfo`) and the inventory of its sources (`Latti.Analysis.Sources.inventory`). One caller makes that list, `Latti.Export.inLibraryGraph`, from the unit record; `latti build` runs the graph the export makes. `Latti.Run` has the spawn, the exit status and the environment file a fallback needs.
+What exists. The compile of a component is data: the `Compile` step of `Latti.Action` holds its command, rendered by `Latti.Analysis.Ghc.ghcCommand` from the component as the unit holds it (`Latti.Unit`), how it is linked and what the compile adds (a `GhcInvocation`, in `Latti.Analysis.GhcStep.GhcStep`), made by `Latti.Analysis.Component.componentActions` from the unit's setting (`Latti.Analysis.Setting.unitSetting`), its programs and the inventory of its sources (`Latti.Analysis.Sources.inventory`). The setting takes how the components are linked from the unit's projected `LocalBuildInfo` (`Latti.Provider.localBuildInfo`). One caller makes that list, `Latti.Export.inLibraryGraph`, from the unit record; `latti build` runs the graph the export makes. `Latti.Run` has the spawn, the exit status and the environment file a fallback needs.
 
 After M0. The session is a consumer of the plan and the actions, so M0 changes its internals and not its interface: once the engine schedules modules, "every action before the compile" becomes "every action the home units' module compiles depend on", and the unit files stay as they are.
 <!-- SECTION:DESCRIPTION:END -->
