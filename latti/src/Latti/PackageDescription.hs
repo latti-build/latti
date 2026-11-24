@@ -6,8 +6,8 @@
 -- ('configuredDescription'), and for the inherited code that still reads
 -- one, Cabal's Backpack configure and the @LocalBuildInfo@ that
 -- "Latti.Provider" projects. A Configure package's @.buildinfo@ is read
--- by the model too, and becomes Cabal's 'C.HookedBuildInfo', which
--- Cabal's merge adds to that description.
+-- by the model too ('readBuildInfo'), and becomes Cabal's
+-- 'C.HookedBuildInfo', which Cabal's merge adds to that description.
 --
 -- A package is configured for one environment, every component of every
 -- kind, and the configured package is rendered as the description
@@ -34,7 +34,8 @@ module Latti.PackageDescription (
     renderSourceFile,
 
     -- * A Configure package's @.buildinfo@
-    readHookedBuildInfo,
+    readBuildInfo,
+    hookedBuildInfo,
 ) where
 
 import Data.Bifunctor (first)
@@ -442,29 +443,11 @@ licenseRaw spec l = case l of
 -------------------------------------------------------------------------------
 
 -- | A Configure package's @.buildinfo@ (@DESIGN.md@ §3), read by the
--- model for the package this description is of, as the
--- 'C.HookedBuildInfo' @Cabal-syntax@'s @parseHookedBuildInfo@ makes of
--- it, on every field the model holds; or everything wrong with it.
--- Cabal's @updatePackageDescription@ merges it into the main library and
--- the executables.
---
--- Each block of fields is rendered as 'toPackageDescription' renders a
--- component's, at the latest @cabal-version@, which is the one the file
--- is read at, but for its @build-depends@: cabal keeps them as the file
--- lists them, buildable or not, and joins them to the component's after
--- @finalizePD@, so they are not joined by package name. Legacy
--- @extensions@ are in 'C.defaultExtensions', as there, so where the
--- component has legacy @extensions@ of its own, 'C.usedExtensions' of the
--- merge lists the @.buildinfo@'s default extensions before the
--- component's legacy ones, which cabal lists after them.
-readHookedBuildInfo :: C.PackageDescription -> B.ByteString -> Validation (NonEmpty String) C.HookedBuildInfo
-readHookedBuildInfo pd bytes = hooked <$> parseBuildInfo package bytes
+-- model for the package this description is of; or everything wrong
+-- with it.
+readBuildInfo :: C.PackageDescription -> B.ByteString -> Validation (NonEmpty String) BuildInfo
+readBuildInfo pd = parseBuildInfo package
   where
-    hooked info =
-        ( fields <$> buildInfoLibrary info
-        , [(componentName n, fields fs) | (n, fs) <- buildInfoExecutables info]
-        )
-    fields fs = buildInfo latestSpec fs (map dependency (buildDepends fs))
     -- The reading takes the package's name and its executables' names, for
     -- a legacy @build-tools@ entry naming one of them, and nothing else of
     -- it.
@@ -496,6 +479,28 @@ readHookedBuildInfo pd bytes = hooked <$> parseBuildInfo package bytes
             , packageCategory = mempty
             }
     utf8 = SBS.toShort . toUTF8BS
+
+-- | A @.buildinfo@ as the 'C.HookedBuildInfo' @Cabal-syntax@'s
+-- @parseHookedBuildInfo@ makes of it, on every field the model holds.
+-- Cabal's @updatePackageDescription@ merges it into the main library and
+-- the executables.
+--
+-- Each block of fields is rendered as 'toPackageDescription' renders a
+-- component's, at the latest @cabal-version@, which is the one the file
+-- is read at, but for its @build-depends@: cabal keeps them as the file
+-- lists them, buildable or not, and joins them to the component's after
+-- @finalizePD@, so they are not joined by package name. Legacy
+-- @extensions@ are in 'C.defaultExtensions', as there, so where the
+-- component has legacy @extensions@ of its own, 'C.usedExtensions' of the
+-- merge lists the @.buildinfo@'s default extensions before the
+-- component's legacy ones, which cabal lists after them.
+hookedBuildInfo :: BuildInfo -> C.HookedBuildInfo
+hookedBuildInfo info =
+    ( fields <$> buildInfoLibrary info
+    , [(componentName n, fields fs) | (n, fs) <- buildInfoExecutables info]
+    )
+  where
+    fields fs = buildInfo latestSpec fs (map dependency (buildDepends fs))
 
 -- | A @pkg-config@ range as cabal holds it for a file of this
 -- @cabal-version@: before 3.0 cabal reads a version range and keeps its

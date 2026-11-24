@@ -5,7 +5,8 @@
 -- instantiation and the options its build profile gives it, for the
 -- compiler and the platform of its plan. It is data: what it is, where
 -- its sources come from, how its phases run, what it depends on, and
--- what one invocation asks of it. Nothing in it is rendered, and
+-- what one invocation asks of it, and its components: their modules,
+-- sources and options. Nothing in it is rendered, and
 -- nothing in it says where anything is on this machine: that is the
 -- concrete plan's ("Latti.ConcretePlan").
 --
@@ -24,9 +25,15 @@ module Latti.Unit (
     TestSettings (..),
     Targets (..),
 
+    -- * Its components
+    Component (..),
+    Kind (..),
+    Build (..),
+
     -- * Reading it
     unitComponent,
     unitMainComponent,
+    unitComponentNamed,
     unitStanzas,
     unitHasNoTargets,
 
@@ -54,6 +61,7 @@ import Distribution.Types.LibraryName (LibraryName (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Version (Version)
+import Language.Haskell.Extension (Extension, Language)
 
 import Distribution.Client.HashValue (HashValue)
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..), HasConfiguredId (..))
@@ -62,6 +70,8 @@ import Distribution.Client.Types.PackageLocation (PackageLocation)
 import qualified Data.ByteString.Lazy as LBS
 
 import Latti.PackageDescription (ConfiguredPackage)
+import Latti.Path (Rooted)
+import Latti.Root (Root)
 
 -- | A configured unit.
 data Unit = Unit
@@ -93,6 +103,11 @@ data Unit = Unit
     -- ^ The package model (DESIGN.md §2) configured for the unit's
     -- flags, the platform and the compiler: every component of the
     -- package.
+    , unitComponents :: [Component]
+    -- ^ The components it builds, as 'unitModel' has them, with what the
+    -- profile adds: one, or every component of a package built whole,
+    -- libraries first, then executables, test suites and benchmarks, each
+    -- kind in the order of the file.
     , unitDescription :: PD.PackageDescription
     -- ^ 'unitModel' as Cabal's description, for the inherited code that
     -- reads one: Cabal's Backpack configure, the @LocalBuildInfo@ of
@@ -206,6 +221,69 @@ data Targets = Targets
     , benchTargets :: [ComponentName]
     }
 
+-- | A component of a unit: what it is made of and how it is built, as
+-- data (DESIGN.md §8). It is the package model's component configured,
+-- its blocks joined: nothing here is an argument of a program yet, and
+-- a path is rooted, at the package's sources ('Sources') or, for a
+-- directory of the system, nowhere ('Unrooted').
+--
+-- The analysis adds to it what the plan does not know ("Latti.Unit.Model",
+-- 'Latti.Unit.Model.componentsWith'): what @pkg-config@ says, and what a
+-- Configure package's script wrote.
+data Component = Component
+    { componentName :: ComponentName
+    , componentBuildable :: Bool
+    , componentKind :: Kind
+    , componentBuild :: Build
+    }
+    deriving (Eq, Show)
+
+data Kind
+    = -- | A library: its modules beside the other ones.
+      Library
+        { libraryExposedModules :: [ModuleName]
+        , librarySignatures :: [ModuleName]
+        }
+    | -- | A program: an executable, a test suite or a benchmark.
+      Program
+    deriving (Eq, Show)
+
+-- | How a component is built: its modules that no kind names, where its
+-- sources are, the language, and the options of each tool. A list the
+-- package model joins without repeats (modules, sources, directories,
+-- extensions) has none.
+data Build = Build
+    { buildOtherModules :: [ModuleName]
+    , buildSourceDirs :: [Rooted Root]
+    -- ^ Where its modules are looked for, in order.
+    , buildLanguage :: Maybe Language
+    , buildExtensions :: [Extension]
+    -- ^ The legacy @extensions@ first, as the compiler is given both.
+    , buildGhcOptions :: [String]
+    , buildGhcProfOptions :: [String]
+    , buildGhcSharedOptions :: [String]
+    , buildGhcProfSharedOptions :: [String]
+    , buildCppOptions :: [String]
+    , buildCcOptions :: [String]
+    , buildCxxOptions :: [String]
+    , buildAsmOptions :: [String]
+    , buildCmmOptions :: [String]
+    , buildLdOptions :: [String]
+    , buildCSources :: [Rooted Root]
+    , buildCxxSources :: [Rooted Root]
+    , buildAsmSources :: [Rooted Root]
+    , buildCmmSources :: [Rooted Root]
+    , buildIncludeDirs :: [Rooted Root]
+    , buildExtraLibraries :: [String]
+    -- ^ Names, looked up along the search directories.
+    , buildExtraLibrariesStatic :: [String]
+    , buildExtraLibDirs :: [Rooted Root]
+    , buildExtraLibDirsStatic :: [Rooted Root]
+    , buildFrameworks :: [String]
+    , buildFrameworkDirs :: [Rooted Root]
+    }
+    deriving (Eq, Show)
+
 instance Package Unit where
     packageId = unitPackageId
 
@@ -235,6 +313,13 @@ unitMainComponent :: Unit -> ComponentName
 unitMainComponent unit = case unitScope unit of
     OneComponent cname -> cname
     WholePackage _ -> CLibName LMainLibName
+
+-- | The unit's component of this name.
+unitComponentNamed :: Unit -> ComponentName -> Maybe Component
+unitComponentNamed unit cname =
+    case [c | c <- unitComponents unit, componentName c == cname] of
+        c : _ -> Just c
+        [] -> Nothing
 
 -- | The optional stanzas a whole-package unit is configured with. A
 -- unit that is a component has none: its stanza is its component.

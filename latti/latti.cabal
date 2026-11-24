@@ -40,12 +40,13 @@ library
         Latti.Analysis.Compile
         Latti.Analysis.Component
         Latti.Analysis.ExtraSources
-        Latti.Analysis.GhcOptions
+        Latti.Analysis.Ghc
         Latti.Analysis.GhcStep
         Latti.Analysis.Graph
         Latti.Analysis.Link
+        Latti.Analysis.Linked
+        Latti.Analysis.Setting
         Latti.Analysis.Sources
-        Latti.Analysis.UnitOptions
         Latti.Build
         Latti.Cmd
         Latti.Component
@@ -76,12 +77,14 @@ library
         Latti.Provider
         Latti.Relax
         Latti.ResponseFile
+        Latti.Root
         Latti.Run
         Latti.Solve
         Latti.Tarball
         Latti.Targets
         Latti.Toolchain
         Latti.Unit
+        Latti.Unit.Model
         Latti.Unit.Planned
         Latti.Update
         Latti.Version

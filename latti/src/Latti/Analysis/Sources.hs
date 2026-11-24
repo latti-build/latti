@@ -66,6 +66,10 @@ data ComponentSources = ComponentSources
     -- ^ The modules to compile, the main module excepted.
     , sourcesPreprocessed :: [PreprocessedSource]
     -- ^ The modules, and the main file, that a preprocessor writes.
+    , sourcesShipped :: Maybe (SymbolicPath Pkg (Dir Source))
+    -- ^ The directory of preprocessed sources a tarball ships for the
+    -- component, when it does: searched after the component's own
+    -- source directories.
     , sourcesFound :: [SymbolicPath Pkg File]
     -- ^ The sources found as they are: the modules' Haskell files that
     -- no preprocessor writes, their @.hs-boot@ files, and the main file
@@ -158,8 +162,9 @@ inventory logger fromTarball generatedModules lbi target0 = do
             return (CExe exe{buildInfo = addSrcDir (addExtraOtherModules (buildInfo exe) generated) genDir})
         CBench bm -> return (CExe (benchmarkExeV10asExe bm))
         c -> return c
-    comp <- withShipped comp0
-    let bi = componentBuildInfo comp
+    shipped <- shippedSources comp0
+    let comp = maybe comp0 (`appendSourceDir` comp0) shipped
+        bi = componentBuildInfo comp
         buildTargetDir = buildTargetDirOf lbi clbi
         searchDirs = hsSourceDirs bi
         -- A test suite's or benchmark's module may be missing: Cabal
@@ -213,6 +218,7 @@ inventory logger fromTarball generatedModules lbi target0 = do
             { sourcesComponent = comp
             , sourcesMain = main
             , sourcesModules = modules
+            , sourcesShipped = shipped
             , sourcesPreprocessed = preprocessedModules ++ maybe [] pure preprocessedMain
             , sourcesFound = foundModules ++ foundMain
             , sourcesInstallIncludes = installIncludesFound
@@ -254,12 +260,12 @@ inventory logger fromTarball generatedModules lbi target0 = do
     -- the library, dist/build/<name>/<name>-tmp for an executable, a test
     -- suite or a benchmark). A workspace package's dist/ is an old
     -- build's output, and is not looked at.
-    withShipped c
-        | not fromTarball = return c
+    shippedSources c
+        | not fromTarball = return Nothing
         | Just dir <- shippedDir c = do
             shipped <- doesDirectoryExist (i dir)
-            return (if shipped then appendSourceDir dir c else c)
-        | otherwise = return c
+            return (if shipped then Just dir else Nothing)
+        | otherwise = return Nothing
     shippedDir :: Component -> Maybe (SymbolicPath Pkg (Dir Source))
     shippedDir c = case c of
         CLib Library{libName = LMainLibName} -> Just (makeSymbolicPath (FilePath.joinPath ["dist", "build"]))

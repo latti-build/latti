@@ -1,39 +1,36 @@
-{-# LANGUAGE PatternSynonyms #-}
-{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | The compiles of a component's Haskell modules: one @ghc --make@ per
 -- way, or per pair of ways that @-dynamic-too@ builds together, in the
--- order Template Haskell needs. Cabal's @buildHaskellModules@ with its
--- option computation and without its spawns, over 'UnitOptions'.
+-- order Template Haskell needs. What Cabal's @buildHaskellModules@
+-- decides, over the unit's component.
 module Latti.Analysis.Compile (
     compileSteps,
+    mainModuleName,
 ) where
 
-import Latti.Analysis.GhcOptions (componentGhcOptions, profDetailLevelFlag)
+import Latti.Analysis.Ghc
 import Latti.Analysis.GhcStep (GhcStep (..))
-import Latti.Analysis.UnitOptions
+import Latti.Analysis.Setting
+import qualified Latti.Unit as Unit
 
+import Control.Monad (msum)
+import Data.Char (isLower, isUpper)
 import Data.List (sortOn, (\\))
-import Data.Maybe (isNothing, maybeToList)
+import Data.Maybe (fromMaybe, isNothing, maybeToList)
 import qualified Data.Set as Set
-import Distribution.Compiler (CompilerFlavor (GHC))
 import Distribution.ModuleName (ModuleName)
-import Distribution.PackageDescription (BuildInfo, hcProfOptions, hcProfSharedOptions, hcSharedOptions, hcStaticOptions)
+import qualified Distribution.ModuleName as ModuleName
 import Distribution.Simple.BuildWay
 import Distribution.Simple.Errors (CabalException (StandaloneBytecodeNotSupportedYet))
-import Distribution.Simple.Flag (Flag, pattern Flag, toFlag, pattern NoFlag)
-import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, exeMainModuleName, isHaskell, supportsDynamicToo)
-import qualified Distribution.Simple.Hpc as Hpc
-import Distribution.Simple.Program.GHC
-import Distribution.Simple.Setup.Common (extraCompilationArtifacts)
-import Distribution.Types.Component (Component (..), componentBuildInfo)
+import Distribution.Simple.Flag (Flag)
+import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell, supportsDynamicToo)
 import Distribution.Types.LocalBuildConfig (BuildOptions (..))
 import Distribution.Types.ParStrat (ParStrat)
-import Distribution.Types.TargetInfo (TargetInfo (..))
-import Distribution.Utils.NubList (toNubListR)
-import Distribution.Utils.Path
+import Distribution.Utils.Generic (ordNubRight)
+import System.FilePath ((</>))
 
 {-
 Note [Building Haskell Modules accounting for TH]
@@ -87,40 +84,36 @@ To build an executable statically, with a static by default GHC, regardless of w
 
 -}
 
--- | The compile actions of the component, in order, and the options each
--- way was, or would be, compiled with: the link of an executable starts
--- from the latter. Fails when a bytecode library is wanted without a
--- native way to attach it to.
+-- | The compile actions of the component, in order, and the invocation
+-- each way was, or would be, compiled with: the link of a program
+-- starts from the latter. Fails when a bytecode library is wanted
+-- without a native way to attach it to.
 compileSteps ::
     Flag ParStrat ->
     -- ^ The parallelism strategy (e.g. num of jobs)
-    UnitOptions ->
-    TargetInfo ->
-    -- ^ The component as built: a test suite or benchmark as an executable
-    Maybe (SymbolicPath Pkg File) ->
+    Setting ->
+    Target ->
+    Maybe FilePath ->
     -- ^ Optional path to a Haskell Main file to build
     [ModuleName] ->
     -- ^ The Haskell modules to build
-    SymbolicPath Pkg ('Dir Artifacts) ->
+    FilePath ->
     -- ^ The path to the build directory for this target
     [BuildWay] ->
     -- ^ The set of needed build ways according to user options
-    Either CabalException ([GhcStep], BuildWay -> GhcOptions)
-compileSteps numJobs opts target mbMainFile inputModules buildTargetDir neededLibWays
+    Either CabalException ([GhcStep], BuildWay -> GhcInvocation)
+compileSteps numJobs setting target mbMainFile inputModules buildTargetDir neededLibWays
     | withBytecode && not (hasWay StaticWay || hasWay DynWay) =
         Left StandaloneBytecodeNotSupportedYet
     -- If there aren't modules, don't build.
-    | isNothing mbMainFile && null inputModules = Right ([], buildOpts)
-    | otherwise = Right (concat orderedBuilds, buildOpts)
+    | isNothing mbMainFile && null inputModules = Right ([], buildInvocation)
+    | otherwise = Right (concat orderedBuilds, buildInvocation)
   where
     -- See Note [Building Haskell Modules accounting for TH]
-    clbi = targetCLBI target
-    bi = componentBuildInfo (targetComponent target)
-    isLib = case targetComponent target of
-        CLib{} -> True
-        _ -> False
-    comp = optCompiler opts
-    build = optBuildOptions opts
+    fields = Unit.componentBuild (targetComponent target)
+    isLib = isLibrary target
+    comp = settingCompiler setting
+    build = settingBuildOptions setting
     neededLibWaysSet = Set.fromList neededLibWays
 
     withBytecode = withBytecodeLib build
@@ -129,99 +122,92 @@ compileSteps numJobs opts target mbMainFile inputModules buildTargetDir neededLi
     -- '-hpcdir' should be.
     isCoverageEnabled = if isLib then libCoverage build else exeCoverage build
     hpcdir way
-        | isCoverageEnabled = Flag $ Hpc.mixDir (coerceSymbolicPath $ coerceSymbolicPath buildTargetDir </> extraCompilationArtifacts) way
-        | otherwise = mempty
+        | isCoverageEnabled = Just (buildTargetDir </> "extra-compilation-artifacts" </> ("hpc" </> way) </> "mix")
+        | otherwise = Nothing
 
-    hsMains = filter (isHaskell . getSymbolicPath) (maybeToList mbMainFile)
+    hsMains = filter isHaskell (maybeToList mbMainFile)
 
     -- The modules the invocation writes objects for: the main module too,
     -- when the main file is Haskell.
-    modules = inputModules ++ [exeMainModuleName bi | not (null hsMains)]
+    modules = inputModules ++ [mainModuleName fields | not (null hsMains)]
 
-    -- The base options, shared by every way.
-    baseOpts way =
-        componentGhcOptions opts bi clbi buildTargetDir
-            `mappend` mempty
-                { ghcOptMode = toFlag GhcModeMake
-                , -- A library's compile does not link either.
-                  ghcOptNoLink = if isLib then NoFlag else toFlag True
-                , ghcOptNumJobs = numJobs
-                , ghcOptInputModules = toNubListR inputModules
-                , ghcOptInputFiles = toNubListR hsMains
-                , ghcOptExtra = buildWayExtraHcOptions way bi
-                , ghcOptHiSuffix = needsWaySuffixFlag (buildWayInterfaceExtension way) "hi"
-                , ghcOptObjSuffix = needsWaySuffixFlag (buildWayObjectExtension "o" way) "o"
-                , ghcOptHPCDir = hpcdir (buildWayHpcWay way)
-                }
+    -- What every way shares.
+    baseInvocation way =
+        (componentInvocation buildTargetDir)
+            { ghcMode = Just Make
+            , -- A library's compile does not link either.
+              ghcNoLink = not isLib
+            , ghcJobs = numJobs
+            , ghcInputModules = ordNubRight inputModules
+            , ghcInputFiles = ordNubRight hsMains
+            , ghcExtra = wayOptions way fields
+            , ghcHiSuffix = waySuffix (buildWayInterfaceExtension way) "hi"
+            , ghcObjSuffix = waySuffix (buildWayObjectExtension "o" way) "o"
+            , ghcHpcDir = hpcdir (hpcWay way)
+            }
       where
-        needsWaySuffixFlag x y = if x == y then NoFlag else toFlag x
-
-    -- Bytecode objects are attached to an existing native way; see
-    -- Cabal's doc/internal/bytecode-libraries.md for the companion-way
-    -- rules.
-    bytecodeToo p = if p then toFlag GhcByteCodeAndObjectCode else NoFlag
+        waySuffix x y = if x == y then Nothing else Just x
 
     hasWay way = way `Set.member` neededLibWaysSet
 
-    profAuto = profDetailLevelFlag isLib ((if isLib then withProfLibDetail else withProfExeDetail) build)
+    annotated = profAuto isLib ((if isLib then withProfLibDetail else withProfExeDetail) build)
 
-    -- A library's static compile leaves -static implicit.
-    staticOpts =
-        (baseOpts StaticWay)
-            { ghcOptDynLinkMode = if isLib then NoFlag else toFlag GhcStaticOnly
-            , ghcOptObjectMode = bytecodeToo (withBytecode && not (hasWay DynWay))
+    -- A library's static compile leaves -static implicit. Bytecode
+    -- objects are attached to an existing native way; see Cabal's
+    -- doc/internal/bytecode-libraries.md for the companion-way rules.
+    staticInvocation =
+        (baseInvocation StaticWay)
+            { ghcDynLink = if isLib then Nothing else Just StaticOnly
+            , ghcBytecodeToo = withBytecode && not (hasWay DynWay)
             }
-    dynOpts =
-        (baseOpts DynWay)
-            { ghcOptDynLinkMode = toFlag GhcDynamicOnly
-            , ghcOptFPic = toFlag True
-            , ghcOptObjectMode = bytecodeToo withBytecode
+    dynInvocation =
+        (baseInvocation DynWay)
+            { ghcDynLink = Just DynamicOnly
+            , ghcFPic = True
+            , ghcBytecodeToo = withBytecode
             }
-    profOpts =
-        (baseOpts ProfWay)
-            { ghcOptProfilingMode = toFlag True
-            , ghcOptProfilingAuto = profAuto
+    profInvocation =
+        (baseInvocation ProfWay)
+            { ghcProfiling = Just annotated
             }
-    profDynOpts =
-        (baseOpts ProfDynWay)
-            { ghcOptDynLinkMode = toFlag GhcDynamicOnly
-            , ghcOptFPic = toFlag True
-            , ghcOptProfilingMode = toFlag True
-            , ghcOptProfilingAuto = profAuto
-            }
-
-    -- Options for building both static and dynamic way at the same time, using
-    -- the GHC flag -static and -dynamic-too. They are the static way's,
-    -- without the shared ways' extra options.
-    dynTooOpts =
-        (baseOpts StaticWay)
-            { ghcOptDynLinkMode = toFlag GhcStaticAndDynamic
-            , ghcOptDynHiSuffix = toFlag (buildWayInterfaceExtension DynWay)
-            , ghcOptDynObjSuffix = toFlag (buildWayObjectExtension "o" DynWay)
-            , ghcOptHPCDir = hpcdir Hpc.Dyn
-            , ghcOptObjectMode = bytecodeToo withBytecode
+    profDynInvocation =
+        (baseInvocation ProfDynWay)
+            { ghcDynLink = Just DynamicOnly
+            , ghcFPic = True
+            , ghcProfiling = Just annotated
             }
 
-    profDynTooOpts =
-        (baseOpts ProfWay)
-            { ghcOptDynLinkMode = toFlag GhcStaticAndDynamic
-            , ghcOptFPic = toFlag True
-            , ghcOptProfilingMode = toFlag True
-            , ghcOptProfilingAuto = profAuto
-            , ghcOptDynHiSuffix = toFlag (buildWayInterfaceExtension ProfDynWay)
-            , ghcOptDynObjSuffix = toFlag (buildWayObjectExtension "o" ProfDynWay)
-            , ghcOptHPCDir = hpcdir Hpc.ProfDyn
+    -- Both the static and the dynamic way at once, with -static and
+    -- -dynamic-too: the static way's, without the shared ways' extra
+    -- options.
+    dynTooInvocation =
+        (baseInvocation StaticWay)
+            { ghcDynLink = Just StaticAndDynamic
+            , ghcDynHiSuffix = Just (buildWayInterfaceExtension DynWay)
+            , ghcDynObjSuffix = Just (buildWayObjectExtension "o" DynWay)
+            , ghcHpcDir = hpcdir "dyn"
+            , ghcBytecodeToo = withBytecode
             }
 
-    -- How each way is compiled, which is also where an executable's
-    -- link starts.
-    buildOpts way = case way of
-        StaticWay -> staticOpts
-        DynWay -> dynOpts
-        ProfWay -> profOpts
-        ProfDynWay -> profDynOpts
+    profDynTooInvocation =
+        (baseInvocation ProfWay)
+            { ghcDynLink = Just StaticAndDynamic
+            , ghcFPic = True
+            , ghcProfiling = Just annotated
+            , ghcDynHiSuffix = Just (buildWayInterfaceExtension ProfDynWay)
+            , ghcDynObjSuffix = Just (buildWayObjectExtension "o" ProfDynWay)
+            , ghcHpcDir = hpcdir "prof_dyn"
+            }
 
-    compileWay way = [Compile{compileWays = [way], compileModules = modules, compileOptions = buildOpts way}]
+    -- How each way is compiled, which is also where a program's link
+    -- starts.
+    buildInvocation way = case way of
+        StaticWay -> staticInvocation
+        DynWay -> dynInvocation
+        ProfWay -> profInvocation
+        ProfDynWay -> profDynInvocation
+
+    compileWay way = [Compile{compileWays = [way], compileModules = modules, compileInvocation = buildInvocation way}]
 
     -- See Note [Building Haskell Modules accounting for TH]
 
@@ -231,13 +217,13 @@ compileSteps numJobs opts target mbMainFile inputModules buildTargetDir neededLi
         StaticWay `Set.member` neededLibWaysSet
             && DynWay `Set.member` neededLibWaysSet
             && supportsDynamicToo comp
-            && null (hcSharedOptions GHC bi)
+            && null (Unit.buildGhcSharedOptions fields)
 
     useProfDynamicToo =
         ProfWay `Set.member` neededLibWaysSet
             && ProfDynWay `Set.member` neededLibWaysSet
             && supportsDynamicToo comp
-            && null (hcSharedOptions GHC bi)
+            && null (Unit.buildGhcSharedOptions fields)
 
     defaultGhcWay = compilerBuildWay comp
 
@@ -275,29 +261,59 @@ compileSteps numJobs opts target mbMainFile inputModules buildTargetDir neededLi
     -- A dynamic-too pair writes one set of HPC .mix files, which are
     -- copied to the other way's directory.
     buildStaticAndDynamicToo =
-        Compile{compileWays = [StaticWay, DynWay], compileModules = modules, compileOptions = dynTooOpts}
-            : case (hpcdir Hpc.Dyn, hpcdir Hpc.Vanilla) of
-                (Flag dynDir, Flag vanillaDir) -> [CopyDirectory{copyFrom = dynDir, copyTo = vanillaDir}]
+        Compile{compileWays = [StaticWay, DynWay], compileModules = modules, compileInvocation = dynTooInvocation}
+            : case (hpcdir "dyn", hpcdir "vanilla") of
+                (Just dynDir, Just vanillaDir) -> [CopyDirectory{copyFrom = dynDir, copyTo = vanillaDir}]
                 _ -> []
 
     buildProfAndProfDynamicToo =
-        Compile{compileWays = [ProfWay, ProfDynWay], compileModules = modules, compileOptions = profDynTooOpts}
-            : case (hpcdir Hpc.ProfDyn, hpcdir Hpc.Prof) of
-                (Flag profDynDir, Flag profDir) -> [CopyDirectory{copyFrom = profDynDir, copyTo = profDir}]
+        Compile{compileWays = [ProfWay, ProfDynWay], compileModules = modules, compileInvocation = profDynTooInvocation}
+            : case (hpcdir "prof_dyn", hpcdir "prof") of
+                (Just profDynDir, Just profDir) -> [CopyDirectory{copyFrom = profDynDir, copyTo = profDir}]
                 _ -> []
 
--- | The 'Hpc.Way' of a 'BuildWay'.
-buildWayHpcWay :: BuildWay -> Hpc.Way
-buildWayHpcWay = \case
-    StaticWay -> Hpc.Vanilla
-    ProfWay -> Hpc.Prof
-    DynWay -> Hpc.Dyn
-    ProfDynWay -> Hpc.ProfDyn
+-- | The directory of a way's HPC files.
+hpcWay :: BuildWay -> String
+hpcWay = \case
+    StaticWay -> "vanilla"
+    ProfWay -> "prof"
+    DynWay -> "dyn"
+    ProfDynWay -> "prof_dyn"
 
--- | A way's extra compiler options from the build info.
-buildWayExtraHcOptions :: BuildWay -> BuildInfo -> [String]
-buildWayExtraHcOptions = \case
-    StaticWay -> hcStaticOptions GHC
-    ProfWay -> hcProfOptions GHC
-    DynWay -> hcSharedOptions GHC
-    ProfDynWay -> hcProfSharedOptions GHC
+-- | A way's own compiler options. There is no field for the static
+-- way's.
+wayOptions :: BuildWay -> Unit.Build -> [String]
+wayOptions = \case
+    StaticWay -> const []
+    ProfWay -> Unit.buildGhcProfOptions
+    DynWay -> Unit.buildGhcSharedOptions
+    ProfDynWay -> Unit.buildGhcProfSharedOptions
+
+-- | A program's main module: @Main@, or what the last @-main-is@ of its
+-- @ghc-options@ names. GHC honours the last occurrence, and an argument
+-- that names only a function leaves the module as it was.
+mainModuleName :: Unit.Build -> ModuleName
+mainModuleName fields =
+    fromMaybe ModuleName.main (msum (reverse (map decodeMainIs (mainIsArguments (Unit.buildGhcOptions fields)))))
+  where
+    mainIsArguments [] = []
+    mainIsArguments ("-main-is" : arg : rest) = arg : mainIsArguments rest
+    mainIsArguments (_ : rest) = mainIsArguments rest
+
+-- | The module an argument of @-main-is@ names, if it names one. As
+-- GHC's @DynFlags.setMainIs@ reads it, and deliberately no better.
+decodeMainIs :: String -> Maybe ModuleName
+decodeMainIs arg
+    -- The arg looked like "Foo.Bar.baz"
+    | startsWith isLower function = Just (ModuleName.fromString modu)
+    -- The arg looked like "Foo" or "Foo.Bar"
+    | startsWith isUpper arg = Just (ModuleName.fromString arg)
+    -- The arg looked like "baz"
+    | otherwise = Nothing
+  where
+    startsWith p s = any p (take 1 s)
+    (modu, function) = splitLast arg
+    -- At the last dot: what is before it, and what is after.
+    splitLast s = case break (== '.') (reverse s) of
+        (_, []) -> (s, [])
+        (after, _ : before) -> (reverse before, reverse after)

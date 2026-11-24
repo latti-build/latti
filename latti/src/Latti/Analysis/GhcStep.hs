@@ -1,20 +1,18 @@
-{-# LANGUAGE DataKinds #-}
-
--- | The steps of a component's build as Cabal's GHC build code decided
--- them: each GHC invocation as its options record, each path as Cabal
--- names it, relative to the package directory or absolute.
--- "Latti.Analysis.Compile", "Latti.Analysis.ExtraSources" and
--- "Latti.Analysis.Link" make them; "Latti.Analysis.Component" turns them
--- into 'Latti.Action.Step's, which hold commands (DESIGN.md §8, commands
--- are values). 'GhcOptions' goes no further than that.
+-- | The steps of a component's build that run GHC or work on what it
+-- wrote, as the analysis decides them: each GHC invocation as what the
+-- action adds to the component's options ("Latti.Analysis.Ghc"), each
+-- path as a step spells it, relative to the package's sources or
+-- absolute. "Latti.Analysis.Compile", "Latti.Analysis.ExtraSources" and
+-- "Latti.Analysis.Link" make them; "Latti.Analysis.Component" turns
+-- them into 'Latti.Action.Step's, which hold commands (DESIGN.md §8,
+-- commands are values).
 module Latti.Analysis.GhcStep
   ( GhcStep (..)
   ) where
 
 import Distribution.ModuleName (ModuleName)
 import Distribution.Simple.BuildWay (BuildWay)
-import Distribution.Simple.Program.GHC (GhcOptions)
-import Distribution.Utils.Path
+import Latti.Analysis.Ghc (GhcInvocation)
 
 data GhcStep
   = -- | One @ghc --make@ over the component's modules and Haskell main
@@ -27,43 +25,36 @@ data GhcStep
       , compileModules :: [ModuleName]
       -- ^ The modules, the main module among them when the main file
       -- is Haskell: what the invocation writes objects for.
-      , compileOptions :: GhcOptions
+      , compileInvocation :: GhcInvocation
       }
   | -- | Copy a directory tree: the HPC @.mix@ files of a dynamic-too
     -- pair, written once, made available under the other way.
     CopyDirectory
-      { copyFrom :: SymbolicPath Pkg (Dir Mix)
-      , copyTo :: SymbolicPath Pkg (Dir Mix)
+      { copyFrom :: FilePath
+      , copyTo :: FilePath
       }
-  | -- | @ghc -c@ over one C, C++, JavaScript, assembler or C-- source,
-    -- or a non-Haskell main file, in one way.
+  | -- | @ghc -c@ over one C, C++, assembler or C-- source, or a
+    -- non-Haskell main file, in one way.
     CompileExtra
-      { extraSource :: SymbolicPath Pkg File
+      { extraSource :: FilePath
       , extraWay :: BuildWay
-      , extraOptions :: GhcOptions
+      , extraInvocation :: GhcInvocation
       }
   | -- | The archive of a library's objects in one way, through @ar@.
     Archive
-      { archiveTarget :: SymbolicPath Pkg File
-      , archiveObjects :: [SymbolicPath Pkg File]
+      { archiveTarget :: FilePath
+      , archiveObjects :: [FilePath]
       }
   | -- | A library's objects combined into one for GHCi, through
     -- @ld -r@.
     CombineObjects
-      { combineTarget :: SymbolicPath Pkg File
-      , combineObjects :: [SymbolicPath Pkg File]
+      { combineTarget :: FilePath
+      , combineObjects :: [FilePath]
       }
   | -- | A link through GHC: a shared, static or bytecode library over
-    -- the objects, an executable through @ghc --make@ over the inputs
-    -- of its compile, or a foreign library. The output is the options'
-    -- output file.
+    -- the objects, or a program through @ghc --make@ over the inputs of
+    -- its compile. The output is the invocation's output file.
     Link
       { linkWay :: BuildWay
-      , linkOptions :: GhcOptions
-      }
-  | -- | A foreign library is linked under the name that gives it its
-    -- soname and renamed to its target name.
-    Rename
-      { renameFrom :: SymbolicPath Pkg File
-      , renameTo :: SymbolicPath Pkg File
+      , linkInvocation :: GhcInvocation
       }

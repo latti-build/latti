@@ -17,6 +17,7 @@ import Distribution.Utils.Graph (nodeNeighbors)
 
 import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), TestSettings (..), Unit (..))
 import qualified Latti.Unit as Unit
+import Latti.Unit.Model (componentsWith)
 
 -- | The unit of a plan node.
 plannedUnit :: ElaboratedConfiguredPackage -> Unit
@@ -45,37 +46,14 @@ plannedUnit elab =
         , unitSourceHash = elabPkgSourceHash elab
         , unitCabalFile = elabPkgDescriptionOverride elab
         , unitModel = cfgConfigured cfg
+        , unitComponents = componentsWith (\_ fields -> fields) (packageId elab) profile scope (cfgConfigured cfg)
         , unitDescription = elabPkgDescription elab
         , unitAvailable = elabEnabledSpec elab
         , unitThroughSetup = case elabSetupScriptStyle elab of
             SetupCustomExplicitDeps -> True
             SetupNonCustomInternalLib -> False
         , unitCabalVersion = elabSetupScriptCliVersion elab
-        , unitProfile =
-            Profile
-                { profileBuildOptions = cfgBuildOptions cfg
-                , profileDumpBuildInfo = cfgDumpBuildInfo cfg
-                , profileProgramPaths = cfgProgramPaths cfg
-                , profileProgramArgs = cfgProgramArgs cfg
-                , profileProgramPathExtra = cfgProgramPathExtra cfg
-                , profileConfigureArgs = cfgConfigureScriptArgs cfg
-                , profileExtraLibDirs = cfgExtraLibDirs cfg
-                , profileExtraLibDirsStatic = cfgExtraLibDirsStatic cfg
-                , profileExtraFrameworkDirs = cfgExtraFrameworkDirs cfg
-                , profileExtraIncludeDirs = cfgExtraIncludeDirs cfg
-                , profileProgPrefix = cfgProgPrefix cfg
-                , profileProgSuffix = cfgProgSuffix cfg
-                , profileTests =
-                    TestSettings
-                        { testsMachineLog = cfgTestMachineLog cfg
-                        , testsHumanLog = cfgTestHumanLog cfg
-                        , testsShowDetails = cfgTestShowDetails cfg
-                        , testsKeepTix = cfgTestKeepTix cfg
-                        , testsWrapper = cfgTestWrapper cfg
-                        , testsFailWhenNone = cfgTestFailWhenNoTestSuites cfg
-                        , testsOptions = cfgTestTestOptions cfg
-                        }
-                }
+        , unitProfile = profile
         , unitLibraries = elabLibDependencies elab
         , unitTools = elabExeDependencies elab
         , unitSetupLibraries = elabSetupDependencies elab
@@ -90,6 +68,32 @@ plannedUnit elab =
         }
   where
     cfg = elabConfiguration elab
+
+    profile =
+        Profile
+            { profileBuildOptions = cfgBuildOptions cfg
+            , profileDumpBuildInfo = cfgDumpBuildInfo cfg
+            , profileProgramPaths = cfgProgramPaths cfg
+            , profileProgramArgs = cfgProgramArgs cfg
+            , profileProgramPathExtra = cfgProgramPathExtra cfg
+            , profileConfigureArgs = cfgConfigureScriptArgs cfg
+            , profileExtraLibDirs = cfgExtraLibDirs cfg
+            , profileExtraLibDirsStatic = cfgExtraLibDirsStatic cfg
+            , profileExtraFrameworkDirs = cfgExtraFrameworkDirs cfg
+            , profileExtraIncludeDirs = cfgExtraIncludeDirs cfg
+            , profileProgPrefix = cfgProgPrefix cfg
+            , profileProgSuffix = cfgProgSuffix cfg
+            , profileTests =
+                TestSettings
+                    { testsMachineLog = cfgTestMachineLog cfg
+                    , testsHumanLog = cfgTestHumanLog cfg
+                    , testsShowDetails = cfgTestShowDetails cfg
+                    , testsKeepTix = cfgTestKeepTix cfg
+                    , testsWrapper = cfgTestWrapper cfg
+                    , testsFailWhenNone = cfgTestFailWhenNoTestSuites cfg
+                    , testsOptions = cfgTestTestOptions cfg
+                    }
+            }
 
     -- A plan node that is a component always names it: the Setup
     -- component of a package is no node (the planner's

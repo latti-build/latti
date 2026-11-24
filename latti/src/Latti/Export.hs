@@ -76,7 +76,9 @@ import qualified Latti.Analysis.Graph as G
 import Latti.Analysis.Autogen (generatedFiles, generatedModules)
 import Latti.Analysis.Component (Discovery (..), componentActions, namesCompilerPlugin)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
-import Latti.Analysis.UnitOptions (UnitOptions (..), unitOptions)
+import Latti.Analysis.Ghc (readsResponseFiles)
+import Latti.Analysis.Linked (Linked (..))
+import qualified Latti.Analysis.Setting as S
 import Latti.Cmd (Arg, argInputs, argOutputs, argText, inputArg, outputArg, pathArg, pieces, textArg)
 import qualified Latti.Cmd as Cmd
 import Latti.ConcretePlan
@@ -85,6 +87,7 @@ import Latti.Logger (Logger)
 import Latti.Path (RelPath, Rooted (..), dropSegments, fromFilePath, isPlain, pathText, relPath, renderRelPath, resolve, segments, textPath)
 import Latti.Plugin (pluginDependencies, pluginModule, pluginPackage, pluginSource, pluginSupported)
 import Latti.Process (detached)
+import Latti.Root (Root (..))
 import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, unitRecords)
 
 import Distribution.InstalledPackageInfo (InstalledPackageInfo, showInstalledPackageInfo)
@@ -96,7 +99,7 @@ import Distribution.Simple.BuildPaths (mkSharedLibName)
 import Distribution.Simple.BuildWay (BuildWay (..))
 import Distribution.Simple.Compiler
 import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureScriptArgument, configureScriptInvocation)
-import Distribution.Simple.Flag (fromFlag, pattern Flag, pattern NoFlag)
+import Distribution.Simple.Flag (pattern Flag, pattern NoFlag)
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Simple.PreProcess (Preprocessor (..))
@@ -104,7 +107,7 @@ import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
 import Distribution.Simple.Program.Db (configuredPrograms)
-import Distribution.Simple.Program.GHC (ghcArgs, ghcReadsResponseFiles, splitRTSArgsBy)
+import Distribution.Simple.Program.GHC (splitRTSArgsBy)
 import Distribution.Simple.Register (relocatableRecord)
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
@@ -347,28 +350,6 @@ data Program p
 
 --------------------------------------------------------------------------------
 -- Roots
-
--- | Where a path of the graph is rooted (DESIGN.md §8, rooted paths): the
--- project, its build directory, a unit's directory below that, a
--- package's sources, or, for a file of the machine (a tool, the
--- compiler's installation), the whole path. The edges are made from
--- absolute paths, and 'rootGraph' roots each by the deepest root it lies
--- under ('rootIn'), at that one place, for the export: the build takes
--- them absolute, and has no use for their roots. Of a component's steps,
--- the paths the constructor is given (an output, an artifact, a file a
--- command reads or writes) are rooted by the same rule where they enter
--- its unit's analysis, from the unit's own roots ('rootStepPath'), and
--- resolved for the edge; the others, most of a command's arguments, are
--- only made absolute ('stepFilePath'). An edge of a unit written by
--- hand is rooted the same way where it enters ('actionIn'). Rooted
--- paths in the analysis itself are TASK-48 of the backlog.
-data Root
-    = Project
-    | BuildDir
-    | UnitDir UnitId
-    | Sources PackageId
-    | Unrooted FilePath
-    deriving (Eq, Ord, Show)
 
 -- | Where each root is, absolute, and the root of each such directory.
 data Roots = Roots
@@ -976,9 +957,9 @@ inLibraryGraph
         -- so that what its .buildinfo adds is in the actions; the export
         -- runs it again before the compiles. Its edge is made after the
         -- components', which say what else it wrote.
-        (lbi, configureEdge) <- case unitConfigure of
+        (lbi, written, configureEdge) <- case unitConfigure of
             ConfigureScript -> do
-                lbi <- InLibrary.configureAction logger (detached stderr) False lbi0
+                (lbi, written) <- InLibrary.configureAction logger (detached stderr) False lbi0
                 ConfigureInvocation{..} <-
                     configureScriptInvocation logger (configFlags lbi0) (flagAssignment lbi0) (withPrograms lbi0) (hostPlatform lbi0)
                 buildinfo <- findHookedPackageDesc (Just ctxWorkDir) (buildDir lbi0)
@@ -1000,8 +981,8 @@ inLibraryGraph
                                 , Touch stamp
                                 ]
                             }
-                return (lbi, Just e)
-            _ -> return (lbi0, Nothing)
+                return (lbi, written, Just e)
+            _ -> return (lbi0, Nothing, Nothing)
 
         -- The export's @Paths_<pkg>@ names its directories relative to
         -- the project root, where the export runs: a committed export
@@ -1012,20 +993,20 @@ inLibraryGraph
             pathsDirs = fmap (relativeToRoot ctxRoot) (unitInstallDirs unit)
             toolVersions = Map.fromList [(programId prog, v) | prog <- configuredPrograms progdb, Just v <- [programVersion prog]]
 
-        -- What the components' GHC options are made from: the unit, its
-        -- programs, its components, and its dependencies' providers.
-        -- Its install directories are the export's too, which a package
-        -- built whole names its own libraries' runtime paths by.
-        let options0 = unitOptions env buildSettingToolVerbosity progdb unit index (allTargetsInBuildOrder' (localPkgDescr lbi) lbi)
-            options = options0{optInstallDirs = exportTemplates (optInstallDirs options0)}
+        -- What the components' commands are rendered in: the unit, its
+        -- programs, its dependencies' providers, what its configure
+        -- script wrote, and its components as linked. Its install
+        -- directories are the export's too, which a package built whole
+        -- names its own libraries' runtime paths by.
+        let setting0 = S.unitSetting env buildSettingToolVerbosity progdb unit index written (map targetCLBI (allTargetsInBuildOrder' (localPkgDescr lbi) lbi))
+            setting = setting0{S.settingInstallDirs = exportTemplates (S.settingInstallDirs setting0)}
 
         -- The components, in build order.
         components <- case unitBuildStep of
             Nothing -> return []
             Just BuildStep{buildFlags} -> do
                 targets <- InLibrary.componentTargets logger buildFlags lbi
-                let distPref = fromFlag (Cabal.buildDistPref buildFlags)
-                    numJobs = Cabal.toFlag $ case Cabal.buildNumJobs buildFlags of
+                let numJobs = Cabal.toFlag $ case Cabal.buildNumJobs buildFlags of
                         Flag n -> NumJobs n
                         NoFlag -> Serial
                     discovery
@@ -1041,9 +1022,14 @@ inLibraryGraph
                         either die' return $
                             generatedFiles env plan unit toolVersions pathsDirs (componentName (targetComponent target))
                     sources <- inventory logger (not ctxLocal) (generatedModules generated) lbi target
+                    -- The component as the unit holds it: a foreign
+                    -- library is not in the package model (DESIGN.md §15).
+                    component <- case [t | t <- S.settingTargets setting, linkedUnitId (S.targetLinked t) == componentUnitId (targetCLBI target)] of
+                        t : _ -> return t
+                        [] -> die' ("the component " ++ showComponentName (componentLocalName (targetCLBI target)) ++ " of " ++ prettyShow (packageId unit) ++ " is not one latti builds.")
                     actions <-
                         either dieWithException return $
-                            componentActions numJobs distPref first discovery generated target options lbiExport sources
+                            componentActions numJobs first discovery generated setting component lbiExport (targetCLBI target) sources
                     return (target, sources, actions)
 
         -- The analysis: the configure script's known outputs, the
@@ -1603,7 +1589,7 @@ ghcRun ctx@Context{ctxSourceDir, ctxCompiler} progdb command =
     namesResponseFile a = case pieces a of
         [Cmd.Text "@", Cmd.Input _] -> True
         _ -> False
-    responseFiles = ghcReadsResponseFiles ctxCompiler
+    responseFiles = readsResponseFiles ctxCompiler
 
 -- | A preprocessor's invocation as a run in the source directory. The
 -- data directories of the plan's units are in its environment: a
@@ -1821,7 +1807,7 @@ setupGraph ::
     Context ->
     UnitBuild ->
     IO (([Edge FilePath], [FilePath], [FilePath]), Provided)
-setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxCompiler, ctxPlatform, ctxRoots, ctxDbs} build@UnitBuild{..} = do
+setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxRoots, ctxDbs} build@UnitBuild{..} = do
     let options = setupScriptOptions env plan unit build
         (buildType, cabalVersion, deps) = case unitSetup of
             SetupExecutable{setupBuildType, setupCabalVersion, setupPackages} -> (setupBuildType, setupCabalVersion, setupPackages)
@@ -1857,7 +1843,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
             Just Registered{registeredRecord, registeredStamp} -> return [registeredRecord, registeredStamp]
             Nothing -> die' ("the package db " ++ db ++ " is under the project, and no unit of the plan registers into it")
     let macrosEdge = edge "write" ("write setup_macros.h: " ++ what) [macros] [] [Write macros (toUTF8LBS (setupMacrosContents (packageId unit) deps))]
-        compileEdge = edge "ghc" ("ghc setup: " ++ what) [setupExe] [] [Exec (ghcRun ctx (useProgramDb options) (map (fmap (normalise . (ctxSourceDir </>))) (ghcArgs ctxCompiler ctxPlatform (setupCompileOptions options buildType deps))))]
+        compileEdge = edge "ghc" ("ghc setup: " ++ what) [setupExe] [] [Exec (ghcRun ctx (useProgramDb options) (map (fmap (normalise . (ctxSourceDir </>))) (setupCompileCommand options buildType deps)))]
 
         setupRun cmd getCommon flags args =
             Run

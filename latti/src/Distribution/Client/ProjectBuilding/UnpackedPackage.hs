@@ -21,7 +21,7 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
     setupScriptOptions,
     setupEnvironment,
     setupCommandArgs,
-    setupCompileOptions,
+    setupCompileCommand,
     setupMacrosContents,
     hooksSetupScript,
     setupDir,
@@ -31,14 +31,12 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
     setupMacrosFile,
 ) where
 
-import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Logger (Logger)
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan
 import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
-import qualified Distribution.Backpack as Backpack
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.Macros ( generatePackageVersionMacros )
@@ -48,17 +46,18 @@ import Distribution.Simple.Compiler
 import qualified Distribution.Simple.Configure as Cabal
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
-import Distribution.Simple.Program.GHC ( GhcMode (..), GhcOptions (..) )
 import Distribution.Simple.Program.Types ( simpleConfiguredProgram )
+import Latti.Analysis.Ghc (packageDbArguments)
+import Distribution.Pretty (prettyShow)
+import Distribution.Utils.Generic (ordNubRight)
+import Latti.Cmd (Arg, inputArg, outputArg, pathArg, textArg)
 import Latti.Invocation (EnvValue (..))
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Types.BuildType
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
-import Distribution.Types.ModuleRenaming (defaultRenaming)
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
-import Distribution.Utils.NubList ( toNubListR )
 import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 import Distribution.Utils.Path hiding (
     (<.>),
@@ -223,48 +222,40 @@ setupHooks opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("SetupHooks" 
 setupProgFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx ("setup" <.> exeExtension buildPlatform)
 setupMacrosFile opts = setupDir opts Cabal.Path.</> makeRelativePathEx "setup_macros.h"
 
--- | The options the Setup executable is compiled with: @ghc --make@ over
--- the setup script, against the setup dependencies and nothing else.
-setupCompileOptions :: SetupScriptOptions -> BuildType -> [(ComponentId, PackageId)] -> GhcOptions
-setupCompileOptions options bt deps =
-    mempty
-        { ghcOptVerbosity = Cabal.Flag Normal
-        , ghcOptMode = Cabal.Flag GhcModeMake
-        , ghcOptInputFiles = toNubListR [setupHs options]
-        , ghcOptOutputFile = Cabal.Flag (setupProgFile options)
-        , ghcOptObjDir = Cabal.Flag (setupDir options)
-        , ghcOptHiDir = Cabal.Flag (setupDir options)
-        , ghcOptSourcePathClear = Cabal.Flag True
-        , ghcOptSourcePath = case bt of
-            Custom -> toNubListR [sameDirectory]
-            Hooks -> toNubListR [sameDirectory]
-            _ -> mempty
-        , -- The package db paths are absolute: every unit's is under the
-          -- project's build directory, whose root is found absolute.
-          ghcOptPackageDBs = map (fmap makeSymbolicPath) (usePackageDB options)
-        , ghcOptHideAllPackages = Cabal.Flag True
-        , ghcOptCabal = Cabal.Flag True
-        , -- The setup dependencies are exclusive: only the given ones
-          -- can be used.
-          ghcOptPackages = toNubListR $ map addRenaming deps
+-- | The command the Setup executable is compiled with: @ghc --make@ over
+-- the setup script, against the setup dependencies and nothing else, in
+-- the order Cabal's @renderGhcOptions@ gives the arguments
+-- ("Latti.Analysis.Ghc"). A path is relative to the package's sources,
+-- or absolute.
+setupCompileCommand :: SetupScriptOptions -> BuildType -> [(ComponentId, PackageId)] -> [Arg FilePath]
+setupCompileCommand options bt deps =
+    concat
+        [ [textArg "--make"]
+        , [textArg "-fbuilding-cabal-package"]
+        , [textArg "-odir", pathArg (getSymbolicPath (setupDir options))]
+        , [textArg "-hidir", pathArg (getSymbolicPath (setupDir options))]
+        , [textArg "-i"]
+        , -- A Custom or Hooks package's Setup may import modules beside it.
+          [textArg "-i" <> pathArg "." | bt `elem` [Custom, Hooks]]
         , -- A version CPP macros .h file for the setup dependencies.
-          ghcOptCppIncludes = toNubListR [setupMacrosFile options]
-        , ghcOptExtra = ["-threaded"]
-        , ghcOptExtensions =
-            toNubListR $
-                [ DisableExtension ImplicitPrelude
-                | not $ bt == Custom || any (isBasePkgId . snd) deps
-                ]
-        , -- Pass -WNoImplicitPrelude to avoid depending on base
-          -- when compiling a simple Setup.hs file.
-          ghcOptExtensionMap = Map.fromList . compilerExtensions $ useCompiler options
-        }
-  where
-    addRenaming (ipid, _) =
-        -- Assert 'DefUnitId' invariant
-        ( Backpack.DefiniteUnitId (unsafeMkDefUnitId (newSimpleUnitId ipid))
-        , defaultRenaming
-        )
+          [textArg "-optP-include", textArg "-optP" <> pathArg (getSymbolicPath (setupMacrosFile options))]
+        , [textArg "-hide-all-packages"]
+        , -- The package db paths are absolute: every unit's is under the
+          -- project's build directory, whose root is found absolute. The
+          -- setup dependencies are exclusive: only the given ones can be
+          -- used.
+          packageDbArguments (usePackageDB options)
+        , concat [[textArg "-package-id", textArg (prettyShow ipid)] | ipid <- ordNubRight (map fst deps)]
+        , -- -XNoImplicitPrelude avoids depending on base when compiling
+          -- a Setup.hs that names nothing of it.
+          [ textArg flag
+          | not (bt == Custom || any (isBasePkgId . snd) deps)
+          , Just (Just flag) <- [lookup (DisableExtension ImplicitPrelude) (reverse (compilerExtensions (useCompiler options)))]
+          ]
+        , [inputArg (getSymbolicPath (setupHs options))]
+        , [textArg "-o", outputArg (getSymbolicPath (setupProgFile options))]
+        , [textArg "-threaded"]
+        ]
 
 -- | The version macros header the setup script is compiled with.
 setupMacrosContents :: PackageIdentifier -> [(ComponentId, PackageId)] -> String
