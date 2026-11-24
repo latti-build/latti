@@ -65,11 +65,10 @@ import Distribution.Client.ProjectBuilding.SetupFlags (setupHsRegisterFlags)
 import Distribution.Client.ProjectBuilding.UnpackedPackage
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..))
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
-import Latti.Unit (Unit (unitCabalFile, unitDescription))
+import Latti.Unit (Unit (unitCabalFile, unitRevision))
 import Distribution.Client.SetupCompat (filterBuildFlags, filterConfigureFlags, filterRegisterFlags, filterTestFlags)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
-import Distribution.Client.Utils (readMaybe)
 import Latti.Action
 import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
@@ -93,7 +92,6 @@ import Latti.Provider (Providers, dependencyIndex, localBuildInfo, providers, un
 import Distribution.InstalledPackageInfo (InstalledPackageInfo, showInstalledPackageInfo)
 import qualified Distribution.InstalledPackageInfo as IPI
 import Distribution.Package
-import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.BuildPaths (mkSharedLibName)
 import Distribution.Simple.BuildWay (BuildWay (..))
@@ -102,7 +100,7 @@ import Distribution.Simple.ConfigureScript (ConfigureInvocation (..), configureS
 import Distribution.Simple.Flag (pattern Flag, pattern NoFlag)
 import Distribution.Simple.LocalBuildInfo
 import qualified Distribution.Simple.PackageIndex as PackageIndex
-import Distribution.Simple.PreProcess (Preprocessor (..))
+import Distribution.Simple.PreProcess.Types (Preprocessor (..))
 import Distribution.Simple.PreProcess.Unlit (unlit)
 import Distribution.Simple.Program hiding (Program)
 import qualified Distribution.Simple.Program
@@ -113,7 +111,6 @@ import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Utils (dieWithException, die', findHookedPackageDesc, ordNub, toUTF8LBS)
 import Distribution.System (OS (..), Platform (..))
 import Distribution.Types.BuildType (BuildType (..))
-import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.ParStrat (ParStratX (..))
 import Distribution.Types.LocalBuildInfo (allTargetsInBuildOrder')
 import Distribution.Types.TargetInfo (TargetInfo (..))
@@ -989,7 +986,6 @@ inLibraryGraph
         -- holds no absolute path (DESIGN.md §13). The build's bakes them
         -- absolute (latti/README.md); @<pkg>_datadir@ overrides both.
         let exportTemplates = fmap (toPathTemplate . relativeToRoot ctxRoot . fromPathTemplate)
-            lbiExport = withInstallDirTemplates exportTemplates lbi
             pathsDirs = fmap (relativeToRoot ctxRoot) (unitInstallDirs unit)
             toolVersions = Map.fromList [(programId prog, v) | prog <- configuredPrograms progdb, Just v <- [programVersion prog]]
 
@@ -1021,15 +1017,15 @@ inLibraryGraph
                     generated <-
                         either die' return $
                             generatedFiles env plan unit toolVersions pathsDirs (componentName (targetComponent target))
-                    sources <- inventory logger (not ctxLocal) (generatedModules generated) lbi target
                     -- The component as the unit holds it: a foreign
                     -- library is not in the package model (DESIGN.md §15).
                     component <- case [t | t <- S.settingTargets setting, linkedUnitId (S.targetLinked t) == componentUnitId (targetCLBI target)] of
                         t : _ -> return t
                         [] -> die' ("the component " ++ showComponentName (componentLocalName (targetCLBI target)) ++ " of " ++ prettyShow (packageId unit) ++ " is not one latti builds.")
+                    sources <- inventory logger (not ctxLocal) (generatedModules generated) ctxWorkDir (unitConfigured unit) setting component
                     actions <-
                         either dieWithException return $
-                            componentActions numJobs first discovery generated setting component lbiExport (targetCLBI target) sources
+                            componentActions numJobs first discovery generated setting component progdb sources
                     return (target, sources, actions)
 
         -- The analysis: the configure script's known outputs, the
@@ -1089,19 +1085,6 @@ unitOutputs :: [Edge FilePath] -> [FilePath] -> [FilePath]
 unitOutputs registerEdges buildOutputs
     | null registerEdges = buildOutputs
     | otherwise = concatMap edgeOutputs registerEdges
-
--- | The 'LocalBuildInfo' with its install directory templates mapped.
-withInstallDirTemplates :: (InstallDirTemplates -> InstallDirTemplates) -> LocalBuildInfo -> LocalBuildInfo
-withInstallDirTemplates f lbi =
-    lbi
-        { localBuildDescr =
-            (localBuildDescr lbi)
-                { LBC.packageBuildDescr =
-                    (LBC.packageBuildDescr (localBuildDescr lbi))
-                        { LBC.installDirTemplates = f (LBC.installDirTemplates (LBC.packageBuildDescr (localBuildDescr lbi)))
-                        }
-                }
-        }
 
 -- | Where a path of a unit's analysis is.
 unitLayout :: Context -> G.Layout Root
@@ -1992,7 +1975,7 @@ sourceEdges roots dist unitGraphs =
             TarballSource{sourceLocation, sourceHash = h} -> (sourceLocation, h)
             LocalSource -> error "sourceEdges: a local package"
         override = unitCabalFile (unitConfigured unit)
-        revision = fromMaybe (0 :: Int) (readMaybe =<< lookup "x-revision" (PD.customFieldsPD (unitDescription (unitConfigured unit))))
+        revision = unitRevision (unitConfigured unit)
 
         (fetchEdges, cabalInputs) = case location of
             RepoTarballPackage repo _ ->

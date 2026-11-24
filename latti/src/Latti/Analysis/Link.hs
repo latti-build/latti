@@ -67,7 +67,7 @@ linkSteps setting target extraSources (buildTargetDir, targetDir) ((wantedLibWay
     | linkedIndefinite l = []
     | otherwise = case Unit.componentKind (targetComponent target) of
         Unit.Library{} -> linkLibrary setting target buildTargetDir extraSources rpaths (wantedLibWays (linkedIndefinite l))
-        Unit.Program -> [linkProgram]
+        _ -> [linkProgram]
   where
     l = targetLinked target
     fields = Unit.componentBuild (targetComponent target)
@@ -244,7 +244,7 @@ libraryModules target = case Unit.componentKind component of
                 ++ Unit.buildOtherModules (Unit.componentBuild component)
                 ++ librarySignatures
                 ++ map fst (linkedInstantiation (targetLinked target))
-    Unit.Program -> []
+    _ -> []
   where
     component = targetComponent target
 

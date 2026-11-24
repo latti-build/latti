@@ -56,7 +56,13 @@ import Distribution.Simple.Setup (DumpBuildInfo, TestShowDetails)
 import Distribution.Solver.Types.ComponentDeps (ComponentDeps)
 import Distribution.Solver.Types.OptionalStanza (OptionalStanzaSet)
 import Distribution.Types.ComponentName (ComponentName (..))
+import Distribution.CabalSpecVersion (CabalSpecVersion)
+import Distribution.Types.BenchmarkType (BenchmarkType)
+import Distribution.Types.BuildType (BuildType)
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec)
+import Distribution.Types.LegacyExeDependency (LegacyExeDependency)
+import Distribution.Types.TestType (TestType)
+import Distribution.Types.UnqualComponentName (UnqualComponentName)
 import Distribution.Types.LibraryName (LibraryName (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Utils.Graph (IsNode (..))
@@ -108,6 +114,31 @@ data Unit = Unit
     -- profile adds: one, or every component of a package built whole,
     -- libraries first, then executables, test suites and benchmarks, each
     -- kind in the order of the file.
+    , unitBuildType :: BuildType
+    -- ^ The package's @build-type@.
+    , unitSpecVersion :: CabalSpecVersion
+    -- ^ The @cabal-version@ the package's file is written for, which
+    -- its globs are read by.
+    , unitRevision :: Int
+    -- ^ The metadata revision of the package's file, 0 when it has none.
+    , unitHasLibrary :: Bool
+    -- ^ The package has a library that is buildable, the main one or
+    -- another.
+    , unitExecutables :: [UnqualComponentName]
+    -- ^ The executables the package declares, in the order of the file.
+    , unitDataFiles :: [String]
+    -- ^ The package's @data-files@: globs, below its data directory.
+    , unitDataDir :: Rooted Root
+    , unitSynopsis :: String
+    , unitCopyright :: String
+    , unitHomepage :: String
+    -- ^ The descriptive fields @PackageInfo_\<pkg\>@ holds.
+    , unitRequiredPrograms :: [LegacyExeDependency]
+    -- ^ The programs the package's components run that the plan does
+    -- not build, with the versions they may have: the build tools of
+    -- other packages by their executables' names, and what a legacy
+    -- @build-tools@ names that is no executable. They are looked for on
+    -- the search path when the unit's programs are made.
     , unitDescription :: PD.PackageDescription
     -- ^ 'unitModel' as Cabal's description, for the inherited code that
     -- reads one: Cabal's Backpack configure, the @LocalBuildInfo@ of
@@ -243,9 +274,22 @@ data Kind
       Library
         { libraryExposedModules :: [ModuleName]
         , librarySignatures :: [ModuleName]
+        , libraryPublic :: Bool
+        -- ^ Other packages may depend on it: the main library, or a
+        -- sublibrary that says so.
         }
-    | -- | A program: an executable, a test suite or a benchmark.
+    | -- | A program: an executable, or a test suite or a benchmark that
+      -- is one (@exitcode-stdio-1.0@).
       Program
+        { programMain :: FilePath
+        -- ^ The file of its @Main@ module, below a source directory or
+        -- climbing out of one, as the package model renders it; empty
+        -- when the component names none.
+        }
+    | -- | A test suite of a kind Lattice does not build (DESIGN.md §15).
+      UnsupportedTestSuite TestType
+    | -- | A benchmark of a kind Lattice does not build.
+      UnsupportedBenchmark BenchmarkType
     deriving (Eq, Show)
 
 -- | How a component is built: its modules that no kind names, where its
@@ -269,6 +313,7 @@ data Build = Build
     , buildAsmOptions :: [String]
     , buildCmmOptions :: [String]
     , buildLdOptions :: [String]
+    , buildHsc2hsOptions :: [String]
     , buildCSources :: [Rooted Root]
     , buildCxxSources :: [Rooted Root]
     , buildAsmSources :: [Rooted Root]
@@ -281,6 +326,11 @@ data Build = Build
     , buildExtraLibDirsStatic :: [Rooted Root]
     , buildFrameworks :: [String]
     , buildFrameworkDirs :: [Rooted Root]
+    , buildInstallIncludes :: [String]
+    -- ^ The headers a library installs for its dependents, by name.
+    , buildToolNames :: [String]
+    -- ^ The executables it names in @build-tool-depends@, then the
+    -- programs a legacy @build-tools@ names.
     }
     deriving (Eq, Show)
 

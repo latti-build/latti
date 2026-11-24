@@ -13,11 +13,15 @@ import qualified Data.Set as Set
 import Distribution.Backpack.ModuleShape (ModuleShape (..))
 import Distribution.Client.ProjectPlanning.Types
 import Distribution.Package (packageId)
+import qualified Distribution.PackageDescription as PD
+import Distribution.Types.UnqualComponentName (mkUnqualComponentName)
 import Distribution.Utils.Graph (nodeNeighbors)
 
 import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), TestSettings (..), Unit (..))
 import qualified Latti.Unit as Unit
-import Latti.Unit.Model (componentsWith)
+import Latti.Unit.Model (componentsWith, packagePath, text)
+import qualified Latti.Package as Model
+import Latti.PackageDescription (Configured (..), ConfiguredPackage (..), cabalSpecVersion, renderPackagePath, requiredPrograms)
 
 -- | The unit of a plan node.
 plannedUnit :: ElaboratedConfiguredPackage -> Unit
@@ -47,6 +51,25 @@ plannedUnit elab =
         , unitCabalFile = elabPkgDescriptionOverride elab
         , unitModel = cfgConfigured cfg
         , unitComponents = componentsWith (\_ fields -> fields) (packageId elab) profile scope (cfgConfigured cfg)
+        , unitBuildType = case Model.packageBuildType model of
+            Model.Simple -> PD.Simple
+            Model.Configure -> PD.Configure
+            Model.Custom -> PD.Custom
+            Model.Hooks -> PD.Hooks
+            Model.Make -> PD.Make
+        , unitSpecVersion = cabalSpecVersion model
+        , unitRevision = Model.packageRevision model
+        , unitHasLibrary =
+            any
+                (Model.buildable . Model.componentBuildFields . configuredComponent)
+                (maybe [] pure (configuredLibrary (cfgConfigured cfg)) ++ map snd (configuredSublibraries (cfgConfigured cfg)))
+        , unitExecutables = [mkUnqualComponentName (text n) | (Model.ComponentName n, _) <- configuredExecutables (cfgConfigured cfg)]
+        , unitDataFiles = map renderPackagePath (Model.packageDataFiles model)
+        , unitDataDir = packagePath (packageId elab) (Model.packageDataDir model)
+        , unitSynopsis = text (Model.packageSynopsis model)
+        , unitCopyright = text (Model.packageCopyright model)
+        , unitHomepage = text (Model.packageHomepage model)
+        , unitRequiredPrograms = requiredPrograms (elabEnabledSpec elab) (cfgConfigured cfg)
         , unitDescription = elabPkgDescription elab
         , unitAvailable = elabEnabledSpec elab
         , unitThroughSetup = case elabSetupScriptStyle elab of
@@ -68,6 +91,7 @@ plannedUnit elab =
         }
   where
     cfg = elabConfiguration elab
+    model = configuredPackage (cfgConfigured cfg)
 
     profile =
         Profile

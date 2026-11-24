@@ -3,7 +3,8 @@
 
 -- | The actions of one component, from the unit's setting
 -- ("Latti.Analysis.Setting"), the component as the unit holds it and as
--- it is linked, and the inventory of its sources (DESIGN.md §8).
+-- it is linked, the unit's programs, and the inventory of its sources
+-- (DESIGN.md §8).
 -- 'componentActions' is what Cabal's @buildComponent@ and
 -- @GHC.build@ decided, as a list: a workspace component's module graph,
 -- autogen, the preprocessing, the compiles, the extra sources, the links,
@@ -36,34 +37,30 @@ import qualified Latti.Analysis.Ghc as Ghc
 import qualified Latti.Analysis.GhcStep as Step
 import Latti.Analysis.Link (linkSteps, runtimePaths)
 import Latti.Analysis.Linked (Linked (..))
+import Latti.Analysis.Preprocess (Preprocessor (..), preprocessorInvocation)
 import Latti.Analysis.Setting
 import Latti.Analysis.Sources
 import Latti.Cmd (Arg, argText, inputArg, outputArg, pathArg, textArg)
 import Latti.Plugin (pluginModule, pluginPackage)
 import qualified Latti.Unit as Unit
 
-import Distribution.Types.Component (componentBuildInfo)
 import Distribution.Simple.Build (AutogenFile, AutogenFileContents)
 import qualified Distribution.ModuleName as ModuleName
 import Distribution.Simple.BuildWay (BuildWay (..), buildWayInterfaceExtension, buildWayObjectExtension)
 import Distribution.Simple.Errors (CabalException)
 import Distribution.Simple.Flag (Flag)
 import Distribution.Simple.GHC.Build.Utils (compilerBuildWay, isHaskell)
-import Distribution.Simple.LocalBuildInfo (ComponentLocalBuildInfo, LocalBuildInfo)
-import Distribution.Simple.PreProcess (Preprocessor (..), preprocessorInvocation)
+import Distribution.Simple.Program (ProgramDb)
 import qualified Distribution.Types.LocalBuildConfig as LBC
-import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.ParStrat (ParStrat)
-import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Generic (isAbsoluteOnAnyPlatform)
 import qualified Distribution.Utils.Graph as Graph
-import Distribution.Utils.Path (getSymbolicPath, makeSymbolicPath)
+import Distribution.Utils.Path (getSymbolicPath)
 import qualified Distribution.Utils.Path as Path
 import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 
 import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
-import Distribution.Simple.Utils (ordNub)
 import System.FilePath (dropExtension, isAbsolute, joinPath, normalise, replaceExtension, splitDirectories, takeExtension, (<.>), (</>))
 
 -- | What a workspace unit's compiles are given so that they say what they
@@ -93,16 +90,15 @@ componentActions ::
     -- ^ What its commands are rendered in
     Target ->
     -- ^ The component, as the unit holds it and as it is linked
-    LocalBuildInfo ->
-    ComponentLocalBuildInfo ->
-    -- ^ What its preprocessors' invocations are made from
+    ProgramDb ->
+    -- ^ The unit's programs, for its preprocessors
     ComponentSources ->
     Either CabalException [Action FilePath]
-componentActions numJobs copyDataFiles discovery generated setting target0 lbi clbi ComponentSources{sourcesComponent, sourcesMain, sourcesModules, sourcesShipped, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
+componentActions numJobs copyDataFiles discovery generated setting target0 progdb ComponentSources{sourcesDirs = sourceDirs, sourcesMain, sourcesModules, sourcesPreprocessed, sourcesInstallIncludes, sourcesDataFiles} = do
     -- The preprocessing: one action per source, with its hs-boot copy.
     preprocess <- fmap concat . sequence $
         [ do
-            invocation <- preprocessorInvocation ppsPreprocessor (componentBuildInfo sourcesComponent) lbi clbi (ppsSourceDir, ppsSourceFile) (makeSymbolicPath buildTargetDir, stem <.> "hs")
+            invocation <- preprocessorInvocation ppsPreprocessor setting progdb target (getSymbolicPath ppsSourceDir, getSymbolicPath ppsSourceFile) (buildTargetDir, stem <.> "hs")
             return $
                 Preprocess
                     { ppPreprocessor = ppsPreprocessor
@@ -328,23 +324,9 @@ componentActions numJobs copyDataFiles discovery generated setting target0 lbi c
     return (map (Action (linkedName l)) steps)
   where
     l = targetLinked target0
-    fields0 = Unit.componentBuild (targetComponent target0)
     isLib = isLibrary target0
     distPref = settingDistDirectory setting
 
-    -- Where the component's modules are looked for, as a step spells
-    -- each directory: the component's own; before them, for a test
-    -- suite, the directory its code generators would write into, as
-    -- Cabal has it whether it has any or not; after them, the
-    -- preprocessed sources a tarball ships (DESIGN.md §8).
-    sourceDirs =
-        ( case linkedName l of
-            CTestName name -> \dirs -> ordNub (generatedDirectory (unUnqualComponentName name) : dirs)
-            _ -> id
-        )
-            (map spell (Unit.buildSourceDirs fields0))
-            ++ maybe [] (pure . getSymbolicPath) sourcesShipped
-    generatedDirectory name = buildDirectory setting </> (name </> name ++ "-gen")
     target = target0
 
     -- A compile's objects and interfaces per way, or its interfaces

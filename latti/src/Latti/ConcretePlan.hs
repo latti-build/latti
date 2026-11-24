@@ -64,7 +64,6 @@ import Distribution.Client.Types.ReadyPackage (GenericReadyPackage)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
 import qualified Distribution.PackageDescription as PD
-import Distribution.Simple.Build.PathsModule (pkgPathEnvVar)
 import Distribution.Simple.Compiler
 import Distribution.Simple.Configure (ccLdOptionsBuildInfo, interpretPackageDbFlags)
 import qualified Distribution.Simple.InstallDirs as InstallDirs
@@ -341,7 +340,7 @@ planPackageExePaths :: DistDirLayout -> GenericPlanPackage InstalledPackageInfo 
 planPackageExePaths layout =
     InstallPlan.foldPlanPackage (const []) $ \unit ->
         [ InstallDirs.bindir (unitDirs (buildDirectory layout unit))
-        | not (null (PD.executables (unitDescription unit)))
+        | not (null (unitExecutables unit))
         ]
 
 -- | The executables a unit depends on, as built by the plan: each by
@@ -357,7 +356,7 @@ unitExeDependencies plan ConcreteUnit{unitConfigured = unit} =
     ]
   where
     executableNames u = case unitScope u of
-        Unit.WholePackage _ -> map PD.exeName (PD.executables (unitDescription u))
+        Unit.WholePackage _ -> unitExecutables u
         Unit.OneComponent cname -> case componentNameString cname of
             Just n -> [n]
             Nothing -> []
@@ -449,7 +448,9 @@ dataDirsEnvironment =
   where
     dataDirEnvVar :: ConcreteUnit -> Maybe (String, Maybe FilePath)
     dataDirEnvVar ConcreteUnit{unitConfigured, unitInstallDirs}
-        | null (PD.dataFiles pkg) = Nothing
-        | otherwise = Just (pkgPathEnvVar pkg "datadir", Just (InstallDirs.datadir unitInstallDirs))
+        | null (unitDataFiles unitConfigured) = Nothing
+        | otherwise = Just (variable, Just (InstallDirs.datadir unitInstallDirs))
       where
-        pkg = unitDescription unitConfigured
+        -- The package's name with its hyphens as underscores: the format
+        -- of the variable is part of what @Paths_\<pkg\>@ promises.
+        variable = map (\c -> if c == '-' then '_' else c) (prettyShow (packageName unitConfigured)) ++ "_datadir"

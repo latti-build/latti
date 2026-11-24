@@ -13,6 +13,8 @@
 module Latti.Unit.Model (
     componentsWith,
     searchDirs,
+    packagePath,
+    text,
 ) where
 
 import qualified Data.ByteString.Char8 as B8
@@ -22,15 +24,18 @@ import Data.String (fromString)
 
 import qualified Distribution.ModuleName as C (ModuleName)
 import Distribution.Package (PackageId)
+import qualified Distribution.Types.BenchmarkType as C
 import qualified Distribution.Types.ComponentName as C
 import qualified Distribution.Types.LibraryName as C
+import qualified Distribution.Types.TestType as C
 import qualified Distribution.Types.UnqualComponentName as C
+import qualified Distribution.Version as C
 import Distribution.Utils.Generic (fromUTF8BS)
 import Language.Haskell.Extension (classifyExtension, classifyLanguage)
 
 import Latti.Package
 import qualified Latti.Package.Path as Model
-import Latti.PackageDescription (Configured (..), ConfiguredPackage (..))
+import Latti.PackageDescription (Configured (..), ConfiguredPackage (..), renderSourceFile)
 import Latti.Path (Rooted (..), relPath)
 import Latti.Root (Root (..))
 import Latti.Unit (Build (..), Profile (..), Scope (..))
@@ -63,9 +68,9 @@ componentsWith more pkgid profile scope cp =
         concat
             [ [library C.LMainLibName c | Just c <- [configuredLibrary cp]]
             , [library (C.LSubLibName (unqualified n)) c | (n, c) <- configuredSublibraries cp]
-            , [program (C.CExeName (unqualified n)) c | (n, c) <- configuredExecutables cp]
-            , [program (C.CTestName (unqualified n)) c | (n, c) <- configuredTestSuites cp]
-            , [program (C.CBenchName (unqualified n)) c | (n, c) <- configuredBenchmarks cp]
+            , [executable (C.CExeName (unqualified n)) c | (n, c) <- configuredExecutables cp]
+            , [testSuite (C.CTestName (unqualified n)) c | (n, c) <- configuredTestSuites cp]
+            , [benchmark (C.CBenchName (unqualified n)) c | (n, c) <- configuredBenchmarks cp]
             ]
 
     library :: C.LibraryName -> Configured LibraryFields -> Unit.Component
@@ -75,11 +80,41 @@ componentsWith more pkgid profile scope cp =
             Unit.Library
                 { Unit.libraryExposedModules = map moduleName (exposedModules fs)
                 , Unit.librarySignatures = map moduleName (signatures fs)
+                , Unit.libraryPublic = name == C.LMainLibName || visibility fs == Public
                 }
             fields
 
-    program :: C.ComponentName -> Configured a -> Unit.Component
-    program name (Configured (Component _ fields) _) = component name Unit.Program fields
+    executable :: C.ComponentName -> Configured ExecutableFields -> Unit.Component
+    executable name (Configured (Component fs fields) _) =
+        component name (Unit.Program (maybe "" renderSourceFile (executableMainIs fs))) fields
+
+    -- A test suite or a benchmark is a program when its type is
+    -- exitcode-stdio-1.0; any other is named as cabal names it.
+    testSuite :: C.ComponentName -> Configured TestFields -> Unit.Component
+    testSuite name (Configured (Component fs fields) _) = component name kind fields
+      where
+        kind = case interface fs of
+            Just ExitcodeStdio -> main fs
+            Just Detailed -> Unit.UnsupportedTestSuite (C.TestTypeLib (C.mkVersion [0, 9]))
+            Just (OtherInterface n v) -> Unit.UnsupportedTestSuite $ case text n of
+                "exitcode-stdio" -> C.TestTypeExe (version v)
+                "detailed" -> C.TestTypeLib (version v)
+                other -> C.TestTypeUnknown other (version v)
+            Nothing -> Unit.UnsupportedTestSuite (C.TestTypeUnknown mempty C.nullVersion)
+
+    benchmark :: C.ComponentName -> Configured TestFields -> Unit.Component
+    benchmark name (Configured (Component fs fields) _) = component name kind fields
+      where
+        kind = case interface fs of
+            Just ExitcodeStdio -> main fs
+            Just Detailed -> Unit.UnsupportedBenchmark (C.BenchmarkTypeUnknown "detailed" (C.mkVersion [0, 9]))
+            Just (OtherInterface n v) -> Unit.UnsupportedBenchmark $ case text n of
+                "exitcode-stdio" -> C.BenchmarkTypeExe (version v)
+                other -> C.BenchmarkTypeUnknown other (version v)
+            Nothing -> Unit.UnsupportedBenchmark (C.BenchmarkTypeUnknown mempty C.nullVersion)
+
+    main fs = Unit.Program (maybe "" renderSourceFile (testMainIs fs))
+    version (Version ds) = C.mkVersion ds
 
     component :: C.ComponentName -> Unit.Kind -> BuildFields -> Unit.Component
     component name kind fields0 =
@@ -116,7 +151,7 @@ build :: PackageId -> BuildFields -> Build
 build pkgid fs =
     Build
         { buildOtherModules = map moduleName (otherModules fs)
-        , buildSourceDirs = map packagePath (hsSourceDirs fs)
+        , buildSourceDirs = map (packagePath pkgid) (hsSourceDirs fs)
         , buildLanguage = (\(Language l) -> classifyLanguage (text l)) <$> defaultLanguage fs
         , buildExtensions = [classifyExtension (text e) | Extension e <- defaultExtensions fs]
         , buildGhcOptions = map text (ghcOptions fs)
@@ -129,10 +164,11 @@ build pkgid fs =
         , buildAsmOptions = map text (asmOptions fs)
         , buildCmmOptions = map text (cmmOptions fs)
         , buildLdOptions = map text (ldOptions fs)
-        , buildCSources = map packagePath (cSources fs)
-        , buildCxxSources = map packagePath (cxxSources fs)
-        , buildAsmSources = map packagePath (asmSources fs)
-        , buildCmmSources = map packagePath (cmmSources fs)
+        , buildHsc2hsOptions = map text (hsc2hsOptions fs)
+        , buildCSources = map (packagePath pkgid) (cSources fs)
+        , buildCxxSources = map (packagePath pkgid) (cxxSources fs)
+        , buildAsmSources = map (packagePath pkgid) (asmSources fs)
+        , buildCmmSources = map (packagePath pkgid) (cmmSources fs)
         , buildIncludeDirs = map searchDir (includeDirs fs)
         , buildExtraLibraries = map text (extraLibraries fs)
         , buildExtraLibrariesStatic = map text (extraLibrariesStatic fs)
@@ -140,24 +176,28 @@ build pkgid fs =
         , buildExtraLibDirsStatic = map searchDir (extraLibDirsStatic fs)
         , buildFrameworks = map text (frameworks fs)
         , buildFrameworkDirs = map searchDir (extraFrameworkDirs fs)
+        , buildInstallIncludes = map text (installIncludes fs)
+        , buildToolNames =
+            [text e | ExeDependency _ (ComponentName e) _ <- buildToolDepends fs]
+                ++ [text n | ProgramDependency n _ <- buildToolPrograms fs]
         }
   where
-    -- A path of the package: below its sources. No segment of the
-    -- model's is empty, @.@ or @..@, and none holds a separator of the
-    -- model's; a path the platform does not read as one below a
-    -- directory (a segment with a drive in it) is kept as written.
-    packagePath :: PackagePath -> Rooted Root
-    packagePath (PackagePath segments) =
-        case relPath spelled of
-            Right rel -> Rooted (Sources pkgid) rel
-            Left _ -> Rooted (Unrooted spelled) mempty
-      where
-        spelled = intercalate "/" (map text segments)
-
     searchDir :: SearchDir -> Rooted Root
     searchDir d = case d of
-        PackageDir p -> packagePath p
+        PackageDir p -> packagePath pkgid p
         SystemDir s -> Rooted (Unrooted (text s)) mempty
+
+-- | A path of the package: below its sources. No segment of the model's
+-- is empty, @.@ or @..@, and none holds a separator of the model's; a
+-- path the platform does not read as one below a directory (a segment
+-- with a drive in it) is kept as written.
+packagePath :: PackageId -> PackagePath -> Rooted Root
+packagePath pkgid (PackagePath segments) =
+    case relPath spelled of
+        Right rel -> Rooted (Sources pkgid) rel
+        Left _ -> Rooted (Unrooted spelled) mempty
+  where
+    spelled = intercalate "/" (map text segments)
 
 -- | Bytes of the file as cabal decodes them.
 text :: SBS.ShortByteString -> String

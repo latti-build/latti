@@ -31,7 +31,6 @@ module Distribution.Simple.GHC
   , getInstalledPackages
   , getInstalledPackagesMonitorFiles
   , hcPkgInfo
-  , Internal.componentGhcOptions
   , getGhcAppDir
   , compilerBuildWay
   , getGlobalPackageDB

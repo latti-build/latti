@@ -116,7 +116,7 @@ data Target = Target
 isLibrary :: Target -> Bool
 isLibrary target = case Unit.componentKind (targetComponent target) of
     Unit.Library{} -> True
-    Unit.Program -> False
+    _ -> False
 
 -- | The setting of a unit, from the build environment, how chatty its
 -- tools are and its programs, the index of its dependency closure

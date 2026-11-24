@@ -48,14 +48,11 @@ import Distribution.Utils.Path hiding (
 
 import Distribution.Pretty (Pretty (..), prettyShow)
 
-import Control.Monad ((<=<))
 
 import qualified Data.ByteString.Builder as BB
 
 import System.FilePath
 
-import Data.Maybe (fromMaybe)
-import Distribution.Client.Utils (readMaybe)
 
 -----------------------------------------------------------------------------
 -- Writing plan.json files
@@ -142,7 +139,7 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
               -- but it's needed for external tools to unambiguously fetch
               -- packages without having to use index-state and go through
               -- the whole repo index, so we include it in the plan file.
-              "pkg-revision" J..= J.Number (elaboratedPackageToRevision elab)
+              "pkg-revision" J..= J.Number (fromIntegral (unitRevision elab))
             , "flags"
                 J..= J.object
                     [ PD.unFlagName fn J..= v
@@ -225,13 +222,6 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
                         [ "type" J..= J.String "secure-repo"
                         , "uri" J..= J.String (show (remoteRepoURI repoRemote))
                         ]
-
-        elaboratedPackageToRevision :: Unit -> Double
-        elaboratedPackageToRevision =
-            fromMaybe 0
-                . (readMaybe <=< lookup "x-revision")
-                . PD.customFieldsPD
-                . unitDescription
 
         dist_dir :: FilePath
         dist_dir = unitBuildDirectory unit

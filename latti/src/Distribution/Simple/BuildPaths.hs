@@ -17,10 +17,6 @@
 module Distribution.Simple.BuildPaths
   ( defaultDistPref
   , buildInfoPref
-  , autogenPackageModulesDir
-  , autogenComponentModulesDir
-  , autogenPathsModuleName
-  , autogenPackageInfoModuleName
   , cppHeaderName
   , haddockLibraryName
   , haddockLibraryPath
@@ -41,11 +37,9 @@ module Distribution.Simple.BuildPaths
 
 
 import Distribution.Compiler
-import Distribution.ModuleName as ModuleName
 import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.Pretty
-import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.Setup.Common
 import Distribution.System
 import Distribution.Utils.Path
@@ -61,38 +55,8 @@ buildInfoPref
 buildInfoPref distPref = distPref </> makeRelativePathEx "build-info.json"
 
 
--- | The directory in which we put auto-generated modules for EVERY
--- component in the package.
-autogenPackageModulesDir :: LocalBuildInfo -> SymbolicPath Pkg (Dir Source)
-autogenPackageModulesDir lbi = buildDir lbi </> makeRelativePathEx "global-autogen"
-
--- | The directory in which we put auto-generated modules for a
--- particular component.
-autogenComponentModulesDir :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg (Dir Source)
-autogenComponentModulesDir lbi clbi = componentBuildDir lbi clbi </> makeRelativePathEx "autogen"
-
-
 cppHeaderName :: String
 cppHeaderName = "cabal_macros.h"
-
--- | The name of the auto-generated Paths_* module associated with a package
-autogenPathsModuleName :: PackageDescription -> ModuleName
-autogenPathsModuleName pkg_descr =
-  ModuleName.fromString $
-    "Paths_" ++ map fixchar (prettyShow (packageName pkg_descr))
-  where
-    fixchar '-' = '_'
-    fixchar c = c
-
--- | The name of the auto-generated PackageInfo_* module associated with a package
-autogenPackageInfoModuleName :: PackageDescription -> ModuleName
-autogenPackageInfoModuleName pkg_descr =
-  ModuleName.fromString $
-    "PackageInfo_" ++ map fixchar (prettyShow (packageName pkg_descr))
-  where
-    fixchar '-' = '_'
-    fixchar c = c
-
 
 -- | A name of a (sub)library used by haddock.
 haddockLibraryName :: PackageDescription -> Library -> String

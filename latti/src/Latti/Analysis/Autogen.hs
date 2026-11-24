@@ -4,20 +4,21 @@
 -- | The files a component's autogen action writes (DESIGN.md §8,
 -- /autogen/): @Paths_\<pkg\>.hs@, @PackageInfo_\<pkg\>.hs@,
 -- @cabal_macros.h@, and an empty @.hsig@ per Backpack requirement, into
--- the component's autogen directory. A pure function of the unit as the
--- plan has it, its dependencies' nodes, the compiler, and the versions of
--- the unit's programs; nothing here reads a 'LocalBuildInfo'.
+-- the component's autogen directory. A pure function of the unit
+-- ("Latti.Unit"), the units it depends on, the compiler, and the
+-- versions of the unit's programs; nothing here reads a
+-- @LocalBuildInfo@ or a package description.
 --
 -- Cabal makes them from the configured component Backpack's configure
 -- produces (its @ComponentLocalBuildInfo@). The facts it reads there are
 -- the planner's already, from the same linking: the component's id and
 -- unit id, the units it depends on, and its requirements. They are taken
--- from the plan node here ('UnitComponent'), and the files are rendered
+-- from the unit here ('UnitComponent'), and the files are rendered
 -- with Cabal's templates, so that their contents are Cabal's, byte for
--- byte. The package description is the plan's: a Configure unit's
--- @.buildinfo@ is not merged into it, and none of what the files read
--- (the package's name, version, synopsis, copyright and homepage, and the
--- component's build tools) is something a @.buildinfo@ is for.
+-- byte. The component is the unit's, as the plan has it: a Configure
+-- unit's @.buildinfo@ is not joined to it, and none of what the files
+-- read (the package's name, version, synopsis, copyright and homepage,
+-- and the component's build tools) is something a @.buildinfo@ is for.
 module Latti.Analysis.Autogen (
     generatedFiles,
     generatedModules,
@@ -33,6 +34,7 @@ import qualified Latti.Unit as Unit
 import Distribution.Backpack (OpenModule (..), OpenUnitId (..), abstractUnitId, mkDefUnitId)
 import Distribution.Backpack.Id (computeCompatPackageKey, computeComponentId)
 import Distribution.ModuleName (ModuleName)
+import qualified Distribution.ModuleName as ModuleName
 import Distribution.Package
 import Distribution.PackageDescription
 import Distribution.Pretty (prettyShow)
@@ -40,7 +42,7 @@ import Distribution.Simple.Build (AutogenFile (..), AutogenFileContents)
 import qualified Distribution.Simple.Build.Macros.Z as Macros
 import qualified Distribution.Simple.Build.PackageInfoModule.Z as PackageInfo
 import qualified Distribution.Simple.Build.PathsModule.Z as Paths
-import Distribution.Simple.BuildPaths (autogenPackageInfoModuleName, autogenPathsModuleName, cppHeaderName)
+import Distribution.Simple.BuildPaths (cppHeaderName)
 import Distribution.Simple.Compiler (Compiler, CompilerFlavor (..), compilerFlavor, compilerInfo)
 import Distribution.Simple.Flag (pattern Flag, pattern NoFlag)
 import Distribution.Simple.InstallDirs (CopyDest (..), InstallDirs (..))
@@ -48,11 +50,10 @@ import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.PreProcess.Types (Suffix (..))
 import Distribution.Simple.Utils (ordNub, shortRelativePath)
 import Distribution.System (Arch (..), OS (..), Platform, buildArch, buildOS)
-import Distribution.Types.Component (Component (..), componentBuildInfo)
 import Distribution.Types.MungedPackageName (MungedPackageName (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Utils.Generic (toUTF8LBS)
-import Distribution.Utils.ShortText (fromShortText, toShortText)
+import Distribution.Utils.ShortText (toShortText)
 import Distribution.Version
 
 import Data.Map (Map)
@@ -81,15 +82,19 @@ generatedFiles
     dirs
     cname = do
         uc <- unitComponent plan elab cname
-        let pkg = unitDescription elab
         return . Map.toList $
             Map.fromList
-                ( [ (AutogenModule (autogenPathsModuleName pkg) (Suffix "hs"), toUTF8LBS (pathsModule compiler platform elab uc dirs))
-                  , (AutogenModule (autogenPackageInfoModuleName pkg) (Suffix "hs"), toUTF8LBS (packageInfoModule pkg))
-                  , (AutogenFile (toShortText cppHeaderName), toUTF8LBS (macrosHeader compiler pkg uc tools))
+                ( [ (AutogenModule (generatedModuleName "Paths_") (Suffix "hs"), toUTF8LBS (pathsModule compiler platform elab uc dirs))
+                  , (AutogenModule (generatedModuleName "PackageInfo_") (Suffix "hs"), toUTF8LBS (packageInfoModule elab))
+                  , (AutogenFile (toShortText cppHeaderName), toUTF8LBS (macrosHeader compiler (packageId elab) uc tools))
                   ]
                     ++ [(AutogenModule req (Suffix "hsig"), toUTF8LBS (emptySignature req)) | req <- ucRequirements uc]
                 )
+
+      where
+        -- @Paths_\<pkg\>@ and @PackageInfo_\<pkg\>@, the package's
+        -- name with its hyphens as underscores.
+        generatedModuleName prefix = ModuleName.fromString (prefix ++ mangle (prettyShow (packageName elab)))
 
 -- | The modules among a component's generated files, which the
 -- inventory does not look for in the source directories.
@@ -99,10 +104,10 @@ generatedModules files = [m | (AutogenModule m _, _) <- files]
 --------------------------------------------------------------------------------
 -- The component as the unit configures it
 
--- | What the generated files say about a component that its package
--- description does not: what Backpack's configure records for it.
+-- | A component with what the generated files say about it that its
+-- fields do not: what Backpack's configure records for it.
 data UnitComponent = UnitComponent
-    { ucComponent :: Component
+    { ucComponent :: Unit.Component
     , ucComponentId :: ComponentId
     , ucUnitId :: UnitId
     , ucDependencies :: [PackageId]
@@ -116,10 +121,10 @@ data UnitComponent = UnitComponent
     -- library's when the unit configures it, else the package id's.
     }
 
--- | The component of a unit, read off its plan node.
+-- | A component of a unit, with its links read off the unit.
 --
 -- A per-component unit is one component, whose id, unit id and
--- requirements the node holds. Its dependencies are its includes as
+-- requirements the unit holds. Its dependencies are its includes as
 -- mix-in linking left them, in that order: for a definite unit, each
 -- with the unit's instantiation substituted, then the units that fill
 -- its holes; for an indefinite one, each as the unit it abstracts, then
@@ -134,7 +139,7 @@ data UnitComponent = UnitComponent
 -- their names, its own excepted. It has no Backpack.
 unitComponent :: ConcreteInstallPlan -> Unit -> ComponentName -> Either String UnitComponent
 unitComponent plan elab cname = do
-    comp <- maybe (Left ("The package " ++ prettyShow pkgid ++ " has no component " ++ prettyShow cname ++ ".")) Right (lookupComponent pkg cname)
+    comp <- maybe (Left ("The package " ++ prettyShow pkgid ++ " has no component " ++ prettyShow cname ++ ".")) Right (Unit.unitComponentNamed elab cname)
     case unitScope elab of
         Unit.OneComponent own
             | own /= cname ->
@@ -148,8 +153,8 @@ unitComponent plan elab cname = do
                         , ucComponentId = unitComponentId elab
                         , ucUnitId = unitId elab
                         , ucDependencies = pids
-                        , ucRequirements = case comp of
-                            CLib _ -> Map.keys (Unit.backpackRequirements backpack)
+                        , ucRequirements = case cname of
+                            CLibName _ -> Map.keys (Unit.backpackRequirements backpack)
                             _ -> []
                         , ucPackageUnitId = case cname of
                             CLibName LMainLibName -> unitId elab
@@ -166,17 +171,16 @@ unitComponent plan elab cname = do
                             Map.fromList
                                 [ (pkgName srcid, srcid)
                                 | ConfiguredId srcid (Just (CLibName LMainLibName)) _ <- unitLibraries elab
-                                , pkgName srcid /= packageName pkg
+                                , pkgName srcid /= packageName elab
                                 ]
                     , ucRequirements = []
-                    , ucPackageUnitId = case library pkg of
+                    , ucPackageUnitId = case Unit.unitComponentNamed elab (CLibName LMainLibName) of
                         Just lib
-                            | buildable (libBuildInfo lib) ->
+                            | Unit.componentBuildable lib ->
                                 newSimpleUnitId (wholePackageComponentId (CLibName LMainLibName))
                         _ -> mkLegacyUnitId pkgid
                     }
   where
-    pkg = unitDescription elab
     pkgid = packageId elab
     backpack = unitBackpack elab
 
@@ -241,11 +245,11 @@ substModule subst (OpenModule uid m) = (\uid' -> Module uid' m) <$> substUnitId 
 -- @pkg-config@ or @strip@ the machine has on its PATH, an input no package
 -- declares, which makes the header, and the export that stores it, differ
 -- between machines (DESIGN.md §8).
-macrosHeader :: Compiler -> PackageDescription -> UnitComponent -> Map String Version -> String
-macrosHeader compiler pkg UnitComponent{ucComponent, ucComponentId, ucUnitId, ucDependencies} tools =
+macrosHeader :: Compiler -> PackageId -> UnitComponent -> Map String Version -> String
+macrosHeader compiler pkgid UnitComponent{ucComponent, ucComponentId, ucUnitId, ucDependencies} tools =
     Macros.render
         Macros.Z
-            { Macros.zPackages = map macroPackage (package pkg : ucDependencies)
+            { Macros.zPackages = map macroPackage (pkgid : ucDependencies)
             , Macros.zTools =
                 [ Macros.ZTool
                     { Macros.ztoolName = name
@@ -258,21 +262,17 @@ macrosHeader compiler pkg UnitComponent{ucComponent, ucComponentId, ucUnitId, uc
                 , name `elem` macroTools
                 , let (x, y, z) = majorMinor ver
                 ]
-            , Macros.zPackageKey = case ucComponent of
-                CLib lib -> computeCompatPackageKey compiler (MungedPackageName (packageName pkg) (libName lib)) (packageVersion pkg) ucUnitId
+            , Macros.zPackageKey = case Unit.componentName ucComponent of
+                CLibName name -> computeCompatPackageKey compiler (MungedPackageName (pkgName pkgid) name) (pkgVersion pkgid) ucUnitId
                 _ -> ""
             , Macros.zComponentId = prettyShow ucComponentId
-            , Macros.zPackageVersion = pkgVersion (package pkg)
+            , Macros.zPackageVersion = pkgVersion pkgid
             , Macros.zNotNull = not . null
             , Macros.zManglePkgName = mangle . unPackageName
             , Macros.zMangleStr = mangle
             }
   where
-    bi = componentBuildInfo ucComponent
-    macroTools =
-        installationTools
-            ++ [unUnqualComponentName exe | ExeDependency _ exe _ <- buildToolDepends bi]
-            ++ [name | LegacyExeDependency name _ <- buildTools bi]
+    macroTools = installationTools ++ Unit.buildToolNames (Unit.componentBuild ucComponent)
     -- The programs a GHC binary distribution ships, whose versions are
     -- the installation's.
     installationTools = ["ghc", "ghc-pkg", "haddock", "hpc", "runghc", "hsc2hs"]
@@ -299,15 +299,15 @@ majorMinor ver = case map show (versionNumbers ver) of
 
 -- | @PackageInfo_\<pkg\>.hs@: the package's name, version, synopsis,
 -- copyright and homepage.
-packageInfoModule :: PackageDescription -> String
-packageInfoModule pkg =
+packageInfoModule :: Unit -> String
+packageInfoModule unit =
     PackageInfo.render
         PackageInfo.Z
-            { PackageInfo.zPackageName = mangle (unPackageName (packageName pkg))
-            , PackageInfo.zVersionDigits = show (versionNumbers (packageVersion pkg))
-            , PackageInfo.zSynopsis = fromShortText (synopsis pkg)
-            , PackageInfo.zCopyright = fromShortText (copyright pkg)
-            , PackageInfo.zHomepage = fromShortText (homepage pkg)
+            { PackageInfo.zPackageName = mangle (unPackageName (packageName unit))
+            , PackageInfo.zVersionDigits = show (versionNumbers (packageVersion unit))
+            , PackageInfo.zSynopsis = unitSynopsis unit
+            , PackageInfo.zCopyright = unitCopyright unit
+            , PackageInfo.zHomepage = unitHomepage unit
             }
 
 -- | @Paths_\<pkg\>.hs@: the package's version and its directories, the
@@ -320,8 +320,8 @@ pathsModule :: Compiler -> Platform -> Unit -> UnitComponent -> InstallDirs File
 pathsModule compiler platform elab UnitComponent{ucUnitId, ucPackageUnitId} dirs =
     Paths.render
         Paths.Z
-            { Paths.zPackageName = packageName pkg
-            , Paths.zVersionDigits = show (versionNumbers (packageVersion pkg))
+            { Paths.zPackageName = packageName elab
+            , Paths.zVersionDigits = show (versionNumbers (packageVersion elab))
             , Paths.zAbsolute = absolute
             , Paths.zRelocatable = relocatable
             , Paths.zIsWindows = isWindows
@@ -339,18 +339,17 @@ pathsModule compiler platform elab UnitComponent{ucUnitId, ucPackageUnitId} dirs
             , Paths.zSysconfdir = zSysconfdir
             }
   where
-    pkg = unitDescription elab
     relocatable = LBC.relocatable (Unit.profileBuildOptions (unitProfile elab))
     templates = fmap InstallDirs.toPathTemplate dirs
-    absoluteFor uid = InstallDirs.absoluteInstallDirs (packageId pkg) uid (compilerInfo compiler) NoCopyDest platform templates
+    absoluteFor uid = InstallDirs.absoluteInstallDirs (packageId elab) uid (compilerInfo compiler) NoCopyDest platform templates
 
     -- The component's directories, but the data directory, which is the
     -- package's.
     flat = (absoluteFor ucUnitId){datadir = datadir (absoluteFor ucPackageUnitId)}
-    flatRel = InstallDirs.prefixRelativeInstallDirs (packageId pkg) ucUnitId (compilerInfo compiler) platform templates
+    flatRel = InstallDirs.prefixRelativeInstallDirs (packageId elab) ucUnitId (compilerInfo compiler) platform templates
 
     absolute =
-        hasLibs pkg
+        unitHasLibrary elab
             || isNothing (bindir flatRel)
             || not (supportsRelocatableProgs (compilerFlavor compiler))
     isWindows = buildOS == Windows

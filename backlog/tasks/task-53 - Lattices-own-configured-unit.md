@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T09:24:14Z'
+updated_date: '2026-11-24T12:47:40Z'
 labels:
   - planning
   - project
@@ -26,19 +26,19 @@ It is plain code and needs no task to be written, and it comes first among the `
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A configured unit is Lattice's own value, a function of the resolved plan and the configured package models, in place of `ElaboratedConfiguredPackage`
-- [ ] #2 The unit ids stay exactly as they are
-- [ ] #3 It holds its modules, sources and options as data, with rooted paths (`DESIGN.md` §8)
-- [ ] #4 The analysis renders each command from it, in place of a `GhcOptions` made for each action
-- [ ] #5 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
-- [ ] #6 A no-op `latti build latti:exe:latti` and a no-op `latti build` are measured before and after, by instructions (`perf stat -e instructions:u`) and by allocation, and the numbers are in the notes
+- [x] #2 The unit ids stay exactly as they are
+- [x] #3 It holds its modules, sources and options as data, with rooted paths (`DESIGN.md` §8)
+- [x] #4 The analysis renders each command from it, in place of a `GhcOptions` made for each action
+- [x] #5 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
+- [x] #6 A no-op `latti build latti:exe:latti` and a no-op `latti build` are measured before and after, by instructions (`perf stat -e instructions:u`) and by allocation, and the numbers are in the notes
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
+- [x] #1 `cabal build all` and `cabal test all` pass
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -63,4 +63,16 @@ Baseline: the executable of main at de6adc6, built with cabal, and a copy of the
 Baseline, main at de6adc6 built with cabal, in a copy of the project built by it (124 units), no-op runs with `--offline --locked`, second and third of three:
 - `latti build latti:exe:latti`: 4,164,615,339 and 4,166,468,949 instructions:u; 1,232,132,528 bytes allocated; 41.0 MB maximum residency
 - `latti build`: 8,680,516,602 and 8,680,420,907 instructions:u; 2,594,038,288 bytes allocated; 84.7 MB maximum residency
+
+After the three steps (the step 3 executable), measured like for like in one sitting against the baseline executable, in the same built copy of the project, no-op runs with `--offline --locked`, three runs each, all within 0.03%:
+- `latti build latti:exe:latti`: 4,168,837,899 instructions:u before, 4,138,839,346 after (0.7% fewer); 1,232,189,328 bytes allocated before, 1,220,646,872 after (0.9% less); maximum residency 53.7 MB and 53.6 MB
+- `latti build`: 8,792,387,218 instructions:u before, 8,714,207,846 after (0.9% fewer); 2,594,095,008 bytes allocated before, 2,576,188,240 after (0.7% less); maximum residency 111.5 MB and 109.7 MB
+
+The baseline's `latti build` reads 1.3% more instructions here than in the first measurement (8.68e9): the cache had grown between the two sittings. The comparison is the one made in one sitting.
+
+The three steps are done (TASK-53.1, TASK-53.2, TASK-53.3), each its own change, each with the exports byte-identical against main at de6adc6 (`bootstrap/export-diff.sh`, 9 projects), `cabal build all` and `cabal test all` (14 suites), `latti-projects` (8 fixtures) and the bootstrap fixpoint with the export rewritten. Beyond the fixtures, haskell-language-server 2.15.0.0 (341 units, 4,104 edges) exports identically, JSON and Ninja. `DESIGN.md` is unchanged: the task builds what §8 has. `latti/README.md` says what `latti` does now.
+
+Criterion 1 is left unchecked for a decision. The unit is in place of `ElaboratedConfiguredPackage` for everything after planning. The inherited planner still works on its own node, and three readers of the plan before it is pruned still hold it: `Latti.Locking` (the lock written from the plan), `Latti.Targets` (target selection) and `Latti.Run`'s choice of a default executable; `Latti.Unit.Planned` reads the unit off the node. I took that boundary from TASK-58, whose criterion is that `ProjectPlanning` builds no configured unit, and from TASK-57, where the lock is written from the resolution. If the criterion means those three readers too, they are what is left.
+
+What the unit does not hold as its own data: how its components are linked (the units each sees, with renamings) and its registration records come from Cabal's Backpack configure and the `LocalBuildInfo` of `Latti.Provider`, which stay, over the rendered description the unit carries for them. A component's steps still spell their paths (TASK-48).
 <!-- SECTION:NOTES:END -->

@@ -38,7 +38,6 @@ import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.Package
-import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.Build.Macros ( generatePackageVersionMacros )
 import Distribution.Simple.BuildPaths ( exeExtension )
 import Distribution.Simple.Command (CommandUI (..), commandShowOptions)
@@ -55,9 +54,7 @@ import Latti.Invocation (EnvValue (..))
 import qualified Distribution.Simple.Setup as Cabal
 import Distribution.System (Platform, buildPlatform)
 import Distribution.Types.BuildType
-import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.LegacyExeDependency (LegacyExeDependency (..))
-import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Language.Haskell.Extension (Extension (..), KnownExtension (..))
 import Distribution.Utils.Path hiding (
     (<.>),
@@ -114,16 +111,7 @@ unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitConfigu
     -- 'Distribution.Simple.Configure.configurePackage'. What is left in
     -- @build-tools@ in the package model's reading is a program on the PATH.
     requiredBuildTools :: [LegacyExeDependency]
-    requiredBuildTools = do
-        bi <- PD.enabledBuildInfos pkgDescr (unitAvailable pkg)
-        let externBuildToolDeps =
-                [ LegacyExeDependency (unUnqualComponentName eName) versionRange
-                | ExeDependency name eName versionRange <- PD.buildToolDepends bi
-                , name /= packageName pkgDescr
-                ]
-        externBuildToolDeps ++ PD.buildTools bi
-      where
-        pkgDescr = unitDescription pkg
+    requiredBuildTools = unitRequiredPrograms pkg
 
 --------------------------------------------------------------------------------
 

@@ -70,12 +70,10 @@ import System.Info (os)
 import System.Process (CreateProcess (..), proc)
 
 import Distribution.Package (HasUnitId (..), PackageName, UnitId, newSimpleUnitId, packageName)
-import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (PackageDBX (..))
 import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.LibraryName (LibraryName (..))
-import Distribution.Types.LibraryVisibility (LibraryVisibility (..))
 import Distribution.Utils.Generic (toUTF8LBS, writeFileAtomic)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
@@ -247,13 +245,10 @@ visibleLibraries named units =
     projectUnits = [unit | unit <- units, unitWorkspace unit || packageName unit `Set.member` named]
 
     exposesLibrary unit = case unitScope unit of
-        Unit.OneComponent (CLibName LMainLibName) -> True
-        Unit.OneComponent (CLibName sub@(LSubLibName _)) ->
-            or [PD.libVisibility lib == LibraryVisibilityPublic | lib <- PD.subLibraries pd, PD.libName lib == sub]
-        Unit.OneComponent _ -> False
-        Unit.WholePackage _ -> isJust (PD.library pd)
-      where
-        pd = unitDescription unit
+        Unit.OneComponent cname -> case Unit.componentKind <$> Unit.unitComponentNamed unit cname of
+            Just Unit.Library{Unit.libraryPublic} -> libraryPublic
+            _ -> False
+        Unit.WholePackage _ -> isJust (Unit.unitComponentNamed unit (CLibName LMainLibName))
 
 -- | Write the GHC package environment file that exposes these units, and
 -- return its path. The file sees the global db and the own db of every

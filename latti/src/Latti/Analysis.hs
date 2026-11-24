@@ -40,7 +40,6 @@ import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.Package
-import qualified Distribution.PackageDescription as PD
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (compilerInfo)
 import Distribution.Simple.InstallDirs (PathTemplate, PathTemplateEnv, PathTemplateVariable (..), fromPathTemplate, initialPathTemplateEnv, substPathTemplate, toPathTemplate)
@@ -256,7 +255,7 @@ analyseUnit
                 , unitTest
                 }
       where
-        buildType = PD.buildType (unitDescription pkg)
+        buildType = unitBuildType pkg
 
         -- Configure's configure script can only affect the main library
         -- and the executables, through their .buildinfo files, so only
@@ -340,7 +339,7 @@ analyseUnit
                 initialPathTemplateEnv (packageId pkg) (installedUnitId pkg) (compilerInfo (pkgConfigCompiler (envShared env))) (pkgConfigPlatform (envShared env))
                     ++ [(TestSuiteNameVar, toPathTemplate nameString)]
             -- The way the test suite was linked, which is where its
-            -- coverage files are; 'Distribution.Simple.Hpc.guessWay'.
+            -- coverage files are, as Cabal's @Hpc.guessWay@ guesses it.
             options = Unit.profileBuildOptions (unitProfile pkg)
             way
                 | LBC.withProfExe options = "prof"
@@ -359,7 +358,7 @@ analyseUnit
 -- here rather than to the solver's input (latti/README.md).
 setupDependencies :: ConcreteInstallPlan -> Unit -> Either String [(ComponentId, PackageId)]
 setupDependencies plan pkg
-    | PD.buildType (unitDescription pkg) /= Hooks = Right direct
+    | unitBuildType pkg /= Hooks = Right direct
     | any ((== cabalName) . pkgName . snd) direct = Right direct
     | c : _ <- closureCabal = Right (direct ++ [c])
     | otherwise =

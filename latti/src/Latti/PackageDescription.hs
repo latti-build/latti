@@ -27,6 +27,8 @@ module Latti.PackageDescription (
     configuredDescription,
     renderConfigureError,
     configuredPkgconfigDepends,
+    requiredPrograms,
+    cabalSpecVersion,
 
     -- * Cabal's description
     toPackageDescription,
@@ -62,6 +64,7 @@ import qualified Distribution.SPDX as SPDX
 import Distribution.System (Platform (..))
 import qualified Distribution.Types.Benchmark as C
 import qualified Distribution.Types.ComponentName as C
+import qualified Distribution.Types.ComponentRequestedSpec as C
 import qualified Distribution.Types.BenchmarkInterface as C
 import qualified Distribution.Types.BenchmarkType as C
 import qualified Distribution.Types.BuildInfo as C
@@ -224,6 +227,42 @@ configuredPkgconfigDepends cp cname =
     build = componentBuildFields . configuredComponent
     byName :: C.UnqualComponentName -> [(ComponentName, Configured a)] -> Maybe BuildFields
     byName n cs = build <$> lookup n [(componentName m, c) | (m, c) <- cs]
+
+-- | The programs a package's components run that its plan does not
+-- build, with the versions they may have: for each buildable component
+-- the request enables, the build tools of other packages by their
+-- executables' names, then what a legacy @build-tools@ names that is no
+-- executable. What Cabal's configure requires on the search path.
+requiredPrograms :: C.ComponentRequestedSpec -> ConfiguredPackage -> [C.LegacyExeDependency]
+requiredPrograms requested cp =
+    concat
+        [ [ C.LegacyExeDependency (C.unUnqualComponentName (componentName e)) (versionRange r)
+          | ExeDependency p e r <- buildToolDepends fields
+          , p /= packageName (configuredPackage cp)
+          ]
+            ++ [C.LegacyExeDependency (string n) (versionRange r) | ProgramDependency n r <- buildToolPrograms fields]
+        | (cname, fields) <- every
+        , buildable fields
+        , C.componentNameRequested requested cname
+        ]
+  where
+    every =
+        concat
+            [ [(C.CLibName C.LMainLibName, build c) | Just c <- [configuredLibrary cp]]
+            , [(C.CLibName (C.LSubLibName (componentName n)), build c) | (n, c) <- configuredSublibraries cp]
+            , [(C.CExeName (componentName n), build c) | (n, c) <- configuredExecutables cp]
+            , [(C.CTestName (componentName n), build c) | (n, c) <- configuredTestSuites cp]
+            , [(C.CBenchName (componentName n), build c) | (n, c) <- configuredBenchmarks cp]
+            ]
+    build :: Configured a -> BuildFields
+    build = componentBuildFields . configuredComponent
+
+-- | The @cabal-version@ a package's file is written for, as cabal names
+-- it.
+cabalSpecVersion :: Package -> CabalSpecVersion
+cabalSpecVersion pkg = fromMaybe (error ("cabal-version " ++ show spec)) (cabalSpecFromVersionDigits digits)
+  where
+    spec@(SpecVersion digits) = packageSpecVersion pkg
 
 -------------------------------------------------------------------------------
 -- Cabal's description

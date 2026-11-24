@@ -37,7 +37,6 @@ module Distribution.Simple.Configure
   , unsupportedForeignLibs
   , ccLdOptionsBuildInfo
   , interpretPackageDbFlags
-  , platformDefines
   ) where
 
 import Control.Monad
@@ -49,7 +48,6 @@ import Distribution.Compiler
 import Distribution.PackageDescription
 import Distribution.Simple.Compiler
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
-import Distribution.Simple.PreProcess
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
   ( lookupProgramByName

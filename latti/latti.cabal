@@ -45,6 +45,7 @@ library
         Latti.Analysis.Graph
         Latti.Analysis.Link
         Latti.Analysis.Linked
+        Latti.Analysis.Preprocess
         Latti.Analysis.Setting
         Latti.Analysis.Sources
         Latti.Build
@@ -163,7 +164,6 @@ library
         Distribution.Simple.Build.Macros
         Distribution.Simple.Build.Macros.Z
         Distribution.Simple.Build.PackageInfoModule.Z
-        Distribution.Simple.Build.PathsModule
         Distribution.Simple.Build.PathsModule.Z
         Distribution.Simple.BuildPaths
         Distribution.Simple.BuildTarget
@@ -180,12 +180,10 @@ library
         Distribution.Simple.GHC.Internal
         Distribution.Simple.Glob
         Distribution.Simple.Glob.Internal
-        Distribution.Simple.Hpc
         Distribution.Simple.InstallDirs
         Distribution.Simple.InstallDirs.Internal
         Distribution.Simple.LocalBuildInfo
         Distribution.Simple.PackageIndex
-        Distribution.Simple.PreProcess
         Distribution.Simple.PreProcess.Types
         Distribution.Simple.PreProcess.Unlit
         Distribution.Simple.Program
