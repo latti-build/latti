@@ -4,7 +4,7 @@ title: Design latti tree, and what is left of output rendering
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:12:00Z'
+updated_date: '2026-11-24T08:15:22Z'
 labels:
   - cli
 dependencies: []
@@ -20,7 +20,7 @@ ordinal: 111000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §13 has `latti tree` as planned: the target-level query that prints the target graph with no compiler run
+- [ ] #1 `DESIGN.md` §13 has `latti tree`: the target-level query that prints the target graph with no compiler run
 - [ ] #2 `DESIGN.md` §13 says what is left of output rendering
 - [ ] #3 Actionable feature tasks that build the design are created in the backlog, and whatever depended on this spike depends on them
 <!-- AC:END -->

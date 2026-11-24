@@ -4,7 +4,7 @@ title: Universal resolution over the declared platforms
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:14:24Z'
 labels:
   - solver
 milestone: m-3
@@ -17,7 +17,7 @@ ordinal: 78000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-`latti/` resolves with `pubgrub` and `pubgrub-cabal` for the host platform: flags as decision variables, `build-tool-depends` and `setup-depends` as solves of their own, the lock as the plan's committed subset, read and written, and `--locked`. Built of universal resolution: the reduction for one platform, the one latti runs on, and the lock's `platforms` header (`DESIGN.md` §5; the departure is in §17).
+`latti/` resolves with `pubgrub` and `pubgrub-cabal` for the host platform: flags as decision variables, `build-tool-depends` and `setup-depends` as solves of their own, the lock as the plan's committed subset, read and written, and `--locked`. Built of universal resolution: the reduction for one platform, the one latti runs on, and the lock's `platforms` header (`DESIGN.md` §5; `latti/README.md`).
 
 Missing: one resolution for every declared platform (TASK-28), and with it the union over platform conditionals, buildability on each platform as a constraint, and the error naming the conditional.
 
@@ -36,5 +36,5 @@ The committed Windows export waits for a lock that covers Windows (TASK-69): on 
 - [ ] #1 `cabal build all` and `cabal test all` pass
 - [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->

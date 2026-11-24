@@ -18,4 +18,4 @@ definition_of_done:
   - "`cabal build all` and `cabal test all` pass"
   - "`cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`"
   - "`mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit"
-  - "`DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17"
+  - "`DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it"

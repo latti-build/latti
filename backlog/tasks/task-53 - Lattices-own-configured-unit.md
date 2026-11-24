@@ -4,7 +4,7 @@ title: Lattice's own configured unit
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:01:25Z'
+updated_date: '2026-11-24T08:14:38Z'
 labels:
   - planning
   - project
@@ -17,7 +17,7 @@ ordinal: 121000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The planner configures every package with the package model, but still builds each node with `ProjectPlanning`'s elaboration (the component graph, Cabal's Backpack configure and linking) over the `PackageDescription` rendered from it (`DESIGN.md` §17). Lattice's own configured unit is made from the resolved plan and the configured package model, in place of `ElaboratedConfiguredPackage`.
+The planner configures every package with the package model, but still builds each node with `ProjectPlanning`'s elaboration (the component graph, Cabal's Backpack configure and linking) over the `PackageDescription` rendered from it (`latti/README.md`). Lattice's own configured unit is made from the resolved plan and the configured package model, in place of `ElaboratedConfiguredPackage`.
 
 It is plain code and needs no task to be written, and it comes first among the `planning` tasks: done late, whatever was built on the inherited node is done over. Everything that reads a unit is written against it: the analysis, the session's unit files (TASK-80) and the stages as tasks (TASK-58, TASK-59). It is also what the target-level record would print (TASK-105), which is not built here.
 <!-- SECTION:DESCRIPTION:END -->
@@ -37,5 +37,5 @@ It is plain code and needs no task to be written, and it comes first among the `
 - [ ] #1 `cabal build all` and `cabal test all` pass
 - [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->

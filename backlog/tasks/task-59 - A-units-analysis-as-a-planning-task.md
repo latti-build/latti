@@ -4,7 +4,7 @@ title: A unit's analysis as a planning task
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:01:24Z'
+updated_date: '2026-11-24T08:14:42Z'
 labels:
   - planning
 dependencies:
@@ -22,7 +22,7 @@ The inventory of a component's sources (`Latti.Analysis.Sources`) comes from the
 
 One task per configured unit, its value the unit's provider and actions, so that units that do not depend on each other are analysed in parallel. Its function is the one the session's step 3 factors out of `Latti.Export.inLibraryGraph` (TASK-78), whichever lands first.
 
-A Configure unit is the exception: its script runs while the graph is made (`DESIGN.md` §17), which no task can do. It stays outside the tasks until its provider carries the `.buildinfo` as an artifact (`DESIGN.md` §8) or programs at analysis time are settled (TASK-96).
+A Configure unit is the exception: its script runs while the graph is made (`latti/README.md`), which no task can do. It stays outside the tasks until its provider carries the `.buildinfo` as an artifact (`DESIGN.md` §8) or programs at analysis time are settled (TASK-96).
 
 The engine's check walks the same source directories for its inputs; one listing is to serve both (TASK-74).
 
@@ -45,5 +45,5 @@ A stage is not wrapped in a task while its code still reads the file system by i
 - [ ] #1 `cabal build all` and `cabal test all` pass
 - [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->

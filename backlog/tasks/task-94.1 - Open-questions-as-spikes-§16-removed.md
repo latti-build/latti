@@ -1,11 +1,11 @@
 ---
 id: TASK-94.1
 title: Open questions as spikes, §16 removed
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-24T07:59:28Z'
-updated_date: '2026-11-24T08:03:45Z'
+updated_date: '2026-11-24T08:33:28Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-94
@@ -21,17 +21,17 @@ ordinal: 163000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each question of §16 is in a spike, or in the task it settles with, with its options, its door and what settles it
-- [ ] #2 `DESIGN.md` has no §16, and each place that pointed at an item names the task
-- [ ] #3 No file cites §16
+- [x] #1 Each question of §16 is in a spike, or in the task it settles with, with its options, its door and what settles it
+- [x] #2 `DESIGN.md` has no §16, and each place that pointed at an item names the task
+- [x] #3 No file cites §16
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` states what the change makes true: the item's status and, where the prototype departs, §17
+- [x] #1 `cabal build all` and `cabal test all` pass
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -41,3 +41,9 @@ The 19 questions and where each went: 1 TASK-95; 2 TASK-28; 3 TASK-41 (`latti-ho
 
 The alternatives item 17 rejected are design, and moved to §10. TASK-44 is retitled: that Lattice honours preferred versions is decided, how is not.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+§16 is gone from `DESIGN.md`. Its 19 questions are spikes (TASK-95 to TASK-105 are new) or are in the task they settle with; the notes have the mapping. Each place that pointed at an item names the task, and the alternatives the pipelining question rejected moved to §10. No file but this task and its siblings mentions §16. Verified: `cabal build all`; `cabal test all` (14 suites pass); `sh bootstrap/check.sh` (the export is the fixpoint, unchanged); `cabal run latti-projects` (8 projects ok); `backlog doctor` and the model check clean.
+<!-- SECTION:FINAL_SUMMARY:END -->

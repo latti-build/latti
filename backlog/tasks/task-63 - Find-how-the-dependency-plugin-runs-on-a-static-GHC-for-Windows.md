@@ -4,7 +4,7 @@ title: Find how the dependency plugin runs on a static GHC, for Windows
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:15:23Z'
 labels:
   - plugin
   - module-graph
@@ -25,6 +25,6 @@ What is expected of the design: the plugin builds against a static GHC 9.12 and 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §10 says how the dependency plugin is built for and run by a static GHC, as planned
+- [ ] #1 `DESIGN.md` §10 says how the dependency plugin is built for and run by a static GHC
 - [ ] #2 Actionable feature tasks that build the design are created in the backlog, and whatever depended on this spike depends on them
 <!-- AC:END -->

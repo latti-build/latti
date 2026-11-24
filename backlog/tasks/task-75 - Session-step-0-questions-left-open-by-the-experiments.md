@@ -4,7 +4,7 @@ title: 'Session step 0: questions left open by the experiments'
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-18T09:41:00Z'
+updated_date: '2026-11-24T08:15:30Z'
 labels:
   - session
 dependencies: []
@@ -19,7 +19,7 @@ The experiments recorded in `DESIGN.md` §13 left questions open, and steps 4 to
 
 The first question decides whether the helper returns one session for every file or a different answer for those files. The last decides the session's one way (TASK-80).
 
-Context for the session's steps (the `session` tasks). A draft: the session is open in `DESIGN.md` §13, a multiple-home-unit session made from the plan, with `latti repl` and `latti ide hie-bios` as its two consumers. The prototype's inherited code stays as it is where the session can use it; everything new is `Latti.*`. A step that adds modules to `latti.cabal` rewrites the bootstrap export in the same commit, since the module list is in the plan. Nothing changes what `latti build` produces, except TASK-76, which makes it wait for another latti on the same project.
+Context for the session's steps (the `session` tasks). A sketch: the session is undecided in `DESIGN.md` §13, which names this task, a multiple-home-unit session made from the plan, with `latti repl` and `latti ide hie-bios` as its two consumers. The prototype's inherited code stays as it is where the session can use it; everything new is `Latti.*`. A step that adds modules to `latti.cabal` rewrites the bootstrap export in the same commit, since the module list is in the plan. Nothing changes what `latti build` produces, except TASK-76, which makes it wait for another latti on the same project.
 
 The session holds nothing up, and meets planning in the engine in two places. TASK-78's function is the one a unit's analysis as a planning task (TASK-59) is made of, whichever lands first. TASK-80's unit files are rendered from the compile step's `GhcOptions`, and from Lattice's own configured unit once TASK-53 has landed (`DESIGN.md` §8, §13).
 
