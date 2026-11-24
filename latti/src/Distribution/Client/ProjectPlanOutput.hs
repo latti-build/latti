@@ -14,8 +14,10 @@ module Distribution.Client.ProjectPlanOutput (
 ) where
 
 import Distribution.Client.HashValue (hashValue, showHashValue)
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 import Distribution.Client.Types.ConfiguredId (confInstId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
@@ -125,7 +127,7 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
             ]
 
     elaboratedPackageToJ :: Bool -> ConcreteUnit -> J.Value
-    elaboratedPackageToJ isInstalled unit@ConcreteUnit{unitPlan = elab} =
+    elaboratedPackageToJ isInstalled unit@ConcreteUnit{unitConfigured = elab} =
         J.object $
             [ "type"
                 J..= J.String
@@ -144,20 +146,20 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
             , "flags"
                 J..= J.object
                     [ PD.unFlagName fn J..= v
-                    | (fn, v) <- PD.unFlagAssignment (elabFlagAssignment elab)
+                    | (fn, v) <- PD.unFlagAssignment (unitFlags elab)
                     ]
-            , "style" J..= J.String (if elabLocalToProject elab then "local" else "inplace")
-            , "pkg-src" J..= packageLocationToJ (elabPkgSourceLocation elab)
+            , "style" J..= J.String (if unitWorkspace elab then "local" else "inplace")
+            , "pkg-src" J..= packageLocationToJ (unitLocation elab)
             ]
                 ++ [ "pkg-cabal-sha256" J..= J.String (showHashValue hash)
-                   | Just hash <- [fmap hashValue (elabPkgDescriptionOverride elab)]
+                   | Just hash <- [fmap hashValue (unitCabalFile elab)]
                    ]
                 ++ [ "pkg-src-sha256" J..= J.String (showHashValue hash)
-                   | Just hash <- [elabPkgSourceHash elab]
+                   | Just hash <- [unitSourceHash elab]
                    ]
                 ++ ["dist-dir" J..= J.String dist_dir, buildInfoFileLocation]
-                ++ case elabPkgOrComp elab of
-                    ElabPackage pkg ->
+                ++ case unitScope elab of
+                    Unit.WholePackage pkg ->
                         let components =
                                 J.object $
                                     [ comp2str c
@@ -170,16 +172,16 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
                                     | (c, (ldeps, edeps)) <-
                                         ComponentDeps.toList $
                                             ComponentDeps.zip
-                                                (pkgLibDependencies pkg)
-                                                (pkgExeDependencies pkg)
+                                                (Unit.partLibraries pkg)
+                                                (Unit.partTools pkg)
                                     ]
                          in ["components" J..= components]
-                    ElabComponent comp ->
-                        [ "depends" J..= map (jdisplay . confInstId) (elabLibDependencies elab)
-                        , "exe-depends" J..= map jdisplay (elabExeDependencies elab)
-                        , "component-name" J..= J.String (comp2str (compSolverName comp))
+                    Unit.OneComponent cname ->
+                        [ "depends" J..= map (jdisplay . confInstId) (unitLibraries elab)
+                        , "exe-depends" J..= map jdisplay (unitTools elab)
+                        , "component-name" J..= J.String (comp2str (ComponentDeps.componentNameToComponent cname))
                         ]
-                            ++ bin_file (compSolverName comp)
+                            ++ bin_file (ComponentDeps.componentNameToComponent cname)
                 ++ extension unit
       where
         -- \| Only add build-info file location if the Setup.hs CLI
@@ -191,7 +193,7 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
         -- with an old lib:Cabal version.
         buildInfoFileLocation :: J.Pair
         buildInfoFileLocation
-            | elabSetupScriptCliVersion elab < mkVersion [3, 7, 0, 0] =
+            | unitCabalVersion elab < mkVersion [3, 7, 0, 0] =
                 "build-info" J..= J.Null
             | otherwise =
                 "build-info" J..= J.String (getSymbolicPath $ buildInfoPref $ makeSymbolicPath dist_dir)
@@ -224,12 +226,12 @@ encodePlanAsJson elaboratedSharedConfig plan extension =
                         , "uri" J..= J.String (show (remoteRepoURI repoRemote))
                         ]
 
-        elaboratedPackageToRevision :: ElaboratedConfiguredPackage -> Double
+        elaboratedPackageToRevision :: Unit -> Double
         elaboratedPackageToRevision =
             fromMaybe 0
                 . (readMaybe <=< lookup "x-revision")
                 . PD.customFieldsPD
-                . elabPkgDescription
+                . unitDescription
 
         dist_dir :: FilePath
         dist_dir = unitBuildDirectory unit

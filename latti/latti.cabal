@@ -81,6 +81,8 @@ library
         Latti.Tarball
         Latti.Targets
         Latti.Toolchain
+        Latti.Unit
+        Latti.Unit.Planned
         Latti.Update
         Latti.Version
         Latti.Workspace

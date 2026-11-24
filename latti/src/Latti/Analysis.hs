@@ -35,7 +35,7 @@ import Distribution.Client.HashValue (HashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectBuilding.SetupFlags
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..))
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import qualified Distribution.InstalledPackageInfo as Installed
@@ -48,7 +48,6 @@ import qualified Distribution.Simple.Setup as Cabal
 import Distribution.Simple.Setup (TestShowDetails (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Types.UnqualComponentName (UnqualComponentName, unUnqualComponentName)
-import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.LibraryName (LibraryName (..))
@@ -56,6 +55,8 @@ import Distribution.Utils.Path (CWD, Dist, FileOrDir (..), Pkg, SymbolicPath, ma
 import Distribution.Version (Version)
 import Latti.ConcretePlan
 import Latti.Provider (unitDistDirectory)
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
@@ -216,17 +217,18 @@ analyseUnit
     env
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
     plan
-    unit@ConcreteUnit{unitPlan = pkg} = do
-        unitSetup <- case elabSetupScriptStyle pkg of
-            SetupNonCustomInternalLib -> return InLibrary
-            _ -> do
-                deps <- setupDependencies plan pkg
-                return
-                    SetupExecutable
-                        { setupBuildType = buildType
-                        , setupCabalVersion = elabSetupScriptCliVersion pkg
-                        , setupPackages = deps
-                        }
+    unit@ConcreteUnit{unitConfigured = pkg} = do
+        unitSetup <-
+            if unitThroughSetup pkg
+                then do
+                    deps <- setupDependencies plan pkg
+                    return
+                        SetupExecutable
+                            { setupBuildType = buildType
+                            , setupCabalVersion = unitCabalVersion pkg
+                            , setupPackages = deps
+                            }
+                else return InLibrary
         let unitConfigure = case unitSetup of
                 InLibrary
                     | runsConfigureScript -> ConfigureScript
@@ -254,7 +256,7 @@ analyseUnit
                 , unitTest
                 }
       where
-        buildType = PD.buildType (elabPkgDescription pkg)
+        buildType = PD.buildType (unitDescription pkg)
 
         -- Configure's configure script can only affect the main library
         -- and the executables, through their .buildinfo files, so only
@@ -263,20 +265,20 @@ analyseUnit
         -- own build directory, as cabal-install's per-component build
         -- does; DESIGN.md §3 has it run once per package.
         runsConfigureScript = buildType == Configure && isMainLibOrExeComponent
-        isMainLibOrExeComponent = case elabPkgOrComp pkg of
+        isMainLibOrExeComponent = case unitScope pkg of
             -- A package built all together has at least a library or an
             -- executable.
-            ElabPackage _ -> True
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentLib} -> True
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentExe _} -> True
-            -- SubLib, FLib, Test, Bench or Setup.
-            ElabComponent _ -> False
+            Unit.WholePackage _ -> True
+            Unit.OneComponent (CLibName LMainLibName) -> True
+            Unit.OneComponent (CExeName _) -> True
+            -- A sublibrary, a foreign library, a test suite or a benchmark.
+            Unit.OneComponent _ -> False
 
         -- Where the sources are, or go, and the build directory relative
         -- to there: one layout for every unit (latti/README.md).
-        unitSource = case elabPkgSourceLocation pkg of
+        unitSource = case unitLocation pkg of
             LocalUnpackedPackage _ -> LocalSource
-            loc@RepoTarballPackage{} -> TarballSource loc (elabPkgSourceHash pkg)
+            loc@RepoTarballPackage{} -> TarballSource loc (unitSourceHash pkg)
         unitWorkDir = makeSymbolicPath (unitSourceDirectory unit)
         unitDistDir = unitDistDirectory unit
 
@@ -288,15 +290,13 @@ analyseUnit
         buildArgs = setupHsBuildArgs pkg
         buildStep = BuildStep{buildFlags = setupHsBuildFlags (commonFlags buildArgs), buildArgs}
         unitBuildStep
-            | null (elabBuildTargets pkg)
-            , -- NB: the test and benchmark suites have to be built too.
-              null (elabTestTargets pkg)
-            , null (elabBenchTargets pkg) =
+            | -- NB: the test and benchmark suites have to be built too.
+              Unit.unitHasNoTargets pkg =
                 Nothing
             | otherwise = Just buildStep
 
         unitRegister
-            | elabRequiresRegistration pkg =
+            | unitRegisters pkg =
                 Just
                     RegisterStep
                         { registerCommonFlags = commonFlags []
@@ -307,9 +307,9 @@ analyseUnit
         testArgs = setupHsTestArgs pkg
         testFlags = setupHsTestFlags pkg (commonFlags testArgs)
         unitTest
-            | null (elabTestTargets pkg) = Nothing
+            | null (Unit.testTargets (unitTargets pkg)) = Nothing
             | otherwise = Just TestStep{testFlags, testArgs, testRuns = map testRun testSuiteNames}
-        testSuiteNames = [name | ComponentTarget (CTestName name) _ <- elabTestTargets pkg]
+        testSuiteNames = [name | CTestName name <- Unit.testTargets (unitTargets pkg)]
 
         -- A test suite's run: the executable the link wrote, the options
         -- with their templates substituted, the build tools on the PATH,
@@ -320,7 +320,7 @@ analyseUnit
                 { testRunName = name
                 , testRunExecutable = unitExecutable unit (CTestName name)
                 , testRunArguments = map (fromPathTemplate . substPathTemplate templateEnv) (Cabal.testOptions testFlags)
-                , testRunPath = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
+                , testRunPath = unitExeDependencyPaths unit ++ Unit.profileProgramPathExtra (unitProfile pkg)
                 , testRunEnvironment = dataDirsEnvironment plan
                 , testRunWrapper = Cabal.flagToMaybe (Cabal.testWrapper testFlags)
                 , testRunTixFile =
@@ -341,7 +341,7 @@ analyseUnit
                     ++ [(TestSuiteNameVar, toPathTemplate nameString)]
             -- The way the test suite was linked, which is where its
             -- coverage files are; 'Distribution.Simple.Hpc.guessWay'.
-            options = elabBuildOptions pkg
+            options = Unit.profileBuildOptions (unitProfile pkg)
             way
                 | LBC.withProfExe options = "prof"
                 | LBC.withDynExe options = "dyn"
@@ -357,9 +357,9 @@ analyseUnit
 -- imports it, and @setup-depends@ need not name it. That is a dependency
 -- of code latti writes, not a guess about the author's, so it is added
 -- here rather than to the solver's input (latti/README.md).
-setupDependencies :: ConcreteInstallPlan -> ElaboratedConfiguredPackage -> Either String [(ComponentId, PackageId)]
+setupDependencies :: ConcreteInstallPlan -> Unit -> Either String [(ComponentId, PackageId)]
 setupDependencies plan pkg
-    | PD.buildType (elabPkgDescription pkg) /= Hooks = Right direct
+    | PD.buildType (unitDescription pkg) /= Hooks = Right direct
     | any ((== cabalName) . pkgName . snd) direct = Right direct
     | c : _ <- closureCabal = Right (direct ++ [c])
     | otherwise =
@@ -371,7 +371,7 @@ setupDependencies plan pkg
     cabalName = mkPackageName "Cabal"
     direct =
         [ (cid, srcid)
-        | ConfiguredId srcid (Just (CLibName LMainLibName)) cid <- elabSetupDependencies pkg
+        | ConfiguredId srcid (Just (CLibName LMainLibName)) cid <- unitSetupLibraries pkg
         ]
     closureCabal =
         [ (cid, packageId node)
@@ -385,11 +385,10 @@ setupDependencies plan pkg
         | otherwise = Nothing
     mainLibrary (InstallPlan.Configured unit) = unitMainLibrary unit
     mainLibrary (InstallPlan.Installed unit) = unitMainLibrary unit
-    unitMainLibrary ConcreteUnit{unitPlan = elab} =
-        case elabPkgOrComp elab of
-            ElabPackage _ -> Just (elabComponentId elab)
-            ElabComponent ElaboratedComponent{compSolverName = CD.ComponentLib} -> Just (elabComponentId elab)
-            ElabComponent _ -> Nothing
+    unitMainLibrary ConcreteUnit{unitConfigured = dep} =
+        case Unit.unitMainComponent dep of
+            CLibName LMainLibName -> Just (unitComponentId dep)
+            _ -> Nothing
 
 --------------------------------------------------------------------------------
 -- Reporting

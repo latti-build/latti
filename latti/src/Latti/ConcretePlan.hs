@@ -2,25 +2,25 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | The concrete install plan: the elaborated plan with everything the
--- build has to know about this machine attached to it.
+-- | The concrete install plan: the plan's units with everything the
+-- build has to know about this machine attached to them.
 --
--- The elaborated plan ('ElaboratedInstallPlan') says what to build: each
--- unit's package, configuration, dependencies and identity, for one
--- compiler and platform. It is locked and compared, and nothing in it says
--- where anything is. Where things are comes from two places. The
+-- A unit ("Latti.Unit") says what to build: its package, configuration,
+-- dependencies and identity, for one compiler and platform. Nothing in
+-- it says where anything is. Where things are comes from two places. The
 -- 'BuildEnvironment' is what this machine provides: the configured
 -- programs, the package dbs, what @pkg-config@ says and the installed
 -- packages. The 'DistDirLayout' is where the project configuration puts
 -- the build products: its root and its build directory, @.latti@.
--- 'concretise' joins the three once, after the plan is pruned to the
--- targets: every unit gets its directory and the layout inside it, its
--- own package db and the stack of its dependencies' dbs, its source
--- directory and the paths of the build tools it depends on, as a
--- 'ConcreteUnit'. The dry run, the build and @plan.json@ read the
--- concrete plan, the environment, and from the layout only the project
--- root and the build directory, which root the graph's paths and hold
--- the traces. The planner never sees the concrete plan, and the
+-- 'concretise' joins the three once, after the planner's plan is pruned
+-- to the targets: every node becomes its unit ("Latti.Unit.Planned"),
+-- with its directory and the layout inside it, its own package db and
+-- the stack of its dependencies' dbs, its source directory and the paths
+-- of the build tools it depends on, as a 'ConcreteUnit'. The dry run,
+-- the build and @plan.json@ read the concrete plan, the environment, and
+-- from the layout only the project root and the build directory, which
+-- root the graph's paths and hold the traces. The planner never sees the
+-- concrete plan, nothing after it sees the planner's node, and the
 -- environment is never serialised.
 --
 -- There is one build style (latti/README.md): every unit,
@@ -45,7 +45,6 @@ module Latti.ConcretePlan (
     ConcreteReadyPackage,
     ConcreteUnit (..),
     concretise,
-    elaboratedPlanPackage,
     unitExecutable,
     unitExeDependencies,
     dataDirsEnvironment,
@@ -57,7 +56,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Client.DistDirLayout
 import Distribution.Client.InstallPlan (GenericInstallPlan, GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedInstallPlan, ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (HasConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.ReadyPackage (GenericReadyPackage)
@@ -79,6 +78,9 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Latti.Logger (Logger, quieter)
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
+import Latti.Unit.Planned (plannedUnit)
 import Distribution.Version (Version, mkVersion, orLaterVersion)
 
 import qualified Data.Map as Map
@@ -156,11 +158,11 @@ pkgConfigKey :: PD.BuildInfo -> [PkgconfigName]
 pkgConfigKey bi = ordNub [name | PkgconfigDependency name _ <- PD.pkgconfigDepends bi]
 
 -- | Ask @pkg-config@ about every set of packages the components of these
--- units name, once per set. The versions were checked by the solver; this
+-- packages name, once per set. The versions were checked by the solver; this
 -- asks only for the flags. Nothing is asked when no component has a
 -- @pkgconfig-depends@, so a plan without one needs no pkg-config.
-queryPkgConfig :: Logger -> ProgramDb -> [ElaboratedConfiguredPackage] -> IO (Map [PkgconfigName] PD.BuildInfo)
-queryPkgConfig logger progdb0 units
+queryPkgConfig :: Logger -> ProgramDb -> [PD.PackageDescription] -> IO (Map [PkgconfigName] PD.BuildInfo)
+queryPkgConfig logger progdb0 packages
     | null keys = return Map.empty
     | otherwise = do
         (_, _, progdb) <-
@@ -183,8 +185,8 @@ queryPkgConfig logger progdb0 units
     keys =
         ordNub
             [ key
-            | elab <- units
-            , bi <- PD.allBuildInfo (elabPkgDescription elab)
+            | pkg <- packages
+            , bi <- PD.allBuildInfo pkg
             , let key = pkgConfigKey bi
             , not (null key)
             ]
@@ -203,8 +205,8 @@ type ConcreteReadyPackage = GenericReadyPackage ConcreteUnit
 -- function of the unit, the plan, the layout and the environment, computed
 -- once by 'concretise'.
 data ConcreteUnit = ConcreteUnit
-    { unitPlan :: ElaboratedConfiguredPackage
-    -- ^ The unit as planned.
+    { unitConfigured :: Unit
+    -- ^ The unit, as configured.
     , unitInstallDirs :: InstallDirs.InstallDirs FilePath
     -- ^ The layout inside its directory, 'unitDirs': what @Paths_<pkg>@
     -- bakes in and what a Setup is configured with. Nothing is installed
@@ -242,54 +244,60 @@ data ConcreteUnit = ConcreteUnit
     }
 
 instance Package ConcreteUnit where
-    packageId = packageId . unitPlan
+    packageId = packageId . unitConfigured
 
 instance HasUnitId ConcreteUnit where
-    installedUnitId = installedUnitId . unitPlan
+    installedUnitId = installedUnitId . unitConfigured
 
 instance HasConfiguredId ConcreteUnit where
-    configuredId = configuredId . unitPlan
+    configuredId = configuredId . unitConfigured
 
 instance IsNode ConcreteUnit where
     type Key ConcreteUnit = UnitId
-    nodeKey = nodeKey . unitPlan
-    nodeNeighbors = nodeNeighbors . unitPlan
+    nodeKey = nodeKey . unitConfigured
+    nodeNeighbors = nodeNeighbors . unitConfigured
 
--- | Attach the layout and the environment to every unit of a plan. The
--- graph is the same; only the nodes change.
+-- | The units of a plan, each with the layout and the environment
+-- attached. The graph is the planner's; its nodes become units.
 concretise :: DistDirLayout -> BuildEnvironment -> ElaboratedInstallPlan -> ConcreteInstallPlan
 concretise layout env plan =
     InstallPlan.new $
         Graph.fromDistinctList
             [ concretePlanPackage node
-            | node <- InstallPlan.toList plan
+            | node <- InstallPlan.toList units
             ]
   where
-    concretePlanPackage :: ElaboratedPlanPackage -> ConcretePlanPackage
+    units :: GenericInstallPlan InstalledPackageInfo Unit
+    units = InstallPlan.new (Graph.fromDistinctList (map planned (InstallPlan.toList plan)))
+
+    planned (PreExisting ipkg) = PreExisting ipkg
+    planned (Configured elab) = Configured (plannedUnit elab)
+    planned (Installed elab) = Installed (plannedUnit elab)
+
     concretePlanPackage (PreExisting ipkg) = PreExisting ipkg
-    concretePlanPackage (Configured elab) = Configured (concreteUnit layout env plan elab)
-    concretePlanPackage (Installed elab) = Installed (concreteUnit layout env plan elab)
+    concretePlanPackage (Configured unit) = Configured (concreteUnit layout env units unit)
+    concretePlanPackage (Installed unit) = Installed (concreteUnit layout env units unit)
 
 concreteUnit ::
     DistDirLayout ->
     BuildEnvironment ->
-    ElaboratedInstallPlan ->
-    ElaboratedConfiguredPackage ->
+    GenericInstallPlan InstalledPackageInfo Unit ->
+    Unit ->
     ConcreteUnit
-concreteUnit layout env@BuildEnvironment{envPrograms} plan elab =
+concreteUnit layout env@BuildEnvironment{envPrograms} plan unit =
     ConcreteUnit
-        { unitPlan = elab
-        , unitInstallDirs = unitDirs (buildDirectory layout elab)
-        , unitPackageDB = packageDB layout elab
+        { unitConfigured = unit
+        , unitInstallDirs = unitDirs (buildDirectory layout unit)
+        , unitPackageDB = packageDB layout unit
         , unitPackageDBStack =
             envPackageDBs env
                 ++ [ SpecificPackageDB db
-                   | dep <- InstallPlan.dependencyClosure plan (nodeNeighbors elab)
+                   | dep <- InstallPlan.dependencyClosure plan (nodeNeighbors unit)
                    , Just db <- [planPackageDB layout dep]
                    ]
-        , unitBuildDirectory = buildDirectory layout elab
-        , unitCacheDirectory = distPackageCacheDirectory layout (installedUnitId elab)
-        , unitSourceDirectory = sourceDirectory layout elab
+        , unitBuildDirectory = buildDirectory layout unit
+        , unitCacheDirectory = distPackageCacheDirectory layout (installedUnitId unit)
+        , unitSourceDirectory = sourceDirectory layout unit
         , -- The compiler's programs were configured with the project's
           -- settings for them already, so where the two name the same
           -- program, the compiler's path wins.
@@ -298,36 +306,30 @@ concreteUnit layout env@BuildEnvironment{envPrograms} plan elab =
                 [ (programId prog, programPath prog)
                 | prog <- configuredPrograms envPrograms
                 ]
-                <> cfgProgramPaths (elabConfiguration elab)
+                <> Unit.profileProgramPaths (unitProfile unit)
         , unitExeDependencyPaths =
             [ path
-            | cid <- elabExeDependencies elab
+            | cid <- unitTools unit
             , Just dep <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
             , path <- planPackageExePaths layout dep
             ]
         , unitDependencyBuildCacheFiles =
             [ distPackageCacheFile layout (installedUnitId dep) "build"
-            | node <- InstallPlan.directDeps plan (nodeKey elab)
+            | node <- InstallPlan.directDeps plan (nodeKey unit)
             , dep <- InstallPlan.foldPlanPackage (const []) pure node
             ]
         }
 
--- | The plan package without its environment.
-elaboratedPlanPackage :: ConcretePlanPackage -> ElaboratedPlanPackage
-elaboratedPlanPackage (PreExisting ipkg) = PreExisting ipkg
-elaboratedPlanPackage (Configured unit) = Configured (unitPlan unit)
-elaboratedPlanPackage (Installed unit) = Installed (unitPlan unit)
-
 -- | A unit's directory under the project's build directory, named by
 -- its unit id; see 'distBuildDirectory'.
-buildDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
+buildDirectory :: DistDirLayout -> Unit -> FilePath
 buildDirectory layout = distBuildDirectory layout . installedUnitId
 
 -- | Where a unit's sources are, or will be unpacked to; see
 -- 'unitSourceDirectory'.
-sourceDirectory :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
-sourceDirectory layout elab =
-    case elabPkgSourceLocation elab of
+sourceDirectory :: DistDirLayout -> Unit -> FilePath
+sourceDirectory layout unit =
+    case unitLocation unit of
         LocalUnpackedPackage path -> path
         RepoTarballPackage _repo pkgid -> distUnpackedSrcDirectory layout pkgid
 
@@ -335,30 +337,30 @@ sourceDirectory layout elab =
 -- dependent that uses them as build tools: the unit's @bin/@.
 -- Pre-existing packages contribute nothing; their executables are
 -- assumed to be on the PATH already.
-planPackageExePaths :: DistDirLayout -> ElaboratedPlanPackage -> [FilePath]
+planPackageExePaths :: DistDirLayout -> GenericPlanPackage InstalledPackageInfo Unit -> [FilePath]
 planPackageExePaths layout =
-    InstallPlan.foldPlanPackage (const []) $ \elab ->
-        [ InstallDirs.bindir (unitDirs (buildDirectory layout elab))
-        | not (null (PD.executables (elabPkgDescription elab)))
+    InstallPlan.foldPlanPackage (const []) $ \unit ->
+        [ InstallDirs.bindir (unitDirs (buildDirectory layout unit))
+        | not (null (PD.executables (unitDescription unit)))
         ]
 
 -- | The executables a unit depends on, as built by the plan: each by
 -- its name, where it will be, and the version of its package, for a
 -- build tool's version check.
 unitExeDependencies :: ConcreteInstallPlan -> ConcreteUnit -> [(String, FilePath, Version)]
-unitExeDependencies plan ConcreteUnit{unitPlan = elab} =
+unitExeDependencies plan ConcreteUnit{unitConfigured = unit} =
     [ (unUnqualComponentName name, unitExecutable dep (CExeName name), pkgVersion (packageId dep))
-    | cid <- elabExeDependencies elab
+    | cid <- unitTools unit
     , Just node <- [InstallPlan.lookup plan (newSimpleUnitId cid)]
     , dep <- InstallPlan.foldPlanPackage (const []) pure node
-    , name <- executableNames (unitPlan dep)
+    , name <- executableNames (unitConfigured dep)
     ]
   where
-    executableNames e = case elabPkgOrComp e of
-        ElabPackage _ -> map PD.exeName (PD.executables (elabPkgDescription e))
-        ElabComponent comp -> case fmap componentNameString (compComponentName comp) of
-            Just (Just n) -> [n]
-            _ -> []
+    executableNames u = case unitScope u of
+        Unit.WholePackage _ -> map PD.exeName (PD.executables (unitDescription u))
+        Unit.OneComponent cname -> case componentNameString cname of
+            Just n -> [n]
+            Nothing -> []
 
 -- | Where an executable, test suite or benchmark of a unit is once
 -- built: in the unit's @bin/@, where the link writes it and where a
@@ -368,14 +370,14 @@ unitExeDependencies plan ConcreteUnit{unitPlan = elab} =
 -- @build/<name>/<name>@: the one place latti reads inside a Setup's build
 -- directory (DESIGN.md §3).
 unitExecutable :: ConcreteUnit -> ComponentName -> FilePath
-unitExecutable ConcreteUnit{unitPlan, unitBuildDirectory, unitInstallDirs} component =
+unitExecutable ConcreteUnit{unitConfigured, unitBuildDirectory, unitInstallDirs} component =
     case component of
         CTestName _ | setupMode -> setupBuilt
         CBenchName _ | setupMode -> setupBuilt
         _ -> InstallDirs.bindir unitInstallDirs </> name <.> exeExtension
   where
-    name = maybe (prettyShow (packageName unitPlan)) unUnqualComponentName (componentNameString component)
-    setupMode = elabSetupScriptStyle unitPlan /= SetupNonCustomInternalLib
+    name = maybe (prettyShow (packageName unitConfigured)) unUnqualComponentName (componentNameString component)
+    setupMode = unitThroughSetup unitConfigured
     setupBuilt = unitBuildDirectory </> "build" </> name </> name <.> exeExtension
 
 -- | The layout inside a unit's directory, as install directories: what
@@ -412,16 +414,16 @@ unitDirs dir =
 -- | The package db a unit registers its libraries into, 'unitPackageDB':
 -- @package.db@ under its directory. One directory per unit, so a register
 -- has one writer and no two units share a @package.cache@ (DESIGN.md §9).
-packageDB :: DistDirLayout -> ElaboratedConfiguredPackage -> FilePath
-packageDB layout elab = buildDirectory layout elab </> "package.db"
+packageDB :: DistDirLayout -> Unit -> FilePath
+packageDB layout unit = buildDirectory layout unit </> "package.db"
 
 -- | The db a plan package registers into, when it registers a library:
 -- what a dependent puts on its stack ('unitPackageDBStack'). A
 -- pre-existing package is in the global db already.
-planPackageDB :: DistDirLayout -> ElaboratedPlanPackage -> Maybe FilePath
+planPackageDB :: DistDirLayout -> GenericPlanPackage InstalledPackageInfo Unit -> Maybe FilePath
 planPackageDB layout =
-    InstallPlan.foldPlanPackage (const Nothing) $ \elab ->
-        if elabRequiresRegistration elab then Just (packageDB layout elab) else Nothing
+    InstallPlan.foldPlanPackage (const Nothing) $ \unit ->
+        if unitRegisters unit then Just (packageDB layout unit) else Nothing
 
 -- | The dbs the units of a plan register into: those of every unit that
 -- registers a library, in the plan's order. With the environment's dbs
@@ -432,7 +434,7 @@ registeredPackageDBs plan =
     [ SpecificPackageDB (unitPackageDB unit)
     | node <- InstallPlan.toList plan
     , unit <- InstallPlan.foldPlanPackage (const []) pure node
-    , elabRequiresRegistration (unitPlan unit)
+    , unitRegisters (unitConfigured unit)
     ]
 
 -- | The environment that makes the data files of the plan's units
@@ -446,8 +448,8 @@ dataDirsEnvironment =
         . InstallPlan.toList
   where
     dataDirEnvVar :: ConcreteUnit -> Maybe (String, Maybe FilePath)
-    dataDirEnvVar ConcreteUnit{unitPlan = elab, unitInstallDirs}
+    dataDirEnvVar ConcreteUnit{unitConfigured, unitInstallDirs}
         | null (PD.dataFiles pkg) = Nothing
         | otherwise = Just (pkgPathEnvVar pkg "datadir", Just (InstallDirs.datadir unitInstallDirs))
       where
-        pkg = elabPkgDescription elab
+        pkg = unitDescription unitConfigured

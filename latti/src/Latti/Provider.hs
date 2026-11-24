@@ -51,9 +51,11 @@ import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Client.InstallPlan (GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectBuilding.SetupFlags (setupHsCommonFlags, setupHsConfigureArgs, setupHsConfigureFlags)
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Latti.ConcretePlan
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 
 import Distribution.Backpack.Configure (configureComponentLocalBuildInfos)
 import Distribution.Backpack.PreExistingComponent (ipiToPreExistingComponent)
@@ -172,7 +174,7 @@ unitRecords srcdir lbi =
 dependencyIndex :: Providers -> ConcreteInstallPlan -> ConcreteUnit -> Either Doc InstalledPackageIndex
 dependencyIndex provs plan unit =
     PackageIndex.fromList . concat
-        <$> traverse recordsOf (InstallPlan.dependencyClosure plan (nodeNeighbors (unitPlan unit)))
+        <$> traverse recordsOf (InstallPlan.dependencyClosure plan (nodeNeighbors unit))
   where
     recordsOf :: ConcretePlanPackage -> Either Doc [InstalledPackageInfo]
     recordsOf node =
@@ -183,7 +185,7 @@ dependencyIndex provs plan unit =
                     text "The dependency"
                         <+> pretty (nodeKey node)
                         <+> text "of"
-                        <+> pretty (nodeKey (unitPlan unit))
+                        <+> pretty (nodeKey unit)
                         <+> text "could not be analysed:"
                         $$ nest 2 err
             Nothing ->
@@ -191,7 +193,7 @@ dependencyIndex provs plan unit =
                     text "The dependency"
                         <+> pretty (nodeKey node)
                         <+> text "of"
-                        <+> pretty (nodeKey (unitPlan unit))
+                        <+> pretty (nodeKey unit)
                         <+> text "is not in the plan."
 
 --------------------------------------------------------------------------------
@@ -237,7 +239,7 @@ localBuildInfo
         }
     plan
     index
-    unit@ConcreteUnit{unitPlan = elab, unitInstallDirs, unitPackageDBStack}
+    unit@ConcreteUnit{unitConfigured = elab, unitInstallDirs, unitPackageDBStack}
     srcdir
     builddir
     progdb
@@ -247,18 +249,18 @@ localBuildInfo
         -- components' pkgconfig-depends.
         pkgDescr <-
             withPkgConfigBuildInfo envPkgConfigBuildInfo $
-                addExtraIncludeLibDirsFromConfigFlags (elabPkgDescription elab) configFlags
+                addExtraIncludeLibDirsFromConfigFlags (unitDescription elab) configFlags
 
         -- The build options, less what the compiler cannot do.
         let buildOptions = unitBuildOptions env progdb unit
         traverse_
             (warnProgress . text)
-            (buildOptionsAdjustmentWarnings compiler (elabBuildOptions elab) buildOptions)
+            (buildOptionsAdjustmentWarnings compiler (Unit.profileBuildOptions (unitProfile elab)) buildOptions)
 
         checkPackage compiler platform pkgDescr enabledSpec buildOptions
 
         -- The library dependencies, as the records their units provide.
-        externalDeps <- for (elabLibDependencies elab) $ \(ConfiguredId srcid _ cid) ->
+        externalDeps <- for (unitLibraries elab) $ \(ConfiguredId srcid _ cid) ->
             case PackageIndex.lookupComponentId index cid of
                 Just ipi -> return (ipiToPreExistingComponent ipi)
                 Nothing ->
@@ -286,15 +288,15 @@ localBuildInfo
                 cidFlag
                 pkgDescr
                 (externalDeps, [])
-                (elabFlagAssignment elab)
-                (Map.toList (elabInstantiatedWith elab))
+                (unitFlags elab)
+                (Map.toList (Unit.backpackInstantiation (unitBackpack elab)))
                 index
                 compiler
 
         let pbd =
                 LBC.PackageBuildDescr
                     { LBC.configFlags = configFlags
-                    , LBC.flagAssignment = elabFlagAssignment elab
+                    , LBC.flagAssignment = unitFlags elab
                     , LBC.componentEnabledSpec = enabledSpec
                     , LBC.compiler = compiler
                     , LBC.hostPlatform = platform
@@ -356,13 +358,12 @@ localBuildInfo
 
         enabledSpec :: ComponentRequestedSpec
         enabledSpec =
-            case elabPkgOrComp elab of
-                ElabComponent comp
-                    | Just cname <- compComponentName comp -> OneComponentRequestedSpec cname
-                _ ->
+            case unitScope elab of
+                Unit.OneComponent cname -> OneComponentRequestedSpec cname
+                Unit.WholePackage parts ->
                     ComponentRequestedSpec
-                        { testsRequested = TestStanzas `optStanzaSetMember` elabStanzasEnabled elab
-                        , benchmarksRequested = BenchStanzas `optStanzaSetMember` elabStanzasEnabled elab
+                        { testsRequested = TestStanzas `optStanzaSetMember` Unit.partStanzas parts
+                        , benchmarksRequested = BenchStanzas `optStanzaSetMember` Unit.partStanzas parts
                         }
 
         useExternalInternalDeps :: Bool
@@ -374,15 +375,15 @@ localBuildInfo
         ipidFlag :: Flag String
         cidFlag :: Flag ComponentId
         (ipidFlag, cidFlag) =
-            case elabPkgOrComp elab of
-                ElabPackage _ -> (toFlag (prettyShow (elabComponentId elab)), mempty)
-                ElabComponent _ -> (mempty, toFlag (elabComponentId elab))
+            case unitScope elab of
+                Unit.WholePackage _ -> (toFlag (prettyShow (unitComponentId elab)), mempty)
+                Unit.OneComponent _ -> (mempty, toFlag (unitComponentId elab))
 
 -- | A unit's build options: the plan's, less what the compiler cannot
 -- do with these programs.
 unitBuildOptions :: BuildEnvironment -> ProgramDb -> ConcreteUnit -> LBC.BuildOptions
 unitBuildOptions env progdb unit =
-    adjustBuildOptions (pkgConfigCompiler (envShared env)) progdb (elabBuildOptions (unitPlan unit))
+    adjustBuildOptions (pkgConfigCompiler (envShared env)) progdb (Unit.profileBuildOptions (unitProfile (unitConfigured unit)))
 
 -- | Add what pkg-config said about each component's @pkgconfig-depends@
 -- to its build info, as Cabal's configure does by running pkg-config

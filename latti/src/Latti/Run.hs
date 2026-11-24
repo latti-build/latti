@@ -83,13 +83,7 @@ import Distribution.Client.HashValue (hashValue, showHashValue, truncateHash)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectPlanning (TargetAction (..))
 import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedComponent (..),
-    ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
-    ElaboratedPackageOrComponent (..),
-    elabLibDependencies,
-    elabLocalToProject,
-    elabPkgDescription,
     elabPkgSourceLocation,
  )
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
@@ -102,6 +96,8 @@ import Latti.Logger (Logger)
 import Latti.Orchestration
 import Latti.Process (inherit, runProcess)
 import Latti.Targets
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 
 -- | What the command line asks to run.
 data Program
@@ -160,8 +156,12 @@ runRun logger ctx opts command = do
     -- for a component, those in its closure; otherwise all of them, test
     -- suites and benchmarks included, which were not built themselves.
     let scope = case program of
-            RunComponent _ -> map unitPlan (Map.elems units)
-            _ -> [elab | node <- InstallPlan.toList plan, elab <- InstallPlan.foldPlanPackage (const []) pure node]
+            RunComponent _ -> map unitConfigured (Map.elems units)
+            _ ->
+                [ unitConfigured unit
+                | node <- InstallPlan.toList (concretise layout env plan)
+                , unit <- InstallPlan.foldPlanPackage (const []) pure node
+                ]
     envFile <- writeGhcEnvironment layout env built (visibleLibraries named scope)
     inherited <- getEnvironment
     let systemPath = maybe [] splitSearchPath (lookupVariable "PATH" inherited)
@@ -238,23 +238,22 @@ defaultRunnable named plan = do
 -- suites and benchmarks included, so that a dependency added to a package
 -- can be imported in @latti run ghci@. Everything else stays registered but
 -- hidden.
-visibleLibraries :: Set PackageName -> [ElaboratedConfiguredPackage] -> [UnitId]
+visibleLibraries :: Set PackageName -> [Unit] -> [UnitId]
 visibleLibraries named units =
     nub $
-        [installedUnitId elab | elab <- projectUnits, exposesLibrary elab]
-            ++ [newSimpleUnitId (confInstId dep) | elab <- projectUnits, dep <- elabLibDependencies elab]
+        [installedUnitId unit | unit <- projectUnits, exposesLibrary unit]
+            ++ [newSimpleUnitId (confInstId dep) | unit <- projectUnits, dep <- unitLibraries unit]
   where
-    projectUnits = [elab | elab <- units, elabLocalToProject elab || packageName elab `Set.member` named]
+    projectUnits = [unit | unit <- units, unitWorkspace unit || packageName unit `Set.member` named]
 
-    exposesLibrary elab = case elabPkgOrComp elab of
-        ElabComponent comp -> case compComponentName comp of
-            Just (CLibName LMainLibName) -> True
-            Just (CLibName sub@(LSubLibName _)) ->
-                or [PD.libVisibility lib == LibraryVisibilityPublic | lib <- PD.subLibraries pd, PD.libName lib == sub]
-            _ -> False
-        ElabPackage _ -> isJust (PD.library pd)
+    exposesLibrary unit = case unitScope unit of
+        Unit.OneComponent (CLibName LMainLibName) -> True
+        Unit.OneComponent (CLibName sub@(LSubLibName _)) ->
+            or [PD.libVisibility lib == LibraryVisibilityPublic | lib <- PD.subLibraries pd, PD.libName lib == sub]
+        Unit.OneComponent _ -> False
+        Unit.WholePackage _ -> isJust (PD.library pd)
       where
-        pd = elabPkgDescription elab
+        pd = unitDescription unit
 
 -- | Write the GHC package environment file that exposes these units, and
 -- return its path. The file sees the global db and the own db of every

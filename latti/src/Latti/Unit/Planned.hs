@@ -1,0 +1,111 @@
+-- | The configured unit ("Latti.Unit") of a node of the inherited
+-- planner's plan. cabal-install's planner works on a node of its own,
+-- 'ElaboratedConfiguredPackage', assembled in layers as it resolves,
+-- configures, links and prunes (latti/README.md, "The plan node");
+-- 'plannedUnit' reads the unit off a finished one. This is where
+-- planning ends: nothing past it holds the planner's node.
+module Latti.Unit.Planned (
+    plannedUnit,
+) where
+
+import qualified Data.Set as Set
+
+import Distribution.Backpack.ModuleShape (ModuleShape (..))
+import Distribution.Client.ProjectPlanning.Types
+import Distribution.Package (packageId)
+import Distribution.Utils.Graph (nodeNeighbors)
+
+import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), TestSettings (..), Unit (..))
+import qualified Latti.Unit as Unit
+
+-- | The unit of a plan node.
+plannedUnit :: ElaboratedConfiguredPackage -> Unit
+plannedUnit elab =
+    Unit
+        { unitId = elabUnitId elab
+        , unitComponentId = elabComponentId elab
+        , unitPackageId = packageId elab
+        , unitScope = scope
+        , unitFlags = elabFlagAssignment elab
+        , unitFlagDefaults = elabFlagDefaults elab
+        , unitBackpack =
+            Backpack
+                { backpackInstantiation = elabInstantiatedWith elab
+                , backpackRequirements = elabLinkedInstantiatedWith elab
+                , backpackIncludes = case elabPkgOrComp elab of
+                    ElabComponent comp -> compLinkedLibDependencies comp
+                    ElabPackage _ -> []
+                , backpackOrder = case elabPkgOrComp elab of
+                    ElabComponent comp -> compOrderLibDependencies comp
+                    ElabPackage _ -> []
+                , backpackOpen = not (Set.null (modShapeRequires (elabModuleShape elab)))
+                }
+        , unitWorkspace = elabLocalToProject elab
+        , unitLocation = elabPkgSourceLocation elab
+        , unitSourceHash = elabPkgSourceHash elab
+        , unitCabalFile = elabPkgDescriptionOverride elab
+        , unitModel = cfgConfigured cfg
+        , unitDescription = elabPkgDescription elab
+        , unitAvailable = elabEnabledSpec elab
+        , unitThroughSetup = case elabSetupScriptStyle elab of
+            SetupCustomExplicitDeps -> True
+            SetupNonCustomInternalLib -> False
+        , unitCabalVersion = elabSetupScriptCliVersion elab
+        , unitProfile =
+            Profile
+                { profileBuildOptions = cfgBuildOptions cfg
+                , profileDumpBuildInfo = cfgDumpBuildInfo cfg
+                , profileProgramPaths = cfgProgramPaths cfg
+                , profileProgramArgs = cfgProgramArgs cfg
+                , profileProgramPathExtra = cfgProgramPathExtra cfg
+                , profileConfigureArgs = cfgConfigureScriptArgs cfg
+                , profileExtraLibDirs = cfgExtraLibDirs cfg
+                , profileExtraLibDirsStatic = cfgExtraLibDirsStatic cfg
+                , profileExtraFrameworkDirs = cfgExtraFrameworkDirs cfg
+                , profileExtraIncludeDirs = cfgExtraIncludeDirs cfg
+                , profileProgPrefix = cfgProgPrefix cfg
+                , profileProgSuffix = cfgProgSuffix cfg
+                , profileTests =
+                    TestSettings
+                        { testsMachineLog = cfgTestMachineLog cfg
+                        , testsHumanLog = cfgTestHumanLog cfg
+                        , testsShowDetails = cfgTestShowDetails cfg
+                        , testsKeepTix = cfgTestKeepTix cfg
+                        , testsWrapper = cfgTestWrapper cfg
+                        , testsFailWhenNone = cfgTestFailWhenNoTestSuites cfg
+                        , testsOptions = cfgTestTestOptions cfg
+                        }
+                }
+        , unitLibraries = elabLibDependencies elab
+        , unitTools = elabExeDependencies elab
+        , unitSetupLibraries = elabSetupDependencies elab
+        , unitNeighbours = nodeNeighbors elab
+        , unitTargets =
+            Unit.Targets
+                { Unit.buildTargets = map component (elabBuildTargets elab)
+                , Unit.testTargets = map component (elabTestTargets elab)
+                , Unit.benchTargets = map component (elabBenchTargets elab)
+                }
+        , unitRegisters = elabRequiresRegistration elab
+        }
+  where
+    cfg = elabConfiguration elab
+
+    -- A plan node that is a component always names it: the Setup
+    -- component of a package is no node (the planner's
+    -- @setupComponent@).
+    scope = case elabPkgOrComp elab of
+        ElabComponent comp -> case compComponentName comp of
+            Just cname -> OneComponent cname
+            Nothing -> error ("plannedUnit: the unit " ++ show (elabUnitId elab) ++ " is a Setup component")
+        ElabPackage pkg ->
+            WholePackage
+                Parts
+                    { partLibraries = pkgLibDependencies pkg
+                    , partTools = pkgExeDependencies pkg
+                    , partStanzas = elabStanzasEnabled elab
+                    }
+
+    -- latti's target syntax names whole components only
+    -- ("Latti.Targets").
+    component (ComponentTarget cname _) = cname

@@ -461,14 +461,20 @@ cabal-install.
   `latti update` stores `pubgrub-cabal`'s reduction of
   `cabal-parsing-description`'s reading, in a library of its own,
   `latti:cabal-reduce` (§7, TASK-104). The lock and the plan name
-  `Cabal-syntax`'s types. The plan's node is cabal-install's
-  `ElaboratedConfiguredPackage`, and a component's options are data
-  only as Cabal's `GhcOptions`, made for each action from the unit's
-  options (`Latti.Analysis.UnitOptions`), where §8 has them in the
-  configured unit. Replaced with the configured unit of
-  Lattice's own (`TASK-53`), whose analysis reads the model. The
-  inherited code that stays past that (Cabal's Backpack configure, the
-  `LocalBuildInfo` of `Latti.Provider`) reads the rendered description.
+  `Cabal-syntax`'s types. The planner's node is cabal-install's
+  `ElaboratedConfiguredPackage`, which nothing after planning reads:
+  each node of the pruned plan becomes its configured unit
+  (`Latti.Unit`, made by `Latti.Unit.Planned`), and the concrete plan,
+  the providers, the analysis, the exports, the build and `plan.json`
+  read the unit. The planner itself, the lock it writes and target
+  selection keep the node until resolution and the configured target
+  graph are planning tasks (`TASK-57`, `TASK-58`). A component's options
+  are data only as Cabal's `GhcOptions`, made for each action from the
+  unit's options (`Latti.Analysis.UnitOptions`), where §8 has them in
+  the configured unit (`TASK-53`). The inherited code that stays past
+  that (Cabal's Backpack configure, the `LocalBuildInfo` of
+  `Latti.Provider`) reads the rendered description, which the unit
+  carries for it.
   `description-differential` compares
   it with `finalizePD`'s on every field the model holds, over the
   packages this repository pins, every revision in the index
@@ -1149,8 +1155,9 @@ cabal-install's `ElaboratedConfiguredPackage` is one record of about ninety
 fields, built with seven of them set to `error` thunks, then updated at
 each later phase; its component id is a hash of the half-built record,
 which works only because the hash never reads the fields that are still
-bottoms. latti's node of the same name is instead assembled from layers,
-each computed once from the ones before it and never changed afterwards:
+bottoms. The planner's node of the same name in latti is instead
+assembled from layers, each computed once from the ones before it and
+never changed afterwards:
 
 | layer | holds | computed by |
 |---|---|---|
@@ -1184,8 +1191,9 @@ returns it next to the plan, built every run from the toolchain probes
 (`Latti.Toolchain`). The `DistDirLayout` is project configuration: the
 project root and the build directory, `.latti`, which say where the
 project's own build products go. The planner finds the project file and
-the project's packages through it. After pruning, `concretise` takes
-both and attaches them to every unit as a `ConcreteUnit`: its directory
+the project's packages through it. After pruning, `concretise` makes
+each node its configured unit (`Latti.Unit`), the last the planner's
+node is read, and attaches both to it as a `ConcreteUnit`: its directory
 and the layout inside it, its own package db and the stack of its
 dependencies' dbs, source directory (a checkout, or where the tarball is
 unpacked under `.latti/src`), program paths and build-tool paths. The

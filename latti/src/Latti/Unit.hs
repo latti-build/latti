@@ -1,0 +1,275 @@
+{-# LANGUAGE TypeFamilies #-}
+
+-- | The configured unit (DESIGN.md §8): a component of a package, or a
+-- package built whole, with its flag assignment, its Backpack
+-- instantiation and the options its build profile gives it, for the
+-- compiler and the platform of its plan. It is data: what it is, where
+-- its sources come from, how its phases run, what it depends on, and
+-- what one invocation asks of it. Nothing in it is rendered, and
+-- nothing in it says where anything is on this machine: that is the
+-- concrete plan's ("Latti.ConcretePlan").
+--
+-- A unit is a function of the resolved plan and the package model
+-- configured for it. Every reader after planning reads it: the concrete
+-- plan, the providers, the analysis, the exports, the build and
+-- @plan.json@. "Latti.Unit.Planned" makes it from a node of the
+-- inherited planner's plan.
+module Latti.Unit (
+    -- * The unit
+    Unit (..),
+    Scope (..),
+    Parts (..),
+    Backpack (..),
+    Profile (..),
+    TestSettings (..),
+    Targets (..),
+
+    -- * Reading it
+    unitComponent,
+    unitMainComponent,
+    unitStanzas,
+    unitHasNoTargets,
+
+    -- * Naming it
+    unitDisplayName,
+    unitComponentLabel,
+    showTarget,
+) where
+
+import Data.Map.Strict (Map)
+
+import Distribution.Backpack (OpenModule, OpenUnitId)
+import Distribution.ModuleName (ModuleName)
+import Distribution.Package (ComponentId, HasUnitId (..), Module, Package (..), PackageId, UnitId)
+import qualified Distribution.PackageDescription as PD
+import Distribution.Pretty (prettyShow)
+import qualified Distribution.Simple.BuildTarget as BuildTarget
+import Distribution.Simple.InstallDirs (PathTemplate)
+import Distribution.Simple.Setup (DumpBuildInfo, TestShowDetails)
+import Distribution.Solver.Types.ComponentDeps (ComponentDeps)
+import Distribution.Solver.Types.OptionalStanza (OptionalStanzaSet)
+import Distribution.Types.ComponentName (ComponentName (..))
+import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec)
+import Distribution.Types.LibraryName (LibraryName (..))
+import qualified Distribution.Types.LocalBuildConfig as LBC
+import Distribution.Utils.Graph (IsNode (..))
+import Distribution.Version (Version)
+
+import Distribution.Client.HashValue (HashValue)
+import Distribution.Client.Types.ConfiguredId (ConfiguredId (..), HasConfiguredId (..))
+import Distribution.Client.Types.PackageLocation (PackageLocation)
+
+import qualified Data.ByteString.Lazy as LBS
+
+import Latti.PackageDescription (ConfiguredPackage)
+
+-- | A configured unit.
+data Unit = Unit
+    { unitId :: UnitId
+    -- ^ What names it in the plan, on a command line and in a package db.
+    , unitComponentId :: ComponentId
+    -- ^ Its id before any instantiation: the unit id's, but for an
+    -- instantiated unit.
+    , unitPackageId :: PackageId
+    , unitScope :: Scope
+    -- ^ What of the package it builds.
+    , unitFlags :: PD.FlagAssignment
+    -- ^ A value for every flag of the package.
+    , unitFlagDefaults :: PD.FlagAssignment
+    -- ^ The flags as the package declares them, for a report of those
+    -- that differ.
+    , unitBackpack :: Backpack
+    , unitWorkspace :: Bool
+    -- ^ A workspace package's (DESIGN.md §4).
+    , unitLocation :: PackageLocation
+    -- ^ Where its sources come from: a directory, or a repository's
+    -- tarball.
+    , unitSourceHash :: Maybe HashValue
+    -- ^ The SHA-256 the plan pins for a tarball.
+    , unitCabalFile :: Maybe LBS.ByteString
+    -- ^ The @.cabal@ file of the revision the plan chose, which
+    -- replaces the tarball's own.
+    , unitModel :: ConfiguredPackage
+    -- ^ The package model (DESIGN.md §2) configured for the unit's
+    -- flags, the platform and the compiler: every component of the
+    -- package.
+    , unitDescription :: PD.PackageDescription
+    -- ^ 'unitModel' as Cabal's description, for the inherited code that
+    -- reads one: Cabal's Backpack configure, the @LocalBuildInfo@ of
+    -- "Latti.Provider" and a Setup executable's flags. Rendered once per
+    -- package and shared by its units.
+    , unitAvailable :: ComponentRequestedSpec
+    -- ^ The optional stanzas the resolution has dependencies for.
+    , unitThroughSetup :: Bool
+    -- ^ Its phases run through the package's own Setup executable
+    -- (Custom and Hooks packages, DESIGN.md §3), not in the library.
+    , unitCabalVersion :: Version
+    -- ^ The Cabal whose command line its Setup phases speak.
+    , unitProfile :: Profile
+    , unitLibraries :: [ConfiguredId]
+    -- ^ The libraries it depends on, those of its Setup excepted, in the
+    -- order its configuration is given them.
+    , unitTools :: [ComponentId]
+    -- ^ The executables it runs while building: its build tools, on
+    -- the search path of every phase.
+    , unitSetupLibraries :: [ConfiguredId]
+    -- ^ What its Setup executable is compiled against.
+    , unitNeighbours :: [UnitId]
+    -- ^ Every unit that must be built before it, without repeats: its
+    -- edges in the target graph.
+    , unitTargets :: Targets
+    , unitRegisters :: Bool
+    -- ^ It has a library that this invocation builds, and so a record
+    -- to register.
+    }
+
+-- | What of its package a unit builds.
+data Scope
+    = -- | One component: a unit is a component, but for the packages below.
+      OneComponent ComponentName
+    | -- | The package whole, every component in one unit: a package its
+      -- Setup builds, or one older than @cabal-version: 1.8@.
+      WholePackage Parts
+
+-- | A whole-package unit's dependencies component by component, and
+-- the optional stanzas it is configured with.
+data Parts = Parts
+    { partLibraries :: ComponentDeps [ConfiguredId]
+    , partTools :: ComponentDeps [ConfiguredId]
+    , partStanzas :: OptionalStanzaSet
+    -- ^ The test suites and the benchmarks, when the unit is configured
+    -- with them: those the configuration asks for, those the targets
+    -- need, and those whose dependencies are in the plan anyway.
+    }
+
+-- | What mix-in linking left of a unit: nothing, for a unit without
+-- signatures that depends on none.
+data Backpack = Backpack
+    { backpackInstantiation :: Map ModuleName Module
+    -- ^ The modules that fill its holes, for an instantiated unit.
+    , backpackRequirements :: Map ModuleName OpenModule
+    -- ^ Its holes, as linking left them: filled by a variable for an
+    -- indefinite unit.
+    , backpackIncludes :: [OpenUnitId]
+    -- ^ The libraries it includes as linking left them, before its
+    -- instantiation is substituted, the signature-only ones excepted.
+    , backpackOrder :: [UnitId]
+    -- ^ The libraries built before it: those, instantiated, with the
+    -- indefinite units they abstract.
+    , backpackOpen :: Bool
+    -- ^ It has holes, filled or not.
+    }
+
+-- | The options a unit's build profile and the project's configuration
+-- give it (DESIGN.md §12).
+data Profile = Profile
+    { profileBuildOptions :: LBC.BuildOptions
+    -- ^ The ways, the optimisation, the debug information, coverage,
+    -- stripping.
+    , profileDumpBuildInfo :: DumpBuildInfo
+    , profileProgramPaths :: Map String FilePath
+    -- ^ The program paths the configuration sets for the package. The
+    -- compiler's own are the build environment's.
+    , profileProgramArgs :: Map String [String]
+    -- ^ The arguments each program is given, the compiler's configured
+    -- ones first.
+    , profileProgramPathExtra :: [FilePath]
+    -- ^ @extra-prog-path@.
+    , profileConfigureArgs :: [String]
+    -- ^ What a configure script is given.
+    , profileExtraLibDirs :: [FilePath]
+    , profileExtraLibDirsStatic :: [FilePath]
+    , profileExtraFrameworkDirs :: [FilePath]
+    , profileExtraIncludeDirs :: [FilePath]
+    , profileProgPrefix :: Maybe PathTemplate
+    , profileProgSuffix :: Maybe PathTemplate
+    , profileTests :: TestSettings
+    }
+
+-- | How a unit's test suites are run.
+data TestSettings = TestSettings
+    { testsMachineLog :: Maybe PathTemplate
+    , testsHumanLog :: Maybe PathTemplate
+    , testsShowDetails :: Maybe TestShowDetails
+    , testsKeepTix :: Bool
+    , testsWrapper :: Maybe FilePath
+    , testsFailWhenNone :: Bool
+    , testsOptions :: [PathTemplate]
+    }
+
+-- | What one invocation asks of a unit: the components to build, the
+-- test suites to run and the benchmarks to run. Not part of what the
+-- unit is; a unit of a plan that is not pruned to targets has none.
+data Targets = Targets
+    { buildTargets :: [ComponentName]
+    , testTargets :: [ComponentName]
+    , benchTargets :: [ComponentName]
+    }
+
+instance Package Unit where
+    packageId = unitPackageId
+
+instance HasUnitId Unit where
+    installedUnitId = unitId
+
+instance HasConfiguredId Unit where
+    configuredId unit = ConfiguredId (unitPackageId unit) (Just (unitMainComponent unit)) (unitComponentId unit)
+
+instance IsNode Unit where
+    type Key Unit = UnitId
+    nodeKey = unitId
+    nodeNeighbors = unitNeighbours
+
+--------------------------------------------------------------------------------
+-- Reading it
+
+-- | The component a unit is, when it is one.
+unitComponent :: Unit -> Maybe ComponentName
+unitComponent unit = case unitScope unit of
+    OneComponent cname -> Just cname
+    WholePackage _ -> Nothing
+
+-- | The component a dependent names the unit by: its own, or the main
+-- library for a package built whole, which may have more.
+unitMainComponent :: Unit -> ComponentName
+unitMainComponent unit = case unitScope unit of
+    OneComponent cname -> cname
+    WholePackage _ -> CLibName LMainLibName
+
+-- | The optional stanzas a whole-package unit is configured with. A
+-- unit that is a component has none: its stanza is its component.
+unitStanzas :: Unit -> OptionalStanzaSet
+unitStanzas unit = case unitScope unit of
+    OneComponent _ -> mempty
+    WholePackage parts -> partStanzas parts
+
+-- | Nothing is asked of the unit: no build, no test run, no benchmark.
+unitHasNoTargets :: Unit -> Bool
+unitHasNoTargets unit = null (buildTargets t) && null (testTargets t) && null (benchTargets t)
+  where
+    t = unitTargets unit
+
+--------------------------------------------------------------------------------
+-- Naming it
+
+-- | A unit to a person: its unit id when asked, else its package with
+-- its component in front, the main library and a package built whole
+-- excepted: @exe:demo from demo-0.1@.
+unitDisplayName :: Bool -> Unit -> String
+unitDisplayName withUnitId unit
+    | withUnitId = prettyShow (unitId unit)
+    | otherwise = component ++ prettyShow (unitPackageId unit)
+  where
+    component = case unitScope unit of
+        WholePackage _ -> ""
+        OneComponent (CLibName LMainLibName) -> ""
+        OneComponent cname -> prettyShow cname ++ " from "
+
+-- | The unit's component as the plan's report shows it, 'Nothing' for a
+-- package built whole.
+unitComponentLabel :: Unit -> Maybe String
+unitComponentLabel = fmap prettyShow . unitComponent
+
+-- | A target as a Setup executable's command line names it.
+showTarget :: PackageId -> ComponentName -> String
+showTarget pkgid = BuildTarget.showBuildTarget pkgid . BuildTarget.BuildTargetComponent

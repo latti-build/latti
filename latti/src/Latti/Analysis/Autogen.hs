@@ -23,10 +23,12 @@ module Latti.Analysis.Autogen (
     generatedModules,
 ) where
 
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Latti.ConcretePlan
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 
 import Distribution.Backpack (OpenModule (..), OpenUnitId (..), abstractUnitId, mkDefUnitId)
 import Distribution.Backpack.Id (computeCompatPackageKey, computeComponentId)
@@ -74,12 +76,12 @@ generatedFiles ::
 generatedFiles
     BuildEnvironment{envShared = ElaboratedSharedConfig{pkgConfigCompiler = compiler, pkgConfigPlatform = platform}}
     plan
-    ConcreteUnit{unitPlan = elab}
+    ConcreteUnit{unitConfigured = elab}
     tools
     dirs
     cname = do
         uc <- unitComponent plan elab cname
-        let pkg = elabPkgDescription elab
+        let pkg = unitDescription elab
         return . Map.toList $
             Map.fromList
                 ( [ (AutogenModule (autogenPathsModuleName pkg) (Suffix "hs"), toUTF8LBS (pathsModule compiler platform elab uc dirs))
@@ -130,30 +132,30 @@ data UnitComponent = UnitComponent
 -- dependencies for all its components, as its @build-depends@ had: the
 -- main library of each package the unit depends on, in the order of
 -- their names, its own excepted. It has no Backpack.
-unitComponent :: ConcreteInstallPlan -> ElaboratedConfiguredPackage -> ComponentName -> Either String UnitComponent
+unitComponent :: ConcreteInstallPlan -> Unit -> ComponentName -> Either String UnitComponent
 unitComponent plan elab cname = do
     comp <- maybe (Left ("The package " ++ prettyShow pkgid ++ " has no component " ++ prettyShow cname ++ ".")) Right (lookupComponent pkg cname)
-    case elabPkgOrComp elab of
-        ElabComponent ec
-            | compComponentName ec /= Just cname ->
-                Left ("The unit " ++ prettyShow (elabUnitId elab) ++ " does not build " ++ prettyShow cname ++ ".")
+    case unitScope elab of
+        Unit.OneComponent own
+            | own /= cname ->
+                Left ("The unit " ++ prettyShow (unitId elab) ++ " does not build " ++ prettyShow cname ++ ".")
             | otherwise -> do
-                deps <- componentDependencies ec
+                deps <- componentDependencies
                 pids <- traverse dependencyPackage deps
                 return
                     UnitComponent
                         { ucComponent = comp
-                        , ucComponentId = elabComponentId elab
-                        , ucUnitId = elabUnitId elab
+                        , ucComponentId = unitComponentId elab
+                        , ucUnitId = unitId elab
                         , ucDependencies = pids
                         , ucRequirements = case comp of
-                            CLib _ -> Map.keys (elabLinkedInstantiatedWith elab)
+                            CLib _ -> Map.keys (Unit.backpackRequirements backpack)
                             _ -> []
                         , ucPackageUnitId = case cname of
-                            CLibName LMainLibName -> elabUnitId elab
+                            CLibName LMainLibName -> unitId elab
                             _ -> mkLegacyUnitId pkgid
                         }
-        ElabPackage _ ->
+        Unit.WholePackage _ ->
             return
                 UnitComponent
                     { ucComponent = comp
@@ -163,7 +165,7 @@ unitComponent plan elab cname = do
                         Map.elems $
                             Map.fromList
                                 [ (pkgName srcid, srcid)
-                                | ConfiguredId srcid (Just (CLibName LMainLibName)) _ <- elabLibDependencies elab
+                                | ConfiguredId srcid (Just (CLibName LMainLibName)) _ <- unitLibraries elab
                                 , pkgName srcid /= packageName pkg
                                 ]
                     , ucRequirements = []
@@ -174,19 +176,20 @@ unitComponent plan elab cname = do
                         _ -> mkLegacyUnitId pkgid
                     }
   where
-    pkg = elabPkgDescription elab
+    pkg = unitDescription elab
     pkgid = packageId elab
+    backpack = unitBackpack elab
 
     -- Backpack's configure is given the unit's id as the installed
     -- package id and derives each component's from it.
     wholePackageComponentId :: ComponentName -> ComponentId
-    wholePackageComponentId c = computeComponentId False (Flag (prettyShow (elabComponentId elab))) NoFlag pkgid c Nothing
+    wholePackageComponentId c = computeComponentId False (Flag (prettyShow (unitComponentId elab))) NoFlag pkgid c Nothing
 
-    insts = elabInstantiatedWith elab
-    indefinite = Map.null insts && not (Map.null (elabLinkedInstantiatedWith elab))
+    insts = Unit.backpackInstantiation backpack
+    indefinite = Map.null insts && not (Map.null (Unit.backpackRequirements backpack))
 
-    componentDependencies :: ElaboratedComponent -> Either String [UnitId]
-    componentDependencies ec
+    componentDependencies :: Either String [UnitId]
+    componentDependencies
         | indefinite = do
             -- An include the planner made definite (#5634) is in the
             -- build order as the unit it abstracts and as itself; only
@@ -194,25 +197,25 @@ unitComponent plan elab cname = do
             made <- traverse definiteAbstract [d | DefiniteUnitId d <- linked]
             let includes = map abstractUnitId linked
                 excluded = Set.fromList (includes ++ concat made ++ [unDefUnitId d | DefiniteUnitId d <- linked])
-            return (ordNub (includes ++ filter (`Set.notMember` excluded) (compOrderLibDependencies ec)))
+            return (ordNub (includes ++ filter (`Set.notMember` excluded) (Unit.backpackOrder backpack)))
         | otherwise = do
             includes <- traverse (fmap unDefUnitId . substUnitId insts) linked
             return (ordNub (includes ++ [unDefUnitId uid | Module uid _ <- Map.elems insts]))
       where
-        linked = compLinkedLibDependencies ec
+        linked = Unit.backpackIncludes backpack
 
     -- The unit a definite instantiation abstracts, if it is one.
     definiteAbstract :: DefUnitId -> Either String [UnitId]
     definiteAbstract d = case InstallPlan.lookup plan (unDefUnitId d) of
-        Just (InstallPlan.Configured ConcreteUnit{unitPlan = dep})
-            | not (Map.null (elabInstantiatedWith dep)) -> Right [newSimpleUnitId (elabComponentId dep)]
+        Just (InstallPlan.Configured ConcreteUnit{unitConfigured = dep})
+            | not (Map.null (Unit.backpackInstantiation (unitBackpack dep))) -> Right [newSimpleUnitId (unitComponentId dep)]
         Just _ -> Right []
         Nothing -> Left (missing (unDefUnitId d))
 
     dependencyPackage :: UnitId -> Either String PackageId
     dependencyPackage uid = maybe (Left (missing uid)) (Right . packageId) (InstallPlan.lookup plan uid)
 
-    missing uid = "The dependency " ++ prettyShow uid ++ " of " ++ prettyShow (elabUnitId elab) ++ " is not in the plan."
+    missing uid = "The dependency " ++ prettyShow uid ++ " of " ++ prettyShow (unitId elab) ++ " is not in the plan."
 
 -- | A unit id with an instantiation substituted, as Backpack's
 -- 'Distribution.Backpack.ReadyComponent' instantiates it.
@@ -313,7 +316,7 @@ packageInfoModule pkg =
 -- package on Windows; else the directories are baked as given. The
 -- platform tested is the one latti was built for, as Cabal tests the one
 -- it was built for.
-pathsModule :: Compiler -> Platform -> ElaboratedConfiguredPackage -> UnitComponent -> InstallDirs FilePath -> String
+pathsModule :: Compiler -> Platform -> Unit -> UnitComponent -> InstallDirs FilePath -> String
 pathsModule compiler platform elab UnitComponent{ucUnitId, ucPackageUnitId} dirs =
     Paths.render
         Paths.Z
@@ -336,8 +339,8 @@ pathsModule compiler platform elab UnitComponent{ucUnitId, ucPackageUnitId} dirs
             , Paths.zSysconfdir = zSysconfdir
             }
   where
-    pkg = elabPkgDescription elab
-    relocatable = LBC.relocatable (elabBuildOptions elab)
+    pkg = unitDescription elab
+    relocatable = LBC.relocatable (Unit.profileBuildOptions (unitProfile elab))
     templates = fmap InstallDirs.toPathTemplate dirs
     absoluteFor uid = InstallDirs.absoluteInstallDirs (packageId pkg) uid (compilerInfo compiler) NoCopyDest platform templates
 

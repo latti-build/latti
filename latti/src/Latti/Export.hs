@@ -64,7 +64,8 @@ import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectBuilding.SetupFlags (setupHsRegisterFlags)
 import Distribution.Client.ProjectBuilding.UnpackedPackage
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..))
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
+import Latti.Unit (Unit (unitCabalFile, unitDescription))
 import Distribution.Client.SetupCompat (filterBuildFlags, filterConfigureFlags, filterRegisterFlags, filterTestFlags)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))
@@ -1906,7 +1907,7 @@ setupGraph env _settings plan ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, c
         -- that an action declares.
         db <- for unitRegister $ \RegisterStep{registerCommonFlags, registerDB} -> do
             let conf = registerDB </> prettyShow (installedUnitId unit) <.> "conf"
-                flags = filterRegisterFlags (setupHsRegisterFlags (unitPlan unit) registerCommonFlags conf) cabalVersion
+                flags = filterRegisterFlags (setupHsRegisterFlags (unitConfigured unit) registerCommonFlags conf) cabalVersion
             (record, _) <-
                 action
                     Registering
@@ -2004,8 +2005,8 @@ sourceEdges roots dist unitGraphs =
         (location, sourceHash) = case unitSource of
             TarballSource{sourceLocation, sourceHash = h} -> (sourceLocation, h)
             LocalSource -> error "sourceEdges: a local package"
-        override = elabPkgDescriptionOverride (unitPlan unit)
-        revision = fromMaybe (0 :: Int) (readMaybe =<< lookup "x-revision" (PD.customFieldsPD (elabPkgDescription (unitPlan unit))))
+        override = unitCabalFile (unitConfigured unit)
+        revision = fromMaybe (0 :: Int) (readMaybe =<< lookup "x-revision" (PD.customFieldsPD (unitDescription (unitConfigured unit))))
 
         (fetchEdges, cabalInputs) = case location of
             RepoTarballPackage repo _ ->

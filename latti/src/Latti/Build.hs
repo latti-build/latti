@@ -71,7 +71,9 @@ import Distribution.Client.HashValue (readFileHashValue, showHashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
-import Distribution.Client.ProjectPlanning.Types (CabalFileText, ElaboratedComponent (..), ElaboratedPackageOrComponent (..), ElaboratedSharedConfig (..), elabLocalToProject, elabPkgDescriptionOverride, elabPkgOrComp)
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
 import Distribution.Package (PackageId, UnitId, installedUnitId, packageId, packageName)
 import Distribution.Pretty (prettyShow)
@@ -143,7 +145,7 @@ ensureSources logger ctxProjectConfig ctxBuildSettings plan builds =
 -- which the inventory searches ("Latti.Analysis.Sources"); cabal-install
 -- moves it into the unit's build directory instead.
 unpackSources :: Logger -> ConcreteUnit -> UnitBuild -> FilePath -> IO ()
-unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball = do
+unpackSources logger ConcreteUnit{unitConfigured = pkg} UnitBuild{unitWorkDir} tarball = do
     let srcdir = getSymbolicPath unitWorkDir
         parentdir = takeDirectory srcdir
         pkgid = packageId pkg
@@ -154,7 +156,7 @@ unpackSources logger ConcreteUnit{unitPlan = pkg} UnitBuild{unitWorkDir} tarball
     exists <- doesFileExist cabalFile
     unless exists $
         die' (tarball ++ " does not contain " ++ cabalFile)
-    for_ (elabPkgDescriptionOverride pkg :: Maybe CabalFileText) $ \text -> do
+    for_ (unitCabalFile pkg) $ \text -> do
         logDebug logger ("Updating " ++ prettyShow (packageName pkgid) <.> "cabal" ++ " with the latest revision from the index.")
         writeFileAtomic cabalFile text
 
@@ -431,15 +433,13 @@ runEdge rt@Runtime{rtLogger, rtStarted, rtReasons, rtConsole, rtUnitOf, rtLive} 
 unitName :: ConcreteUnit -> String
 unitName unit = prettyShow (packageId unit) ++ component
   where
-    component = case elabPkgOrComp (unitPlan unit) of
-        ElabPackage _ -> ""
-        ElabComponent comp -> " (" ++ maybe "setup" prettyShow (compComponentName comp) ++ ")"
+    component = maybe "" (\c -> " (" ++ c ++ ")") (Unit.unitComponentLabel (unitConfigured unit))
 
 -- | A unit that is not the project's own builds to log files, one per
 -- edge, in a directory of its own.
 unitLogDirectory :: BuildTimeSettings -> ElaboratedSharedConfig -> ConcreteUnit -> Maybe FilePath
 unitLogDirectory BuildTimeSettings{buildSettingLogDirectory} ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} unit
-    | elabLocalToProject (unitPlan unit) = Nothing
+    | unitWorkspace (unitConfigured unit) = Nothing
     | otherwise = fmap (\mk -> mk pkgConfigCompiler pkgConfigPlatform (packageId unit) (installedUnitId unit)) buildSettingLogDirectory
 
 -- | The log of a unit's edge, if the unit builds to log files.

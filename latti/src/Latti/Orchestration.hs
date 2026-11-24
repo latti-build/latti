@@ -69,6 +69,7 @@ import Distribution.Package (
     Package (..),
     PackageName,
     UnitId,
+    packageName,
  )
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (
@@ -110,19 +111,8 @@ import Distribution.Client.ProjectPlanning (
     rebuildInstallPlan,
  )
 import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedComponent (..),
-    ElaboratedConfiguredPackage (..),
     ElaboratedInstallPlan,
-    ElaboratedPackageOrComponent (..),
     ElaboratedSharedConfig (..),
-    elabBuildTargets,
-    elabConfiguredName,
-    elabFlagAssignment,
-    elabFlagDefaults,
-    elabPlanPackageName,
-    elabStanzasEnabled,
-    elabTestTargets,
-    showComponentTarget,
  )
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation )
@@ -137,6 +127,8 @@ import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import qualified Latti.Lock as L
 import Latti.Locking
 import Latti.Targets
+import Latti.Unit (Unit)
+import qualified Latti.Unit as Unit
 
 ------------------------------------------------------------------------------
 -- Context
@@ -423,15 +415,13 @@ printPlan logger verbose ctx dryRun elaboratedShared plan builds stale =
     (compiler, optimisation) = buildProfile ctx elaboratedShared
 
     unit :: ConcreteReadyPackage -> PlanUnit
-    unit (ReadyPackage ConcreteUnit{unitPlan = elab}) =
+    unit (ReadyPackage ConcreteUnit{unitConfigured = elab}) =
         PlanUnit
             { unitPackage = prettyShow (packageId elab)
-            , unitComponent = case elabPkgOrComp elab of
-                ElabPackage _ -> Nothing
-                ElabComponent comp -> Just (maybe "setup" prettyShow (compComponentName comp))
+            , unitComponent = Unit.unitComponentLabel elab
             , unitTargets = targets elab
-            , unitStanzas = case elabPkgOrComp elab of
-                ElabPackage _ | verbose -> showStanzas (elabStanzasEnabled elab)
+            , unitStanzas = case Unit.unitScope elab of
+                Unit.WholePackage parts | verbose -> showStanzas (Unit.partStanzas parts)
                 _ -> ""
             , unitFlags = showFlagAssignment (nonDefaultFlags elab)
             , unitReason = case Map.lookup (installedUnitId elab) stale of
@@ -440,15 +430,15 @@ printPlan logger verbose ctx dryRun elaboratedShared plan builds stale =
             , unitSteps = maybe [] A.unitSteps (Map.lookup (installedUnitId elab) builds)
             }
 
-    nonDefaultFlags :: ElaboratedConfiguredPackage -> FlagAssignment
-    nonDefaultFlags elab = elabFlagAssignment elab `diffFlagAssignment` elabFlagDefaults elab
+    nonDefaultFlags :: Unit -> FlagAssignment
+    nonDefaultFlags elab = Unit.unitFlags elab `diffFlagAssignment` Unit.unitFlagDefaults elab
 
     -- Only per-package units (build-type Custom and friends) carry targets
     -- worth showing; a per-component unit is its target.
-    targets :: ElaboratedConfiguredPackage -> [String]
+    targets :: Unit -> [String]
     targets elab =
-        map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
-            ++ map (("run " ++) . showComponentTarget (packageId elab)) (elabTestTargets elab)
+        map (Unit.showTarget (packageId elab)) (Unit.buildTargets (Unit.unitTargets elab))
+            ++ map (("run " ++) . Unit.showTarget (packageId elab)) (Unit.testTargets (Unit.unitTargets elab))
 
 -- | The build profile as the plan and the closing line show it: the
 -- compiler id, @ghc-9.12.2@, and the optimisation level, @0@, @1@ or @2@.
@@ -480,9 +470,9 @@ reportBuildFailures verbose plan buildOutcomes
     | null failures = pure ()
     | otherwise = die' message
   where
-    failures :: [(ElaboratedConfiguredPackage, BuildFailure)]
+    failures :: [(Unit, BuildFailure)]
     failures =
-        [ (unitPlan unit, failure)
+        [ (unitConfigured unit, failure)
         | (uid, Left failure) <- Map.toList buildOutcomes
         , InstallPlan.Configured unit <- toList (InstallPlan.lookup plan uid)
         ]
@@ -514,7 +504,7 @@ reportBuildFailures verbose plan buildOutcomes
                 ++ " (use --keep-going to build them, -v to list them)."
             ]
 
-    renderFailure :: (ElaboratedConfiguredPackage, BuildFailure) -> String
+    renderFailure :: (Unit, BuildFailure) -> String
     renderFailure (elab, BuildFailure{buildFailureReason, buildFailureLogFile, buildFailureLogTail}) =
         case buildFailureReason of
             DependentFailed dep ->
@@ -527,7 +517,7 @@ reportBuildFailures verbose plan buildOutcomes
             TestsFailed e -> failed "Tests failed for " e
             InstallFailed e -> failed "Failed to install " e
       where
-        name = elabConfiguredName verbose elab
+        name = Unit.unitDisplayName verbose elab
         failed what e =
             what
                 ++ name
@@ -564,11 +554,20 @@ reportBuildFailures verbose plan buildOutcomes
 
     ultimateDependents :: UnitId -> [String]
     ultimateDependents uid =
-        [ elabPlanPackageName verbose (elaboratedPlanPackage pkg)
+        [ planPackageName pkg
         | pkg <- InstallPlan.reverseDependencyClosure plan [uid]
         , installedUnitId pkg /= uid
         , null (InstallPlan.revDirectDeps plan (installedUnitId pkg))
         ]
+
+    -- A unit of the plan to a person; an installed package by its name.
+    planPackageName :: ConcretePlanPackage -> String
+    planPackageName pkg = case pkg of
+        InstallPlan.PreExisting ipkg
+            | verbose -> prettyShow (installedUnitId ipkg)
+            | otherwise -> prettyShow (packageName ipkg)
+        InstallPlan.Configured unit -> Unit.unitDisplayName verbose (unitConfigured unit)
+        InstallPlan.Installed unit -> Unit.unitDisplayName verbose (unitConfigured unit)
 
     isDependentFailure DependentFailed{} = True
     isDependentFailure _ = False

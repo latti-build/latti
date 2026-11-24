@@ -27,14 +27,13 @@ module Distribution.Client.ProjectBuilding.SetupFlags (
 import Distribution.Verbosity (VerbosityLevel (..))
 import Distribution.Pretty (prettyShow)
 
-import Distribution.Client.ProjectPlanning (elabPackageHashInputs)
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
-import Distribution.Client.PackageHash (hashedInstalledPackageId)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Latti.ConcretePlan
+import Latti.Unit (Profile (..), TestSettings (..), Unit (..))
+import qualified Latti.Unit as Unit
 
-import Distribution.Backpack.ModuleShape (ModuleShape (..))
 import Distribution.Package
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.Compiler (compilerFlavor, libraryVisibilitySupported)
@@ -50,10 +49,8 @@ import Distribution.Utils.NubList (toNubList)
 import Distribution.Utils.Path
 import Distribution.Version (mkVersion)
 
-import Control.Exception (assert)
 import qualified Data.Map as Map
-import Data.Maybe (fromMaybe, mapMaybe)
-import qualified Data.Set as Set
+import Data.Maybe (mapMaybe)
 
 setupHsCommonFlags ::
     -- | How chatty the tools are: latti's @-vv@ (DESIGN.md §13).
@@ -86,16 +83,9 @@ setupHsConfigureFlags ::
     m Cabal.ConfigFlags
 setupHsConfigureFlags
     mkSymbolicPath
-    BuildEnvironment{envShared = sharedConfig@ElaboratedSharedConfig{pkgConfigCompiler}}
+    BuildEnvironment{envShared = ElaboratedSharedConfig{pkgConfigCompiler}}
     plan
-    unit@ConcreteUnit
-        { unitPlan =
-            elab@ElaboratedConfiguredPackage
-                { elabPackage = SolvedPackage{..}
-                , elabConfiguration = PackageConfiguration{..}
-                , ..
-                }
-        }
+    unit@ConcreteUnit{unitConfigured = elab@Unit{unitProfile = Profile{..}}}
     configCommonFlags = do
         -- explicitly clear, then our package db stack
         -- TODO: [required eventually] have to do this differently for older Cabal versions
@@ -103,11 +93,7 @@ setupHsConfigureFlags
             (traverse . traverse . traverse)
                 mkSymbolicPath
                 (Nothing : map Just (unitPackageDBStack unit))
-        return $
-            sanityCheckElaboratedConfiguredPackage
-                sharedConfig
-                elab
-                Cabal.ConfigFlags{..}
+        return Cabal.ConfigFlags{..}
       where
         Cabal.ConfigFlags
             { configVanillaLib
@@ -132,36 +118,36 @@ setupHsConfigureFlags
             , configStripExes
             , configStripLibs
             , configDebugInfo
-            } = LBC.buildOptionsConfigFlags cfgBuildOptions
+            } = LBC.buildOptionsConfigFlags profileBuildOptions
         configProfExe = mempty
-        configProf = toFlag $ LBC.withProfExe cfgBuildOptions
+        configProf = toFlag $ LBC.withProfExe profileBuildOptions
 
-        configInstantiateWith = Map.toList elabInstantiatedWith
+        configInstantiateWith = Map.toList (Unit.backpackInstantiation (unitBackpack elab))
 
         configDeterministic = mempty -- doesn't matter, configIPID/configCID overridese
-        configIPID = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (prettyShow elabComponentId)
-            ElabComponent _ -> mempty
-        configCID = case elabPkgOrComp of
-            ElabPackage _ -> mempty
-            ElabComponent _ -> toFlag elabComponentId
+        configIPID = case unitScope elab of
+            Unit.WholePackage _ -> toFlag (prettyShow (unitComponentId elab))
+            Unit.OneComponent _ -> mempty
+        configCID = case unitScope elab of
+            Unit.WholePackage _ -> mempty
+            Unit.OneComponent _ -> toFlag (unitComponentId elab)
 
         configProgramPaths = Map.toList (unitProgramPaths unit)
-        configProgramArgs = Map.toList cfgProgramArgs
-        configProgramPathExtra = toNubList cfgProgramPathExtra
+        configProgramArgs = Map.toList profileProgramArgs
+        configProgramPathExtra = toNubList profileProgramPathExtra
         configHcFlavor = toFlag (compilerFlavor pkgConfigCompiler)
         configHcPath = mempty -- we use configProgramPaths instead
         configHcPkg = mempty -- we use configProgramPaths instead
-        configDumpBuildInfo = toFlag cfgDumpBuildInfo
+        configDumpBuildInfo = toFlag profileDumpBuildInfo
 
-        configConfigurationsFlags = solvedFlagAssignment
-        configConfigureArgs = cfgConfigureScriptArgs
-        configExtraLibDirs = fmap makeSymbolicPath cfgExtraLibDirs
-        configExtraLibDirsStatic = fmap makeSymbolicPath cfgExtraLibDirsStatic
-        configExtraFrameworkDirs = fmap makeSymbolicPath cfgExtraFrameworkDirs
-        configExtraIncludeDirs = fmap makeSymbolicPath cfgExtraIncludeDirs
-        configProgPrefix = maybe (Flag (InstallDirs.toPathTemplate "")) toFlag cfgProgPrefix
-        configProgSuffix = maybe (Flag (InstallDirs.toPathTemplate "")) toFlag cfgProgSuffix
+        configConfigurationsFlags = unitFlags elab
+        configConfigureArgs = profileConfigureArgs
+        configExtraLibDirs = fmap makeSymbolicPath profileExtraLibDirs
+        configExtraLibDirsStatic = fmap makeSymbolicPath profileExtraLibDirsStatic
+        configExtraFrameworkDirs = fmap makeSymbolicPath profileExtraFrameworkDirs
+        configExtraIncludeDirs = fmap makeSymbolicPath profileExtraIncludeDirs
+        configProgPrefix = maybe (Flag (InstallDirs.toPathTemplate "")) toFlag profileProgPrefix
+        configProgSuffix = maybe (Flag (InstallDirs.toPathTemplate "")) toFlag profileProgSuffix
 
         configInstallDirs =
             fmap
@@ -174,26 +160,26 @@ setupHsConfigureFlags
         -- dependencies which should NOT be fed in here (also you don't have
         -- enough info anyway)
         --
-        configDependencies = map cidToGivenComponent (elabLibDependencies elab)
+        configDependencies = map cidToGivenComponent (unitLibraries elab)
 
         -- Promised dependencies exist for the multi-repl, which latti does
         -- not have: every dependency is built before its dependents.
         configPromisedDependencies = []
 
         configConstraints =
-            case elabPkgOrComp of
-                ElabPackage _ ->
+            case unitScope elab of
+                Unit.WholePackage _ ->
                     [ thisPackageVersionConstraint srcid
-                    | ConfiguredId srcid _ _uid <- elabLibDependencies elab
+                    | ConfiguredId srcid _ _uid <- unitLibraries elab
                     ]
-                ElabComponent _ -> []
+                Unit.OneComponent _ -> []
 
-        configTests = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (TestStanzas `optStanzaSetMember` elabStanzasEnabled elab)
-            ElabComponent _ -> mempty
-        configBenchmarks = case elabPkgOrComp of
-            ElabPackage _ -> toFlag (BenchStanzas `optStanzaSetMember` elabStanzasEnabled elab)
-            ElabComponent _ -> mempty
+        configTests = case unitScope elab of
+            Unit.WholePackage parts -> toFlag (TestStanzas `optStanzaSetMember` Unit.partStanzas parts)
+            Unit.OneComponent _ -> mempty
+        configBenchmarks = case unitScope elab of
+            Unit.WholePackage parts -> toFlag (BenchStanzas `optStanzaSetMember` Unit.partStanzas parts)
+            Unit.OneComponent _ -> mempty
 
         configExactConfiguration = toFlag True
         configFlagError = mempty -- TODO: [research required] appears not to be implemented
@@ -215,16 +201,11 @@ setupHsConfigureFlags
         configCoverageFor = determineCoverageFor elab plan
 
 setupHsConfigureArgs ::
-    ElaboratedConfiguredPackage ->
+    Unit ->
     [String]
-setupHsConfigureArgs (ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage _}) = []
-setupHsConfigureArgs elab@(ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent comp}) =
-    [showComponentTarget (packageId elab) (ComponentTarget cname WholeComponent)]
-  where
-    cname =
-        fromMaybe
-            (error "setupHsConfigureArgs: trying to configure setup")
-            (compComponentName comp)
+setupHsConfigureArgs unit = case unitScope unit of
+    Unit.WholePackage _ -> []
+    Unit.OneComponent cname -> [Unit.showTarget (packageId unit) cname]
 
 setupHsBuildFlags ::
     Cabal.CommonSetupFlags ->
@@ -240,40 +221,39 @@ setupHsBuildFlags common =
           buildUseSemaphore = mempty
         }
 
-setupHsBuildArgs :: ElaboratedConfiguredPackage -> [String]
-setupHsBuildArgs elab@(ElaboratedConfiguredPackage{elabPkgOrComp = ElabPackage _})
-    -- Fix for #3335, don't pass build arguments if it's not supported
-    | elabSetupScriptCliVersion elab >= mkVersion [1, 17] =
-        map (showComponentTarget (packageId elab)) (elabBuildTargets elab)
-    | otherwise =
-        []
-setupHsBuildArgs (ElaboratedConfiguredPackage{elabPkgOrComp = ElabComponent _}) =
-    []
+setupHsBuildArgs :: Unit -> [String]
+setupHsBuildArgs unit = case unitScope unit of
+    Unit.WholePackage _
+        -- Fix for #3335, don't pass build arguments if it's not supported
+        | unitCabalVersion unit >= mkVersion [1, 17] ->
+            map (Unit.showTarget (packageId unit)) (Unit.buildTargets (unitTargets unit))
+        | otherwise -> []
+    Unit.OneComponent _ -> []
 
 setupHsTestFlags ::
-    ElaboratedConfiguredPackage ->
+    Unit ->
     Cabal.CommonSetupFlags ->
     Cabal.TestFlags
-setupHsTestFlags ElaboratedConfiguredPackage{elabConfiguration = PackageConfiguration{..}} common =
+setupHsTestFlags Unit{unitProfile = Profile{profileTests = TestSettings{..}}} common =
     Cabal.TestFlags
         { testCommonFlags = common
-        , testMachineLog = maybeToFlag cfgTestMachineLog
-        , testHumanLog = maybeToFlag cfgTestHumanLog
-        , testShowDetails = maybe (Flag Cabal.Always) toFlag cfgTestShowDetails
-        , testKeepTix = toFlag cfgTestKeepTix
-        , testWrapper = maybeToFlag cfgTestWrapper
-        , testFailWhenNoTestSuites = toFlag cfgTestFailWhenNoTestSuites
-        , testOptions = cfgTestTestOptions
+        , testMachineLog = maybeToFlag testsMachineLog
+        , testHumanLog = maybeToFlag testsHumanLog
+        , testShowDetails = maybe (Flag Cabal.Always) toFlag testsShowDetails
+        , testKeepTix = toFlag testsKeepTix
+        , testWrapper = maybeToFlag testsWrapper
+        , testFailWhenNoTestSuites = toFlag testsFailWhenNone
+        , testOptions = testsOptions
         }
 
-setupHsTestArgs :: ElaboratedConfiguredPackage -> [String]
+setupHsTestArgs :: Unit -> [String]
 -- TODO: Does the issue #3335 affects test as well
-setupHsTestArgs elab =
-    mapMaybe (showTestComponentTarget (packageId elab)) (elabTestTargets elab)
+setupHsTestArgs unit =
+    [prettyShow n | CTestName n <- Unit.testTargets (unitTargets unit)]
 
 
 setupHsRegisterFlags ::
-    ElaboratedConfiguredPackage ->
+    Unit ->
     Cabal.CommonSetupFlags ->
     FilePath ->
     Cabal.RegisterFlags
@@ -291,56 +271,6 @@ setupHsRegisterFlags
             }
 
 --------------------------------------------------------------------------------
--- Sanity checks
-
--- | Check that an 'ElaboratedConfiguredPackage' actually makes
--- sense under some 'ElaboratedSharedConfig'.
-sanityCheckElaboratedConfiguredPackage ::
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    a ->
-    a
-sanityCheckElaboratedConfiguredPackage
-    sharedConfig
-    elab =
-        ( case elabPkgOrComp elab of
-            ElabPackage pkg -> sanityCheckElaboratedPackage elab pkg
-            ElabComponent _ -> id
-        )
-            -- the 'installedPackageId' we assigned is consistent with
-            -- the 'hashedInstalledPackageId' we would compute from
-            -- the elaborated configured package
-            . assert
-                ( elabComponentId elab
-                    == hashedInstalledPackageId
-                        (elabPackageHashInputs sharedConfig elab)
-                )
-            -- the stanzas explicitly disabled should not be available
-            . assert
-                ( optStanzaSetNull $
-                    optStanzaKeysFilteredByValue (maybe False not) (elabStanzasRequested elab)
-                        `optStanzaSetIntersection` elabStanzasAvailable elab
-                )
-
-sanityCheckElaboratedPackage ::
-    ElaboratedConfiguredPackage ->
-    ElaboratedPackage ->
-    a ->
-    a
-sanityCheckElaboratedPackage
-    elab
-    ElaboratedPackage{} =
-        -- we should only have enabled stanzas that actually can be built
-        -- (according to the solver)
-        assert (elabStanzasEnabled elab `optStanzaSetIsSubset` elabStanzasAvailable elab)
-            -- the stanzas that the user explicitly requested should be
-            -- enabled (by the previous test, they are also available)
-            . assert
-                ( optStanzaKeysFilteredByValue (fromMaybe False) (elabStanzasRequested elab)
-                    `optStanzaSetIsSubset` elabStanzasEnabled elab
-                )
-
---------------------------------------------------------------------------------
 -- Configure --coverage-for flags
 
 -- The list of non-pre-existing libraries without module holes, i.e. the
@@ -349,7 +279,7 @@ sanityCheckElaboratedPackage
 -- not require instantiations or are instantiations.
 determineCoverageFor ::
     -- | The package or component being configured
-    ElaboratedConfiguredPackage ->
+    Unit ->
     ConcreteInstallPlan ->
     Flag [UnitId]
 determineCoverageFor configuredPkg plan =
@@ -357,29 +287,22 @@ determineCoverageFor configuredPkg plan =
         $ mapMaybe
             ( \case
                 InstallPlan.Installed unit
-                    | shouldCoverPkg (unitPlan unit) -> Just $ elabUnitId (unitPlan unit)
+                    | shouldCoverPkg (unitConfigured unit) -> Just $ installedUnitId unit
                 InstallPlan.Configured unit
-                    | shouldCoverPkg (unitPlan unit) -> Just $ elabUnitId (unitPlan unit)
+                    | shouldCoverPkg (unitConfigured unit) -> Just $ installedUnitId unit
                 _ -> Nothing
             )
         $ InstallPlan.toList plan
   where
-    libDeps = elabLibDependencies configuredPkg
-    shouldCoverPkg
-        elab@ElaboratedConfiguredPackage
-            { elabModuleShape
-            , elabPackage = SolvedPackage{solvedPkgId = pkgSID, solvedLocalToProject}
-            } =
-        solvedLocalToProject
-            && not (isIndefiniteOrInstantiation elabModuleShape)
+    libDeps = unitLibraries configuredPkg
+    shouldCoverPkg unit =
+        unitWorkspace unit
+            && not (Unit.backpackOpen (unitBackpack unit))
             -- TODO(#9493): We can only cover libraries in the same package
             -- as the testsuite
-            && elabPkgSourceId configuredPkg == pkgSID
+            && packageId configuredPkg == packageId unit
             -- Libraries only! We don't cover testsuite modules, so we never need
             -- the paths to their mix dirs. Furthermore, we do not install testsuites...
-            && maybe False (\case CLibName{} -> True; CNotLibName{} -> False) (elabComponentName elab)
+            && (case Unit.unitMainComponent unit of CLibName{} -> True; CNotLibName{} -> False)
             -- We only want coverage for libraries which are dependencies of the given one
-            && pkgSID `elem` map confSrcId libDeps
-
-    isIndefiniteOrInstantiation :: ModuleShape -> Bool
-    isIndefiniteOrInstantiation = not . Set.null . modShapeRequires
+            && packageId unit `elem` map confSrcId libDeps

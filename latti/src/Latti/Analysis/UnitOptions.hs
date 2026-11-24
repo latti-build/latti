@@ -26,8 +26,9 @@ module Latti.Analysis.UnitOptions (
     buildWays,
 ) where
 
-import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..), elabPkgDescription)
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan (BuildEnvironment (..), ConcreteUnit (..))
+import Latti.Unit (unitDescription)
 import Latti.Provider (unitBuildOptions, unitDistDirectory)
 
 import Distribution.Package (PackageId, UnitId, installedDepends, newSimpleUnitId, packageId)
@@ -93,7 +94,7 @@ unitOptions ::
     InstalledPackageIndex ->
     [TargetInfo] ->
     UnitOptions
-unitOptions env toolLevel progdb unit@ConcreteUnit{unitPlan = elab, unitInstallDirs, unitPackageDBStack} index components =
+unitOptions env toolLevel progdb unit@ConcreteUnit{unitConfigured = elab, unitInstallDirs, unitPackageDBStack} index components =
     UnitOptions
         { optCompiler = pkgConfigCompiler (envShared env)
         , optPlatform = pkgConfigPlatform (envShared env)
@@ -104,7 +105,7 @@ unitOptions env toolLevel progdb unit@ConcreteUnit{unitPlan = elab, unitInstallD
         , optCxxCompiler = programPath <$> lookupProgram gppProgram progdb
         , optLinkerArgs = maybe [] programOverrideArgs (lookupProgram ldProgram progdb)
         , optDistDirectory = unitDistDirectory unit
-        , optPackageId = packageId (elabPkgDescription elab)
+        , optPackageId = packageId (unitDescription elab)
         , optInstallDirs = fmap InstallDirs.toPathTemplate unitInstallDirs
         , optComponents = components
         , optDependencies = dependencyClosure index (map targetCLBI components)

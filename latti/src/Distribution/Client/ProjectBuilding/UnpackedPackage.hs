@@ -33,8 +33,10 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
 
 import Distribution.Verbosity (VerbosityLevel (..))
 import Latti.Logger (Logger)
-import Distribution.Client.ProjectPlanning.Types
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan
+import Latti.Unit (Unit (..))
+import qualified Latti.Unit as Unit
 
 import qualified Distribution.Backpack as Backpack
 import Distribution.Package
@@ -98,23 +100,23 @@ import Latti.Analysis
 -- export can name no helper. A Setup executable gets both,
 -- 'setupEnvironment'.
 unitProgramDb :: Logger -> BuildEnvironment -> ConcreteUnit -> [(String, FilePath, Version)] -> IO ProgramDb
-unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = pkg} built = do
+unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitConfigured = pkg} built = do
     progdb <-
         prependProgramSearchPath logger extraPaths [] $
-            userSpecifyArgss (Map.toList (elabProgramArgs pkg)) $
+            userSpecifyArgss (Map.toList (Unit.profileProgramArgs (unitProfile pkg))) $
                 updateConfiguredProgs
                     (\m -> foldr (\(name, path, version) -> Map.insert name (simpleConfiguredProgram name (UserSpecified path)){programVersion = Just version}) m built)
                     (restoreProgramDb builtinPrograms envPrograms)
     Cabal.configureRequiredPrograms logger requiredBuildTools progdb
   where
-    extraPaths = unitExeDependencyPaths unit ++ elabProgramPathExtra pkg
+    extraPaths = unitExeDependencyPaths unit ++ Unit.profileProgramPathExtra (unitProfile pkg)
 
     -- Cabal's configure required these; 'requiredBuildTools' in
     -- 'Distribution.Simple.Configure.configurePackage'. What is left in
     -- @build-tools@ in the package model's reading is a program on the PATH.
     requiredBuildTools :: [LegacyExeDependency]
     requiredBuildTools = do
-        bi <- PD.enabledBuildInfos pkgDescr (elabEnabledSpec pkg)
+        bi <- PD.enabledBuildInfos pkgDescr (unitAvailable pkg)
         let externBuildToolDeps =
                 [ LegacyExeDependency (unUnqualComponentName eName) versionRange
                 | ExeDependency name eName versionRange <- PD.buildToolDepends bi
@@ -122,7 +124,7 @@ unitProgramDb logger BuildEnvironment{envPrograms} unit@ConcreteUnit{unitPlan = 
                 ]
         externBuildToolDeps ++ PD.buildTools bi
       where
-        pkgDescr = elabPkgDescription pkg
+        pkgDescr = unitDescription pkg
 
 --------------------------------------------------------------------------------
 
@@ -166,12 +168,12 @@ setupScriptOptions
         , envPrograms = progdb
         }
     plan
-    unit@ConcreteUnit{unitPlan = pkg}
+    unit@ConcreteUnit{unitConfigured = pkg}
     UnitBuild{unitSetup, unitWorkDir, unitDistDir} =
         SetupScriptOptions
             { useCabalLibVersion = case unitSetup of
                 SetupExecutable{setupCabalVersion} -> setupCabalVersion
-                InLibrary -> elabSetupScriptCliVersion pkg
+                InLibrary -> unitCabalVersion pkg
             , useCompiler = compiler
             , usePlatform = platform
             , usePackageDB = unitPackageDBStack unit
@@ -182,7 +184,7 @@ setupScriptOptions
               -- Setup phase, ahead of extra-prog-path: that one overrides
               -- the normal PATH but not them. Their data directories go in
               -- the environment.
-              useExtraPathEnv = unitExeDependencyPaths unit ++ cfgProgramPathExtra (elabConfiguration pkg)
+              useExtraPathEnv = unitExeDependencyPaths unit ++ Unit.profileProgramPathExtra (unitProfile pkg)
             , useExtraEnvOverrides = dataDirsEnvironment plan
             }
 

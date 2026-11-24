@@ -318,7 +318,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                 queryPkgConfig
                     logger
                     (toolchainPrograms toolchain)
-                    [ elab
+                    [ elabPkgDescription elab
                     | node <- InstallPlan.toList plan
                     , elab <- InstallPlan.foldPlanPackage (const []) pure node
                     ]
