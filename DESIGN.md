@@ -691,8 +691,8 @@ The fields:
   are dependencies, not targets: their libraries and executables are built
   into the environment like any dependency's, their test suites and
   benchmarks are never built (§6), and they do not match target patterns.
-  Cabal's `optional-packages` field is not read. Whether the shadowing
-  also applies in the setup and tool namespaces is undecided (TASK-102).
+  Cabal's `optional-packages` field is not read. The shadowing holds in
+  every namespace (§5).
 - A field narrowing the platforms the lock covers (§5): undecided
   (TASK-28).
 - Snapshots are sets of packages, not dependencies, so they do not
@@ -717,6 +717,16 @@ candidates from the first source that has it, so a package listed in
 name, and a snapshot package
 shadows the index. This is stack's model, cargo's `[patch]` and uv's
 first-match index strategy.
+
+The order is one for the project, not one per solve, so a source
+shadows in every namespace (The solver, below): a fork of `text` listed
+in `dependencies:` replaces `text` for a Setup and for a build tool
+too. cabal-install's project packages and cargo's `[patch]` replace a
+package for the whole graph in the same way. *Rejected: shadowing in
+the main plan only.* A Setup or a build tool would then build against
+the package the project replaced, and a plan could hold two different
+packages of one name and version, the fork and the index's, which a
+unit id tells apart and a person reading the lock does not.
 
 - **A Stackage snapshot is a source of packages, not a source of
   constraints.** Replacing a package makes sense (a fork of `text` over the
@@ -1970,9 +1980,10 @@ Per unit, after its components:
   installed headers and data files, after its links and installs: what a
   reader of the unit whole takes (above).
 - *test*: per enabled test suite: run the executable with the build tools
-  on `PATH`, data directories in the environment, `HPCTIXFILE` when
-  coverage is on, and the closure's library directories on the loader
-  path for a dynamic executable. Not a build node: `latti test`'s run
+  on `PATH`, each `<pkg>_datadir` at its unit's copied `data/` (§13),
+  `HPCTIXFILE` when coverage is on, and the closure's library
+  directories on the loader path for a dynamic executable. Not a build
+  node: `latti test`'s run
   step, a phony target in the export, whose outputs no node reads.
   - The output captured into a log, and with coverage, `hpc
     sum` and `hpc markup`.
@@ -2578,9 +2589,24 @@ warnings into errors.
 *Rejected: compiling a dependency with its warnings, as cabal and stack
 do,* for the reasons above.
 
-**Undecided** (TASK-99): whether the dev profile builds workspace packages
-at `-O0`. It is the largest single win for incremental build time and the
-largest departure from cabal's default. Leaning yes.
+**The dev profile builds workspace packages at `-O0`,** and the release
+profile at `-O1`, as both build dependencies. cabal and stack build
+everything at `-O1` unless told otherwise (stack's `--fast` is `-O0`);
+cargo's dev profile is unoptimised. It is the largest single win for
+incremental build time, in two ways:
+
+- A module compiles faster without the optimiser.
+- At `-O0` GHC leaves unfoldings out of an interface, so an edit to a
+  function's body does not change its module's ABI hash, and early
+  cutoff (§11) stops the rebuild at that module. At `-O1` the same edit
+  recompiles every importer that could inline the function.
+
+The cost is that an executable or a test suite built under the dev
+profile runs unoptimised; the release profile is for running.
+
+*Rejected: `-O1` for workspace packages in the dev profile, cabal's and
+stack's default,* for the two reasons above: it optimises the code that
+is edited most, on every edit.
 
 **Undecided** (TASK-127): how a profile, and each of its attributes, is
 chosen on the command line.
@@ -2695,10 +2721,15 @@ cases. A workspace executable wins over a PATH command of the same name.
 - *Variables.* `PATH` with the environment's `bin/` first;
   `GHC_ENVIRONMENT` pointing at the environment file (not
   `GHC_PACKAGE_PATH`, which breaks a cabal run inside the command);
-  `<pkg>_datadir` for each workspace package, pointing at its source
-  directory so that data files are read live, as `cabal run` does
-  (whether `latti test` does the same, or reads the copied `data/`, §9,
-  is undecided: TASK-101). latti's own compiler invocations pass
+  `<pkg>_datadir` for each workspace package. For a command that is not
+  a test suite it points at the package's source directory, so that data
+  files are read live, as `cabal run` does. A test suite sees the unit's
+  copied `data/` (§9), whether `latti test` runs it or `latti run
+  pkg:test:foo` does: it reads what a dependent of the package would, so
+  a file missing from `data-files` fails the test, and a test run reads
+  declared outputs only. *Rejected: the source directory for a test run,
+  as `cabal test` gives it,* which lets that missing file pass the test
+  and break the sdist. latti's own compiler invocations pass
   `-package-env -`, so a nested `latti run` ignores the outer environment.
 - *Process.* Spawn and wait on every platform, as uv does, rather than
   replace the process, as cargo does on Unix. Windows has no `exec`, and
@@ -2721,8 +2752,8 @@ cases. A workspace executable wins over a PATH command of the same name.
   source with each component's flags is `latti repl`'s job (below).
 - Script header blocks (`cabal run script.hs` style) are a non-goal
   (§15); `latti run runghc Foo.hs` inside a project covers the case.
-- Whether the dev profile builds at `-O0` (§12; TASK-99) is most visible
-  through `latti run`.
+- A workspace executable built under the dev profile is built at `-O0`
+  (§12), which shows most through `latti run`.
 
 With the store (§9) and `dependencies:` (§4):
 

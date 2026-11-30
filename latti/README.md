@@ -714,15 +714,15 @@ cabal-install.
   0.3.0.1. Replaced by the provider's order and its warning (TASK-114), and
   by the warning for a lock (TASK-115).
 - **There are no build profiles** (§12). Every unit builds with one
-  fixed set of options, and no command takes a profile flag. How a
-  profile is chosen and what the dev profile gives a workspace package
-  are undecided (TASK-127, TASK-99).
-- **`<pkg>_datadir` is the copied `data/` for `latti run` too** (§13).
-  The variable points at the unit's `data/`, where the build copies the
-  `data-files`, for `latti run` as for `latti test` and the export's
-  test runs; §13 points `latti run` at the package's source directory,
-  so that data files are read live. Which of the two a test sees is
-  undecided (TASK-101).
+  fixed set of options, workspace packages at `-O1` like dependencies,
+  and no command takes a profile flag. How a profile is chosen is
+  undecided (TASK-127).
+- **`<pkg>_datadir` is the copied `data/` for every `latti run`**
+  (§13). The variable points at the unit's `data/`, where the build
+  copies the `data-files`, for `latti run` as for `latti test` and the
+  export's test runs; §13 gives a command that is not a test suite the
+  package's source directory, so that data files are read live.
+  Replaced by the source directory for such a command (TASK-146).
 - **No warning for a discovered input missing from
   `extra-source-files`** (§11). §11 lets Lattice warn when a file under
   the package directory that a compile read is not in
