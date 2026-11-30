@@ -486,7 +486,7 @@ cabal-install.
   whole-package unit builds; the unit carries the description for
   them. The steps of a component still spell their paths, relative to
   the package's sources or absolute, and the export roots them
-  (`TASK-48`, `TASK-130`). A test suite's `test-code-generators` are not run: the
+  (`TASK-48`, `TASK-130`). A test suite's `code-generators` are not run: the
   package model does not hold the field.
   `description-differential` compares
   it with `finalizePD`'s on every field the model holds, over the
@@ -515,13 +515,15 @@ cabal-install.
   component listing one GHC lacks is planned and fails where a module
   uses it; `js-sources` (140), which the analysis compiles for the
   JavaScript backend only, are none; a test suite's `code-generators`
-  (2 revisions), which the analysis runs (§8), are none, so the modules
-  they would write are missing; and a `foreign-library` (72) is neither
+  (2 revisions), which an action of the suite's unit runs (§8), are
+  none, so the modules they would write are missing; and a
+  `foreign-library` (72) is neither
   built nor refused. Replaced by no check, of languages or of extensions
   (TASK-113): §2 leaves `other-extensions` out, and a name GHC does not
   know is GHC's error. `js-sources` and `code-generators` join the model when a
   feature first reads them (§2, *Membership*): the JavaScript backend
-  (§10) and programs run at analysis time (TASK-96). A foreign
+  (§10) and the action that runs a test suite's generators (§8), which
+  waits for what such an action may write (TASK-157). A foreign
   library waits for §15's deferral to end.
 - **A package the model cannot configure is a planning error, after
   resolution** (§2, §5). The 5 revisions whose `main-is` is outside the
@@ -766,7 +768,7 @@ cabal-install.
   which every build of a development version shares; the executable is
   not read, so a copy of it is another `latti`. The session's database
   is a file of its own, where §11 has one database for planning's traces
-  and the actions' (`TASK-16`, `TASK-96`), and it never forgets a task
+  and the actions' (`TASK-16`), and it never forgets a task
   that nothing asks for any more. Everything after the
   first stage is
   `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
@@ -1302,7 +1304,7 @@ to its kind and to what latti has in its place.
 | `Build.createInternalPackageDB`, `addInternalBuildTools` | executor bookkeeping | not in latti: an in-library unit is one component, or a pre-1.8 package whose executables cannot depend on its library or its build tools |
 | `PreProcess.preprocessComponent`, `preprocessFile`, `ppHsc2hs`, `ppC2hs`, `ppAlex`, `ppHappy`, `ppCpp` | preprocess | one `Preprocess` step per source, its `Invocation` from `Latti.Analysis.Preprocess.preprocessorInvocation`, and a `CopyFile` step for the hs-boot; the suffix lookup is the inventory's (`Latti.Analysis.Sources`) |
 | `PreProcess.preprocessExtras`, `ppHsc2hsExtras`, `ppC2hsExtras` | preprocess | `hsc2hs`'s C file is a declared output of the `Preprocess` step when the source has a `#def`; `c2hs`'s always is, written empty if c2hs wrote none, so no step looks for the C files after preprocessing |
-| `Build.generateCode` | analysis | not in latti: the package model does not hold `test-code-generators`. A test suite keeps the directory they would write into among its source directories, as Cabal has it |
+| `Build.generateCode` | an action of the suite's unit (§8) | not in latti: the package model does not hold `code-generators`. A test suite keeps the directory they would write into among its source directories, as Cabal has it |
 | `GHC.Build.build`, `Modules.componentInputs`, `findExecutableMain` | planning query | the inventory's `sourcesMain`, looked up before preprocessing, predicting a preprocessed main |
 | `Modules.buildHaskellModules` | compile | `Latti.Analysis.Compile.compileSteps`, pure: one `Compile` step per way or dynamic-too pair and a `CopyDirectory` step for the `.mix` files, and `buildOpts :: BuildWay -> GhcOptions` for the link |
 | `ExtraSources.buildAllExtraSources`, `GHC.Build.Utils.checkNeedsRecompilation` | compile extra source; rebuilder | `Latti.Analysis.ExtraSources.extraSourceSteps`, pure, one `CompileExtra` step per source and way; whether it runs is the engine's traces' decision |

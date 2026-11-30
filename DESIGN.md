@@ -423,7 +423,8 @@ graph and no configure step (§8, §10). A dependency compiles per
 component. Many Simple-equivalent packages ship a `Setup.hs`; Lattice
 ignores it, as cabal-install's in-library path does.
 
-A workspace package compiles per module (§8, §10).
+A workspace package compiles per module, but for the two kinds of
+component §10 names (§8, §10).
 
 ### Configure: a Simple package plus one action
 
@@ -593,10 +594,12 @@ hashes match its own Cabal and falls back to a Setup executable otherwise.
 A build tool that does not link the same Cabal cannot speak it at all.
 Lattice therefore owns the wire:
 
-- `latti-hooks-protocol`: Lattice's wire types for the nine hooks (version;
-  pre- and post-configure package; pre-configure component; pre-build
-  rules, run rule dependencies, run rule; post-build component; install
-  component), a hand-written JSON codec and an explicit protocol version.
+- `latti-hooks-protocol`: Lattice's wire types for the hooks it calls
+  (version; pre- and post-configure package; pre-configure component; a
+  component's pre-build rules, run to completion; post-build component;
+  install component), a hand-written JSON codec and an explicit protocol
+  version. Cabal's two other hooks, run rule dependencies and run rule,
+  are calls its own executor makes inside the shim (below), not Lattice's.
   Depends on boot libraries only. It is the only hooks package `latti`
   links, and the protocol is public.
 - `latti-hooks`: the shim. Depends on the protocol package, `Cabal` and
@@ -611,22 +614,27 @@ Lattice therefore owns the wire:
   answers back. Cabal's
   records never leave this process; when Cabal changes them, only the
   shim changes.
-- Transport: one process per unit build, requests and responses with ids
-  over stdin and stdout; not one process per call, and no inherited
-  descriptors (§14).
-- Rule commands stay opaque: a static-pointer key plus the argument bytes,
-  valid only for the executable that produced them, so the rule graph is
-  keyed by that executable's hash. Lattice schedules the graph as ordinary
-  actions (§8); the shim only runs commands.
+- Transport: one process per node that calls hooks, requests and
+  responses with ids over stdin and stdout; not one process per call, and
+  no inherited descriptors (§14).
+- Rules stay inside the shim. A rule's command is a static-pointer key
+  plus the argument bytes, valid only for the executable that produced
+  them, and which rules a component has is known only by running that
+  executable, so no rule is a node of Lattice's. The shim runs a
+  component's rules to completion with Cabal's own executor, inside one
+  node of the component (§8).
 - Configure, build, copy and register are not in the protocol; they are
   Lattice's. A Hooks package is a Simple package plus callbacks, and only
-  the component diff and the pre-build rules change what is built. With
-  `latti-hooks`, "runs as an external process" is true of the hooks, not of
-  the build.
+  the component diff and the pre-build rules change what is built. Both
+  may name modules, so a Hooks unit's component compiles as a
+  dependency's does, one `ghc --make` per way, on a workspace package
+  too (§10). With `latti-hooks`, "runs as an external process" is true of
+  the hooks, not of the build.
 
-Two things are undecided with it: where the shim comes from and how it
-is locked (TASK-41), and when the hooks executable runs relative to
-analysis (TASK-96).
+No hook is called during analysis: the hooks executable is built and
+called by actions (§8, "No program runs before the graph exists").
+Undecided with the protocol: where the shim comes from and how it is
+locked, and which node calls which hook (TASK-41).
 
 ## 4. Project model
 
@@ -1322,10 +1330,12 @@ platforms. A target is a *configured* component: the same component under
 two flag assignments is two nodes.
 
 A unit's list of modules is static (`exposed-modules`, `other-modules`,
-`hs-source-dirs`). One exception: a Hooks unit's pre-configure component
-hook (§3) may add generated modules. The diff is settled before the unit's
-module graph is extracted and is confined to the unit, so it is a dynamic
-output in the sense below, not a new kind of edge.
+`hs-source-dirs`). Two exceptions, each confined to its unit: a test
+suite's `code-generators` write modules and print their names, and a
+Hooks unit's pre-configure component hook (§3) may add generated
+modules. Neither adds a node: such a component compiles as one node per
+way, which reads the names from a file (below, "No program runs before
+the graph exists").
 
 What the static target graph enables:
 
@@ -1369,9 +1379,10 @@ unit's analysis, below) and its provider. It holds no action: the
 actions are `latti plan`'s (§13), joined to it by unit id, so that a
 tool with rules of its own for Haskell takes the units from the record
 and, from the plan, only the actions it has no rule for: a configure
-script, a Setup phase, a Hooks rule, a preprocessor. Buck2 has the two
-levels as `cquery` and `aquery`, and a third, `uquery`, over targets
-whose `select()`s are unresolved, which here is the unconfigured graph.
+script, a Setup phase, a Hooks unit's hooks, a preprocessor. Buck2 has
+the two levels as `cquery` and `aquery`, and a third, `uquery`, over
+targets whose `select()`s are unresolved, which here is the unconfigured
+graph.
 `cargo metadata` is what rust-analyzer and Buck2's `reindeer` read, and
 `go list -json` what gopls reads. cabal's `plan.json` names the units
 and where they are built, without their modules or options, so
@@ -1395,8 +1406,9 @@ graph, compile each module, link, write the package database entry. A
 Setup-mode unit (a component, or a whole package under a Cabal older than
 2.0, §3) is one whose analysis yields one opaque action per Setup phase. A
 Configure unit's analysis yields the configure action (§3) in front of the
-usual ones; a Hooks unit's yields the rule actions its hooks executable
-reports, in front of the compiles that consume their outputs.
+usual ones; a Hooks unit's, under `latti-hooks` (§3), runs each
+component's hooks and pre-build rules inside one node, before the
+component's modules compile.
 
 **Dynamism is confined inside a unit.** A node may depend on other nodes of
 the same unit and on finished outputs of units the target graph already
@@ -1442,14 +1454,85 @@ which makes the graph depend on whether a build ran and takes a stale
 output for a source; moving a shipped `dist/` into the build directory,
 as cabal-install does, which puts sources among outputs.
 
-**Programs that run before the graph exists.** A test suite's
-`test-code-generators`, whose output lists module names, and a Hooks
-unit's rules (§3) produce nodes, not edges, so they run at analysis time.
-That makes analysis of those units depend on a built program, which the
-rule that analysis is a pure function of plan and providers (below) does
-not cover. With planning in the engine (below) it is a planning task
-that fetches an action's output; when each program runs is undecided
-(TASK-96).
+**No program runs before the graph exists.** Analysis is a pure
+function of the plan and the providers (below), for every unit. A
+program whose output shapes a unit's build runs in an action of that
+unit, and the unit that builds the program is an edge the target graph
+already has: a `build-tool-depends` entry, or the setup closure (§3).
+The unit's other nodes take what the program wrote as an input: a file
+they read, or a response file of arguments. Where the output would name
+nodes, the component is analysed at the granularity where it names
+none: it compiles as a dependency's does (§10), one `ghc --make` per
+way, and the names are arguments in a response file. So nothing a
+program writes makes a node, and the plan of such a unit is made with no
+program run, like any other.
+
+- A Configure unit's script is its configure action (§3) and nothing
+  else. How the unit's nodes take the `.buildinfo` is undecided
+  (TASK-136).
+- A test suite's `code-generators` run in an action of the suite's
+  unit, after its preprocessors, each as Cabal runs it: with the target
+  directory, the source directories of the package's libraries and,
+  after `--`, the compiler's options. The module names a generator
+  prints are a response file of the suite's `ghc --make`, which compiles
+  them with the suite's own modules and links the executable. The
+  generator is a build tool like any other: an executable a
+  `build-tool-depends` entry names, or a program on the unit's search
+  path.
+- A Hooks unit under `latti-hooks` (§3): the setup compile builds the
+  hooks executable, and actions call it. Each component's pre-configure
+  hook and pre-build rules run inside one node, the rules to completion
+  by Cabal's own executor in the shim, and what the hook's diff adds
+  reaches the component's `ghc --make` in a response file. Cabal refuses
+  a diff that changes `buildable`, `build-depends`, `build-tool-depends`
+  or `pkgconfig-depends`, so a hook adds no edge between units. Which
+  node calls which hook, and how a library's archive takes the objects
+  of the modules a diff adds, `ar` on macOS reading no response file
+  (below), are undecided (TASK-41).
+
+The files such a program writes are known by name only once it ran: a
+generator's target directory, a rule's outputs. Whether its action may
+write a directory whose files no action declares, or the program runs
+in the node that compiles and links the component, is undecided
+(TASK-157).
+
+The cost is granularity: such a component loses per-module compilation
+and the worker on a workspace package (§10), and a change to one input
+of one rule runs the component's node again, Cabal's executor deciding
+what reruns inside it. Evidence: 2 revisions in the index (2026-11-09)
+have a `code-generators` field, and no package's latest version is a
+Hooks package (§3).
+
+The precedents: cargo compiles and runs a `build.rs` as units of its
+graph, and what the script prints changes the command lines of the
+compiles after it, never the units; Buck2 and Bazel run no action during
+analysis. cabal and stack have no graph below a component to keep
+whole: the configure script, the generators and the hooks' rules run in
+sequence inside one component's build. It is also the move this section
+makes for the C source `c2hs` may write (below): declare, and compile
+what may be empty, rather than discover a node.
+
+*Rejected: analysis in stages*, a planning task that fetches an action's
+output, so that the analysis of such a unit waits until the program is
+built and has run. It makes one key space of planning's keys and the
+actions', behind one scheduler (§11). `latti plan`, the dry run and the
+export of a project with one such unit would build the program first,
+and Ninja cannot run what is planned after it. And planning's height
+would be the target graph's, not four stages.
+
+*Rejected: analysis deferred to the build*, Buck2's `dynamic_output`: a
+function run during the build that reads built artifacts and registers
+new actions, bound to outputs declared beforehand. Nodes then appear
+while the build runs, so the plan printed is not the graph that runs,
+and Ninja cannot run it.
+
+*Rejected: planning reads what an earlier build wrote, and plans
+again.* The graph then depends on whether a build ran, which the rule
+on sources (above) rejects for the same reason.
+
+*Rejected: a Hooks unit's rules as nodes.* Which rules a component has
+is known only by running its hooks executable, so they would be nodes
+made after the graph.
 
 ### Analysis yields a provider; there is no configure step
 
@@ -1976,8 +2059,9 @@ Per component, in the package's component order:
   with the module's `.hs-boot` copied beside it, and for `hsc2hs` with a
   `#def` the `<Module>_hsc.c` and `<Module>_hsc.h` beside it, and for
   `c2hs` the `<Module>.chs.c`, empty if c2hs wrote none. A test
-  suite's `test-code-generators` run at analysis time (above), and the
-  modules they write are ordinary inputs of the compile node.
+  suite's `code-generators` run after its preprocessors, in an action
+  (above, "No program runs before the graph exists"), and the modules
+  they write reach the suite's `ghc --make` by name, in a response file.
 - *compile*: per needed way, or per dynamic-too pair: one `ghc --make`
   (`-no-link` for anything but a library) over the component's modules
   and main file, with the closure's records as `-package-id`, the per-way
@@ -1992,10 +2076,11 @@ Per component, in the package's component order:
   and the HPC `.mix` files. The compiler's own way goes first when
   Template Haskell is used. After a dynamic-too pair with coverage on, the
   `.mix` directory is copied from the dynamic way to the vanilla one: a
-  *copy* node. This is the node of a dependency's component (§10).
-  - For a workspace package, one module-graph node and one
-    compile node per module and way replace it (§10). Nothing above it
-    changes.
+  *copy* node. This is the node of a dependency's component, and of a
+  workspace component that compiles as one (§10).
+  - For any other component of a workspace package, one module-graph
+    node and one compile node per module and way replace it (§10).
+    Nothing above it changes.
 - *compile extra source*: per C, C++, assembler, C-- or JavaScript source
   (JavaScript only for that backend), plus a non-Haskell main file; per
   needed way for a library, with the way's object suffix, and for the one
@@ -2189,6 +2274,14 @@ Whether a by-name or repository entry in `packages:` compiles per module
 follows from whether it is a workspace package, which is undecided
 (TASK-97).
 
+**Two kinds of workspace component compile as a dependency's does**,
+one `ghc --make` node per way: a test suite with `code-generators`, and
+a component of a Hooks unit built through `latti-hooks` (§3). An action
+of the unit names some of their modules, and a name known only once an
+action ran can be an argument, read from a response file, and cannot be
+a node (§8, "No program runs before the graph exists"). They lose early
+cutoff per module and the worker.
+
 The `--make` node takes its share of the engine's job
 semaphore (§11) through GHC's `-jsem`, as cabal-install does.
 
@@ -2196,11 +2289,12 @@ semaphore (§11) through GHC's `-jsem`, as cabal-install does.
 where no source changes, at the price of a module graph, boot nodes and a
 process or worker request per module for every package of the closure.
 
-**Lattice calls `ghc --make` for dependencies only.** For a
-workspace package, `--make` hides the dependency graph inside GHC, so
-the build system cannot see, cache or schedule it, and cannot say in
-advance which files it will read (§11). Every compile of a workspace
-module is a single-module request, to the worker or to one-shot `ghc -c`.
+**Lattice calls `ghc --make` for dependencies, and for the two kinds
+of workspace component above.** For any other component of a workspace
+package, `--make` hides the dependency graph inside GHC, so the build
+system cannot see, cache or schedule it, and cannot say in advance which
+files it will read (§11). Every compile of such a component's modules
+is a single-module request, to the worker or to one-shot `ghc -c`.
 Consequences: interface directories of dependencies are passed
 explicitly; `.hs-boot` files are compiled as their own nodes (the
 module graph reports boot dependencies); Template Haskell in one-shot
@@ -2539,17 +2633,23 @@ files.
   as an action's is, and a round's needs are fetched concurrently, so
   the analyses of units that do not depend on each other run in
   parallel.
-- *Planning feeds building, and may be fed by it.* The build graph is a
-  planning task's value (§8). The other direction, a planning task that
-  fetches an action's output, is what a program that runs before the
-  graph exists needs (§8); it is undecided (TASK-96).
+- *Planning feeds building, and is never fed by it.* The build graph is
+  a planning task's value (§8), and no planning task fetches an action's
+  output, since no program runs before the graph exists (§8). So an
+  action's key and a planning key are two key spaces, in two layers:
+  planning runs to its value, and the executor runs that value. The
+  layers share the trace database and the store (§9), and the
+  discipline of claiming a key or waiting for it. A planning task's
+  trace names no action, and an action's names no planning key.
 
 *Rejected: `Task Monad`*, a task free to bind on any value it fetched
 (§8, a monad that traces what it reads). *Rejected: tasks whose
 dependencies are a function of the key alone*, `Task Applicative` with
 no rounds: a unit's source directories are named by its configured
 unit, a value, so the key would have to carry the unit and would stop
-being a name.
+being a name. *Rejected: one key space*, an action's key and a planning
+key behind one scheduler: only a planning task that fetches an action's
+output needs it, which is analysis in stages (§8).
 
 ### The `--make` node made exact by the module graph
 
