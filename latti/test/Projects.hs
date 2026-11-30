@@ -12,7 +12,9 @@
 -- Then the project file gains a constraint the lock does not meet, on a
 -- version and on a flag, with the same two checks, and one on a manual
 -- flag, which the lock does not record: the plan has the flag from the
--- lock as it is, and from no lock. @relax@ is never built:
+-- lock as it is, and from no lock. Last, a constraint that a package
+-- installed with the compiler does not meet, which has no lock entry:
+-- the same two checks again. @relax@ is never built:
 -- each of its bounds has no solution until @allow-newer:@ or
 -- @allow-older:@ relaxes it, the workspace package's own bound in each
 -- form of the field and a dependency's bound, and the lock so made is
@@ -194,6 +196,27 @@ projects =
         , Succeeds ["plan"] ["Resolving dependencies...", "\"optimised-mixer\":true"] ["\"optimised-mixer\":false"]
         , Succeeds ["lock"] ["latti.lock created"] []
         , Succeeds ["plan", "--locked"] ["\"optimised-mixer\":true"] ["Resolving dependencies"]
+        , ColdLock
+        , -- A constraint that a package the plan takes installed with the
+          -- compiler does not meet: containers, which GHC 9.12 has at 0.7
+          -- and the lock has no entry for. The plan made from the lock is
+          -- what is checked: --locked refuses, naming both, and latti lock
+          -- adds containers from source, with what came installed built
+          -- on the installed one, and moves nothing that was locked.
+          Edit "with-split.cabal" "splitmix, async" "splitmix, async, containers"
+        , ColdLock
+        , Edit "cabal.project" "splitmix +optimised-mixer\n" "splitmix +optimised-mixer, containers <0.7\n"
+        , Fails
+            ["build", "--locked"]
+            [ "latti.lock does not fit the project:"
+            , "the project constrains containers <0.7, and main has containers-0.7, installed with the compiler"
+            , "--locked does not allow solving around it."
+            ]
+            ["Resolving dependencies"]
+        , Succeeds
+            ["lock"]
+            ["the project constrains containers <0.7", "latti.lock updated:", "+ containers 0.6"]
+            ["~ split", "splitmix", "async"]
         , ColdLock
         ]
     , Project

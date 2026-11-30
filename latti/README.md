@@ -700,11 +700,6 @@ cabal-install.
   silence** (§4). `constraints: PKG +FLAG` sets a flag the package
   declares, automatic or manual; one that names no flag of the package
   changes nothing, and nothing says so (TASK-150).
-- **A lock is not checked against a constraint on an installed
-  package** (§5). A constraint is compared with the packages the lock
-  has, and a package the plan takes installed with the compiler has no
-  entry, so a constraint that rules it out is ignored until the lock is
-  deleted. A bug (TASK-148).
 - **The solver and the plan compare versions differently** (§5). To
   the solver `0.2.5` and `0.2.5.0` are one version, and to the plan,
   which compares as `Cabal-syntax` does, they are two: a bound that
@@ -1359,7 +1354,12 @@ that tightening `split`'s bound moves `split` only, and that a
 constraint added to the project file moves the package it rules out
 only, for a version and for an automatic flag; the `lock` suite pins
 the line for each kind of constraint a lock does not meet, and checks
-that the pin check passes a package that left the workspace. Of a
+that the pin check passes a package that left the workspace, and
+checks on a toy project that a constraint an installed package of the
+main plan does not meet is a mismatch of the plan made from a lock, and
+that one on a package only a Setup uses, or the plan does not use, is
+none; `latti-projects` adds such a constraint on `containers` to
+`with-split` after locking. Of a
 manual flag set through a constraint, the `lock` suite checks on a toy
 index that the solver resolves what the package needs with the flag so
 and that the plan has it, from the resolution and from a lock, and

@@ -1027,9 +1027,10 @@ or behind; without it, the whole index is read.
 
 **A lock that does not fit the project is solved around**, as
 cargo and uv do. Planning from the lock names each mismatch (a dependency
-with no locked or installed package, a constraint of the project that a
-locked package's version or flags do not meet, an automatic flag with no
-value, another compiler, a platform the lock does not cover), and the
+with no locked or installed package; a constraint of the project that a
+locked package's version or flags do not meet, or that a package the
+main plan takes installed does not meet; an automatic flag with no
+value; another compiler; a platform the lock does not cover), and the
 solver then
 runs with every locked package *held*: allowed only its locked version,
 from source, with its locked automatic flags. When it finds no plan, the

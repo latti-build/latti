@@ -40,9 +40,11 @@
 -- reaches is left out, and the lock written back after planning loses it.
 -- Anything the resolution cannot answer (a dependency with no package, a
 -- flag it has no value for) means it does not fit the project ('Misfit'),
--- and so does a constraint of the project that a locked package does not
--- meet ('unmetConstraints'); an index that disagrees with a pin means the
--- lock or the index is wrong ('PinMismatch').
+-- and so does a constraint of the project that a package of the plan made
+-- from a lock does not meet: a locked one ('unmetConstraints'), or one
+-- installed with the compiler ('unmetByInstalled'). An index that
+-- disagrees with a pin means the lock or the index is wrong
+-- ('PinMismatch').
 --
 -- The finished plan goes through the same check as a solver result
 -- ('validateSolverResult'), so a plan built here meets the same
@@ -55,6 +57,7 @@ module Latti.LockedPlan (
     planFromResolution,
     resolutionFromLock,
     unmetConstraints,
+    unmetByInstalled,
     manualFlags,
     checkPin,
     canonicalOrder,
@@ -217,13 +220,15 @@ planFromLock platform cinfo installed sources roots constraints lock = do
             ++ prettyShow platform
         ]
     -- The constraints the lock does not meet and what the plan lacks are
-    -- reported together: one run of the solver answers both.
-    let unmet = map Misfit (unmetConstraints constraints [packageId p | SpecificSourcePackage p <- roots] lock)
+    -- reported together: one run of the solver answers both. The packages
+    -- the plan takes installed are known once there is a plan, and are
+    -- checked then.
+    let unmet = unmetConstraints constraints [packageId p | SpecificSourcePackage p <- roots] lock
     case planFromResolution platform cinfo installed sources roots constraints (checkPin lock) (resolutionFromLock lock) of
-        Left problems -> Left (unmet ++ problems)
-        Right plan
-            | null unmet -> Right plan
-            | otherwise -> Left unmet
+        Left problems -> Left (map Misfit unmet ++ problems)
+        Right planned@(plan, reached) -> case unmet ++ unmetByInstalled constraints (installedInMain plan reached) of
+            [] -> Right planned
+            lines' -> Left (map Misfit lines')
 
 -- | The constraints of the project that a lock does not meet, one line
 -- each (@DESIGN.md@ §5).
@@ -241,8 +246,9 @@ planFromLock platform cinfo installed sources roots constraints lock = do
 -- source at all when the constraint asks for an installed package. A
 -- constraint on a manual flag is no mismatch: the lock has no value for
 -- the flag, and the plan takes it from the constraint ('manualFlags').
--- One on a flag the package does not declare is not checked here, nor is
--- one on a package the plan takes installed, which has no lock entry.
+-- One on a flag the package does not declare is not checked here. A
+-- package the plan takes installed has no lock entry, and is checked once
+-- the plan is made ('unmetByInstalled').
 unmetConstraints :: [LabeledPackageConstraint] -> [PackageIdentifier] -> Lock -> [String]
 unmetConstraints constraints workspace lock =
     nub
@@ -275,7 +281,7 @@ unmetConstraints constraints workspace lock =
     unmet name prop pid flags = case prop of
         PackagePropertyVersion range
             | pkgVersion pid `withinRange` range -> []
-            | otherwise -> [constrains name (prettyShow range) ++ renderNamespace MainPlan ++ " has " ++ prettyShow pid]
+            | otherwise -> [constrains name (prettyShow range) ++ mainHas pid]
         PackagePropertyFlags asked ->
             [ constrains name (showFlagAssignment (mkFlagAssignment [(f, b)]))
                 ++ prettyShow pid
@@ -290,8 +296,70 @@ unmetConstraints constraints workspace lock =
         PackagePropertySource -> []
         PackagePropertyStanzas _ -> []
 
-    constrains name what = "the project constrains " ++ prettyShow name ++ " " ++ what ++ ", and "
-    fromSource name pid = constrains name "installed" ++ renderNamespace MainPlan ++ " has " ++ prettyShow pid ++ " from source"
+    fromSource name pid = constrains name "installed" ++ mainHas pid ++ " from source"
+
+-- | The constraints of the project that a package the main plan takes
+-- installed with the compiler does not meet, one line each (@DESIGN.md@
+-- §5), given those packages.
+--
+-- A constraint is read as the solver reads it, as 'unmetConstraints' does
+-- for the lock's packages. To the solver a range on a name limits the
+-- installed package as it does a release, and @source@ rules the
+-- installed package out; so an installed package fails to meet a
+-- constraint by a version outside the range, or by being installed at
+-- all. It has no flags to compare.
+unmetByInstalled :: [LabeledPackageConstraint] -> [PackageIdentifier] -> [String]
+unmetByInstalled constraints installedIds =
+    nub
+        [ line
+        | LabeledPackageConstraint (PackageConstraint scope prop) _ <- constraints
+        , let name = scopeToPackageName scope
+        , pid <- installedIds
+        , pkgName pid == name
+        , line <- unmet name prop pid
+        ]
+  where
+    unmet name prop pid = case prop of
+        PackagePropertyVersion range
+            | pkgVersion pid `withinRange` range -> []
+            | otherwise -> [constrains name (prettyShow range) ++ mainHas pid ++ installedWithCompiler]
+        PackagePropertySource -> [constrains name "source" ++ mainHas pid ++ installedWithCompiler]
+        PackagePropertyInstalled -> []
+        PackagePropertyInstalledSpecificUnitId _ -> []
+        PackagePropertyFlags _ -> []
+        PackagePropertyStanzas _ -> []
+    installedWithCompiler = ", installed with the compiler"
+
+-- | How a line about a constraint starts, and how it names what the main
+-- plan has.
+constrains :: PackageName -> String -> String
+constrains name what = "the project constrains " ++ prettyShow name ++ " " ++ what ++ ", and "
+
+mainHas :: PackageIdentifier -> String
+mainHas pid = renderNamespace MainPlan ++ " has " ++ prettyShow pid
+
+-- | The packages installed with the compiler that the main plan uses, by
+-- name and version, sorted: those a package of the main plan depends on,
+-- and those they depend on in turn. What a package's Setup depends on is
+-- in the Setup's namespace, and a tool is always built.
+installedInMain :: SolverInstallPlan -> Namespaces -> [PackageIdentifier]
+installedInMain plan reached =
+    Set.toList (Set.fromList [IPI.sourcePackageId (instSolverPkgIPI p) | p <- Map.elems (go Map.empty direct)])
+  where
+    packages = SolverInstallPlan.toList plan
+    units = Map.fromList [(IPI.installedUnitId (instSolverPkgIPI p), p) | PreExisting p <- packages]
+    direct =
+        [ uid
+        | Configured p <- packages
+        , MainPlan `Set.member` Map.findWithDefault Set.empty (packageId (solverPkgSource p)) reached
+        , PreExistingId _ uid <- CD.nonSetupDeps (solverPkgLibDeps p)
+        ]
+    go seen [] = seen
+    go seen (uid : rest) = case Map.lookup uid units of
+        Just p
+            | Map.notMember uid seen ->
+                go (Map.insert uid p seen) ([d | PreExistingId _ d <- concatMap snd (CD.toList (instSolverPkgLibDeps p))] ++ rest)
+        _ -> go seen rest
 
 -- | The manual flags of a package, as the project sets them: each one the
 -- package declares, at the value the constraints give it, or at its

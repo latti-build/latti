@@ -7,9 +7,11 @@
 -- shows up here. Then the lines that report how a lock changed. Then the
 -- pin check of a package from the index, against each kind of lock entry.
 -- Then the constraints of a project that a lock does not meet, one case
--- per kind of constraint and per reason one is not checked. Last, a
--- manual flag set through a constraint, over a toy index: what the solver
--- resolves ("Latti.Solve") and the plan made of it and of a lock.
+-- per kind of constraint and per reason one is not checked, and the same
+-- for the packages a plan made from a lock takes installed with the
+-- compiler, which have no lock entry. Last, a manual flag set through a
+-- constraint, over a toy index: what the solver resolves ("Latti.Solve")
+-- and the plan made of it and of a lock.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -25,9 +27,11 @@ import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
 import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
 import Distribution.Client.Types.RepoName (RepoName (..))
 import Distribution.Compiler (AbiTag (NoAbiTag), CompilerId, CompilerInfo, unknownCompilerInfo)
+import Distribution.InstalledPackageInfo qualified as IPI
 import Distribution.Package (packageId)
 import Distribution.Parsec (Parsec, simpleParsec)
 import Distribution.Pretty (prettyShow)
+import Distribution.Simple.PackageIndex qualified as SI
 import Distribution.Solver.Types.ComponentDeps qualified as CD
 import Distribution.Solver.Types.ConstraintSource (ConstraintSource (..))
 import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
@@ -40,9 +44,10 @@ import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.System (Platform)
 import Distribution.Types.Flag (FlagAssignment, showFlagAssignment)
 import Distribution.Types.PackageId (PackageIdentifier)
+import Distribution.Types.UnitId (mkUnitId)
 import Latti.DerivedIndex (StoredLookup (..))
 import Latti.Lock
-import Latti.LockedPlan (Choice (..), LockProblem (..), Resolution (..), checkPin, planFromLock, planFromResolution, unmetConstraints)
+import Latti.LockedPlan (Choice (..), LockProblem (..), Resolution (..), checkPin, planFromLock, planFromResolution, unmetByInstalled, unmetConstraints)
 import Latti.Locking (lockChanges)
 import Latti.Logger (nullLogger)
 import Latti.Namespace (Namespace (..), parseNamespace, renderNamespace)
@@ -52,7 +57,7 @@ import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases ++ manualFlagCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases ++ installedCases ++ manualFlagCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -425,7 +430,8 @@ constraintCases =
     , check "constraint: source, of a package locked from source" [] (unmet [constraint "text" PackagePropertySource])
     , -- A constraint applies to the main plan, as the solver reads it.
       check "constraint: a package of another namespace" [] (unmet [version "happy" "<2"])
-    , -- A package installed with the compiler has no lock entry.
+    , -- A package installed with the compiler has no lock entry: it is
+      -- checked against the plan ('installedCases').
       check "constraint: a package the lock does not have" [] (unmet [version "containers" "<0.6"])
     , -- A workspace package's version is its .cabal file's, not the lock's.
       check
@@ -446,6 +452,89 @@ constraintCases =
     constraint name prop = LabeledPackageConstraint (PackageConstraint (scopeToplevel (parse name)) prop) ConstraintSourceUserTarget
     version name range = constraint name (PackagePropertyVersion (parse range))
     flags name assignment = constraint name (PackagePropertyFlags (parse assignment))
+
+-------------------------------------------------------------------------------
+-- Constraints and installed packages
+-------------------------------------------------------------------------------
+
+-- | The constraints of a project against the packages its plan takes
+-- installed with the compiler, which a lock has no entry for
+-- (@DESIGN.md@ §5). The workspace package @app@ is a Custom package: its
+-- library needs @inst@ and its Setup needs @setup-lib@. Installed are
+-- @inst-2.0@, which needs @deep-1.0@; @setup-lib-1.0@; and @spare-1.0@,
+-- which nothing needs. The lock has @app@ alone.
+--
+-- A constraint is for the main plan, so one that @inst@ or @deep@ does
+-- not meet is a mismatch, and one on the Setup's package, or on a package
+-- the plan does not use, is none.
+installedCases :: [IO Bool]
+installedCases =
+    [ check "installed: no constraint" planned (planWith [])
+    , check "installed: a version the plan's package has" planned (planWith [version "inst" ">=2"])
+    , check
+        "installed: a version the plan's package does not have"
+        (Left ["the project constrains inst <2, and main has inst-2.0, installed with the compiler"])
+        (planWith [version "inst" "<2"])
+    , check
+        "installed: a version a package the plan's package needs does not have"
+        (Left ["the project constrains deep <1, and main has deep-1.0, installed with the compiler"])
+        (planWith [version "deep" "<1"])
+    , check "installed: a package of the Setup alone" planned (planWith [version "setup-lib" "<1"])
+    , check "installed: a package the plan does not use" planned (planWith [version "spare" "<1"])
+    , check
+        "installed: every one that is not met, once"
+        ( Left
+            [ "the project constrains deep <1, and main has deep-1.0, installed with the compiler"
+            , "the project constrains inst <2, and main has inst-2.0, installed with the compiler"
+            ]
+        )
+        (planWith [version "deep" "<1", version "inst" "<2", version "spare" "<1", version "deep" "<1"])
+    , -- Each kind of constraint, against the packages a plan uses.
+      check
+        "installed: source, of a package the plan takes installed"
+        ["the project constrains inst source, and main has inst-2.0, installed with the compiler"]
+        (unmetByInstalled [constraint "inst" PackagePropertySource] used)
+    , check "installed: installed, of a package the plan takes installed" [] (unmetByInstalled [constraint "inst" PackagePropertyInstalled] used)
+    , -- An installed package has no flags to compare.
+      check "installed: a flag" [] (unmetByInstalled [constraint "inst" (PackagePropertyFlags (parse "+fast"))] used)
+    , check
+        "installed: a name the plan has at two versions"
+        ["the project constrains deep <1.5, and main has deep-2.0, installed with the compiler"]
+        (unmetByInstalled [version "deep" "<1.5"] (parse "deep-2.0" : used))
+    ]
+  where
+    used = [parse "deep-1.0", parse "inst-2.0"]
+    planned = Right ["app-0.1 -> inst-2.0 (installed) setup-lib-1.0 (installed)"]
+    planWith constraints = shape (planFromLock toyPlatform toyCompiler installed sources roots constraints lock)
+    lock =
+        Lock
+            { lockCompiler = toyCompilerId
+            , lockPlatforms = [toyPlatform]
+            , lockIndexState = NoTimestamp
+            , lockPackages = Map.singleton (parse "app-0.1") (inMain (SourcePath ".") mempty)
+            }
+    roots = [SpecificSourcePackage app]
+    sources = CI.fromList [app]
+    app =
+        toyPackage
+            (LocalUnpackedPackage ".")
+            "app-0.1"
+            ["build-type: Custom", "custom-setup", "  setup-depends: setup-lib", "library", "  build-depends: inst"]
+    installed =
+        SI.fromList
+            [ unit "inst-2.0" ["deep-1.0"]
+            , unit "deep-1.0" []
+            , unit "setup-lib-1.0" []
+            , unit "spare-1.0" []
+            ]
+    unit pid deps =
+        IPI.emptyInstalledPackageInfo
+            { IPI.sourcePackageId = parse pid
+            , IPI.installedUnitId = mkUnitId (pid ++ "-unit")
+            , IPI.depends = [mkUnitId (dep ++ "-unit") | dep <- deps]
+            }
+    constraint name prop = LabeledPackageConstraint (PackageConstraint (scopeToplevel (parse name)) prop) ConstraintSourceUserTarget
+    version name range = constraint name (PackagePropertyVersion (parse range))
 
 -------------------------------------------------------------------------------
 -- Manual flags
@@ -591,7 +680,8 @@ resolved resolution =
     ]
 
 -- | A plan, a line for each package built: its id, its flags, and what it
--- depends on. Or each line that says why there is none.
+-- depends on, which is built too or is installed with the compiler. Or
+-- each line that says why there is none.
 shape :: Either [LockProblem] (SolverInstallPlan.SolverInstallPlan, a) -> Either [String] [String]
 shape (Left problems) = Left [m | Misfit m <- problems]
 shape (Right (plan, _)) =
@@ -599,8 +689,11 @@ shape (Right (plan, _)) =
         [ unwords (filter (not . null) [prettyShow (packageId p), showFlagAssignment (solverPkgFlags p), deps])
         | Configured p <- SolverInstallPlan.toList plan
         , let ids = sort (concatMap snd (CD.toList (solverPkgLibDeps p) ++ CD.toList (solverPkgExeDeps p)))
-              deps = if null ids then "" else "-> " ++ unwords [prettyShow pid | PlannedId pid <- ids]
+              deps = if null ids then "" else "-> " ++ unwords (map dependency ids)
         ]
+  where
+    dependency (PlannedId pid) = prettyShow pid
+    dependency (PreExistingId pid _) = prettyShow pid ++ " (installed)"
 
 check :: (Eq a, Show a) => String -> a -> a -> IO Bool
 check label expected actual

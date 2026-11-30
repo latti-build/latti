@@ -24,7 +24,11 @@ Then its project file gains a constraint the lock does not meet, on
 `latti lock` must move that package and no other. Last, a constraint
 sets a manual flag of `splitmix`, which the lock does not record: `latti
 plan` must show the flag and the option it gives the compiler, from the
-lock as it is, without solving, and with no lock.
+lock as it is, without solving, and with no lock. And a constraint rules
+out `containers` as the compiler has it installed, which the lock has no
+entry for: `build --locked` must refuse, naming the constraint and the
+installed package, and `latti lock` must add `containers` from source and
+move nothing that was locked.
 The export is checked in a second, fresh copy of each buildable project:
 `latti plan --format ninja` writes the build, `ninja` runs it (fetching
 the dependencies from Hackage itself), a second `ninja` has nothing to
