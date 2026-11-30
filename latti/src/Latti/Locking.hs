@@ -22,8 +22,7 @@
 -- The solver ("Latti.Solve") resolves for one platform, the one latti runs
 -- on, so a lock it writes declares that platform only, and a lock that
 -- does not cover the platform latti runs on does not fit the project.
--- Universal resolution across the declared platforms is M3's (TASK-29 of
--- the backlog).
+-- One lock for every declared platform is TASK-29 of the backlog.
 module Latti.Locking (
     LockUse (..),
     usedLock,

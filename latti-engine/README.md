@@ -10,8 +10,8 @@ Haskell values where an action's are files.
 
 In the prototype it runs `latti build`'s action graph (`Latti.Build`), in
 place of cabal-install's `Rebuild` monad, its file monitors and its
-two-level job control. It is the engine M0 then grows: it gains the
-content-addressed store of §9, and the compile node splits per module.
+two-level job control. It gains the content-addressed store of §9
+(`TASK-118`), and the compile node splits per module (`TASK-15`).
 
 ## What it is
 
