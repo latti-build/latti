@@ -690,10 +690,15 @@ cabal-install.
   closure's directories (TASK-112). The provider carrying the
   `.buildinfo`, with no run of the script while the graph is made, waits
   for how the actions take the file (TASK-136).
-- **Resolution is for the host platform only** (§5). The solver resolves
-  for the platform latti runs on, and the lock declares that one
-  platform. Replaced by one lock for every declared platform
-  (`TASK-29`), with buildability on each as a constraint (`TASK-123`).
+- **Resolution is for the host platform only** (§4, §5). latti does not
+  read the project file's `platforms:`, which it refuses like any field
+  it does not read (`TASK-155`), so a project has no declared
+  platforms. The solver resolves for the platform latti runs on, and
+  the lock declares that one platform; on a platform the lock's header
+  does not list, latti solves around the lock, where the design refuses
+  a platform the project does not declare (`TASK-156`). Replaced by one
+  lock for every declared platform (`TASK-29`), with buildability on
+  each as a constraint (`TASK-123`).
 - **A dependency on a public sublibrary is a dependency on its package**
   (§2, §5). The solver does not model public sublibraries, so it may
   choose a release that lacks the one asked for. Replaced by resolution

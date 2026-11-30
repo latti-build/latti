@@ -38,6 +38,11 @@ code and the website refer to them.
 - **Configured unit**: a unit with its flag assignment, toolchain, target
   platform and the options its profile gives it (§8). A node of the target
   graph.
+- **Platform**: an architecture and an operating system, what `arch()`
+  and `os()` read in a `.cabal` file, written `ARCH-OS` in Cabal's
+  spelling (`x86_64-linux`). The compiler is not part of it.
+  **Declared platforms**: the platforms a project is locked for: its
+  `platforms:` field (§4), or the default set (§5).
 - **Workspace package**: a package listed in the project's `packages:` field
   (§4). Its components are the top-level targets. Everything else the build
   needs is a **dependency**. Whether a by-name or repository entry in
@@ -693,8 +698,16 @@ The fields:
   benchmarks are never built (§6), and they do not match target patterns.
   Cabal's `optional-packages` field is not read. The shadowing holds in
   every namespace (§5).
-- A field narrowing the platforms the lock covers (§5): undecided
-  (TASK-28).
+- **`platforms:`** declares the platforms the project is locked for
+  (§5), given once. An entry is `ARCH-OS`, each part the one name Cabal
+  prints for it and the lock's header writes: `x86_64-linux`,
+  `aarch64-osx`, `x86_64-windows`. Entries are separated by whitespace
+  or commas. The field states the whole set: it may be narrower than
+  the default (§5) or name a platform outside it. An empty value, a
+  repeated entry and a part that is not Cabal's name for an
+  architecture or an operating system are errors; for an alias
+  (`arm64`, `darwin`, `macos`) the error names the spelling
+  (`aarch64`, `osx`).
 - Snapshots are sets of packages, not dependencies, so they do not
   belong in `dependencies:`. Naming a snapshot as a package source needs
   its own field, which is undecided (TASK-25).
@@ -704,6 +717,22 @@ per-package `flags` and `ghc-options`, `cabal.project.freeze` and
 `cabal.project.local`, and the special reading of a Stackage
 `cabal.config` import. Any of these may return as the field set grows,
 with semantics decided then.
+
+*Rejected for `platforms:`:*
+
+- *Conditions or markers (`os(linux) && arch(x86_64)`), wildcards, or
+  an operating system alone,* as uv's `environments` takes markers. A
+  platform has two parts, so a list of pairs says all that they could,
+  in the spelling the lock's header has.
+- *Negation (`!windows`):* the set would be relative to the default,
+  and move when the default does.
+- *Aliases (`darwin`, `arm64`):* a platform then has several spellings
+  in project files and one in the lock. Refusing them can be relaxed.
+- *Any name taken as a platform,* as Cabal's parser takes a name it
+  does not know for an operating system or an architecture of its own:
+  a misspelt entry would declare a platform no machine is.
+- *The names `environments:`, uv's, and `targets:`:* an environment is
+  a view over the store, and a target is a component (Vocabulary).
 
 ## 5. Dependency resolution and the lock file
 
@@ -878,7 +907,8 @@ One resolution covers every declared platform. The design is chosen to
 be cheap to revisit; what would reopen each part is in the table below.
 The solver resolves for one platform at a time; universal resolution
 passes the declared platforms to the same reduction, and the lock's
-`platforms` header declares them, which planning from the lock checks.
+`platforms` header records them, which planning from the lock checks
+against the project's.
 
 - **One resolution covers every declared platform:** within a namespace,
   one version per package, one assignment of automatic flags, one compiler
@@ -887,16 +917,48 @@ passes the declared platforms to the same reduction, and the lock's
   version that is not buildable on a declared platform is rejected like a
   version whose bounds do not fit, so a dependency on `unix` fails at lock
   time, naming the package and the platform, rather than at build time on
-  a Windows machine.
+  a Windows machine. `latti lock` then writes nothing, and the error
+  says that `platforms:` (§4) narrows the set. A component of a
+  workspace package that is not buildable on a declared platform is
+  not a target there, and asks nothing of the resolution for it.
 - **No forking.** Where platforms ask for incompatible versions, resolution
   fails with an error naming the conditional. uv forks the resolution on
   disjoint environment markers; Hackage gives no reason to (evidence
   below).
-- **Declared platforms** default to Linux, macOS and Windows on x86_64
-  and AArch64, and a project-file field narrows the set, as uv's
-  `environments` does. The default and the field are undecided, and are
-  settled together (TASK-28): with the default set and no field, a
-  project that reaches `unix` unconditionally could not lock.
+- **Declared platforms.** A platform is an architecture and an operating
+  system: what `arch()` and `os()` read, the target platform of a
+  configured unit (§8). The compiler is not part of it, since the lock
+  has one, and neither is anything a `.cabal` file cannot test (the C
+  library, the version of the operating system). The declared platforms
+  are the project file's `platforms:` (§4), or by default Linux, macOS
+  and Windows on x86_64 and AArch64: `aarch64-linux`, `aarch64-osx`,
+  `aarch64-windows`, `x86_64-linux`, `x86_64-osx`, `x86_64-windows`.
+  The default does not depend on the machine, so a project file gives
+  the same lock whoever writes it, and Windows (§14) is covered unless
+  the project says otherwise. A project that reaches `unix`
+  unconditionally does not lock with the default, and declares the
+  platforms it supports. The lock's `platforms` header is the declared
+  set, sorted by spelling, and a lock whose header is another set does
+  not fit (`latti.lock`, below).
+- **Only a declared platform is planned for.** On any other, every
+  planning command fails before it solves, with or without a lock,
+  naming the platform, the declared platforms and the `platforms:`
+  field. No flag overrides it: the project file is where a platform is
+  added.
+
+*Rejected:*
+
+- *The platform `latti` runs on as the default.* The committed lock
+  then depends on who ran `latti lock`, which is cabal's freeze file: a
+  lock written on macOS does not cover the Linux machine that checks it
+  with `--locked`.
+- *The operating system `latti` runs on, on both architectures, as the
+  default:* the same defect between operating systems, which is where
+  teams differ.
+- *Dropping a platform that does not resolve, with a warning:* a new
+  release of a dependency would take Windows out of a lock in silence.
+- *Resolving for a platform that is not declared, without writing the
+  lock:* a build that no lock describes.
 
 **Evidence.** `platform-forks` (an executable in
 `cabal-parsing-description`) evaluates each library's conditionals on every
@@ -926,6 +988,14 @@ on GHC 9.12.4.
   platforms once dependencies are followed; about 690 build on Linux but
   not on Windows, almost all through an unconditional dependency on
   `unix`.
+- Per platform, index of 2026-11-09 (18,119 libraries at their latest
+  version), once dependencies are followed: 17,800 build on
+  `x86_64-linux`, 17,802 on `x86_64-osx` and 17,096 on
+  `x86_64-windows`, where 754 reach `unix` with their default flags;
+  AArch64 has 15 fewer under each operating system. 17,050 build on
+  all six and 783 on some of them only. So what the default set costs
+  is Windows, and AArch64 costs under Windows what it costs under
+  Linux and macOS.
 - Across GHC 9.4 to 9.12 on Linux: 8 forks at latest versions (33 over all
   versions, 10 packages). Three fork on `ghc` itself, which the compiler
   fixes; the rest (`changeset`, `darcs`, `gf`, `splint`,
@@ -1030,8 +1100,8 @@ cargo and uv do. Planning from the lock names each mismatch (a dependency
 with no locked or installed package; a constraint of the project that a
 locked package's version or flags do not meet, or that a package the
 main plan takes installed does not meet; an automatic flag with no
-value; another compiler; a platform the lock does not cover), and the
-solver then
+value; another compiler; a `platforms` header that is not the declared
+platforms), and the solver then
 runs with every locked package *held*: allowed only its locked version,
 from source, with its locked automatic flags. When it finds no plan, the
 held packages in its conflict set are released and it runs again, until
