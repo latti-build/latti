@@ -10,7 +10,11 @@
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
 -- @latti lock@ must solve around the lock, moving only what it has to.
 -- Then the project file gains a constraint the lock does not meet, on a
--- version and on a flag, with the same two checks. The
+-- version and on a flag, with the same two checks. @relax@ is never built:
+-- each of its bounds has no solution until @allow-newer:@ or
+-- @allow-older:@ relaxes it, the workspace package's own bound in each
+-- form of the field and a dependency's bound, and the lock so made is
+-- refused by @--locked@ once the field is gone. The
 -- scratch cache keeps its package
 -- cache between runs: the first run downloads the Hackage index with
 -- @latti update@, later runs only update it.
@@ -56,8 +60,10 @@ data Step
       ColdLock
     | -- | Replace the one occurrence of a text in a project file.
       Edit FilePath String String
-    | -- | Write a new file of the project.
+    | -- | Write a file of the project, new or not.
       Write FilePath String
+    | -- | Remove a file of the project, if it is there.
+      Remove FilePath
     | -- | Set the @index-state:@ of @latti.lock@, as a hand-edited lock would.
       SetIndexState String
     | -- | Run @latti@ with these arguments; it must exit successfully, and
@@ -276,7 +282,57 @@ projects =
             ["Building"]
         , Fails ["plan"] ["custom-no-setup-0.1 (build-type: Custom)"] ["\"install-plan\""]
         ]
+    , Project "relax" relaxSteps
     ]
+
+-- | @allow-newer:@ and @allow-older:@ (DESIGN.md §4), by locking alone.
+--
+-- The workspace package's own bound on @split@ admits no release: @^>=99@
+-- is above every one and @^>=0.0.1@ below. Each form of the field must
+-- give a resolution, solved afresh; the lock is then accepted by
+-- @--locked@, and refused once the field is gone, naming the bound.
+--
+-- Then a dependency's bound. @split-0.2.3.4@ needs @base <4.17@, which
+-- @allow-newer:@ drops. @boxes-0.1.3@ needs @base <4.8@ and @split >=0.2@,
+-- and the package asks for @split-0.1.2.3@: with the first bound dropped
+-- there is still no resolution, until @allow-older:@ drops the second.
+relaxSteps :: [Step]
+relaxSteps =
+    Fails ["lock"] ["depends on split ^>=99"] ["latti.lock created"]
+        : ownBound "allow-older" "split ^>=99"
+        ++ [Edit "relax.cabal" "split ^>=99" "split ^>=0.0.1"]
+        ++ ownBound "allow-newer" "split ^>=0.0.1"
+        ++ [ Edit "relax.cabal" "split ^>=0.0.1" "split ==0.2.3.4"
+           , Remove "latti.lock"
+           , Fails ["lock"] ["depends on base <4.17"] ["latti.lock created"]
+           , Write "cabal.project" "packages: .\nallow-newer: split:base\n"
+           , Succeeds ["lock"] ["latti.lock created"] []
+           , ColdLock
+           , Edit "relax.cabal" "split ==0.2.3.4" "split ==0.1.2.3, boxes ==0.1.3"
+           , Write "cabal.project" "packages: .\nallow-newer: boxes:base\n"
+           , Remove "latti.lock"
+           , Fails ["lock"] ["depends on split >=0.2 && <0.3"] ["latti.lock created"]
+           , Write "cabal.project" "packages: .\nallow-newer: boxes:base\nallow-older: boxes:split\n"
+           , Succeeds ["lock"] ["latti.lock created"] []
+           , ColdLock
+           ]
+  where
+    -- The package's own bound, under each form of the field.
+    ownBound field bound =
+        concat
+            [ [ Write "cabal.project" ("packages: .\n" ++ field ++ ": " ++ form ++ "\n")
+              , Remove "latti.lock"
+              , Succeeds ["lock"] ["latti.lock created"] []
+              ]
+            | form <- ["all", "split", "relax:split", "*:split", "relax:^split"]
+            ]
+            ++ [ ColdLock
+               , Write "cabal.project" "packages: .\n"
+               , Fails
+                    ["lock", "--locked"]
+                    ["latti.lock does not fit the project:", "relax:lib needs " ++ bound]
+                    ["Resolving dependencies"]
+               ]
 
 main :: IO ()
 main = do
@@ -369,6 +425,9 @@ runStep latti cache dir step = case step of
     Write file text -> do
         writeFile (dir </> file) text
         report ("write " ++ file) True ""
+    Remove file -> do
+        removePathForcibly (dir </> file)
+        report ("remove " ++ file) True ""
     SetIndexState ts -> do
         let path = dir </> "latti.lock"
             set line

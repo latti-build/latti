@@ -258,7 +258,15 @@ newEnv world = do
             , envReads = (,,) <$> (Map.size <$> readIORef memo) <*> storedServed (wStored world) <*> readIORef repeats
             }
   where
-    locals = Map.fromList [(packageName p, p) | SpecificSourcePackage p <- wRoots world]
+    -- A workspace package at a path, as the source index has it: with its
+    -- bounds relaxed as the project asks (@allow-newer:@, @allow-older:@),
+    -- like every release there. The specifier holds it as its .cabal
+    -- file was read.
+    locals =
+        Map.fromList
+            [ (packageName p, fromMaybe p (CI.lookupPackageId (wSources world) (packageId p)))
+            | SpecificSourcePackage p <- wRoots world
+            ]
 
     stanzas name = if Map.member name locals then allStanzas else noStanzas
 

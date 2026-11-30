@@ -1,0 +1,12 @@
+cabal-version: 2.4
+name: relax
+version: 0.1
+build-type: Simple
+
+-- Never built: every step locks. The bound on split has no solution
+-- until a field of the project file relaxes it.
+library
+  exposed-modules: Relax
+  hs-source-dirs: src
+  build-depends: base, split ^>=99
+  default-language: Haskell2010

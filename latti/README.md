@@ -696,11 +696,6 @@ cabal-install.
 - **`packages:` takes paths and `hackage:NAME[@VERSION]` only** (§4, §5).
   A tarball URL and a git repository are refused as unknown schemes.
   Replaced by `TASK-39` and `TASK-125`.
-- **`allow-newer:` and `allow-older:` relax the index's releases only**
-  (§4). A workspace package's own bounds stay as written, where
-  cabal-install relaxes them too: the solver reads a workspace package
-  from the specifiers as given, not from the relaxed source index. A
-  bug (TASK-117).
 - **A constraint on a manual flag is not applied** (§4). `constraints:
   PKG +FLAG` sets an automatic flag and is checked against a lock, but a
   manual flag stays at its default in the plan, with no message, and so
@@ -1353,7 +1348,10 @@ only, for a version and for an automatic flag; the `lock` suite pins
 the line for each kind of constraint a lock does not meet, and checks
 that the pin check passes a package that left the workspace. A
 constraint is checked against the packages the lock has, so one that a
-package installed with the compiler does not meet is not seen. That
+package installed with the compiler does not meet is not seen. Of
+`allow-newer:` and `allow-older:`, `latti-projects` locks `relax` under
+each form of each field for a workspace package's own bound, and under
+each field for a dependency's. That
 requiring a newer `splitmix` releases `splitmix` alone, and keeps
 `random` at its locked version although a newer one is in the index, is
 in no suite.
