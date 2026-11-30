@@ -20,6 +20,16 @@
   (major1) == 4 && (major2) <  21 || \
   (major1) == 4 && (major2) == 21 && (minor) <= 0)
 #endif /* MIN_VERSION_base */
+/* package binary-0.8.9.3 */
+#ifndef VERSION_binary
+#define VERSION_binary "0.8.9.3"
+#endif /* VERSION_binary */
+#ifndef MIN_VERSION_binary
+#define MIN_VERSION_binary(major1,major2,minor) (\
+  (major1) <  0 || \
+  (major1) == 0 && (major2) <  8 || \
+  (major1) == 0 && (major2) == 8 && (minor) <= 9)
+#endif /* MIN_VERSION_binary */
 /* package bytestring-0.12.2.0 */
 #ifndef VERSION_bytestring
 #define VERSION_bytestring "0.12.2.0"
@@ -113,10 +123,10 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_PACKAGE_KEY
-#define CURRENT_PACKAGE_KEY "latti-package-0.1.0.0-f169f70dc74a9280"
+#define CURRENT_PACKAGE_KEY "latti-package-0.1.0.0-2439003d492b0b45"
 #endif /* CURRENT_packageKey */
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-package-0.1.0.0-f169f70dc74a9280"
+#define CURRENT_COMPONENT_ID "latti-package-0.1.0.0-2439003d492b0b45"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

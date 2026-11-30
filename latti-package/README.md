@@ -20,7 +20,10 @@ component's kind `a` (`LibraryFields`, `ExecutableFields`,
 `BuildFields` every component has. A common stanza and a `.buildinfo`
 have build fields only. Configuring a component joins the blocks that
 hold into one `Component a`. The model has no positions and no
-warnings.
+warnings. A `Package` has a serialised form, its `Binary` instance,
+which `latti` keeps a workspace package's model in between runs
+(`DESIGN.md` §11): the generic form of this version of the model, for
+a cache, and no format to exchange.
 
 Reading a file and configuring a component report everything wrong,
 not only the first thing, with `Validation`: an `Either` that

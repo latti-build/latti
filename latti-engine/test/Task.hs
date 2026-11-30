@@ -26,6 +26,10 @@
 -- computes and for the caller; a task without a codec is computed in
 -- every session, and so is one that needs it; and a file whose stamp
 -- stands is not read to be digested.
+--
+-- And the database as a file ('onDisk'): what is written is read back,
+-- a file that is not there is an empty database, and a file that is no
+-- database, or is one of another format, is refused.
 module Main (main) where
 
 import Codec.Serialise (deserialise, serialise)
@@ -42,6 +46,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Traversable (for)
+import Data.Word (Word32)
 import Latti.Engine.Digest (Digest, hashString)
 import Latti.Engine.Task
 import System.Directory.OsPath (createDirectory, getModificationTime, getTemporaryDirectory, removeDirectoryRecursive, setModificationTime)
@@ -192,7 +197,7 @@ main = do
     file "two/b.pkg" "b"
     file "note" "four"
     file "extra" "x"
-    results <- sequence [values root, shared root, failures root, cancelled, kept root]
+    results <- sequence [values root, shared root, failures root, cancelled, kept root, onDisk root]
     removeDirectoryRecursive root
     let failed = length (filter not results)
     unless (failed == 0) $ do
@@ -422,4 +427,32 @@ kept root = do
         , ("a file and a directory that appear are seen: " ++ show computed5, computed5 == names ["package missing", "present", "workspace"])
         , ("their values", present5 && Map.lookup "missing" workspace5 == Just (Right "the third"))
         , ("a file whose stamp stands is not read: " ++ show (computed6, reads6), Set.null computed6 && Map.null reads6 && report6 == "even x")
+        ]
+
+-- | The database as a file.
+onDisk :: OsPath -> IO Bool
+onDisk root = do
+    readCounts <- newIORef Map.empty
+    session <- newSession (tasks root readCounts)
+    _ <- fetch session Workspace
+    db <- sessionDatabase session
+    let path = root </> unsafeEncodeUtf "database"
+    missing <- loadTaskDatabase path
+    saveTaskDatabase path db
+    back <- loadTaskDatabase path
+    -- Over the file that is there.
+    saveTaskDatabase path emptyTaskDatabase
+    over <- loadTaskDatabase path
+    File.writeFile' path (B8.pack "not a database")
+    garbage <- loadTaskDatabase path
+    File.writeFile path (serialise (0 :: Word32, db))
+    otherFormat <- loadTaskDatabase path
+    checkAll
+        "on disk"
+        [ ("the session kept something", db /= emptyTaskDatabase)
+        , ("no file is an empty database", missing == Right emptyTaskDatabase)
+        , ("what is written is read back", back == Right db)
+        , ("written over the file that is there", over == Right emptyTaskDatabase)
+        , ("a file that is no database is refused", either (const True) (const False) garbage)
+        , ("a database of another format is refused: " ++ either id (const "read") otherFormat, either (const True) (const False) otherFormat)
         ]

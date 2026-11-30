@@ -6,7 +6,11 @@
 -- solving, and a second run being "Up to date" shows the plan from the lock
 -- has the solver's unit ids. A module added to @with-split@'s library
 -- must reach its registration record, though the unit id does not hash
--- the modules. Then @with-split@ gains a dependency and a
+-- the modules. Planning keeps its session between runs, and its oracle is
+-- a plan made from nothing (DESIGN.md §8): after an edit to
+-- @with-split@'s @.cabal@ file and after one to its project file,
+-- @latti plan@ brought up to date must write the JSON and the Ninja
+-- build it writes with nothing kept. Then @with-split@ gains a dependency and a
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
 -- @latti lock@ must solve around the lock, moving only what it has to.
 -- Then the project file gains a constraint the lock does not meet, on a
@@ -36,13 +40,13 @@ module Main (main) where
 
 import Control.Monad (filterM, forM, unless)
 import Data.Char (isSpace)
-import Data.List (dropWhileEnd, isInfixOf, isPrefixOf)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf, sort)
 import Data.Maybe (listToMaybe)
 import System.Directory
 import System.Environment (getArgs, getEnvironment)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
-import System.FilePath (takeFileName, (<.>), (</>))
-import System.IO (hFlush, hPutStrLn, stderr, stdout)
+import System.FilePath (makeRelative, takeDirectory, takeFileName, (<.>), (</>))
+import System.IO (IOMode (ReadMode), hFlush, hGetContents, hPutStrLn, stderr, stdout, withBinaryFile)
 import System.Process
 
 -- | One step of a project's check.
@@ -104,6 +108,17 @@ data Step
       -- --locked@ must succeed. Read-only directories stop nothing on
       -- Windows, where the step is weaker.
       BuildReadOnly
+    | -- | The oracle of planning (DESIGN.md §8, "The oracle is a plan made
+      -- from nothing"): replace the one occurrence of a text in a file
+      -- planning reads, and write @latti plan@ as JSON and as a Ninja
+      -- build twice, from what planning kept before the edit and with
+      -- nothing kept. The two must be the same, byte for byte: every
+      -- file written, and what @latti@ said. They must not be the plan
+      -- before the edit, which a planning that missed the edit would
+      -- write. A failure names the file edited, and the file is put
+      -- back. Without @--locked@: @latti plan@ never writes the lock, and
+      -- where the edit leaves it unfitting both runs solve around it.
+      PlanAfterEdit FilePath String String
 
 data Project = Project
     { projectName :: String
@@ -119,6 +134,14 @@ projects =
         , RunsAndPrints "with-split" "a b\n"
         , PlanJson ["\"edges\"", "\"rule\":\"ghc\"", "\"fetch\":\"http"]
         , PlanStable
+        , -- The plan brought up to date after an edit is the plan made
+          -- from nothing: for a workspace package's file, which gains an
+          -- option, and for the project file, which gains a package.
+          PlanAfterEdit "with-split.cabal" "  hs-source-dirs: src\n" "  hs-source-dirs: src\n  ghc-options: -Wunused-imports\n"
+        , Write "aside/aside.cabal" "cabal-version: 2.4\nname: aside\nversion: 0.1\n\nlibrary\n  exposed-modules: Aside\n  build-depends: base\n  default-language: Haskell2010\n"
+        , Write "aside/Aside.hs" "module Aside (aside) where\n\naside :: String\naside = \"aside\"\n"
+        , PlanAfterEdit "cabal.project" "packages: .\n" "packages: . aside\n"
+        , Remove "aside"
         , BuildReadOnly
         , Export [("with-split", "a b\n")]
         , Runs ["with-split"] ExitSuccess "a b\n"
@@ -466,6 +489,7 @@ runStep latti cache dir step = case step of
                 report ("edit " ++ file) True ""
             Nothing -> report ("edit " ++ file) False (show old ++ " not found")
     Write file text -> do
+        createDirectoryIfMissing True (takeDirectory (dir </> file))
         writeFile (dir </> file) text
         report ("write " ++ file) True ""
     Remove file -> do
@@ -519,6 +543,55 @@ runStep latti cache dir step = case step of
         (code, out) <- runLatti ["build", "--locked"]
         mapM_ (setWritable True) sources
         report "latti build --locked, with read-only sources" (code == ExitSuccess) out
+    PlanAfterEdit file old new -> do
+        let path = dir </> file
+            planning = dir </> ".latti" </> "cache" </> "planning"
+            -- Beside the project, so that no listing of it changes.
+            scratch = dir ++ "-plan"
+            saved = scratch </> "planning"
+            -- The plan in one form, after an action that sets what
+            -- planning kept: whether latti succeeded, and the plan as
+            -- text, which is what latti said and every file it wrote.
+            -- Each run writes to the same place, which a plan may name.
+            export prepare format = do
+                let out = scratch </> format
+                removePathForcibly out
+                () <- prepare
+                (code, said) <- runLatti ["plan", "--format", format, "-o", out]
+                written <- filesUnder out
+                return (code == ExitSuccess, (format, said ++ concat ["== " ++ name ++ "\n" ++ contents ++ "\n" | (name, contents) <- written]))
+            exports prepare = do
+                (oks, plans) <- unzip <$> mapM (export prepare) ["json", "ninja"]
+                return (and oks, plans)
+            what = "latti plan after an edit to " ++ file ++ " (brought up to date, it must be the plan made with nothing kept)"
+        removePathForcibly scratch
+        createDirectoryIfMissing True scratch
+        (okBefore, before) <- exports (return ())
+        kept <- doesFileExist planning
+        text <- readFile path
+        case length text `seq` breakOn old text of
+            _ | not okBefore -> report ("latti plan before an edit to " ++ file) False (concatMap snd before)
+            _ | not kept -> report what False ("planning kept nothing: there is no " ++ planning)
+            Nothing -> report ("edit " ++ file) False (show old ++ " not found")
+            Just (pre, post) -> do
+                copyFile planning saved
+                writeFile path (pre ++ new ++ drop (length old) post)
+                (okKept, upToDate) <- exports (copyFile saved planning)
+                (okNothing, fromNothing) <- exports (removePathForcibly planning)
+                writeFile path text
+                removePathForcibly scratch
+                let differences =
+                        [ "The " ++ format ++ " plan brought up to date after the edit to " ++ file ++ " is not the one made with nothing kept (<, then >):\n" ++ firstDifference a b
+                        | ((format, a), (_, b)) <- zip upToDate fromNothing
+                        , a /= b
+                        ]
+                    unmoved =
+                        [ "The " ++ format ++ " plan is the same before and after the edit to " ++ file ++ ", so the comparison shows nothing.\n"
+                        | ((format, a), (_, b)) <- zip before upToDate
+                        , a == b
+                        ]
+                    failed = [concatMap snd plans | (False, plans) <- [(okKept, upToDate), (okNothing, fromNothing)]]
+                report what (okKept && okNothing && null differences && null unmoved) (concat (take 1 failed ++ differences ++ unmoved))
     Export exes -> do
         ninja <- findExecutable "ninja"
         case ninja of
@@ -625,6 +698,17 @@ sourceTrees dir = do
         if isDir
             then (path :) . concat <$> (mapM (walk . (path </>)) =<< listDirectory path)
             else return [path]
+
+-- | Every file at or under a path, by its name below it and in the order
+-- of the names, with its contents, byte for character. None when there
+-- is nothing at the path.
+filesUnder :: FilePath -> IO [(FilePath, String)]
+filesUnder top = do
+    exists <- doesPathExist top
+    files <- if exists then sort <$> walkFiles top else return []
+    forM files $ \file -> do
+        contents <- withBinaryFile file ReadMode (\h -> hGetContents h >>= \s -> length s `seq` return s)
+        return (makeRelative top file, contents)
 
 -- | Every file under a directory.
 walkFiles :: FilePath -> IO [FilePath]

@@ -46,6 +46,10 @@
 --
 -- A trace names its keys, and a later session has to find them again, so
 -- 'Tasks' gives a key for a name as well as a name for a key.
+--
+-- The database is one file between runs ('loadTaskDatabase',
+-- 'saveTaskDatabase'), as the actions' is ("Latti.Engine.Trace"); the
+-- caller says where.
 module Latti.Engine.Task (
     -- * Needs
     Needs,
@@ -77,6 +81,8 @@ module Latti.Engine.Task (
     Codec (..),
     TaskDatabase,
     emptyTaskDatabase,
+    loadTaskDatabase,
+    saveTaskDatabase,
 
     -- * Running
     Session,
@@ -94,12 +100,13 @@ module Latti.Engine.Task (
     listDirectoryIfExists,
 ) where
 
-import Codec.Serialise (Serialise, serialise)
+import Codec.Serialise (Serialise, deserialiseOrFail, serialise)
 import Control.Concurrent.Async (Concurrently (..))
 import Control.Concurrent.MVar
 import Control.Concurrent.STM
 import Control.Exception
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as LBS
 import Data.Dynamic (Dynamic, fromDynamic, toDyn)
 import Data.Functor.Const (Const (..))
 import Data.List (sort)
@@ -108,10 +115,11 @@ import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Typeable (Typeable)
+import Data.Word (Word32)
 import GHC.Generics (Generic)
-import System.Directory.OsPath (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory.OsPath (doesDirectoryExist, doesFileExist, listDirectory, renameFile)
 import qualified System.File.OsPath as File
-import System.OsPath (OsPath)
+import System.OsPath (OsPath, unsafeEncodeUtf, (<.>))
 
 import Latti.Engine.Digest
 import Latti.Engine.Path (fromOsPath)
@@ -283,7 +291,7 @@ data TaskTrace = TaskTrace
     { traceRounds :: [[(KeyName, Digest)]]
     , traceValue :: Digest
     }
-    deriving (Generic, Serialise)
+    deriving (Eq, Generic, Serialise)
 
 -- | The digest of everything a task fetched: what its kept value is
 -- stored under, with its key.
@@ -293,16 +301,52 @@ inputsDigest rounds = hashDigests [hashDigests (hashString name : [d]) | (KeyNam
 -- | What planning keeps between sessions: the trace of every kept task,
 -- its value by the digest of what it fetched, and the cache of file
 -- digests. One trace and one value a key: a task whose needs go back to
--- an earlier combination is computed again.
+-- an earlier combination is computed again. Two databases are equal when
+-- a session started from either would do the same, so a session that
+-- left its database as it found it has nothing to write.
 data TaskDatabase = TaskDatabase
     { taskTraces :: Map KeyName TaskTrace
     , taskValues :: Map KeyName (Digest, BS.ByteString)
     , taskFiles :: FileCache
     }
-    deriving (Generic, Serialise)
+    deriving (Eq, Generic, Serialise)
 
 emptyTaskDatabase :: TaskDatabase
 emptyTaskDatabase = TaskDatabase Map.empty Map.empty Map.empty
+
+-- | Bumped when the encoding changes; a database of another format is
+-- dropped, which costs one planning from nothing.
+taskDatabaseFormat :: Word32
+taskDatabaseFormat = 1
+
+-- | Read the database. A missing file is an empty database; a file that
+-- does not decode, or decodes to another format, is 'Left', and the caller
+-- may go on with an empty one.
+loadTaskDatabase :: OsPath -> IO (Either String TaskDatabase)
+loadTaskDatabase path = do
+    exists <- doesFileExist path
+    if not exists
+        then return (Right emptyTaskDatabase)
+        else do
+            -- Strictly, so that the file is closed before 'saveTaskDatabase'
+            -- renames over it: the decoder does not ask for the end of the
+            -- file, and Windows cannot rename over an open one.
+            r <- try (LBS.fromStrict <$> File.readFile' path)
+            return $ case r of
+                Left (e :: IOException) -> Left (show e)
+                Right bytes -> case deserialiseOrFail bytes of
+                    Left err -> Left (show err)
+                    Right (format, db)
+                        | format == taskDatabaseFormat -> Right db
+                        | otherwise -> Left ("database format " ++ show (format :: Word32) ++ ", expected " ++ show taskDatabaseFormat)
+
+-- | Write the database, to a temporary name first and then over the old
+-- one, so that an interrupted write leaves the old database in place.
+saveTaskDatabase :: OsPath -> TaskDatabase -> IO ()
+saveTaskDatabase path db = do
+    let tmp = path <.> unsafeEncodeUtf "tmp"
+    File.writeFile tmp (serialise (taskDatabaseFormat, db))
+    renameFile tmp path
 
 -------------------------------------------------------------------------------
 -- Running

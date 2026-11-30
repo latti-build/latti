@@ -73,6 +73,7 @@ library
         Latti.PackageDescription
         Latti.Path
         Latti.Plan
+        Latti.Planning
         Latti.Plugin
         Latti.Process
         Latti.ProjectFile
@@ -453,6 +454,8 @@ test-suite workspace
       , filepath
       , latti
       , latti-engine
+      , latti-package
+      , latti-parsing
 
 -- The graph constructor of the analysis: one case per check it makes.
 test-suite graph

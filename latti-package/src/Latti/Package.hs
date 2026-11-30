@@ -1,3 +1,5 @@
+{-# LANGUAGE DeriveGeneric #-}
+
 -- | Lattice's package model (DESIGN.md §2): what a @.cabal@ file says, of
 -- the fields Lattice acts on, and nothing else.
 --
@@ -9,7 +11,10 @@
 -- has. Configuring a component takes the blocks whose guards hold and
 -- joins them.
 --
--- The model has no positions: it can be compared, hashed and stored.
+-- The model has no positions: it can be compared, hashed and stored. A
+-- 'Package' has a serialised form ('Binary'), what planning keeps of a
+-- file it has read (DESIGN.md §11); it is the form of this version of
+-- the model, for a cache, and no format to exchange.
 module Latti.Package
   ( -- * Names
     PackageName (..)
@@ -67,40 +72,42 @@ module Latti.Package
   , BuildInfo (..)
   ) where
 
+import Data.Binary (Binary)
 import Data.ByteString.Short (ShortByteString)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import GHC.Generics (Generic)
 
 newtype PackageName = PackageName ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | The name of a sublibrary, an executable, a test suite or a benchmark.
 newtype ComponentName = ComponentName ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A flag's name, in lower case: flags are named without regard to case.
 newtype FlagName = FlagName ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A module's name, dotted.
 newtype ModuleName = ModuleName ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A language, as @default-language@ names it: @Haskell2010@, @GHC2021@.
 newtype Language = Language ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A language extension as written, @NoCPP@ included. Lattice passes it
 -- to GHC as @-X@ and keeps no table of the ones GHC knows (DESIGN.md §2).
 newtype Extension = Extension ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A path below the package's directory, as its segments: none is
 -- empty, @.@ or @..@, so it is never absolute and never climbs out of
 -- the package. No segments is the package's directory itself. It carries
 -- no separator; a file may spell one with @/@ or @\\@.
 newtype PackagePath = PackagePath [ShortByteString]
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A file below a source directory, as @main-is@ names it: the number
 -- of @..@ it starts with, climbing out of the directory, and the segments
@@ -108,16 +115,16 @@ newtype PackagePath = PackagePath [ShortByteString]
 -- one of the component's source directories it is a path of the package,
 -- or climbs out of the package.
 data SourceFile = SourceFile Int [ShortByteString]
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A directory the C compiler or the linker searches: one of the
 -- package, or a directory of the system, absolute, as written. A system
 -- directory is not an input Lattice tracks (DESIGN.md §2).
 data SearchDir = PackageDir PackagePath | SystemDir ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 newtype Version = Version [Int]
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A version range, as written: @==1.2.*@ and @^>=1.2@ are not expanded,
 -- because @allow-newer:@ and @allow-older:@ relax a bound by its form
@@ -136,28 +143,28 @@ data VersionRange
     WithinVersion Version
   | UnionVersionRanges VersionRange VersionRange
   | IntersectVersionRanges VersionRange VersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | The @cabal-version@ a file declares, as the version of the
 -- specification it stands for: 1.0, 1.2, …, 1.24, 2.0, …. It is data, for
 -- Setup mode (DESIGN.md §3); nothing in the model is read by it.
 newtype SpecVersion = SpecVersion [Int]
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 data LibraryName = MainLibrary | SubLibrary ComponentName
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A dependency on libraries of a package. The set is never empty.
 data Dependency = Dependency PackageName VersionRange (Set LibraryName)
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A dependency on an executable of a package: a build tool.
 data ExeDependency = ExeDependency PackageName ComponentName VersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A dependency on a library @pkg-config@ knows, by its name there.
 data PkgconfigDependency = PkgconfigDependency ShortByteString PkgconfigVersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A range of @pkg-config@ versions, which are not numbers and dots
 -- only: a version is kept as its bytes.
@@ -170,19 +177,19 @@ data PkgconfigVersionRange
   | PcOrEarlierVersion ShortByteString
   | PcUnionVersionRanges PkgconfigVersionRange PkgconfigVersionRange
   | PcIntersectVersionRanges PkgconfigVersionRange PkgconfigVersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A program found on the search path, by its name, and the versions it
 -- may have: a legacy @build-tools@ entry that names none of the package's
 -- executables and no tool known to be the executable of a package. Nothing
 -- builds it; the build needs it where it is (DESIGN.md §8).
 data ProgramDependency = ProgramDependency ShortByteString VersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A library brought into scope with its modules renamed or hidden: the
 -- package, its library, the modules it provides and those it requires.
 data Mixin = Mixin PackageName LibraryName ModuleRenaming ModuleRenaming
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 data ModuleRenaming
   = -- | Every module, under its own name.
@@ -191,7 +198,7 @@ data ModuleRenaming
     ModuleRenaming [(ModuleName, ModuleName)]
   | -- | Every module but these.
     HidingRenaming [ModuleName]
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A condition of an @if@. An operating system and an architecture are
 -- named as cabal names them, in lower case, with its aliases resolved
@@ -206,7 +213,7 @@ data Condition
   | Arch ShortByteString
   | -- | A compiler, named like an operating system is, and its versions.
     Impl ShortByteString VersionRange
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | The conjunction of the conditions on a path, the outermost first.
 conjunction :: [Condition] -> Condition
@@ -215,7 +222,7 @@ conjunction cs = foldr1 And cs
 
 -- | A value that holds where its condition does.
 data Guarded a = Guarded Condition a
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Package = Package
   { packageName :: PackageName
@@ -263,7 +270,7 @@ data Package = Package
   -- ^ @package-url@.
   , packageCategory :: ShortByteString
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | A @license@ field as written, without the white space around it, and
 -- how cabal reads it, which the file's @cabal-version@ settles.
@@ -275,7 +282,7 @@ data License
   | -- | Before it: one of cabal's own names, with a version or none
     -- (@BSD3@, @GPL-2@), or a name cabal does not know.
     LegacyLicense ShortByteString
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | Every component, by its kind, with the build fields of its blocks:
 -- what a reader that takes every component alike reads. The fields of
@@ -311,14 +318,14 @@ mapBuildFields f pkg =
     block (Guarded c x) = Guarded c x{componentBuildFields = f (componentBuildFields x)}
 
 data BuildType = Simple | Configure | Custom | Hooks | Make
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 data FlagDeclaration = FlagDeclaration
   { flagName :: FlagName
   , flagDefault :: Bool
   , flagManual :: Bool
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | A block of a component: the fields of its kind and its build fields.
 -- A component as the file says it is a list of guarded blocks, in cabal's
@@ -330,7 +337,7 @@ data Component a = Component
   { componentFields :: a
   , componentBuildFields :: BuildFields
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 instance Semigroup a => Semigroup (Component a) where
   Component a x <> Component b y = Component (a <> b) (x <> y)
@@ -344,7 +351,7 @@ data ComponentKind
   | Executable ComponentName
   | TestSuite ComponentName
   | Benchmark ComponentName
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | The fields of a library. A common stanza and a @.buildinfo@ have
 -- none of them.
@@ -360,7 +367,7 @@ data LibraryFields = LibraryFields
   , reexportedModules :: [ModuleReexport]
   , signatures :: [ModuleName]
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | Joined as cabal joins them: the lists append, a sublibrary is public
 -- if a block says so, and a library is exposed unless one says otherwise.
@@ -382,7 +389,7 @@ newtype ExecutableFields = ExecutableFields
   { executableMainIs :: Maybe SourceFile
   -- ^ The file of its @Main@ module.
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | The later @main-is@ wins.
 instance Semigroup ExecutableFields where
@@ -400,7 +407,7 @@ data TestFields = TestFields
   -- ^ Where the interface is 'ExitcodeStdio': the file of its @Main@
   -- module.
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | The later @main-is@ wins, and so does the later interface, but for
 -- one cabal does not know after another.
@@ -422,7 +429,7 @@ later f a b = maybe (f a) Just (f b)
 
 -- | Whether a sublibrary may be depended on from other packages.
 data Visibility = Private | Public
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | How a test suite or a benchmark is run, as its @type@ says. Lattice
 -- runs @exitcode-stdio-1.0@ only (DESIGN.md §2).
@@ -435,12 +442,12 @@ data Interface
   | -- | A type cabal does not know for the component: its name, in lower
     -- case, and its version.
     OtherInterface ShortByteString Version
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | A module of a library's dependencies that the library exposes: from
 -- the package named, or from any, and under the second name.
 data ModuleReexport = ModuleReexport (Maybe PackageName) ModuleName ModuleName
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
 -- | The fields every component has that say how it is built, and all a
 -- common stanza and a @.buildinfo@ have.
@@ -505,7 +512,7 @@ data BuildFields = BuildFields
   , frameworks :: [ShortByteString]
   , extraFrameworkDirs :: [SearchDir]
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | What a Configure package's configure script writes,
 -- @<package>.buildinfo@ (DESIGN.md §3): build fields for the main library,
@@ -516,7 +523,7 @@ data BuildInfo = BuildInfo
   , buildInfoExecutables :: [(ComponentName, BuildFields)]
   -- ^ In the order of the file; an executable named twice has both.
   }
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | Blocks join as cabal joins them, field by field: options, libraries
 -- and some dependencies append; module, source and directory lists and
@@ -660,3 +667,40 @@ instance Monoid BuildFields where
       , frameworks = []
       , extraFrameworkDirs = []
       }
+
+-- The serialised form of a 'Package' and of everything it holds: each
+-- type's generic one, so that no field can be left out of it.
+instance Binary PackageName
+instance Binary ComponentName
+instance Binary FlagName
+instance Binary ModuleName
+instance Binary Language
+instance Binary Extension
+instance Binary PackagePath
+instance Binary SourceFile
+instance Binary SearchDir
+instance Binary Version
+instance Binary VersionRange
+instance Binary SpecVersion
+instance Binary LibraryName
+instance Binary Dependency
+instance Binary ExeDependency
+instance Binary PkgconfigDependency
+instance Binary PkgconfigVersionRange
+instance Binary ProgramDependency
+instance Binary Mixin
+instance Binary ModuleRenaming
+instance Binary Condition
+instance Binary Package
+instance Binary License
+instance Binary BuildType
+instance Binary FlagDeclaration
+instance Binary LibraryFields
+instance Binary ExecutableFields
+instance Binary TestFields
+instance Binary Visibility
+instance Binary Interface
+instance Binary ModuleReexport
+instance Binary BuildFields
+instance Binary a => Binary (Guarded a)
+instance Binary a => Binary (Component a)

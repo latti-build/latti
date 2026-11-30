@@ -113,7 +113,7 @@
 #endif /* MIN_TOOL_VERSION_runghc */
 
 #ifndef CURRENT_COMPONENT_ID
-#define CURRENT_COMPONENT_ID "latti-0.1.0.0-e-latti-a40e0ad89443bd34"
+#define CURRENT_COMPONENT_ID "latti-0.1.0.0-e-latti-d39a9d9c4cfad908"
 #endif /* CURRENT_COMPONENT_ID */
 #ifndef CURRENT_PACKAGE_VERSION
 #define CURRENT_PACKAGE_VERSION "0.1.0.0"

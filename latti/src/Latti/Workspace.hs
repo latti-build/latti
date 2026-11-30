@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 
@@ -7,11 +8,20 @@
 -- graph.
 --
 -- The stage is planning tasks ("Latti.Engine.Task"; DESIGN.md §11).
--- Nothing here reads a file but the two inputs, a file's contents and a
--- directory's entries; every other key is a pure function of the keys it
--- declares it needs. A value names a key in two places: the project
--- file names the packages, and a package's directory names its @.cabal@
--- file.
+-- Nothing here reads the world but the inputs: the project file, a
+-- file's contents, the @.cabal@ files of a directory, and the register
+-- that says which @latti@ is running. Every other key is a pure function
+-- of the keys it declares it needs. A value names a key in two places:
+-- the project file names the packages, and a package's directory names
+-- its @.cabal@ file.
+--
+-- Every task is kept between sessions: its value has a serialised form,
+-- so a session started from what an earlier one kept computes a task
+-- only when something it fetched changed. A task is the same task in
+-- every session, then, and nothing decides what it computes but its key
+-- and the keys it fetches. That is why the project file is an input with
+-- a fixed name and not a file named by its path, and why every task
+-- needs the running @latti@.
 --
 -- A path here is as the project file spells it: relative to the project
 -- root, or absolute, or climbing out of it (@../sibling@), so it is not a
@@ -27,15 +37,22 @@ module Latti.Workspace (
     workspaceTasks,
 ) where
 
+import Data.Binary (Binary (..), Get, Put)
+import Data.Binary.Get (runGetOrFail)
+import Data.Binary.Put (runPut)
 import Data.ByteString (ByteString)
+import qualified Data.ByteString.Lazy as LBS
 import Data.Either (partitionEithers)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Traversable (for)
+import GHC.Generics (Generic)
 import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.OsPath (OsPath)
 
+import Latti.Engine.Digest (hashDigests, hashString)
 import Latti.Engine.Task
-import Latti.Fields.Field (Name)
+import Latti.Fields.Field (Name (..))
 import Latti.Fields.Position (Position)
 import Latti.Package (Package)
 import Latti.Package.Read (workspacePackage)
@@ -50,6 +67,9 @@ data Workspace = Workspace
     , workspaceMembers :: [Member]
     -- ^ The packages @packages:@ gives by path, in its order.
     }
+    deriving (Generic)
+
+instance Binary Workspace
 
 -- | A workspace package at a path.
 data Member = Member
@@ -60,18 +80,37 @@ data Member = Member
     -- cabal's, or every error the model found in the file.
     }
 
+instance Binary Member where
+    put (Member dir cabalFile model) = put dir >> put cabalFile >> putModel model
+    get = Member <$> get <*> get <*> getModel
+
 data WorkspaceError
     = -- | The project file does not read: every error, in source order.
       BadProjectFile [ProjectFileError]
     | -- | Entries of @packages:@ that name no package: one message each,
       -- in the field's order.
       BadLocations [String]
+    deriving (Generic)
+
+instance Binary WorkspaceError
 
 data Key a where
+    -- | Register: the running @latti@ (DESIGN.md §11). It has no value to
+    -- compute with. Every task needs it, so that what one @latti@
+    -- computed, another computes again.
+    Latti :: Key ()
+    -- | Input: the project file's contents, if there is one. The name is
+    -- fixed and the invocation says which file it is, so that a trace
+    -- made over one project file does not stand over another.
+    ProjectFileContents :: Key (Maybe ByteString)
     -- | Input: a file's contents, if it exists.
     FileContents :: FilePath -> Key (Maybe ByteString)
-    -- | Input: a directory's entries, sorted, if it exists.
-    DirectoryEntries :: FilePath -> Key (Maybe [FilePath])
+    -- | Input: the names of the @.cabal@ files in a directory, sorted, if
+    -- the directory exists. Not its whole listing: an entry that comes or
+    -- goes beside them is no change to a package's location. The build
+    -- directory that @latti@ makes in the project root is such an entry,
+    -- and a first run would leave the second a changed listing.
+    CabalFiles :: FilePath -> Key (Maybe [FilePath])
     -- | The project file, if there is one.
     Project :: Key (Either [ProjectFileError] (Maybe ProjectFile))
     -- | Where the package of a @packages:@ entry is: its directory and
@@ -84,14 +123,20 @@ data Key a where
     -- path.
     Packages :: Key (Either WorkspaceError Workspace)
 
--- | The stage's keys, for a project root and its project file.
-workspaceTasks :: FilePath -> FilePath -> Tasks Key
-workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = named, keyDefinition = definition}
+-- | The stage's keys, for the running @latti@, a project root and its
+-- project file.
+--
+-- The first says what tells one @latti@ from another: a session started
+-- from what another @latti@ kept computes every task.
+workspaceTasks :: Source () -> FilePath -> FilePath -> Tasks Key
+workspaceTasks latti root projectFile = Tasks{keyName = KeyName . name, keyNamed = named, keyDefinition = definition}
   where
     name :: Key a -> String
     name = \case
+        Latti -> "latti"
+        ProjectFileContents -> "project-file"
         FileContents path -> "file " ++ path
-        DirectoryEntries path -> "directory " ++ path
+        CabalFiles path -> "cabal-files " ++ path
         Project -> "project"
         Location entry -> "location " ++ entry
         PackageFile file -> "package-file " ++ file
@@ -100,40 +145,51 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = nam
     -- The key of a name: what 'name' writes, read back.
     named :: KeyName -> Maybe (SomeKey Key)
     named (KeyName text) = case break (== ' ') text of
+        ("latti", "") -> Just (SomeKey Latti)
+        ("project-file", "") -> Just (SomeKey ProjectFileContents)
         ("file", ' ' : path) -> Just (SomeKey (FileContents path))
-        ("directory", ' ' : path) -> Just (SomeKey (DirectoryEntries path))
+        ("cabal-files", ' ' : path) -> Just (SomeKey (CabalFiles path))
         ("project", "") -> Just (SomeKey Project)
         ("location", ' ' : entry) -> Just (SomeKey (Location entry))
         ("package-file", ' ' : file) -> Just (SomeKey (PackageFile file))
         ("workspace", "") -> Just (SomeKey Packages)
         _ -> Nothing
 
-    -- The tasks are computed in every session: their values have no
-    -- serialised form yet, so nothing of them is kept.
     definition :: Key a -> Definition Key a
     definition = \case
+        Latti -> Input latti
+        ProjectFileContents -> Input (deferred (fileSource <$> fromFilePath (root </> projectFile)))
         FileContents path -> Input (deferred (fileSource <$> fromFilePath (root </> path)))
-        -- In the order of the names as text, which is not the engine's.
-        DirectoryEntries path ->
-            Input $
-                reading
-                    (fmap (fmap sort) . traverse (traverse toFilePath))
-                    (deferred (listingSource <$> fromFilePath (root </> path)))
-        Project -> Computed project
-        Location entry -> Computed (location entry)
-        PackageFile file -> Computed (packageFile file)
-        Packages -> Computed workspace
+        CabalFiles path -> Input (deferred (cabalFiles <$> fromFilePath (root </> path)))
+        Project -> Kept binary project
+        Location entry -> Kept binary (location entry)
+        PackageFile file -> Kept (codec putModel getModel) (packageFile file)
+        Packages -> Kept binary workspace
+
+    -- The listing is read to be digested, as every listing is, and the
+    -- names are in their order as text, which is not the engine's.
+    cabalFiles :: OsPath -> Source (Maybe [FilePath])
+    cabalFiles dir = source $ \_ -> do
+        entries <- listDirectoryIfExists dir >>= traverse (traverse toFilePath)
+        let files = sort . filter ((== ".cabal") . takeExtension) <$> entries
+            digest = maybe (hashString "no directory") (hashDigests . (hashString "cabal files" :) . map hashString) files
+        return (digest, return files)
+
+    -- A task's first round, which needs the running latti too: every
+    -- task's does, so that no trace another latti made stands.
+    first :: Needs Key x -> Needs Key x
+    first needs = need Latti *> needs
 
     project :: Task Key (Either [ProjectFileError] (Maybe ProjectFile))
-    project = compute (need (FileContents projectFile)) (traverse parseProjectFile)
+    project = compute (first (need ProjectFileContents)) (traverse parseProjectFile)
 
     -- An entry that is a directory is never read as a file. One that is
     -- not is read whole to learn whether it exists, which costs nothing
     -- for a @.cabal@ file, whose contents 'PackageFile' needs anyway.
     location :: FilePath -> Task Key (Either String (FilePath, FilePath))
     location entry =
-        needing (need (DirectoryEntries entry)) $ \case
-            Just entries -> done $ case sort [entry </> e | e <- entries, takeExtension e == ".cabal"] of
+        needing (first (need (CabalFiles entry))) $ \case
+            Just files -> done $ case map (entry </>) files of
                 [cabalFile] -> Right (entry, cabalFile)
                 [] -> Left ("The package directory '" ++ entry ++ "' does not contain a .cabal file.")
                 _ -> Left ("The package directory '" ++ entry ++ "' contains more than one .cabal file.")
@@ -144,7 +200,7 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = nam
                 Nothing -> Left ("The package location '" ++ entry ++ "' does not exist.")
 
     packageFile :: FilePath -> Task Key (Either (NonEmpty String) (Package, [Name Position]))
-    packageFile file = compute (need (FileContents file)) $ \case
+    packageFile file = compute (first (need (FileContents file))) $ \case
         Just bytes -> workspacePackage bytes
         Nothing -> Left (pure "The file does not exist.")
 
@@ -152,7 +208,7 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = nam
     -- location names a @.cabal@ file.
     workspace :: Task Key (Either WorkspaceError Workspace)
     workspace =
-        needing (need Project) $ \case
+        needing (first (need Project)) $ \case
             Left errors -> done (Left (BadProjectFile errors))
             Right file ->
                 let entries = [path | LocalPackage path <- maybe [LocalPackage "."] pfPackages file]
@@ -165,3 +221,31 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = nam
                                         { workspaceProject = file
                                         , workspaceMembers = [Member dir cabalFile model | ((dir, cabalFile), model) <- zip locations models]
                                         }
+
+-------------------------------------------------------------------------------
+-- The values as they are kept
+-------------------------------------------------------------------------------
+
+-- | A value kept in the form its 'Binary' instance gives it.
+binary :: Binary a => Codec a
+binary = codec put get
+
+-- | A value kept as these write it and read it. One whose bytes do not
+-- read, or do not end where the value does, is no value: the task is
+-- computed.
+codec :: (a -> Put) -> Get a -> Codec a
+codec putValue getValue =
+    Codec
+        { encode = LBS.toStrict . runPut . putValue
+        , decode = \bytes -> case runGetOrFail getValue (LBS.fromStrict bytes) of
+            Right (rest, _, a) | LBS.null rest -> Just a
+            _ -> Nothing
+        }
+
+-- | A @.cabal@ file as read. A field's name is kept as its position and
+-- its bytes: @latti-parsing@ gives 'Name' no serialised form.
+putModel :: Either (NonEmpty String) (Package, [Name Position]) -> Put
+putModel = put . fmap (fmap (map (\(Name position bytes) -> (position, bytes))))
+
+getModel :: Get (Either (NonEmpty String) (Package, [Name Position]))
+getModel = fmap (fmap (map (uncurry Name))) <$> get

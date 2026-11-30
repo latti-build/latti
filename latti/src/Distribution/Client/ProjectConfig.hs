@@ -54,9 +54,10 @@ module Distribution.Client.ProjectConfig (
 
 import Distribution.Parsec ( simpleParsec )
 import Distribution.Pretty (prettyShow)
-import Latti.Logger (Logger)
-import Latti.Engine.Task (fetch, newSession)
+import Latti.Logger (Logger, logDebug)
+import Latti.Engine.Task (computed, fetch, resumeSession, sessionDatabase)
 import Latti.Package.Read (PackageFileError (..), modelPackageId, warnUnknownFields)
+import Latti.Planning (loadPlanning, runningLatti, savePlanning)
 import Latti.Workspace (Member (..), Workspace (..), WorkspaceError (..), workspaceTasks)
 import qualified Latti.Workspace as Workspace
 
@@ -147,6 +148,7 @@ import System.Directory (
 import System.FilePath
 
 import Control.Exception (Exception (..), throwIO)
+import Control.Monad (when)
 import Data.Traversable (for)
 import Data.List (intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -472,7 +474,10 @@ findProjectRoot = do
 -- in the project root directory (@packages: .@).
 --
 -- The reading is planning's first stage, run as tasks in the engine
--- ("Latti.Workspace"; DESIGN.md §8). The tasks return errors and
+-- ("Latti.Workspace"; DESIGN.md §8), in a session that starts from what
+-- the last run kept ("Latti.Planning"): over a project file and
+-- @.cabal@ files that stand, no task is computed, and the workspace is
+-- read back as it was kept. The tasks return errors and
 -- warnings as values, and this reports them in a fixed order: problems
 -- in the project file are fatal and reported all together; then the
 -- entries of @packages:@ that name no package ('BadPackageLocations');
@@ -480,15 +485,18 @@ findProjectRoot = do
 -- errors that stop there ('PackageFileError').
 --
 -- The build directory and its cache directory are created once the
--- packages are found, which 'rebuildInstallPlan' assumes.
+-- packages are found, which 'rebuildInstallPlan' assumes. What the
+-- session keeps is written then, so a run that finds no project leaves
+-- no build directory behind.
 readWorkspace ::
     Logger ->
     DistDirLayout ->
     IO (ProjectConfig, [PackageSpecifier (SourcePackage PackageLocation)])
-readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectFile, distDirectory, distProjectCacheDirectory} = do
+readWorkspace logger layout@DistDirLayout{distProjectRootDirectory = root, distProjectFile, distDirectory, distProjectCacheDirectory} = do
     let projectFile = distProjectFile ""
         badProjectFile errs = die' $ unlines (map (renderProjectFileError projectFile) errs)
-    session <- newSession (workspaceTasks root projectFile)
+    kept <- loadPlanning logger layout
+    session <- resumeSession (workspaceTasks runningLatti root projectFile) kept
     file <- either badProjectFile return =<< fetch session Workspace.Project
     config <- case file of
         Nothing ->
@@ -507,6 +515,17 @@ readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectF
             Right workspace -> return (workspaceMembers workspace)
     createDirectoryIfMissing True distDirectory
     createDirectoryIfMissing True distProjectCacheDirectory
+    -- The tasks computed, in the order of their names as text, which is
+    -- the set's.
+    tasks <- computed session
+    logDebug logger $
+        if Set.null tasks
+            then "The workspace stands: no planning task computed."
+            else "Planning tasks computed: " ++ intercalate ", " (map show (Set.toList tasks))
+    -- A session that computed nothing and digested no file anew keeps
+    -- what it started from, and writes nothing.
+    keeping <- sessionDatabase session
+    when (keeping /= kept) (savePlanning layout keeping)
     local <- for members $ \Member{memberDirectory, memberCabalFile, memberPackage} ->
         case memberPackage of
             Left errors -> throwIO (PackageFileError memberCabalFile errors)

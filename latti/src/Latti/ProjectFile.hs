@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE PackageImports #-}
 
 -- | Lattice's reader for @cabal.project@.
@@ -33,11 +34,13 @@ module Latti.ProjectFile (
     renderProjectFileError,
 ) where
 
+import Data.Binary (Binary)
 import Data.ByteString (ByteString)
 import Data.Char (isAlpha, isAlphaNum, isDigit, toLower)
 import Data.Either (partitionEithers)
 import Data.List (sortBy)
 import Data.Ord (comparing)
+import GHC.Generics (Generic)
 import "latti-parsing" Latti.Fields.Field (fieldLinesToString, sectionArgsToString)
 import "latti-parsing" Latti.Fields.Parser (
     Field (..),
@@ -65,7 +68,11 @@ data ProjectFile = ProjectFile
     , pfAllowOlder :: [String]
     -- ^ every @allow-older:@ element, trimmed, in file order
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
+
+-- | The form planning keeps a project file it has read in
+-- ("Latti.Workspace").
+instance Binary ProjectFile
 
 -- | One entry of @packages:@.
 data PackageEntry
@@ -77,7 +84,9 @@ data PackageEntry
     | -- | @hackage:NAME@ or @hackage:NAME\@VERSION@: a package by name from the
       -- index, with an optional exact version.
       HackagePackage String (Maybe String)
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
+
+instance Binary PackageEntry
 
 -- | An error, at a line of the project file.
 data ProjectFileError = ProjectFileError
@@ -85,7 +94,9 @@ data ProjectFileError = ProjectFileError
     -- ^ 1-based line number
     , pfeMessage :: String
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
+
+instance Binary ProjectFileError
 
 -- | Render an error as @FILE:LINE: message@.
 renderProjectFileError :: FilePath -> ProjectFileError -> String

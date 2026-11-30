@@ -237,8 +237,8 @@ rebuildProjectConfig ::
         , [PackageSpecifier (SourcePackage PackageLocation)]
         )
 rebuildProjectConfig logger distDirLayout cliConfig = do
-    -- Read every run, through the engine, whose tasks keep nothing
-    -- between runs yet (latti/README.md).
+    -- Through the engine, from what the last run's planning kept
+    -- ("Latti.Planning").
     (projectConfig, sourcePackages) <- readWorkspace logger distDirLayout
 
     case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
