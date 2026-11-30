@@ -1,10 +1,10 @@
 ---
 id: TASK-101
 title: Decide which data directory a test run sees
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-24T07:59:32Z'
-updated_date: '2026-11-30T09:11:00Z'
+updated_date: '2026-11-30T09:25:03Z'
 labels:
   - cli
 dependencies: []
@@ -24,6 +24,14 @@ Two-way. It settles before `latti test` has users outside this repository.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §13 says which data directory `latti test` and `latti run pkg:test:foo` give a test
-- [ ] #2 Actionable tasks are created for what the answer changes, and whatever depended on this spike depends on them
+- [x] #1 `DESIGN.md` §13 says which data directory `latti test` and `latti run pkg:test:foo` give a test
+- [x] #2 Actionable tasks are created for what the answer changes, and whatever depended on this spike depends on them
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Decided: a test suite sees the unit's copied `data/`, whether `latti test` runs it or `latti run pkg:test:NAME` does; a command that is not a test suite keeps the package's source directory. `DESIGN.md` §13 (`latti run`, *Variables*) states it with the reason (a test reads what a dependent of the package would, so a file missing from `data-files` fails the test and not the sdist) and the alternative rejected; §8's *test* action names the copied `data/`.
+
+`latti` already gives a test the copied `data/`. Where it departs is `latti run` of any other command, which gets the copy too: TASK-146, cited from `latti/README.md`.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -4,7 +4,7 @@ title: How is a profile, and each of its attributes, chosen on the command line?
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:04Z'
-updated_date: '2026-11-30T09:11:51Z'
+updated_date: '2026-11-30T09:24:44Z'
 labels:
   - cli
   - toolchain
@@ -22,7 +22,7 @@ Blocked on the answer: build profiles cannot be built, nor a profiled or a relea
 
 Options: cargo's spelling, `--release` with `--profile NAME` beside it; an attribute as a flag of its own (`--profiling`, `--static`) or as a named profile; the command line only, or a project-file field too. cabal has an independent flag for each (`--enable-profiling`, `--enable-optimization`, `--enable-split-sections`), which is what §12 turns away from.
 
-One-way: flag names, once documented. It settles before build profiles are built, with the level the dev profile builds at (TASK-99).
+One-way: flag names, once documented. It settles before build profiles are built. What the two profiles give a unit is decided: the dev profile builds workspace packages at `-O0`, the release profile at `-O1`, and both build dependencies at `-O1` (`DESIGN.md` §12).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

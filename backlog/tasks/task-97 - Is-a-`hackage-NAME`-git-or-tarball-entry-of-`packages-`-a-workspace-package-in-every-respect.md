@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-24T07:59:31Z'
-updated_date: '2026-11-30T09:10:30Z'
+updated_date: '2026-11-30T09:24:44Z'
 labels:
   - project
 dependencies: []
@@ -21,7 +21,7 @@ ordinal: 169000
 
 `latti` takes one answer today: a `hackage:NAME` entry is a target, built by a bare `latti build`, but it builds like a dependency and its test suites are never built (`latti/README.md`, "`hackage:NAME` packages are targets"; `Latti.LockedPlan` enables test suites and benchmarks "for the workspace packages at a path and for no others").
 
-Waiting on the answer: git and tarball entries (TASK-39, TASK-125) behave as `hackage:NAME` entries do until this closes; which units a session makes home (§13); and which packages the dev profile's options apply to (TASK-99).
+Waiting on the answer: git and tarball entries (TASK-39, TASK-125) behave as `hackage:NAME` entries do until this closes; which units a session makes home (§13); and which packages the dev profile builds at `-O0` (§12).
 
 Options: a workspace package in every respect; a target only, as `latti` does; or a dependency the project pins, which is no target.
 

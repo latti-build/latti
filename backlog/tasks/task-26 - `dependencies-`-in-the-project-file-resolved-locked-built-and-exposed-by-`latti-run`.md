@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:12:04Z'
+updated_date: '2026-11-30T09:24:45Z'
 labels:
   - environment
   - project
@@ -24,7 +24,7 @@ A project needs packages that no workspace package depends on: a library to try 
 
 The field does not wait for the store. `latti run` already writes a GHC environment file, under `.latti/cache/environments/` and named by the digest of its contents (`latti/README.md`, "Where it departs"), and the entries join that file.
 
-Shadowing is the part that reaches resolution. The entries sit above the index in the source order (`DESIGN.md` §5, "Package sources"), so a path entry named `text` replaces the index's `text` for every package of the plan. A workspace package at a path already shadows the index (`latti/src/Latti/Solve.hs`, where `releases` is built); an entry of `dependencies:` is the second source that does, and the first that is not a target. Whether an entry also shadows in the setup and tool namespaces is undecided (TASK-102) and two-way; it does not hold this task up.
+Shadowing is the part that reaches resolution. The entries sit above the index in the source order (`DESIGN.md` §5, "Package sources"), so a path entry named `text` replaces the index's `text` for every package of the plan. A workspace package at a path already shadows the index (`latti/src/Latti/Solve.hs`, where `releases` is built); an entry of `dependencies:` is the second source that does, and the first that is not a target. The order is one for the project, so an entry shadows in every namespace: a Setup or a build tool that depends on the name gets the entry too (`DESIGN.md` §5, "Package sources").
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -35,6 +35,7 @@ Shadowing is the part that reaches resolution. The entries sit above the index i
 - [ ] #4 The entries are in `latti.lock`, and `latti run --locked` builds them from it without solving
 - [ ] #5 An entry matches no target pattern, and its test suites and benchmarks are not built
 - [ ] #6 `latti-projects` has a fixture with an entry by name and a path entry that shadows the index
+- [ ] #7 A path entry also shadows for a Setup's and a build tool's dependencies: a Setup or a tool that depends on that name is built against the entry
 <!-- AC:END -->
 
 ## Definition of Done

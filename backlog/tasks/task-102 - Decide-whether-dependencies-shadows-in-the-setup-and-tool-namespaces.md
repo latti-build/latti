@@ -1,10 +1,10 @@
 ---
 id: TASK-102
 title: 'Decide whether dependencies: shadows in the setup and tool namespaces'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-24T07:59:33Z'
-updated_date: '2026-11-30T09:12:41Z'
+updated_date: '2026-11-30T09:25:03Z'
 labels:
   - solver
   - project
@@ -25,6 +25,14 @@ Two-way. It settles when `dependencies:` is read (TASK-26), or sooner.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §5 says whether an entry of `dependencies:` shadows in the setup and tool namespaces
-- [ ] #2 Actionable tasks are created for what the answer changes, and whatever depended on this spike depends on them
+- [x] #1 `DESIGN.md` §5 says whether an entry of `dependencies:` shadows in the setup and tool namespaces
+- [x] #2 Actionable tasks are created for what the answer changes, and whatever depended on this spike depends on them
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Decided: an entry of `dependencies:` shadows in every namespace, so a Setup or a build tool that depends on the name gets the entry too. `DESIGN.md` §5 ("Package sources") states that the source order is one for the project and not one per solve, with the alternative rejected; §4 points at it.
+
+The field is built by TASK-26, which gains the criterion that a path entry shadows for a Setup's and a build tool's dependencies.
+<!-- SECTION:FINAL_SUMMARY:END -->

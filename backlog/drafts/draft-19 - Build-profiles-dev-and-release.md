@@ -4,7 +4,7 @@ title: 'Build profiles: dev and release'
 status: Draft
 assignee: []
 created_date: '2026-11-24T08:12:39Z'
-updated_date: '2026-11-30T09:11:58Z'
+updated_date: '2026-11-30T09:24:45Z'
 labels:
   - cli
   - toolchain
@@ -18,7 +18,7 @@ ordinal: 182000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `DESIGN.md` §12 has profiles in place of a dozen independent flags: dev and release, with profiling, `-split-sections`, static and dynamic as profile attributes. A profile is a function from a unit to its options, and a plan has one profile. `latti` has no profile to choose: every unit builds with one fixed set of options (`latti/app/Main.hs` has no profile flag), and `latti run` takes no profile flags (§13).
 
-It waits for two spikes: the level the dev profile builds workspace packages at (TASK-99), which is what dev and release differ in, and how a profile and its attributes are chosen on the command line (TASK-127), since §12 names no flag.
+It waits for one spike: how a profile and its attributes are chosen on the command line (TASK-127), since §12 names no flag. What the profiles give a unit is decided: the dev profile builds workspace packages at `-O0`, the release profile at `-O1`, and both build dependencies at `-O1` (`DESIGN.md` §12).
 
 It is too large for one task. When both spikes close it is promoted as four, each an outcome of its own:
 
