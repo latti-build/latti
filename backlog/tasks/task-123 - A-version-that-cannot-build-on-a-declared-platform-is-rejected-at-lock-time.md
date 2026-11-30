@@ -4,7 +4,7 @@ title: A version that cannot build on a declared platform is rejected at lock ti
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:03Z'
-updated_date: '2026-11-30T09:19:09Z'
+updated_date: '2026-11-30T14:12:48Z'
 labels:
   - solver
 milestone: m-6
@@ -17,11 +17,13 @@ ordinal: 78500
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A lock that covers several platforms (TASK-29) can pin a version that builds on the platform that wrote the lock and not on another. A dependency on `unix`, which does not build on Windows, is then found by the first Windows build, long after the lock was committed, and the error there is a compiler's, naming no bound to change. `DESIGN.md` §5 ("Universal resolution") has the failure at lock time. A version that is not buildable on a declared platform is rejected like a version whose bounds do not fit, so the solver takes another version or fails with an error naming the package and the platform. And there is no forking: where the declared platforms ask for incompatible versions of one package, resolution fails with an error naming the conditional, where uv forks the resolution per marker.
+A lock that covers several platforms (TASK-29) can pin a version that builds on the platform that wrote the lock and not on another. A dependency on `unix`, which does not build on Windows, is then found by the first Windows build, long after the lock was committed, and the error there is a compiler's, naming no bound to change. `DESIGN.md` §5 ("Universal resolution") has the failure at lock time. A version that is not buildable on a declared platform is rejected like a version whose bounds do not fit, so the solver takes another version or fails with an error naming the package and the platform; `latti lock` then writes nothing, and the error says that `platforms:` narrows the set. And there is no forking: where the declared platforms ask for incompatible versions of one package, resolution fails with an error naming the conditional, where uv forks the resolution per marker.
 
-Who benefits: whoever adds a dependency learns at `latti lock`, not from a colleague's Windows build, and the error says which package, which conditional and which platform.
+Who benefits: whoever adds a dependency learns at `latti lock`, not from a colleague's Windows build, and the error says which package, which conditional and which platform, and which field of the project file takes a platform out.
 
-That this is affordable is measured in §5 (index of 2026-09-23): of 17,945 libraries at their latest version, 25 are unbuildable on some platform and one needs a fork. About 690 build on Linux and not on Windows, almost all through `unix`; narrowing the declared platforms is the answer for a project that needs one of them (TASK-28).
+A workspace package is not a version the solver can turn down. A component of one that is `buildable: False` on a declared platform (a Windows service, a helper for one operating system) is not a target there, and asks nothing of the resolution for that platform (`DESIGN.md` §5); it does not make the project fail to lock.
+
+That this is affordable is measured in §5 (index of 2026-09-23): of 17,945 libraries at their latest version, 25 are unbuildable on some platform and one needs a fork. About 690 build on Linux and not on Windows, almost all through `unix`; a project that needs one of them declares the platforms it supports with `platforms:` (`DESIGN.md` §4; TASK-155).
 
 The solver is `pubgrub-cabal`, which `latti` takes from Hackage (`latti/latti.cabal`), so a change to it is a release of the sibling repository `../pubgrub-hs` first.
 
@@ -35,6 +37,8 @@ Depends on TASK-29: buildability on each declared platform is a constraint of th
 - [ ] #3 A dependency under a conditional that is false on a platform is not required to build there: `if !os(windows) build-depends: unix` locks with Windows declared
 - [ ] #4 Declared platforms that ask for disjoint ranges of one package fail `latti lock`, and the error names the package, the conditional and the platforms
 - [ ] #5 Fixtures pin both errors
+- [ ] #6 The error of a version that cannot build on a declared platform says that `platforms:` in the project file narrows the declared platforms, and `latti lock` writes no lock
+- [ ] #7 A component of a workspace package that is `buildable: False` on a declared platform is skipped there: the project locks, and what the component depends on is not required for that platform
 <!-- AC:END -->
 
 ## Definition of Done

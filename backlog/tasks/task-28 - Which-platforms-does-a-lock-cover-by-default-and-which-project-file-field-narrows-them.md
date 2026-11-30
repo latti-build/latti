@@ -3,10 +3,10 @@ id: TASK-28
 title: >-
   Which platforms does a lock cover by default, and which project-file field
   narrows them?
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:13:44Z'
+updated_date: '2026-11-30T14:13:20Z'
 labels:
   - project
   - solver
@@ -30,7 +30,17 @@ What the others do: uv resolves for every platform by default and `environments`
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §4 has the field that narrows the declared platforms: its name, its syntax and how a platform is spelled in it
-- [ ] #2 `DESIGN.md` §5 has the default set of declared platforms, with the reason
-- [ ] #3 Tasks are created for what the answer makes possible (`latti` reading the field), and TASK-29 follows the answer
+- [x] #1 `DESIGN.md` §4 has the field that narrows the declared platforms: its name, its syntax and how a platform is spelled in it
+- [x] #2 `DESIGN.md` §5 has the default set of declared platforms, with the reason
+- [x] #3 Tasks are created for what the answer makes possible (`latti` reading the field), and TASK-29 follows the answer
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Decided: the project file's `platforms:` field declares the platforms a project is locked for, as a list of `ARCH-OS` entries in the one spelling Cabal prints (`x86_64-linux`, `aarch64-osx`), separated by whitespace or commas; aliases and unknown names are errors. With no field the declared platforms are six, whatever the machine: `aarch64-linux`, `aarch64-osx`, `aarch64-windows`, `x86_64-linux`, `x86_64-osx`, `x86_64-windows`. The lock's header is the declared set, sorted; a lock with another header does not fit; `latti` plans only on a declared platform, with no flag to override; and a workspace component not buildable on a declared platform is skipped there.
+
+Where: `DESIGN.md` Vocabulary (**Platform**, **Declared platforms**); §4 "The project file" (the `platforms:` field and its *Rejected* list); §5 "Universal resolution" (the "Declared platforms" and "Only a declared platform is planned for" items, the *Rejected* list, and per-platform evidence measured with `platform-forks` on the index of 2026-11-09); §5 "A lock that does not fit" (the header mismatch). `latti/README.md`, "Is it the design?", says `latti` does not read the field yet.
+
+Tasks: created TASK-155 (`latti` reads `platforms:`) and TASK-156 (`latti` refuses to plan on a platform the project does not declare, depends on TASK-155). Edited TASK-29 (the decided header and fit rules, now depends on TASK-155, with the installed packages of another platform as an open point, TASK-95), TASK-123 (the error names `platforms:`; an unbuildable workspace component is skipped) and TASK-152 (which names Lattice knows). Not decided here: whether TASK-95 settles before TASK-29.
+<!-- SECTION:FINAL_SUMMARY:END -->

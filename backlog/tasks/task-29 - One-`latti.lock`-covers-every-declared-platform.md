@@ -4,12 +4,12 @@ title: One `latti.lock` covers every declared platform
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:14:15Z'
+updated_date: '2026-11-30T14:12:35Z'
 labels:
   - solver
 milestone: m-6
 dependencies:
-  - TASK-28
+  - TASK-155
 type: feature
 ordinal: 78000
 ---
@@ -21,18 +21,24 @@ ordinal: 78000
 
 The design: within a namespace, one version per package, one assignment of automatic flags and one compiler for every declared platform. `os()` and `arch()` conditionals resolve as the union of their dependencies; `impl()` is evaluated against the one compiler. The solver is `pubgrub-cabal`, which `latti` takes from Hackage (`latti/latti.cabal`), so a change to its reduction is a release of the sibling repository `../pubgrub-hs` before `latti` can use it.
 
+The declared platforms (`DESIGN.md` §5, "Declared platforms") are the project file's `platforms:` or, with no field, the default six: `aarch64-linux`, `aarch64-osx`, `aarch64-windows`, `x86_64-linux`, `x86_64-osx`, `x86_64-windows`. The default does not depend on the machine, so a project file gives the same lock whoever writes it. The header of the lock is the declared set, sorted by spelling (it is "in the order given" in `Latti.Lock` today), and a lock whose header is another set does not fit the project: it is solved around like any other mismatch, and `--locked` fails. That rule takes the place of the test that the header holds the platform `latti` runs on; whether that platform is declared at all is another check, before planning (TASK-156).
+
+Open, and not a dependency: resolving for Windows on a Linux machine needs to know which packages GHC ships on Windows (`Win32`, and no `unix`). The solver prefers the packages installed with the compiler, it sees the global package db of the machine it runs on only, and an installed choice is not a lock entry (`DESIGN.md` §5, "Installed packages"). Whether installed choices are recorded, or which installed packages resolution sees, is TASK-95; this task has to answer at least what the resolution for another platform takes as installed.
+
 Not here: rejecting a version that cannot build on a declared platform, and the error for platforms that ask for incompatible versions (TASK-123). Without them a lock can hold a version that fails to build on one platform, as it can today on every platform but the one that wrote it.
 
 CI's Windows job builds `latti` with cabal and runs `latti --version`, and nothing else of it (`.github/workflows/ci.yml`, the `test` job). Planning from the lock is what this task's check on Windows needs; a build by `latti` on Windows is not needed for it.
 
-Depends on TASK-28: the declared platforms, their default and the field that narrows them, are what the lock's header lists and what the resolution covers.
+Depends on TASK-155: the declared platforms are those of the project file's `platforms:` when it has the field, so the header and the resolution follow it; without the field read, only the default set can be shown.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `latti lock` writes a `platforms:` header that lists every declared platform, whichever of them it runs on
+- [ ] #1 `latti lock` writes a `platforms:` header that is the declared platforms, sorted by spelling, whichever of them it runs on: the six of `DESIGN.md` §5 for a project with no `platforms:` field, those of the field for a project with one
 - [ ] #2 The lock holds the packages that any declared platform needs: written on Linux for this repository, it has the entries the Windows plan adds (`temporary`, `zlib-clib`)
-- [ ] #3 On Windows, `latti lock --locked` succeeds on this repository with the lock committed from Linux: the plan comes from the lock without solving, and the lock would not change. CI runs it
+- [ ] #3 A project that declares `platforms: x86_64-linux aarch64-linux` gets a lock with no entry that only another platform needs
+- [ ] #4 A lock whose `platforms:` header is not the declared platforms does not fit: `latti lock` solves around it, holding the locked versions, and writes the header anew, and `latti lock --locked` fails and names both sets
+- [ ] #5 On Windows, `latti lock --locked` succeeds on this repository with the lock committed from Linux: the plan comes from the lock without solving, and the lock would not change. CI runs it
 <!-- AC:END -->
 
 ## Definition of Done

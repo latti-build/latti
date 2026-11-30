@@ -4,6 +4,7 @@ title: The lock reader refuses a platform it does not know
 status: To Do
 assignee: []
 created_date: '2026-11-30T13:08:30Z'
+updated_date: '2026-11-30T14:12:10Z'
 labels:
   - solver
 milestone: m-6
@@ -21,7 +22,7 @@ Observed: with the header of a lock edited to `platforms: x86_64-linus`, `latti 
 
 It costs little while a lock covers one platform, since `latti lock` rewrites the header. Once a lock covers every declared platform (TASK-29), a misspelt entry is a platform the lock claims to cover and no machine checks. A hand-edited lock and a lock written by a newer `latti` are where it comes from.
 
-Which platforms Lattice knows is decided with the declared platforms (TASK-28); the reader should refuse what that set of names does not hold, and a project file's field, when there is one, should refuse the same.
+The names Lattice knows are Cabal's for an architecture and for an operating system, each in the one spelling Cabal prints (`aarch64`, `x86_64`, `linux`, `osx`, `windows`), with no alias: `arm64`, `darwin` and `mingw32` are not names (`DESIGN.md` §4, `platforms:`; §5, "Declared platforms"). `latti` writes the header in those spellings, so the reader refuses anything else. The project file's `platforms:` field refuses the same names (TASK-155).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
