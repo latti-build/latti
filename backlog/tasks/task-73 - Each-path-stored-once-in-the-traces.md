@@ -4,7 +4,7 @@ title: Each path stored once in the traces
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:14:50Z'
+updated_date: '2026-11-30T09:12:45Z'
 labels:
   - no-op
   - engine
@@ -16,13 +16,16 @@ ordinal: 141000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Paths are 11.6 MB of the traces' 17 MB, of which 1.0 MB is distinct; reading the traces is a twentieth of the allocation of a no-op `latti build`.
+A trace holds the paths of its inputs, of what it discovered and of its outputs, each the key of a map (`Latti.Engine.Trace`), and the database is those maps serialised as they are. A path that a hundred actions read is written a hundred times: paths are 11.6 MB of the traces' 17 MB on this repository, of which 1.0 MB is distinct, and reading the traces was a twentieth of the allocation of a no-op `latti build`. The sizes predate the configured unit (TASK-53); they are retaken first.
+
+This is the format `latti-engine` has today, a map in memory serialised on exit. The choice of a trace database (TASK-16) may replace it; that each path is stored once is then a requirement on what replaces it, and the sizes measured here are part of what that choice needs.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each path is stored once in the traces
-- [ ] #2 A no-op `latti build latti:exe:latti` and a no-op `latti build` are measured before and after, by instructions (`perf stat -e instructions:u`) and by allocation, and the numbers are in the notes
+- [ ] #1 Each path is stored once in the traces file: the file's size after a full build of this repository, and the bytes of it that are paths, are in the notes, before and after
+- [ ] #2 A database in the format before is dropped and built again, not misread
+- [ ] #3 A no-op `latti build latti:exe:latti` and a no-op `latti build` are measured before and after on this repository, by instructions (`perf stat -e instructions:u`) and by allocation, and the numbers are in the notes with the index state
 <!-- AC:END -->
 
 ## Definition of Done

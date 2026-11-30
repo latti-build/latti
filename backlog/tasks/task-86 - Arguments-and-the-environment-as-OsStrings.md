@@ -4,11 +4,10 @@ title: Arguments and the environment as OsStrings
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:14:57Z'
+updated_date: '2026-11-30T09:13:38Z'
 labels:
   - text-order
-dependencies:
-  - TASK-45
+dependencies: []
 type: enhancement
 ordinal: 154000
 ---
@@ -16,15 +15,17 @@ ordinal: 154000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Arguments and the environment are `OsString`s (`DESIGN.md` §14): `Latti.Cmd`'s text pieces, and the arguments and environment of `Latti.Invocation` and `Latti.Run`. A `String` only in `Latti.Process`, where `process` takes one.
+What the operating system takes, a program's arguments and its environment, is an `OsString`, like a path (`DESIGN.md` §14, *Paths, text and order*): it is no more text than a path is, and a `String` reaches a process through the locale's encoding. Held as `String`s today: the text pieces of a command (`Latti.Cmd`'s `Text`), what a run puts in its environment (`Latti.Invocation`'s `EnvValue`), and the arguments and the environment that `latti run` passes on (`Latti.Run`). A `String` belongs in `Latti.Process`, where `process` takes one.
 
-It comes after the preprocessors' invocations are commands (TASK-45), which rewrites `Latti.Invocation`'s text.
+Every maker of a command gives text pieces (`textArg`): the GHC commands of `Latti.Analysis.Ghc` and the commands `Latti.Export` writes. A literal is ASCII and made with `unsafeEncodeUtf` (§14); the renderers, which write text, decode a piece where they write it.
+
+A preprocessor's invocation holds its arguments as `String`s of its own until it is a command (TASK-45). Taken before that, this task changes those too: an order, not a dependency.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `Latti.Cmd`'s text pieces, and the arguments and environment of `Latti.Invocation` and `Latti.Run`, are `OsString`s
-- [ ] #2 A `String` argument appears only in `Latti.Process`
+- [ ] #1 `Latti.Cmd`'s text pieces, a run's environment (`EnvValue`) and `Latti.Run`'s arguments and environment are `OsString`s
+- [ ] #2 A `String` argument or environment value appears only in `Latti.Process`, and where `Cabal-syntax` or inherited code gives one, converted there
 - [ ] #3 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
 <!-- AC:END -->
 

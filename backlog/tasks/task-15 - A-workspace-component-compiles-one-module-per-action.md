@@ -1,0 +1,50 @@
+---
+id: TASK-15
+title: A workspace component compiles one module per action
+status: To Do
+assignee: []
+created_date: '2026-11-18T08:47:00Z'
+updated_date: '2026-11-30T09:14:12Z'
+labels:
+  - module-graph
+  - toolchain
+milestone: m-5
+dependencies: []
+type: feature
+ordinal: 64000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`latti` compiles a workspace component with one `ghc --make` per pair of ways, made exact by the module graph's makefile (`latti/README.md`, "`ghc --make` per component"). An edit to one module starts GHC over the whole component, the engine can neither cache nor schedule a module, and early cutoff stops at the component.
+
+`DESIGN.md` §10 has the build node of a workspace package's component be a module, and §8 the shape: the module list is static, so every module has a compile node before the build starts, and the unit's module graph is a discovery edge whose file adds to each compile the interfaces of the home modules it imports. The dependency plugin already runs as that discovery edge and writes its JSON beside the makefile; nothing reads the JSON. With a compiler the plugin does not run on, the discovery edge is `ghc -M` (§10).
+
+What a compile per module brings with it (§10): a `.hs-boot` file is a node of its own, a module that runs splices reads the objects of the home modules it imports, and a foreign export's stub header is an output of its module's compile. A dependency keeps its `--make` node. A compile is a one-shot `ghc -c`. The Ninja export of the same plan is the oracle, since the engine and `ninja` read one graph.
+
+What a module reads of other units stays as the `--make` node has it: the closure node's outputs and the stamp of every unit of the closure (`latti/README.md`, "A workspace component's compile reads its closure whole"). Reading only the interfaces a module imports from other units is TASK-119.
+
+Who benefits: anyone editing a workspace package, whose rebuild then costs the modules the edit reaches; and the store, whose entries become modules.
+
+A unit's analysis as a planning task (TASK-59) changes where these nodes are made; either can be written first, and the second is written on the first one's shape.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A workspace component has one compile action per module, and one per `.hs-boot` file, each a one-shot `ghc -c` through a response file
+- [ ] #2 An edit to one module runs the compiles of that module and of the modules that import it, directly or not, and no other compile
+- [ ] #3 A dependency keeps its `--make` node
+- [ ] #4 `latti` builds this repository and the `latti-projects` fixtures this way and their suites pass; a fixture covers a `.hs-boot` cycle, a splice that uses a home module, and a foreign export's stub header
+- [ ] #5 The Ninja export of the plan has a static compile edge per module and one dyndep edge per unit, and `ninja` builds it
+- [ ] #6 The engine's build and the Ninja build of one plan agree: after the same edit, both run the same compiles
+- [ ] #7 With a compiler the plugin does not run on, a workspace component still builds and its suites pass, and `latti/README.md` says whether it compiles per module from the `ghc -M` discovery edge or keeps its `--make` node
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 `cabal build all` and `cabal test all` pass
+- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
+<!-- DOD:END -->

@@ -4,6 +4,7 @@ title: Decide which data directory a test run sees
 status: To Do
 assignee: []
 created_date: '2026-11-24T07:59:32Z'
+updated_date: '2026-11-30T09:11:00Z'
 labels:
   - cli
 dependencies: []
@@ -14,7 +15,9 @@ ordinal: 173000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-`latti run` points `<pkg>_datadir` at the source directory; a unit's dependents see the copied `data/`. Which one `latti test` and `latti run pkg:test:foo` give the test (`DESIGN.md` §13, §9). The `latti` package's test runs, in `latti test` and in the export, get the copied `data/`.
+`DESIGN.md` §13 has `latti run` point `<pkg>_datadir` at the package's source directory, so that data files are read live, while a unit's dependents see the copied `data/` (§9). Which of the two `latti test` and `latti run pkg:test:foo` give a test is undecided.
+
+`latti` gives the copied `data/` to all of them: to `latti run`, to `latti test` and to the export's test runs (`dataDirsEnvironment` in `Latti.ConcretePlan`, read by `Latti.Run`, `Latti.Analysis` and `Latti.Export`). So `latti run` departs from §13 today, whatever is decided here for a test.
 
 Two-way. It settles before `latti test` has users outside this repository.
 <!-- SECTION:DESCRIPTION:END -->

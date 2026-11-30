@@ -4,7 +4,7 @@ title: Discovery files checked
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:14:35Z'
+updated_date: '2026-11-30T09:12:05Z'
 labels:
   - graph-constructor
   - engine
@@ -16,7 +16,9 @@ ordinal: 115000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The executor takes a path in a discovery edge's file that is neither a declared artifact nor a source for a source: a path under an output directory that no node writes goes unnoticed (`DESIGN.md` §11; `latti/README.md`). It should refuse it.
+The executor takes a path in a discovery edge's file that is neither a declared artifact nor a source for a source: `fetchPath` (`Latti.Engine.Scheduler`) digests any path that no action produces as a file, so a path under an output directory that no node writes goes unnoticed, and builds stale instead of failing (`DESIGN.md` §8, *the analysis declares artifacts*, and §11; `latti/README.md`, "Is it the design?"). It should refuse it, so that a dynamic output adding edges and never nodes is checked when the file is read rather than assumed.
+
+The engine knows the producer of every output (`Latti.Engine.Rules.producer`) and nothing of which directories hold outputs, so its rules have to tell it what a source is.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

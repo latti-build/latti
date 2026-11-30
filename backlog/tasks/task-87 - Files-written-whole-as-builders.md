@@ -4,7 +4,7 @@ title: Files written whole as builders
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:14:58Z'
+updated_date: '2026-11-30T09:13:38Z'
 labels:
   - text-order
 dependencies: []
@@ -15,14 +15,19 @@ ordinal: 155000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A file written whole is a `ByteString` builder (`DESIGN.md` §14). Written as `String`s today: the Ninja export, which makes `build.ninja` as a list of `String`s (`Latti.Export.Ninja`); the generated modules and `cabal_macros.h` (`Latti.Analysis.Autogen`); response files; and JSON, through cabal-install's `String` encoder (`Distribution.Client.Utils.Json`).
+What is written whole to a file or a pipe is a `ByteString` builder (`DESIGN.md` §14, *Paths, text and order*): an export is bytes because the paths in it are. Written as `String`s today: the Ninja export, which makes `build.ninja`, `vars.ninja` and `ghc.ninja` as lists of `String`s and encodes them (`Latti.Export.Ninja`); the generated modules and `cabal_macros.h` (`Latti.Analysis.Autogen`); and response files (`Latti.ResponseFile`, and the build's and the export's own).
+
+The JSON exports are written from a builder already (`encodeToBuilder`, in `Latti.Plan` and `Distribution.Client.ProjectPlanOutput`). The `String` encoder of `Distribution.Client.Utils.Json` has one user left, the logger's JSON line (`Latti.Logger.jsonLogger`).
+
+The Ninja export is the largest of these, and can be a change of its own.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `build.ninja`, the generated modules, `cabal_macros.h` and response files are written from `ByteString` builders
-- [ ] #2 JSON is written from a builder, and `Distribution.Client.Utils.Json`'s `String` encoder is gone
-- [ ] #3 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
+- [ ] #1 `build.ninja` and the files beside it are written from a `ByteString` builder: `Latti.Export.Ninja` makes no `String` to encode
+- [ ] #2 The generated modules, `cabal_macros.h` and response files are written from `ByteString` builders
+- [ ] #3 `encodeToString` is gone from `Distribution.Client.Utils.Json`: the logger's JSON line is written from a builder
+- [ ] #4 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
 <!-- AC:END -->
 
 ## Definition of Done

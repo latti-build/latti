@@ -4,7 +4,7 @@ title: The preprocessors' invocations as commands
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-24T08:14:34Z'
+updated_date: '2026-11-30T09:12:04Z'
 labels:
   - graph-constructor
 dependencies: []
@@ -15,7 +15,7 @@ ordinal: 113000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A preprocessor's invocation is text (`Latti.Invocation`), built in the vendored `Distribution.Simple.PreProcess`, so the Ninja export searches its arguments for the root to find a path in them. As a command (`Latti.Cmd`), it lets the renderer stop: it then searches only the Setup and configure arguments, which are absolute by contract (`DESIGN.md` §8, *commands are values*; `latti/README.md`).
+A preprocessor's invocation is text (`Latti.Invocation`): `Latti.Analysis.Preprocess` builds it (`preprocessorInvocation`) and `Latti.Export.invocationRun` wraps each of its arguments as a text piece, so the Ninja export searches every argument for the project root to find a path in it (`Latti.Export.Ninja.spellArg`). As a command (`Latti.Cmd`), with its source an input piece and the file it writes an output piece, it lets the renderer stop: it then searches only the Setup and configure arguments, which are absolute by contract (`DESIGN.md` §8, *commands are values*; `latti/README.md`, "Is it the design?").
 
 The oracle is that nothing moves. The coarse wiring, in which every compile reads every preprocessed and generated module of its component, is reproduced exactly; it is tightened only by the per-module split (TASK-15). A difference in the export is a finding to explain, not to accept.
 <!-- SECTION:DESCRIPTION:END -->

@@ -4,10 +4,11 @@ title: A warning for each deprecated version a lock pins
 status: To Do
 assignee: []
 created_date: '2026-11-24T08:54:50Z'
-updated_date: '2026-11-24T09:08:19Z'
+updated_date: '2026-11-30T09:19:08Z'
 labels:
   - solver
   - cli
+milestone: m-6
 dependencies:
   - TASK-116
 type: feature
@@ -19,9 +20,11 @@ ordinal: 187000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `DESIGN.md` §5 has every command that plans from a lock warn of each entry from the index whose version is outside its package's preferred range, each time it runs, and say how to move the package. A version is usually deprecated after the lock was written, and the people who build from a lock are not only the one who wrote it; `latti` says nothing.
 
-The range is the one the local index holds at its newest entry, not at the lock's index state, which would never show a deprecation made since. With a lock, planning reads only the versions the lock pins (`Latti.IndexByVersion`), so that lookup has to carry each package's range for the warning to read no more of the index than planning does.
+The range is the one the local index holds at its newest entry, not at the lock's index state, which would never show a deprecation made since. With a lock, planning reads only the versions the lock pins (`Latti.IndexByVersion`, which leaves `packagePreferences` empty), so that lookup has to carry each package's range for the warning to read no more of the index than planning does.
 
-The design names `latti upgrade PKG` as how to move a package, which is not designed (TASK-106). Until it exists nothing moves one locked package but deleting `latti.lock`, which moves every package. A `constraints:` entry does not: the lock is not checked against the project's `constraints:`, so with `constraints: split < 0.2.5` and a lock that pins `split-0.2.5.1`, `latti lock` keeps the pin and `latti build --locked` plans it, with no message. So the second criterion waits for a lock that a constraint can make not fit (TASK-116), which the warning can then name; `latti upgrade` takes its place when it exists.
+The design names `latti upgrade PKG` as how to move a package, which is not designed (TASK-126). Until it exists nothing moves one locked package but deleting `latti.lock`, which moves every package. A `constraints:` entry that rules the version out is the other way the design gives, and the warning names it until `latti upgrade` exists.
+
+Depends on TASK-116: a `constraints:` entry does not move a locked package while a lock is not checked against the project's constraints, so the edit the warning names would not work when followed.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
