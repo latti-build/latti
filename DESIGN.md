@@ -2482,8 +2482,9 @@ Lattice is **cloud Shake**:
   decide reaches each action through its command and its inputs, which
   name its output (the action digest of §9). A change to any of them
   plans again what it reaches and rebuilds what that changes, and
-  nothing else. Lattice's own version is an input of every planning
-  task, so a new `latti` plans from nothing.
+  nothing else. Which `latti` is running is an input of every planning
+  task: its version, and what tells two builds of one version apart, so
+  a new `latti` plans from nothing, a rebuilt one included.
 - Resolution keeps one value between runs, `latti.lock`
   (§5), an input of planning.
 - The module graph is recorded as a value the build

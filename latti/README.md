@@ -769,7 +769,7 @@ cabal-install.
   not read, so a copy of it is another `latti`. The session's database
   is a file of its own, where §11 has one database for planning's traces
   and the actions' (`TASK-16`), and it never forgets a task
-  that nothing asks for any more. Everything after the
+  that nothing asks for any more (`TASK-153`). Everything after the
   first stage is
   `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
   reads the engine does not see. The toolchain's probe is a memo of its
