@@ -45,6 +45,7 @@ library
         Latti.Analysis.Graph
         Latti.Analysis.Link
         Latti.Analysis.Linked
+        Latti.Analysis.Listing
         Latti.Analysis.Preprocess
         Latti.Analysis.Setting
         Latti.Analysis.Sources
@@ -399,6 +400,21 @@ test-suite path
     default-language: GHC2021
     build-depends:
       , base
+      , filepath
+      , latti
+
+-- The listings an inventory looks its sources up in: found by exact
+-- name, a missing directory empty, each directory read once.
+test-suite listing
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Listing.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , directory
+      , file-io
       , filepath
       , latti
 

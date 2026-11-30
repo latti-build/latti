@@ -12,6 +12,11 @@
 -- source tree before building; "Latti.Analysis.Component" is a pure
 -- function of the result.
 --
+-- A module's file, a main file and an @.hs-boot@ are looked for in the
+-- listings of the directories they may be in ("Latti.Analysis.Listing"),
+-- read once each for the whole graph, and never asked of the file system
+-- by name.
+--
 -- It looks for modules and main files in source directories only, never
 -- in a directory the build writes (the unit's build directory, its
 -- autogen directories), so the plan is the same before a build and after
@@ -30,9 +35,11 @@ module Latti.Analysis.Sources (
 import Latti.Analysis.Compile (mainModuleName)
 import Latti.Analysis.Link (libraryModules)
 import Latti.Analysis.Linked (Linked (..))
+import Latti.Analysis.Listing (Listings, caseVariants, listed)
 import Latti.Analysis.Preprocess (Preprocessor (..), suffixPreprocessors)
 import Latti.Analysis.Setting
 import Latti.Logger (Logger, logWarn)
+import Latti.Path (fromFilePath, pathText)
 import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
@@ -43,7 +50,7 @@ import Distribution.Simple.Errors (CabalException (..))
 import Distribution.Simple.GHC.Build.Utils (isHaskell)
 import Distribution.Simple.Glob (matchDirFileGlob)
 import Distribution.Simple.PreProcess.Types (Suffix (..), builtinHaskellSuffixes)
-import Distribution.Simple.Utils (dieWithException, findFileCwdWithExtension, findFileCwdWithExtension', findFirstFile, ordNub)
+import Distribution.Simple.Utils (dieWithException, findFirstFile, ordNub)
 import Distribution.Types.ComponentName (ComponentName (..))
 import Distribution.Types.LibraryName (LibraryName (..))
 import Distribution.Types.UnqualComponentName (unUnqualComponentName)
@@ -56,7 +63,7 @@ import Data.Char (isAlphaNum, isSpace)
 import Data.List (intercalate)
 import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import Data.Traversable (for)
-import System.Directory (doesDirectoryExist, doesFileExist)
+import System.Directory (doesDirectoryExist)
 import qualified System.FilePath as FilePath
 import System.FilePath (replaceExtension, takeExtension)
 
@@ -146,9 +153,10 @@ shorten, and the paths are used as they are.
 -- nowhere, is an error here; a test suite's or benchmark's missing
 -- module is left for the compiler to report. A test suite or a benchmark
 -- of a kind Lattice does not build is refused. The generated modules,
--- which the autogen action writes, are not looked for.
-inventory :: Logger -> Bool -> [ModuleName] -> SymbolicPath CWD (Dir Pkg) -> Unit -> Setting -> Target -> IO ComponentSources
-inventory logger fromTarball generatedModules workDir unit setting target = do
+-- which the autogen action writes, are not looked for. The listings are
+-- the graph's: components that share a source directory read it once.
+inventory :: Logger -> Listings -> Bool -> [ModuleName] -> SymbolicPath CWD (Dir Pkg) -> Unit -> Setting -> Target -> IO ComponentSources
+inventory logger listings fromTarball generatedModules workDir unit setting target = do
     -- A program's main file, as the component names it.
     mainIs <- case Unit.componentKind component of
         Unit.UnsupportedTestSuite kind -> dieWithException (NoSupportBuildingTestSuite kind)
@@ -174,9 +182,9 @@ inventory logger fromTarball generatedModules workDir unit setting target = do
     moduleSources <-
         catMaybes <$> for modules0 (\m -> lookupSource searchDirs (moduleNameSymbolicPath m) failOnMissing)
     let preprocessedModules = [pps | Right pps <- moduleSources]
-    foundModules <- fmap concat . for [file | Left file <- moduleSources] $ \file -> do
-        boot <- doesFileExist (replaceExtension (i file) "hs-boot")
-        return (file : [makeSymbolicPath (replaceExtension (getSymbolicPath file) "hs-boot") | boot])
+    foundModules <- fmap concat . for [found | Left found <- moduleSources] $ \(dir, file) -> do
+        boot <- present dir (hsBootOf file)
+        return ((dir </> file) : [dir </> hsBootOf file | boot])
 
     -- The main file: found in the source directories, or predicted when
     -- a preprocessor writes it.
@@ -187,8 +195,8 @@ inventory logger fromTarball generatedModules workDir unit setting target = do
             (mainFile, pps) <- case source of
                 Just (Right pps) -> return (buildTargetDir </> (stem <.> "hs"), Just pps)
                 _ -> do
-                    found <- findFirstFile i [dir </> modulePath | dir <- ordNub searchDirs]
-                    (,) <$> maybe (dieWithException (FindFile (getSymbolicPath modulePath))) return found <*> pure Nothing
+                    found <- firstPresent [(dir, modulePath) | dir <- ordNub searchDirs]
+                    (,) <$> maybe (dieWithException (FindFile (getSymbolicPath modulePath))) (return . uncurry (</>)) found <*> pure Nothing
             mods <- programModules mainFile
             return (Just mainFile, pps, [mainFile | isNothing pps], mods)
         Nothing -> return (Nothing, Nothing, [], modules0)
@@ -294,15 +302,15 @@ inventory logger fromTarball generatedModules workDir unit setting target = do
         [SymbolicPath Pkg (Dir Source)] ->
         RelativePath Source File ->
         Bool ->
-        IO (Maybe (Either (SymbolicPath Pkg File) PreprocessedSource))
+        IO (Maybe (Either (SymbolicPath Pkg (Dir Source), RelativePath Source File) PreprocessedSource))
     lookupSource dirs base failOnMissing = do
-        found <- findFileCwdWithExtension' mbWorkDir (map fst suffixPreprocessors) dirs base
+        found <- withSuffix (map fst suffixPreprocessors) dirs base
         case found of
             Just (dir, file) -> do
                 let pp = fromMaybe (error "inventory: a suffix without its preprocessor") $
                         lookup (Suffix (drop 1 (takeExtension (getSymbolicPath file)))) suffixPreprocessors
                     source = i (dir </> file)
-                hsBoot <- doesFileExist (replaceExtension source "hs-boot")
+                hsBoot <- present dir (hsBootOf file)
                 writesC <-
                     if pp == Hsc2hs
                         then hsc2hsWritesC . BS8.unpack <$> BS8.readFile source
@@ -322,17 +330,59 @@ inventory logger fromTarball generatedModules workDir unit setting target = do
                 -- to make sure one exists at all for this module. A
                 -- builtin generated module has none: the autogen action
                 -- writes it.
-                plain <- findFileCwdWithExtension mbWorkDir builtinSuffixes dirs base
+                plain <- withSuffix builtinSuffixes dirs base
                 if isNothing plain && failOnMissing && getSymbolicPath base `notElem` autogenModulePaths
-                    then
+                    then do
+                        misspelt <- differingInCase (map fst suffixPreprocessors ++ builtinSuffixes) dirs base
                         dieWithException $
                             CantFindSourceForPreProcessFile $
                                 "can't find source for "
                                     ++ getSymbolicPath base
                                     ++ " in "
                                     ++ intercalate ", " (map getSymbolicPath dirs)
+                                    ++ concat ["; " ++ file ++ " differs only in case, and a module's file has its exact name" | file <- misspelt]
                     else return (Left <$> plain)
     builtinSuffixes = builtinHaskellSuffixes ++ map Suffix cSourceExtensions
+
+    -- The first of the file's candidates that is there: the directories
+    -- in order and, in each, the suffixes in order, as Cabal's
+    -- @findFileCwdWithExtension'@ looks. The answer is the directory it
+    -- was found in and the file below it.
+    withSuffix ::
+        [Suffix] ->
+        [SymbolicPath Pkg (Dir Source)] ->
+        RelativePath Source File ->
+        IO (Maybe (SymbolicPath Pkg (Dir Source), RelativePath Source File))
+    withSuffix suffixes dirs base =
+        firstPresent [(dir, base <.> ext) | dir <- ordNub dirs, Suffix ext <- ordNub suffixes]
+
+    firstPresent ::
+        [(SymbolicPath Pkg (Dir Source), RelativePath Source File)] ->
+        IO (Maybe (SymbolicPath Pkg (Dir Source), RelativePath Source File))
+    firstPresent [] = return Nothing
+    firstPresent (candidate : rest) = do
+        there <- uncurry present candidate
+        if there then return (Just candidate) else firstPresent rest
+
+    -- Whether the file is in the directory, by the listings.
+    present :: SymbolicPath Pkg (Dir Source) -> RelativePath Source File -> IO Bool
+    present dir file = uncurry (listed listings) =<< inListings dir file
+
+    -- The candidates that are not there but for the case of their names,
+    -- for the message that says none was found.
+    differingInCase :: [Suffix] -> [SymbolicPath Pkg (Dir Source)] -> RelativePath Source File -> IO [FilePath]
+    differingInCase suffixes dirs base =
+        fmap concat . for [(dir, base <.> ext) | dir <- ordNub dirs, Suffix ext <- ordNub suffixes] $ \(dir, file) -> do
+            names <- uncurry (caseVariants listings) =<< inListings dir file
+            return [getSymbolicPath dir FilePath.</> FilePath.replaceFileName (getSymbolicPath file) (pathText name) | name <- names]
+
+    -- A file below a source directory as the listings name it: the
+    -- directory where the search starts, and the segments below it.
+    inListings dir file =
+        (,) <$> fromFilePath (i dir) <*> traverse fromFilePath (filter (/= ".") (FilePath.splitDirectories (getSymbolicPath file)))
+
+    hsBootOf :: RelativePath Source File -> RelativePath Source File
+    hsBootOf file = makeRelativePathEx (replaceExtension (getSymbolicPath file) "hs-boot")
 
     -- The generated modules are written by the autogen action, after
     -- this inventory, into a directory it does not search.

@@ -3234,6 +3234,10 @@ Windows CI job runs on every change.
 - Wrap atomic replace once; use the wrapper everywhere.
 - Enable virtual terminal sequences before printing colour.
 - Assume a case-insensitive filesystem when mapping module names to paths.
+  A module's file is matched by its exact name in the listing of its
+  directory, on every platform, so that what a plan finds does not
+  depend on whether the file system folds case; a file whose name
+  differs only in case is not the module's, and the error says so.
 - No dependency on the `unix` package in Lattice itself.
 - Worker and hooks communication over stdio pipes, not Unix sockets and
   not inherited descriptors (§3, §10).

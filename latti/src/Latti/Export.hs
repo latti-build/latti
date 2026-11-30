@@ -74,6 +74,7 @@ import Latti.Analysis
 import qualified Latti.Analysis.Graph as G
 import Latti.Analysis.Autogen (generatedFiles, generatedModules)
 import Latti.Analysis.Component (Discovery (..), componentActions, namesCompilerPlugin)
+import Latti.Analysis.Listing (Listings, newListings)
 import Latti.Analysis.Sources (ComponentSources (..), inventory)
 import Latti.Analysis.Ghc (readsResponseFiles)
 import Latti.Analysis.Linked (Linked (..))
@@ -548,13 +549,14 @@ unitsGraph logger root dist env settings plan builds = do
                     ++ [(BuildDir, dist), (Project, root)]
         unitRoots = Set.fromList [UnitDir (installedUnitId unit) | (unit, _) <- units]
     plugin <- dependencyPlugin roots dist env
+    listings <- newListings
     -- Dependencies first: a unit reads of the units it depends on what
     -- their analyses provide (@done@).
     unitGraphs <-
         reverse . snd
             <$> foldM
                 ( \(done, gs) (unit, build) -> do
-                    (g, provides) <- unitGraph logger root roots unitRoots env settings plan provs plugin done unit build
+                    (g, provides) <- unitGraph logger root roots unitRoots env settings plan provs plugin listings done unit build
                     return (provide (installedUnitId unit) provides done, g : gs)
                 )
                 (Done{doneUnits = Map.empty, doneByPath = maybe Set.empty pluginProvides plugin, doneDbs = Map.empty}, [])
@@ -672,6 +674,9 @@ data Context = Context
     , ctxSourceDir :: FilePath
     -- ^ Where its sources are: where its programs run.
     , ctxWorkDir :: SymbolicPath CWD (Dir Pkg)
+    , ctxListings :: Listings
+    -- ^ The listings of the source directories read so far, for the
+    -- whole graph: an inventory looks its sources up there.
     , ctxLocal :: Bool
     -- ^ A workspace unit, whose sources may change under the build: its
     -- compiles discover what they read (DESIGN.md §11). A
@@ -726,12 +731,14 @@ unitGraph ::
     ConcreteInstallPlan ->
     Providers ->
     Maybe Plugin ->
+    -- | The listings of the source directories, one set for the graph.
+    Listings ->
     -- | What the units before this one provide.
     Done ->
     ConcreteUnit ->
     UnitBuild ->
     IO (UnitGraph FilePath, Provided)
-unitGraph logger root roots unitRoots env settings plan provs plugin done@Done{doneUnits, doneByPath, doneDbs} unit build@UnitBuild{..} = do
+unitGraph logger root roots unitRoots env settings plan provs plugin listings done@Done{doneUnits, doneByPath, doneDbs} unit build@UnitBuild{..} = do
     -- What it reads of the units it depends on, each from what its unit
     -- provides: the dbs of its stack that the plan builds; a build tool
     -- the plan builds, its executable and the data files its unit
@@ -759,6 +766,7 @@ unitGraph logger root roots unitRoots env settings plan provs plugin done@Done{d
                 , ctxUnitDir = unitBuildDirectory unit
                 , ctxSourceDir = getSymbolicPath unitWorkDir
                 , ctxWorkDir = unitWorkDir
+                , ctxListings = listings
                 , ctxLocal = case unitSource of
                     LocalSource -> True
                     TarballSource{} -> False
@@ -940,7 +948,7 @@ inLibraryGraph
     BuildTimeSettings{buildSettingToolVerbosity, buildSettingKeepTempFiles}
     plan
     provs
-    ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxWorkDir, ctxLocal, ctxPlugin}
+    ctx@Context{ctxRoot, ctxUnit = unit, ctxUnitDir, ctxSourceDir, ctxWorkDir, ctxLocal, ctxPlugin, ctxListings}
     UnitBuild{unitDistDir, unitConfigure, unitBuildStep, unitRegister, unitTest} = do
         -- The programs: the build tools the plan builds at their paths,
         -- built or not.
@@ -1022,7 +1030,7 @@ inLibraryGraph
                     component <- case [t | t <- S.settingTargets setting, linkedUnitId (S.targetLinked t) == componentUnitId (targetCLBI target)] of
                         t : _ -> return t
                         [] -> die' ("the component " ++ showComponentName (componentLocalName (targetCLBI target)) ++ " of " ++ prettyShow (packageId unit) ++ " is not one latti builds.")
-                    sources <- inventory logger (not ctxLocal) (generatedModules generated) ctxWorkDir (unitConfigured unit) setting component
+                    sources <- inventory logger ctxListings (not ctxLocal) (generatedModules generated) ctxWorkDir (unitConfigured unit) setting component
                     actions <-
                         either dieWithException return $
                             componentActions numJobs first discovery generated setting component progdb sources
