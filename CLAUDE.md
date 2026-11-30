@@ -174,7 +174,7 @@ inputs. Paths are relative to the parent of this repository.
 | `ghc-make-deps/` | GHC frontend plugin that emits a component's module dependency graph as Makefile and JSON. Out-of-tree packaging of GHC MR !11994. Its code, merged into one module, is the dependency plugin `latti` bundles (`DESIGN.md` §10). |
 | `ghc-deps/` | Earlier experiments on the same problem: a GHC API driver, a hie-bios cradle probe, and a shell prototype that derives sources from a `.cabal` file. |
 | `build-systems-a-la-carte/` | The *Build Systems à la Carte* papers, slides, the reference `build` library, and a small experimental build-system framework with Shake-like and Buck2-like implementations. |
-| `haskell-tuf/` | A TUF client: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`. The index over TUF is to be built on it (`TASK-37`). Not needed to build anything. |
+| `haskell-tuf/` | A TUF client: `tuf-core`, `tuf-repository`, `tuf-client`, `tuf-hackage`. Whether it can verify the index Hackage serves is undecided (`TASK-37`). Not needed to build anything. |
 | `build-env/` | A reference for computing, fetching and building a plan into a package database through `Setup`. Not needed to build anything. |
 
 ## Building and testing
@@ -337,15 +337,24 @@ The work that remains is tasks in `backlog/`, read and changed with the
 `backlog` CLI (below). `DESIGN.md` says what Lattice is; a task says what
 is left to do and why, and points at the section it builds.
 
-How work becomes tasks is the `backlog-workflow` skill's: the statuses,
-the types, spikes, drafts, dependencies, labels, subtasks, milestones and
-what happens to Done tasks. Use it for any work on the backlog. It lives
-in `~/.claude/skills/`, not in this repository. What it leaves to the
-project:
+How work becomes tasks is the `backlog-planning` skill's: what a task
+is, the types, spikes, drafts, dependencies, labels and milestones. Use
+it for any work on the backlog. It is a user skill (`/backlog-planning`),
+not a file of this repository. A task is one outcome that merges alone:
+there are no subtasks, and no task stands for a group of tasks or for a
+milestone, whose done-when is in its own description. What the skill
+leaves to the project, and where the project departs from it:
 
 - **The design doc is `DESIGN.md`.** A spike's design goes there; an
   open question is the spike itself, and `DESIGN.md` names it where the
   design has the hole.
+- **A spike `DESIGN.md` names is a task, never a draft**, at low
+  priority when it is distant. The skill would hold distant work in a
+  draft, but a draft's ID changes when it is promoted, and `DESIGN.md`
+  cites the spike. Work no file cites is held in a draft, as the skill
+  says.
+- **A task that is split keeps its ID on the part that carries its
+  outcome** when another file cites it; the other parts are new tasks.
 - **A task changes `DESIGN.md` only when it changes the design.** A
   spike that closes writes its answer there and removes the line that
   named it. A task that builds what is designed leaves `DESIGN.md`
