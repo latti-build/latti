@@ -12,7 +12,9 @@
 -- demanded keys share one computation; a file that does not exist is a
 -- value; what an input throws reaches every demand of it; a task that
 -- needs itself is a cycle, named; and two keys of different types with
--- one name are refused.
+-- one name are refused. A need cancelled because its sibling failed did
+-- not fail: asked for again, by the same chain of demands or by another
+-- that was waiting for it, it is brought up to date ('cancelled').
 --
 -- Then what a session keeps for the next ('kept'), each session started
 -- from the database of the one before after a round trip through its
@@ -27,9 +29,11 @@
 module Main (main) where
 
 import Codec.Serialise (deserialise, serialise)
-import Control.Concurrent.Async (concurrently)
-import Control.Exception (try)
-import Control.Monad (unless)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (async, concurrently, wait)
+import Control.Concurrent.MVar
+import Control.Exception (SomeException, fromException, try)
+import Control.Monad (unless, void)
 import Data.ByteString.Char8 qualified as B8
 import Data.IORef
 import Data.List (isSuffixOf)
@@ -45,6 +49,7 @@ import Text.Read (readMaybe)
 import System.Exit (exitFailure)
 import System.File.OsPath qualified as File
 import System.OsPath (OsPath, decodeUtf, unsafeEncodeUtf, (</>))
+import System.Timeout (timeout)
 
 -------------------------------------------------------------------------------
 -- The toy
@@ -187,7 +192,7 @@ main = do
     file "two/b.pkg" "b"
     file "note" "four"
     file "extra" "x"
-    results <- sequence [values root, shared root, failures root, kept root]
+    results <- sequence [values root, shared root, failures root, cancelled, kept root]
     removeDirectoryRecursive root
     let failed = length (filter not results)
     unless (failed == 0) $ do
@@ -263,6 +268,92 @@ failures root = do
         , ("the same to a later demand, without reading again", either (const True) (const False) broken2 && Map.lookup "broken" counts == Just 1)
         , ("a name clash", one == 1 && case clash of Left (KeyNameClash k) -> show k == "clash"; _ -> False)
         ]
+
+-- | Where an input is held: while it is digested, which is while its key
+-- is claimed, or while its value is read, which is the action a result
+-- runs once. The two are the places a session remembers an outcome.
+data Stage = Digesting | Reading
+    deriving (Show)
+
+-- | The keys of 'cancelled', at a stage.
+data Sibling a where
+    -- | An input that throws once 'Held' is under way.
+    Failing :: Stage -> Sibling Int
+    -- | An input that says it is under way and waits to be released.
+    Held :: Stage -> Sibling Int
+    -- | The task that needs both, in one round.
+    Pair :: Stage -> Sibling (Int, Int)
+
+-- | What orders the inputs of 'cancelled', so that the case does not
+-- depend on how long anything takes.
+data Gates = Gates
+    { underWay :: MVar ()
+    -- ^ Filled by 'Held' when it starts.
+    , failNow :: MVar ()
+    -- ^ 'Failing' throws when this is filled.
+    , release :: MVar ()
+    -- ^ 'Held' returns when this is filled.
+    }
+
+siblings :: Gates -> Tasks Sibling
+siblings Gates{underWay, failNow, release} = Tasks{keyName = KeyName . name, keyNamed = const Nothing, keyDefinition = definition}
+  where
+    name :: Sibling a -> String
+    name = \case
+        Failing stage -> "failing " ++ show stage
+        Held stage -> "held " ++ show stage
+        Pair stage -> "pair " ++ show stage
+
+    definition :: Sibling a -> Definition Sibling a
+    definition = \case
+        Failing _ -> Input (valueSource digested (readMVar failNow >> ioError (userError "failing on purpose")))
+        Held Digesting -> Input (valueSource digested held)
+        Held Reading -> Input (source (\_ -> return (hashString "held", held)))
+        Pair stage -> Computed (compute ((,) <$> need (Failing stage) <*> need (Held stage)) id)
+
+    held :: IO Int
+    held = do
+        void (tryPutMVar underWay ())
+        readMVar release
+        return 1
+
+    digested :: Int -> Digest
+    digested = hashString . show
+
+-- | A need cancelled because its sibling failed was not brought up to
+-- date, so it has no outcome: the task throws what the sibling threw, and
+-- the need has its value for whoever asks next. Twice at each stage: the
+-- next demand comes after the failure, or it is another chain's, waiting
+-- for the need while the first chain is cancelled on it.
+cancelled :: IO Bool
+cancelled = do
+    outcomes <- timeout 20000000 $ for [(stage, waiting) | stage <- [Digesting, Reading], waiting <- [False, True]] $ \(stage, waiting) -> do
+        gates <- Gates <$> newEmptyMVar <*> newEmptyMVar <*> newEmptyMVar
+        session <- newSession (siblings gates)
+        first <- async (try (fetch session (Pair stage)))
+        readMVar (underWay gates)
+        -- The other chain cannot say that it waits, so it is given the
+        -- time to. Too little time and it claims the key itself, which is
+        -- the first variant again.
+        other <-
+            if waiting
+                then Just <$> async (try (fetch session (Held stage))) <* threadDelay 100000
+                else return Nothing
+        putMVar (failNow gates) ()
+        pair <- wait first
+        putMVar (release gates) ()
+        again <- maybe (try (fetch session (Held stage))) wait other :: IO (Either SomeException Int)
+        let label = show stage ++ (if waiting then ", to a chain that waited" else ", to a later demand")
+        return
+            [ ("the task throws what the sibling threw (" ++ label ++ "): " ++ either show show pair, failedOnPurpose pair)
+            , ("the cancelled need has its value (" ++ label ++ "): " ++ either show show again, either (const False) (== 1) again)
+            ]
+    case outcomes of
+        Nothing -> False <$ putStrLn "FAIL: cancelled: a demand of the cancelled need never returned"
+        Just cs -> checkAll "cancelled" (concat cs)
+  where
+    failedOnPurpose :: Either SomeException (Int, Int) -> Bool
+    failedOnPurpose = either (maybe False (const True) . (fromException :: SomeException -> Maybe IOError)) (const False)
 
 -- | What a session keeps for the next. The world is edited between
 -- sessions, and each starts from the database of the one before.

@@ -25,7 +25,10 @@
 -- key is claimed or waited for, so two demands of one key share one
 -- computation, and a round's needs are fetched concurrently. A 'Session'
 -- brings each key up to date at most once and records what each task
--- fetched, round by round ('fetched').
+-- fetched, round by round ('fetched'). When a need of a round throws,
+-- the others are cancelled. A cancelled key was not brought up to date
+-- and has no outcome: its claim is released, and the next demand of it
+-- claims it.
 --
 -- What is kept between sessions is a 'TaskDatabase'. Every value has a
 -- digest: an input's is taken without reading it whole where that can be
@@ -368,7 +371,8 @@ sessionDatabase Session{sessionTraces, sessionValues, sessionFiles} =
 
 -- | The value of a key, brought up to date at most once in the session.
 -- What an input or a task throws is thrown here, and to every other
--- demand of the key.
+-- demand of the key. An asynchronous exception is not the key's: it ends
+-- the demand it reaches, and no other.
 fetch :: forall k a. Session k -> k a -> IO a
 fetch session k = case keyDefinition (sessionTasks session) k of
     Input{} -> typed
@@ -397,8 +401,10 @@ restored Session{sessionRestored} = readTVarIO sessionRestored
 valueOf :: Typeable a => Session k -> KeyName -> Result -> IO a
 valueOf _ name result = resultValue result >>= maybe (throwIO (KeyNameClash name)) return . fromDynamic
 
--- | An action run at most once, on the first demand, whose outcome every
--- demand gets: its value, or what it threw.
+-- | An action run on the first demand, whose outcome every demand gets:
+-- its value, or what it threw. A run that an interrupt ends has no
+-- outcome, and the next demand runs the action again: 'modifyMVar' puts
+-- the empty cell back.
 once :: forall a. IO a -> IO (IO a)
 once act = do
     cell <- newMVar Nothing
@@ -407,8 +413,19 @@ once act = do
             Just r -> return (Just r, r)
             Nothing -> do
                 r <- try act
-                return (Just r, r)
+                case r of
+                    Left e | interrupt e -> throwIO e
+                    _ -> return (Just r, r)
         either (throwIO :: SomeException -> IO a) return r
+
+-- | Whether an exception is an interrupt: thrown to the thread, not by
+-- what it ran. It says nothing of the key being brought up to date, so it
+-- is never a key's outcome. The scheduler draws the same line for
+-- actions.
+interrupt :: SomeException -> Bool
+interrupt e = case fromException e of
+    Just (SomeAsyncException _) -> True
+    Nothing -> False
 
 -- | Bring a key up to date: claim it or wait for whoever did. A cycle is
 -- reported only by the chain of demands that closes it. Two chains that
@@ -436,22 +453,33 @@ bring session@Session{sessionTasks, sessionSlots, sessionFetched, sessionBefore,
   where
     name = keyName sessionTasks k
 
+    -- Masked from the claim to the slot's change, so that a claimed slot
+    -- is never left as it is, with its waiters; the wait for another
+    -- claimant is interruptible all the same. An interrupt of the
+    -- computation releases the claim: the slot leaves the map, which
+    -- wakes the waiters, and the first of them claims the key.
     claim :: IO Result -> IO Result
     claim act = do
         fresh <- newTVarIO Nothing
-        claimed <- atomically $ do
-            slots <- readTVar sessionSlots
-            case Map.lookup name slots of
+        mask $ \unmasked -> do
+            claimed <- atomically $ do
+                slots <- readTVar sessionSlots
+                case Map.lookup name slots of
+                    Nothing -> do
+                        writeTVar sessionSlots (Map.insert name fresh slots)
+                        return Nothing
+                    Just slot -> readTVar slot >>= maybe retry (return . Just)
+            case claimed of
+                Just r -> either throwIO return r
                 Nothing -> do
-                    writeTVar sessionSlots (Map.insert name fresh slots)
-                    return Nothing
-                Just slot -> readTVar slot >>= maybe retry (return . Just)
-        case claimed of
-            Just r -> either throwIO return r
-            Nothing -> do
-                r <- try act
-                atomically (writeTVar fresh (Just r))
-                either (throwIO :: SomeException -> IO Result) return r
+                    r <- try (unmasked act)
+                    case r of
+                        Left e | interrupt e -> do
+                            atomically (modifyTVar' sessionSlots (Map.delete name))
+                            throwIO e
+                        _ -> do
+                            atomically (writeTVar fresh (Just r))
+                            either (throwIO :: SomeException -> IO Result) return r
 
     -- Whether a trace stands: its rounds in turn, the keys of one round
     -- at once, each brought up to date and its digest compared. A round
