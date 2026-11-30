@@ -4,7 +4,7 @@ title: A unit whose inputs stand is not analysed again
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:11:39Z'
+updated_date: '2026-11-30T14:20:07Z'
 labels:
   - planning
 dependencies:
@@ -24,7 +24,7 @@ As one planning task per configured unit, an analysis is computed again only whe
 
 The task's function takes a unit, its providers and its programs to the unit's setting (`Latti.Analysis.Setting`) and, per component in build order, the component as the unit holds it and as it is linked, its inventory and its actions. `Latti.Export.inLibraryGraph` makes that list inline today, and the editor's session reads the same list.
 
-A Configure unit stays outside the tasks: its script runs while the graph is made (`latti/README.md`), which no task can do. How its actions take what the `.buildinfo` adds once the script runs as an action is undecided (TASK-136), and so is when a program that analysis needs is built and run (TASK-96); the criterion on the Configure unit holds until they are answered.
+A Configure unit stays outside the tasks: its script runs while the graph is made (`latti/README.md`), which no task can do. The design has no such unit: no program runs before the graph exists, the script is an action and nothing else, and no planning task fetches an action's output (`DESIGN.md` §8, §11), so every unit's analysis is a planning task of the engine as it is. What keeps `latti`'s Configure unit outside is how its actions take what the `.buildinfo` adds once the script runs only as an action, which is undecided (TASK-136); the criterion on the Configure unit holds until that is answered and built.
 
 Depends on TASK-58: an analysis reads its configured unit as a key.
 Depends on TASK-137: the inventory reads listings, which are the inputs of an analysis.

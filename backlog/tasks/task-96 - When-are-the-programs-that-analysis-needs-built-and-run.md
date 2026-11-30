@@ -1,10 +1,10 @@
 ---
 id: TASK-96
 title: When are the programs that analysis needs built and run?
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-24T07:59:30Z'
-updated_date: '2026-11-30T09:18:19Z'
+updated_date: '2026-11-30T14:20:45Z'
 labels:
   - planning
   - setup
@@ -32,7 +32,21 @@ One-way for the `latti-hooks` protocol, which is public; two-way for `test-code-
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `DESIGN.md` §8 says when a program that analysis needs is built and run, for a Hooks unit's hooks and for `test-code-generators`
-- [ ] #2 `DESIGN.md` §11 says whether an action's key and a planning key are one key space
-- [ ] #3 Tasks are created for what the answer makes possible
+- [x] #1 `DESIGN.md` §8 says when a program that analysis needs is built and run, for a Hooks unit's hooks and for `test-code-generators`
+- [x] #2 `DESIGN.md` §11 says whether an action's key and a planning key are one key space
+- [x] #3 Tasks are created for what the answer makes possible
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Decided: no program runs before the graph exists. Analysis is a pure function of the plan and the providers for every unit. A program whose output shapes a unit's build (a configure script, a test suite's `code-generators`, a Hooks unit's hooks and pre-build rules) runs in an action of that unit, and the unit's other nodes take what it wrote as an input, a file or a response file of arguments. Where its output would name nodes, the component compiles as a dependency's does, one `ghc --make` per way, on a workspace package too. Under `latti-hooks` a component's pre-build rules run inside one node, by Cabal's executor in the shim, and are not Lattice's nodes. An action's key and a planning key are two key spaces, in two layers: planning feeds building through the build graph and is never fed by it. `latti-engine` changes in nothing, so no task for the engine's keys is created.
+
+Where it is: `DESIGN.md` §8, "No program runs before the graph exists", with the alternatives not taken as *Rejected* entries (analysis in stages, analysis deferred to the build, planning again from what a build wrote, Hooks rules as nodes); §11, "Planning tasks" (*Planning feeds building, and is never fed by it*; *Rejected: one key space*); §10 for the two kinds of workspace component that compile with `ghc --make`; §3 for the `latti-hooks` sketch (rules stay inside the shim, no hook during analysis); §8's module list, build graph and action vocabulary follow. The field is `code-generators` throughout. `latti/README.md` cites what replaces this spike.
+
+Left undecided, each named where the design has the hole: whether an in-library action may write a directory whose files no action declares, or the program runs in the node that compiles and links the component (TASK-157, created); which node calls which hook, and how a library's archive and the provider take what a diff adds (TASK-41); how a Configure unit's nodes take the `.buildinfo`, and what happens to a field that would add a node (TASK-136).
+
+Created: the spike TASK-157, and a draft, "A test suite's code generators run as an action", which waits for it. Edited: TASK-136 (the option of an analysis that fetches the script's output dropped, a sample of four templates as evidence, the node-adding field added to what it settles), TASK-41 (what the protocol may assume, what is left), TASK-59 (the Configure unit waits for TASK-136 alone).
+
+Evidence for the criteria: `rg -n 'TASK-96\b' DESIGN.md latti latti-engine latti-package CLAUDE.md` finds nothing; §8 and §11 hold the sentences above.
+<!-- SECTION:FINAL_SUMMARY:END -->
