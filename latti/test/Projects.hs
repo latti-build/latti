@@ -8,7 +8,9 @@
 -- must reach its registration record, though the unit id does not hash
 -- the modules. Then @with-split@ gains a dependency and a
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
--- @latti lock@ must solve around the lock, moving only what it has to. The
+-- @latti lock@ must solve around the lock, moving only what it has to.
+-- Then the project file gains a constraint the lock does not meet, on a
+-- version and on a flag, with the same two checks. The
 -- scratch cache keeps its package
 -- cache between runs: the first run downloads the Hackage index with
 -- @latti update@, later runs only update it.
@@ -139,6 +141,33 @@ projects =
         , Succeeds ["lock"] ["Resolving dependencies, keeping", "latti.lock updated:", "+ splitmix "] ["~ split"]
         , Edit "with-split.cabal" "split, splitmix" "split <0.2.5, splitmix"
         , Succeeds ["lock"] ["needs split <0.2.5", "~ split "] ["splitmix"]
+        , ColdLock
+        , -- A constraint added after locking that a locked version does
+          -- not meet: --locked refuses, naming both, and latti lock moves
+          -- that package and no other.
+          Edit "cabal.project" "packages: .\n" "packages: .\nconstraints: split <0.2.4\n"
+        , Fails
+            ["build", "--locked"]
+            [ "latti.lock does not fit the project:"
+            , "the project constrains split <0.2.4, and main has split-0.2.4"
+            , "--locked does not allow solving around it."
+            ]
+            ["Resolving dependencies"]
+        , Succeeds ["lock"] ["the project constrains split <0.2.4", "latti.lock updated:", "~ split 0.2.4"] ["splitmix"]
+        , ColdLock
+        , -- The same for an automatic flag, of a dependency added for it:
+          -- the lock records async with its flag off.
+          Edit "with-split.cabal" "split <0.2.5, splitmix" "split <0.2.5, splitmix, async"
+        , Succeeds ["lock"] ["+ async "] ["~ split"]
+        , Edit "cabal.project" "constraints: split <0.2.4\n" "constraints: split <0.2.4, async +bench\n"
+        , Fails
+            ["build", "--locked"]
+            [ "latti.lock does not fit the project:"
+            , "the project constrains async +bench, and async-"
+            , " is locked with -bench"
+            ]
+            ["Resolving dependencies"]
+        , Succeeds ["lock"] ["the project constrains async +bench", "flags -bench -> +bench"] ["~ split", "splitmix", "hashable"]
         , ColdLock
         ]
     , Project

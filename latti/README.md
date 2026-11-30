@@ -696,16 +696,15 @@ cabal-install.
 - **`packages:` takes paths and `hackage:NAME[@VERSION]` only** (§4, §5).
   A tarball URL and a git repository are refused as unknown schemes.
   Replaced by `TASK-39` and `TASK-125`.
-- **A lock is not checked against `constraints:`** (§5). A constraint
-  of the project that a locked package does not meet is no mismatch:
-  `latti lock` keeps the pin and `--locked` plans it, with no message,
-  so a constraint added after locking is ignored until the lock is
-  deleted. A bug (TASK-116).
 - **`allow-newer:` and `allow-older:` relax the index's releases only**
   (§4). A workspace package's own bounds stay as written, where
   cabal-install relaxes them too: the solver reads a workspace package
   from the specifiers as given, not from the relaxed source index. A
   bug (TASK-117).
+- **A constraint on a manual flag is not applied** (§4). `constraints:
+  PKG +FLAG` sets an automatic flag and is checked against a lock, but a
+  manual flag stays at its default in the plan, with no message, and so
+  does a flag the package does not declare.
 - **Preferred versions are not consulted** (§5). The index reader parses
   each package's `preferred-versions` and nothing reads them: the solver
   chooses a deprecated version like any other, and no command warns of
@@ -1348,8 +1347,13 @@ kept but was not run; a tarball that ships a `dist/` of preprocessed
 sources (`DESIGN.md` §8), which no fixture has. Of solving around a lock
 (`Latti.Solve.resolveAroundLock`), `latti-projects` checks on
 `with-split` that adding `splitmix` adds one entry and moves nothing,
-and that tightening `split`'s bound moves `split` only, and the `lock`
-suite that the pin check passes a package that left the workspace; that
+that tightening `split`'s bound moves `split` only, and that a
+constraint added to the project file moves the package it rules out
+only, for a version and for an automatic flag; the `lock` suite pins
+the line for each kind of constraint a lock does not meet, and checks
+that the pin check passes a package that left the workspace. A
+constraint is checked against the packages the lock has, so one that a
+package installed with the compiler does not meet is not seen. That
 requiring a newer `splitmix` releases `splitmix` alone, and keeps
 `random` at its locked version although a newer one is in the index, is
 in no suite.

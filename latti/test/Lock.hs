@@ -1,11 +1,13 @@
 -- | Tests for "Latti.Lock", for the changes "Latti.Locking" reports, and for
--- the pin check of "Latti.LockedPlan".
+-- the pin check and the constraint check of "Latti.LockedPlan".
 --
 -- The rendering of a lock that uses every source kind is pinned line by
 -- line; reading it back must give the same lock. Then one case per error the
 -- reader reports, each with its full message, so a change to any message
--- shows up here. Then the lines that report how a lock changed. Last, the
+-- shows up here. Then the lines that report how a lock changed. Then the
 -- pin check of a package from the index, against each kind of lock entry.
+-- Last, the constraints of a project that a lock does not meet, one case
+-- per kind of constraint and per reason one is not checked.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -18,11 +20,14 @@ import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
 import Distribution.Client.Types.RepoName (RepoName (..))
 import Distribution.Parsec (Parsec, simpleParsec)
+import Distribution.Solver.Types.ConstraintSource (ConstraintSource (..))
+import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
+import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToplevel)
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.Types.Flag (FlagAssignment)
 import Distribution.Types.PackageId (PackageIdentifier)
 import Latti.Lock
-import Latti.LockedPlan (checkPin)
+import Latti.LockedPlan (checkPin, unmetConstraints)
 import Latti.Locking (lockChanges)
 import Latti.Namespace (Namespace (..), parseNamespace)
 import Latti.Package.Read (placeholder)
@@ -30,7 +35,7 @@ import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -377,6 +382,53 @@ pinCases =
             , srcpkgDescrOverride = Just (LB8.pack "abc")
             }
     commit = maybe (error "commit") id (gitCommit "0123456789abcdef0123456789abcdef01234567")
+
+-- | The constraints of a project against a lock that has, in the main
+-- plan, @aeson-2.2.3.0@ with @-cffi +ordered-keymap@, @text-2.1.2@ and the
+-- workspace package @my-app@, and @happy-2.1.5@ for a set of tools only.
+constraintCases :: [IO Bool]
+constraintCases =
+    [ check "constraint: a version the lock has" [] (unmet [version "text" ">=2.1"])
+    , check
+        "constraint: a version the lock does not have"
+        ["the project constrains text <2.1, and main has text-2.1.2"]
+        (unmet [version "text" "<2.1"])
+    , check "constraint: flags as locked" [] (unmet [flags "aeson" "-cffi +ordered-keymap"])
+    , check
+        "constraint: an automatic flag locked the other way"
+        ["the project constrains aeson +cffi, and aeson-2.2.3.0 is locked with -cffi"]
+        (unmet [flags "aeson" "+cffi +ordered-keymap"])
+    , -- A manual flag, or one the package does not declare: the lock
+      -- records automatic flags, and has nothing to compare.
+      check "constraint: a flag the lock has no value for" [] (unmet [flags "aeson" "+manual"])
+    , check
+        "constraint: installed, of a package locked from source"
+        ["the project constrains text installed, and main has text-2.1.2 from source"]
+        (unmet [constraint "text" PackagePropertyInstalled])
+    , check "constraint: source, of a package locked from source" [] (unmet [constraint "text" PackagePropertySource])
+    , -- A constraint applies to the main plan, as the solver reads it.
+      check "constraint: a package of another namespace" [] (unmet [version "happy" "<2"])
+    , -- A package installed with the compiler has no lock entry.
+      check "constraint: a package the lock does not have" [] (unmet [version "containers" "<0.6"])
+    , -- A workspace package's version is its .cabal file's, not the lock's.
+      check
+        "constraint: a workspace package, at its version now"
+        ["the project constrains my-app <0.2, and main has my-app-0.2"]
+        (unmet [version "my-app" "<0.2"])
+    , check
+        "constraint: every one that is not met, once"
+        [ "the project constrains text <2.1, and main has text-2.1.2"
+        , "the project constrains aeson +cffi, and aeson-2.2.3.0 is locked with -cffi"
+        ]
+        (unmet [version "text" "<2.1", flags "aeson" "+cffi", version "text" "<2.1"])
+    ]
+  where
+    unmet constraints = unmetConstraints constraints [parse "my-app-0.2", parse "my-lib-0.1.0.0"] lock
+    lock = sample{lockPackages = Map.insert (parse "happy-2.1.5") toolOnly (lockPackages sample)}
+    toolOnly = happy{lpFor = Set.singleton (ToolsOf [parse "happy:happy >=1.19"])}
+    constraint name prop = LabeledPackageConstraint (PackageConstraint (scopeToplevel (parse name)) prop) ConstraintSourceUserTarget
+    version name range = constraint name (PackagePropertyVersion (parse range))
+    flags name assignment = constraint name (PackagePropertyFlags (parse assignment))
 
 check :: (Eq a, Show a) => String -> a -> a -> IO Bool
 check label expected actual

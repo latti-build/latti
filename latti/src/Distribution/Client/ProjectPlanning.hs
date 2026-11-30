@@ -436,6 +436,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                     (depResolverInstalledPkgIndex params)
                                     (depResolverSourcePkgIndex params)
                                     localPackages
+                                    (depResolverConstraints params)
                                     lock of
                                     Right plan -> return (plan, tis)
                                     Left problems

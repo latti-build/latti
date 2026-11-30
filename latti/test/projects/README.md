@@ -18,6 +18,10 @@ gains a dependency (`splitmix`) and a tighter bound on
 `split`, which the lock does not fit: `build --locked` must refuse without
 solving, and `latti lock` must solve around the lock, adding `splitmix`
 without moving `split`, then moving `split` without moving `splitmix`.
+Then its project file gains a constraint the lock does not meet, on
+`split`'s version and then on a flag of `async`, added for it: `build
+--locked` must refuse, naming the constraint and the locked package, and
+`latti lock` must move that package and no other.
 The export is checked in a second, fresh copy of each buildable project:
 `latti plan --format ninja` writes the build, `ninja` runs it (fetching
 the dependencies from Hackage itself), a second `ninja` has nothing to

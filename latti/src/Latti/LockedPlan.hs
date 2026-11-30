@@ -35,9 +35,10 @@
 -- Only what the project's packages reach is planned; an entry nothing
 -- reaches is left out, and the lock written back after planning loses it.
 -- Anything the resolution cannot answer (a dependency with no package, a
--- flag it has no value for) means it does not fit the project ('Misfit');
--- an index that disagrees with a pin means the lock or the index is wrong
--- ('PinMismatch').
+-- flag it has no value for) means it does not fit the project ('Misfit'),
+-- and so does a constraint of the project that a locked package does not
+-- meet ('unmetConstraints'); an index that disagrees with a pin means the
+-- lock or the index is wrong ('PinMismatch').
 --
 -- The finished plan goes through the same check as a solver result
 -- ('validateSolverResult'), so a plan built here meets the same
@@ -49,6 +50,7 @@ module Latti.LockedPlan (
     planFromLock,
     planFromResolution,
     resolutionFromLock,
+    unmetConstraints,
     checkPin,
     canonicalOrder,
 ) where
@@ -77,6 +79,7 @@ import Distribution.Types.Flag (
     FlagAssignment,
     lookupFlagAssignment,
     mkFlagAssignment,
+    showFlagAssignment,
     unFlagAssignment,
  )
 import Distribution.Types.LibraryName (LibraryName)
@@ -99,11 +102,13 @@ import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
 import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Solver.Types.InstSolverPackage (InstSolverPackage (..))
+import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
 import Distribution.Solver.Types.OptionalStanza (
     OptionalStanza (..),
     enableStanzas,
     optStanzaSetFromList,
  )
+import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToPackageName)
 import qualified Distribution.Solver.Types.PackageIndex as CI
 import Distribution.Solver.Types.ResolverPackage (ResolverPackage (..))
 import Distribution.Solver.Types.SolverId (SolverId (..))
@@ -179,16 +184,18 @@ resolutionFromLock lock =
 -- The source index is the one the solver would have been given: the index at
 -- the lock's index state, with the workspace packages at a path added and
 -- bounds relaxed as the project asks. The roots are the project's
--- packages. Each problem is one line.
+-- packages, and the constraints the ones the solver would have been
+-- given. Each problem is one line.
 planFromLock ::
     Platform ->
     CompilerInfo ->
     SI.InstalledPackageIndex ->
     CI.PackageIndex (SourcePackage PackageLocation) ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
+    [LabeledPackageConstraint] ->
     Lock ->
     Either [LockProblem] (SolverInstallPlan, Namespaces)
-planFromLock platform cinfo installed sources roots lock = do
+planFromLock platform cinfo installed sources roots constraints lock = do
     unless (compilerInfoId cinfo == lockCompiler lock) . Left . map Misfit $
         [ lockFileName
             ++ " is for "
@@ -203,7 +210,81 @@ planFromLock platform cinfo installed sources roots lock = do
             ++ ", not "
             ++ prettyShow platform
         ]
-    planFromResolution platform cinfo installed sources roots (checkPin lock) (resolutionFromLock lock)
+    -- The constraints the lock does not meet and what the plan lacks are
+    -- reported together: one run of the solver answers both.
+    let unmet = map Misfit (unmetConstraints constraints [packageId p | SpecificSourcePackage p <- roots] lock)
+    case planFromResolution platform cinfo installed sources roots (checkPin lock) (resolutionFromLock lock) of
+        Left problems -> Left (unmet ++ problems)
+        Right plan
+            | null unmet -> Right plan
+            | otherwise -> Left unmet
+
+-- | The constraints of the project that a lock does not meet, one line
+-- each (@DESIGN.md@ §5).
+--
+-- A constraint is read as the solver reads it ("Latti.Solve"): it names a
+-- package, its scope is not read, and it applies to the main plan. So it
+-- is checked against the package of that name the lock has in the main
+-- plan, or against the workspace package at a path of that name, whose
+-- version is the one given here, from its @.cabal@ file, and whose flags
+-- are the lock's.
+--
+-- A lock records the packages built from source and their automatic
+-- flags, so that is what can fail to meet a constraint: a version outside
+-- the range, an automatic flag with the other value, or being built from
+-- source at all when the constraint asks for an installed package. A
+-- constraint on a flag the lock has no value for, a manual flag or one
+-- the package does not declare, is not checked here, nor is one on a
+-- package the plan takes installed, which has no lock entry.
+unmetConstraints :: [LabeledPackageConstraint] -> [PackageIdentifier] -> Lock -> [String]
+unmetConstraints constraints workspace lock =
+    nub
+        [ line
+        | LabeledPackageConstraint (PackageConstraint scope prop) _ <- constraints
+        , let name = scopeToPackageName scope
+        , (pid, flags) <- Map.findWithDefault [] name inMain
+        , line <- unmet name prop pid flags
+        ]
+  where
+    -- What the main plan has for a name: the workspace package at a path,
+    -- which shadows the index, or else the lock's entries.
+    inMain :: Map.Map PackageName [(PackageIdentifier, FlagAssignment)]
+    inMain =
+        Map.union
+            ( Map.fromList
+                [ (pkgName pid, [(pid, maybe mempty choiceFlags (Map.lookup (pkgName pid) (resLocals resolution)))])
+                | pid <- workspace
+                ]
+            )
+            ( Map.fromListWith
+                (flip (++))
+                [ (pkgName pid, [(pid, choiceFlags c)])
+                | (pid, c) <- Map.toList (resPackages resolution)
+                , MainPlan `Set.member` choiceFor c
+                ]
+            )
+    resolution = resolutionFromLock lock
+
+    unmet name prop pid flags = case prop of
+        PackagePropertyVersion range
+            | pkgVersion pid `withinRange` range -> []
+            | otherwise -> [constrains name (prettyShow range) ++ renderNamespace MainPlan ++ " has " ++ prettyShow pid]
+        PackagePropertyFlags asked ->
+            [ constrains name (showFlagAssignment (mkFlagAssignment [(f, b)]))
+                ++ prettyShow pid
+                ++ " is locked with "
+                ++ showFlagAssignment (mkFlagAssignment [(f, locked)])
+            | (f, b) <- unFlagAssignment asked
+            , Just locked <- [lookupFlagAssignment f flags]
+            , locked /= b
+            ]
+        PackagePropertyInstalled -> [fromSource name pid]
+        PackagePropertyInstalledSpecificUnitId _ -> [fromSource name pid]
+        PackagePropertySource -> []
+        PackagePropertyStanzas _ -> []
+
+    constrains name what = "the project constrains " ++ prettyShow name ++ " " ++ what ++ ", and "
+    fromSource name pid = constrains name "installed" ++ renderNamespace MainPlan ++ " has " ++ prettyShow pid ++ " from source"
 
 -- | Build the plan of a resolution. Each source package is first given to
 -- the pin check, which is 'checkPin' for a lock.
