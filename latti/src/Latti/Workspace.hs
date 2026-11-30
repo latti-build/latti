@@ -86,7 +86,7 @@ data Key a where
 
 -- | The stage's keys, for a project root and its project file.
 workspaceTasks :: FilePath -> FilePath -> Tasks Key
-workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyDefinition = definition}
+workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyNamed = named, keyDefinition = definition}
   where
     name :: Key a -> String
     name = \case
@@ -97,13 +97,28 @@ workspaceTasks root projectFile = Tasks{keyName = KeyName . name, keyDefinition 
         PackageFile file -> "package-file " ++ file
         Packages -> "workspace"
 
+    -- The key of a name: what 'name' writes, read back.
+    named :: KeyName -> Maybe (SomeKey Key)
+    named (KeyName text) = case break (== ' ') text of
+        ("file", ' ' : path) -> Just (SomeKey (FileContents path))
+        ("directory", ' ' : path) -> Just (SomeKey (DirectoryEntries path))
+        ("project", "") -> Just (SomeKey Project)
+        ("location", ' ' : entry) -> Just (SomeKey (Location entry))
+        ("package-file", ' ' : file) -> Just (SomeKey (PackageFile file))
+        ("workspace", "") -> Just (SomeKey Packages)
+        _ -> Nothing
+
+    -- The tasks are computed in every session: their values have no
+    -- serialised form yet, so nothing of them is kept.
     definition :: Key a -> Definition Key a
     definition = \case
-        FileContents path -> Input (readFileIfExists =<< fromFilePath (root </> path))
+        FileContents path -> Input (deferred (fileSource <$> fromFilePath (root </> path)))
         -- In the order of the names as text, which is not the engine's.
-        DirectoryEntries path -> Input $ do
-            entries <- listDirectoryIfExists =<< fromFilePath (root </> path)
-            fmap sort <$> traverse (traverse toFilePath) entries
+        DirectoryEntries path ->
+            Input $
+                reading
+                    (fmap (fmap sort) . traverse (traverse toFilePath))
+                    (deferred (listingSource <$> fromFilePath (root </> path)))
         Project -> Computed project
         Location entry -> Computed (location entry)
         PackageFile file -> Computed (packageFile file)

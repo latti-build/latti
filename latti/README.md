@@ -748,8 +748,10 @@ cabal-install.
 - **Planning runs whole on every invocation, mostly outside the engine**
   (§8, §11). Of the four stages, the first is planning tasks: the
   project file and the workspace `.cabal` files are read through the
-  engine (`Latti.Workspace`), whose tasks it runs with no trace and no
-  stored value, so they compute on every run. Everything after is
+  engine (`Latti.Workspace`), in a session that starts from nothing and
+  whose tasks have no codec, so they compute on every run, although the
+  engine can bring a task up to date from its trace (`TASK-55`).
+  Everything after is
   `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
   reads the engine does not see. The toolchain's probe is a memo of its
   own, read from `.latti/cache/toolchain` when the installation's

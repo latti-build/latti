@@ -27,7 +27,7 @@ tasks.
 | `Latti.Engine.Rebuilder` | Does the action have to run? The two-step lookup: the traces with this command and these inputs, then one whose discovered files and outputs are still what it recorded. Names the first difference. |
 | `Latti.Engine.Scheduler` | `build`: demand claims a key or waits for whoever did, inputs are fetched concurrently, the edge file is the one sequential step, a semaphore bounds running actions, failure is a value. `check`: the dry run. |
 
-| `Latti.Engine.Task` | Planning tasks. A key names an input, read from the world, or a task. A task is rounds of declared needs: `Needs` is applicative and nothing more, so a round's keys are known before anything is computed, and a task has no monad and no I/O. `fetch` claims a key or waits for whoever did, fetches a round concurrently, and records what each task fetched, round by round. Imported on its own, not through `Latti.Engine`. |
+| `Latti.Engine.Task` | Planning tasks. A key names an input, read from the world, or a task. A task is rounds of declared needs: `Needs` is applicative and nothing more, so a round's keys are known before anything is computed, and a task has no monad and no I/O. `fetch` claims a key or waits for whoever did, fetches a round concurrently, and records what each task fetched, round by round. Between sessions a `TaskDatabase` keeps, for each task with a codec, a verifying trace (round by round, the keys it fetched with the digests of their values, and the digest of its own serialised value) and the value: a trace whose keys still have those digests stands, with nothing computed and nothing read back until a task that computes, or the caller, asks for the value; a task that computes the value it had stops the rebuild. An input says how to digest what it reads, a file from its stamp. A task without a codec is computed in every session. A trace names its keys, so `Tasks` gives the key of a name too. Imported on its own, not through `Latti.Engine`. |
 
 Edges are paths. An action names what it reads; the graph says who writes
 it; a path nobody writes is a source and is hashed. A dependent's trace holds
@@ -43,9 +43,16 @@ and comes with per-module compilation.
   `.shake` directory and its rules are closures; §9 keys the store by action
   digest and §8 wants the graph as a value. This is the part of Shake that
   Lattice uses, about 950 lines with comments, over a graph it already has.
-- **Not yet a rebuilder for planning.** A planning task has no trace and
-  no kept value: a session computes each key once, and the next session
-  computes it again (DESIGN.md §11, "Planning tasks"; the backlog's `planning` tasks). The action graph is still handed in whole.
+- **Not yet the rebuilder of `latti`'s planning.** A planning task has
+  a trace and a kept value, and a session can start from what the one
+  before kept; `latti` does not keep one between runs yet, and most of
+  its planning is not tasks (DESIGN.md §11, "Planning tasks"; the
+  backlog's `planning` tasks). The action graph is still handed in whole.
+- **One trace and one value a task.** A task whose needs go back to an
+  earlier combination is computed again; an action keeps several traces.
+  A task's database is a value with a serialised form and no file of its
+  own: where it is written is `latti`'s to decide (TASK-55), and its
+  format is open with the traces' (TASK-16).
 - **Not an incremental query engine over arbitrary functions.** Planning's
   keys are a closed set of a few kinds, and a task declares what it
   needs before it computes (DESIGN.md §8).
@@ -78,4 +85,10 @@ output, a missing source, the dry run's answers, and the graph's refusals.
 file naming package directories and a listing naming a package file: the
 values, the needs known without running, the rounds recorded, an input read
 once however often it is needed, a file that does not exist, an input's
-exception reaching every demand, a cycle and a clash of names.
+exception reaching every demand, a cycle and a clash of names. Then what
+a session keeps for the next, each started from the database of the one
+before after a round trip through its serialised form: nothing computed
+and no input read over an unchanged world, an edit's reach, early cutoff,
+a file and a directory that appear where they were looked for, a kept
+value read back only for a task that computes and for the caller, a task
+without a codec, and a file digested from its stamp without being read.

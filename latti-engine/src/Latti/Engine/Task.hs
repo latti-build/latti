@@ -1,4 +1,8 @@
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE RankNTypes #-}
@@ -9,7 +13,7 @@
 -- learn anything is to fetch a key.
 --
 -- A key @k a@ names a value of type @a@. It is an 'Input', read from the
--- world, or it is 'Computed' by a 'Task'. A task is pure: it declares
+-- world, or it is computed by a 'Task'. A task is pure: it declares
 -- what it needs, a value of 'Needs', and computes from what it is given.
 -- 'Needs' is applicative and nothing more, so a task's needs are known
 -- before it computes anything ('needed'), and are fetched together.
@@ -20,9 +24,25 @@
 -- Running ('fetch') follows the scheduler ("Latti.Engine.Scheduler"): a
 -- key is claimed or waited for, so two demands of one key share one
 -- computation, and a round's needs are fetched concurrently. A 'Session'
--- computes each key at most once and records what each task fetched,
--- round by round ('fetched'). Nothing is kept between sessions: there is
--- no trace and no rebuilder for tasks.
+-- brings each key up to date at most once and records what each task
+-- fetched, round by round ('fetched').
+--
+-- What is kept between sessions is a 'TaskDatabase'. Every value has a
+-- digest: an input's is taken without reading it whole where that can be
+-- done ('Source'), and a task's is that of its value's serialised form
+-- ('Kept'). A kept task has a verifying trace: round by round, the keys
+-- it fetched with their digests, and the digest of its own value. To
+-- bring it up to date the session brings the keys of the trace up to
+-- date, a round at a time, and compares digests. When every round
+-- stands, so does the task, with the digest recorded: nothing is
+-- computed, and its value is not read back until a task that computes,
+-- or the caller, asks for it. When one does not, the task is computed,
+-- and if its value has the digest it had, its dependents stand (early
+-- cutoff). A task that is only 'Computed' has no codec, so no digest:
+-- it is computed in every session, and so is a task that needs it.
+--
+-- A trace names its keys, and a later session has to find them again, so
+-- 'Tasks' gives a key for a name as well as a name for a key.
 module Latti.Engine.Task (
     -- * Needs
     Needs,
@@ -37,14 +57,33 @@ module Latti.Engine.Task (
 
     -- * Keys
     KeyName (..),
+    SomeKey (..),
     Definition (..),
     Tasks (..),
+
+    -- * Inputs
+    Source,
+    source,
+    fileSource,
+    listingSource,
+    valueSource,
+    reading,
+    deferred,
+
+    -- * Kept values
+    Codec (..),
+    TaskDatabase,
+    emptyTaskDatabase,
 
     -- * Running
     Session,
     newSession,
+    resumeSession,
+    sessionDatabase,
     fetch,
     fetched,
+    computed,
+    restored,
     TaskError (..),
 
     -- * Reading the world, for inputs
@@ -52,7 +91,9 @@ module Latti.Engine.Task (
     listDirectoryIfExists,
 ) where
 
+import Codec.Serialise (Serialise, serialise)
 import Control.Concurrent.Async (Concurrently (..))
+import Control.Concurrent.MVar
 import Control.Concurrent.STM
 import Control.Exception
 import qualified Data.ByteString as BS
@@ -61,10 +102,16 @@ import Data.Functor.Const (Const (..))
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Typeable (Typeable)
+import GHC.Generics (Generic)
 import System.Directory.OsPath (doesDirectoryExist, doesFileExist, listDirectory)
 import qualified System.File.OsPath as File
 import System.OsPath (OsPath)
+
+import Latti.Engine.Digest
+import Latti.Engine.Path (fromOsPath)
 
 -------------------------------------------------------------------------------
 -- Needs
@@ -126,24 +173,133 @@ compute n f = Round n (Done . f)
 -- | A key's name: what tells it from every other key, the same in every
 -- run. Two keys with one name are one key.
 newtype KeyName = KeyName String
-    deriving (Eq, Ord)
+    deriving stock (Eq, Ord)
+    deriving newtype (Serialise)
 
 instance Show KeyName where
     show (KeyName s) = s
+
+-- | A key of some type.
+data SomeKey k = forall a. SomeKey (k a)
 
 -- | What a key is.
 data Definition k a where
     -- | Read from the world: a file, a directory's listing, a fact of the
     -- invocation. The one place planning does I/O.
-    Input :: Typeable a => IO a -> Definition k a
-    -- | Computed from other keys.
+    Input :: Typeable a => Source a -> Definition k a
+    -- | Computed from other keys, in every session: its value has no
+    -- serialised form, so it has no digest and nothing is kept of it.
     Computed :: Typeable a => Task k a -> Definition k a
+    -- | Computed from other keys, and kept: brought up to date from its
+    -- trace, and its value read back from its serialised form.
+    Kept :: Typeable a => Codec a -> Task k a -> Definition k a
 
--- | The name and the definition of every key.
+-- | The name and the definition of every key, and the key of a name: a
+-- trace names the keys a task fetched, and the session that checks it
+-- needs them again. A name that is no key's, of a key that is gone since
+-- the trace was made, is 'Nothing', and the trace does not stand.
 data Tasks k = Tasks
     { keyName :: forall a. k a -> KeyName
+    , keyNamed :: KeyName -> Maybe (SomeKey k)
     , keyDefinition :: forall a. k a -> Definition k a
     }
+
+-------------------------------------------------------------------------------
+-- Inputs
+-------------------------------------------------------------------------------
+
+-- | An input: how to digest what it reads, and how to read it. The two
+-- are apart so that an input whose digest stands is not read: a file's
+-- digest comes from its stamp, through the session's cache of file
+-- digests, and its bytes are read only for a task that computes.
+newtype Source a = Source (FileDigests -> IO (Digest, IO a))
+
+instance Functor Source where
+    fmap f (Source s) = Source (fmap (fmap (fmap f)) . s)
+
+-- | An input from its two parts: the digest, taken now, and the action
+-- that reads the value, run at most once and only if the value is asked
+-- for.
+source :: (FileDigests -> IO (Digest, IO a)) -> Source a
+source = Source
+
+-- | A file's contents, or 'Nothing' when there is no such file. Its
+-- digest is the file's, from the cache when its stamp stands.
+fileSource :: OsPath -> Source (Maybe BS.ByteString)
+fileSource path = Source $ \files -> do
+    d <- fileDigest files (fromOsPath path)
+    return (maybe (hashString "no file") (\bytes -> hashDigests [hashString "file", bytes]) d, readFileIfExists path)
+
+-- | A directory's entries, sorted, or 'Nothing' when there is no such
+-- directory. A listing has no stamp that says less than itself, so it is
+-- read to be digested, once.
+listingSource :: OsPath -> Source (Maybe [OsPath])
+listingSource path = Source $ \_ -> do
+    entries <- listDirectoryIfExists path
+    let d = case entries of
+            Nothing -> hashString "no directory"
+            Just names -> hashDigests (hashString "directory" : map (hashLazyBytes . serialise . fromOsPath) names)
+    return (d, return entries)
+
+-- | A value that is read whole to be digested: a register, a fact of the
+-- invocation.
+valueSource :: (a -> Digest) -> IO a -> Source a
+valueSource digest act = Source $ \_ -> do
+    a <- act >>= evaluate
+    return (digest a, return a)
+
+-- | An input whose value goes through an action when it is read: a
+-- conversion that needs 'IO'. The digest is the input's as it was.
+reading :: (a -> IO b) -> Source a -> Source b
+reading f (Source s) = Source $ \files -> do
+    (d, value) <- s files
+    return (d, value >>= f)
+
+-- | An input that an action makes: one whose path has to be converted
+-- before it names a file.
+deferred :: IO (Source a) -> Source a
+deferred make = Source $ \files -> do
+    Source s <- make
+    s files
+
+-------------------------------------------------------------------------------
+-- Kept values
+-------------------------------------------------------------------------------
+
+-- | A value's serialised form: what it is kept as, and what its digest
+-- is of. Two values with one encoding are one value to the engine, so
+-- 'encode' has to tell apart whatever a dependent can.
+data Codec a = Codec
+    { encode :: a -> BS.ByteString
+    , decode :: BS.ByteString -> Maybe a
+    }
+
+-- | A task's trace: what it fetched, round by round, each key with the
+-- digest of its value, and the digest of the value it computed.
+data TaskTrace = TaskTrace
+    { traceRounds :: [[(KeyName, Digest)]]
+    , traceValue :: Digest
+    }
+    deriving (Generic, Serialise)
+
+-- | The digest of everything a task fetched: what its kept value is
+-- stored under, with its key.
+inputsDigest :: [[(KeyName, Digest)]] -> Digest
+inputsDigest rounds = hashDigests [hashDigests (hashString name : [d]) | (KeyName name, d) <- concat rounds]
+
+-- | What planning keeps between sessions: the trace of every kept task,
+-- its value by the digest of what it fetched, and the cache of file
+-- digests. One trace and one value a key: a task whose needs go back to
+-- an earlier combination is computed again.
+data TaskDatabase = TaskDatabase
+    { taskTraces :: Map KeyName TaskTrace
+    , taskValues :: Map KeyName (Digest, BS.ByteString)
+    , taskFiles :: FileCache
+    }
+    deriving (Generic, Serialise)
+
+emptyTaskDatabase :: TaskDatabase
+emptyTaskDatabase = TaskDatabase Map.empty Map.empty Map.empty
 
 -------------------------------------------------------------------------------
 -- Running
@@ -162,49 +318,125 @@ instance Exception TaskError where
         TaskCycle names -> "a planning task depends on itself: " ++ unwords (map show names)
         KeyNameClash name -> "two planning keys of different types are named " ++ show name
 
--- | A key's state: claimed, or done with a value or with what its
--- computation threw.
-type Slot = TVar (Maybe (Either SomeException Dynamic))
+-- | A key brought up to date: the digest of its value, when it has one,
+-- and its value, which is in hand or is read on the first demand.
+data Result = Result
+    { resultDigest :: Maybe Digest
+    , resultValue :: IO Dynamic
+    }
 
--- | One run of planning: every key fetched so far, and what each task
--- fetched.
+-- | A key's state: claimed, or up to date, or failed with what bringing
+-- it up to date threw.
+type Slot = TVar (Maybe (Either SomeException Result))
+
+-- | One run of planning: every key brought up to date so far, what each
+-- task fetched, and what the session keeps.
 data Session k = Session
     { sessionTasks :: Tasks k
     , sessionSlots :: TVar (Map KeyName Slot)
     , sessionFetched :: TVar (Map KeyName [[KeyName]])
+    , sessionBefore :: TaskDatabase
+    , sessionTraces :: TVar (Map KeyName TaskTrace)
+    , sessionValues :: TVar (Map KeyName (Digest, BS.ByteString))
+    , sessionFiles :: FileDigests
+    , sessionComputed :: TVar (Set KeyName)
+    , sessionRestored :: TVar (Set KeyName)
     }
 
+-- | A session that starts from nothing: every task is computed.
 newSession :: Tasks k -> IO (Session k)
-newSession tasks = Session tasks <$> newTVarIO Map.empty <*> newTVarIO Map.empty
+newSession tasks = resumeSession tasks emptyTaskDatabase
 
--- | The value of a key, computed at most once in the session. What an
--- input or a task throws is thrown here, and to every other demand of
--- the key.
-fetch :: Session k -> k a -> IO a
-fetch session = fetchKey session []
+-- | A session that starts from what an earlier one kept.
+resumeSession :: Tasks k -> TaskDatabase -> IO (Session k)
+resumeSession tasks before =
+    Session tasks
+        <$> newTVarIO Map.empty
+        <*> newTVarIO Map.empty
+        <*> pure before
+        <*> newTVarIO (taskTraces before)
+        <*> newTVarIO (taskValues before)
+        <*> newFileDigests (taskFiles before)
+        <*> newTVarIO Set.empty
+        <*> newTVarIO Set.empty
 
--- | What every task computed so far fetched, round by round. An input
--- has no entry.
+-- | What the session keeps for the next: what it started from, with the
+-- traces and the values of the tasks it computed in place of theirs.
+sessionDatabase :: Session k -> IO TaskDatabase
+sessionDatabase Session{sessionTraces, sessionValues, sessionFiles} =
+    TaskDatabase <$> readTVarIO sessionTraces <*> readTVarIO sessionValues <*> snapshotFileDigests sessionFiles
+
+-- | The value of a key, brought up to date at most once in the session.
+-- What an input or a task throws is thrown here, and to every other
+-- demand of the key.
+fetch :: forall k a. Session k -> k a -> IO a
+fetch session k = case keyDefinition (sessionTasks session) k of
+    Input{} -> typed
+    Computed{} -> typed
+    Kept{} -> typed
+  where
+    typed :: Typeable a => IO a
+    typed = bring session [] k >>= valueOf session (keyName (sessionTasks session) k)
+
+-- | What every task brought up to date so far fetched, round by round:
+-- as it ran, or as its trace has it when the trace stood. An input has
+-- no entry.
 fetched :: Session k -> IO (Map KeyName [[KeyName]])
 fetched Session{sessionFetched} = readTVarIO sessionFetched
 
--- | Claim the key or wait for whoever did. A cycle is reported only by
--- the chain of demands that closes it. Two chains that each claimed a
--- key the other needs wait on each other and are not detected, as in the
--- scheduler.
-fetchKey :: forall k a. Session k -> [KeyName] -> k a -> IO a
-fetchKey session@Session{sessionTasks, sessionSlots, sessionFetched} stack k
+-- | The tasks the session computed.
+computed :: Session k -> IO (Set KeyName)
+computed Session{sessionComputed} = readTVarIO sessionComputed
+
+-- | The tasks whose kept value the session read back.
+restored :: Session k -> IO (Set KeyName)
+restored Session{sessionRestored} = readTVarIO sessionRestored
+
+-- | A result's value at its key's type. Another type is another key
+-- with the same name.
+valueOf :: Typeable a => Session k -> KeyName -> Result -> IO a
+valueOf _ name result = resultValue result >>= maybe (throwIO (KeyNameClash name)) return . fromDynamic
+
+-- | An action run at most once, on the first demand, whose outcome every
+-- demand gets: its value, or what it threw.
+once :: forall a. IO a -> IO (IO a)
+once act = do
+    cell <- newMVar Nothing
+    return $ do
+        r <- modifyMVar cell $ \case
+            Just r -> return (Just r, r)
+            Nothing -> do
+                r <- try act
+                return (Just r, r)
+        either (throwIO :: SomeException -> IO a) return r
+
+-- | Bring a key up to date: claim it or wait for whoever did. A cycle is
+-- reported only by the chain of demands that closes it. Two chains that
+-- each claimed a key the other needs wait on each other and are not
+-- detected, as in the scheduler.
+bring :: forall k a. Session k -> [KeyName] -> k a -> IO Result
+bring session@Session{sessionTasks, sessionSlots, sessionFetched, sessionBefore, sessionTraces, sessionValues, sessionFiles, sessionComputed, sessionRestored} stack k
     | name `elem` stack = throwIO (TaskCycle (name : reverse (takeWhile (/= name) stack) ++ [name]))
-    | otherwise = case keyDefinition sessionTasks k of
-        Input act -> claim (act >>= evaluate)
-        Computed task -> claim $ do
-            (a, rounds) <- runTask [] task
-            atomically (modifyTVar' sessionFetched (Map.insert name (reverse rounds)))
-            return a
+    | otherwise = claim $ case keyDefinition sessionTasks k of
+        Input (Source src) -> do
+            (d, value) <- src sessionFiles
+            Result (Just d) <$> once (toDyn <$> (value >>= evaluate))
+        Computed task -> do
+            (a, _) <- run task
+            return (Result Nothing (return (toDyn a)))
+        Kept codec task -> case Map.lookup name (taskTraces sessionBefore) of
+            Nothing -> computeAndKeep codec task
+            Just trace -> do
+                stands <- verify (traceRounds trace)
+                if stands
+                    then do
+                        atomically (modifyTVar' sessionFetched (Map.insert name (map (map fst) (traceRounds trace))))
+                        Result (Just (traceValue trace)) <$> once (toDyn <$> restore codec task trace)
+                    else computeAndKeep codec task
   where
     name = keyName sessionTasks k
 
-    claim :: Typeable a => IO a -> IO a
+    claim :: IO Result -> IO Result
     claim act = do
         fresh <- newTVarIO Nothing
         claimed <- atomically $ do
@@ -215,25 +447,105 @@ fetchKey session@Session{sessionTasks, sessionSlots, sessionFetched} stack k
                     return Nothing
                 Just slot -> readTVar slot >>= maybe retry (return . Just)
         case claimed of
-            Just (Left e) -> throwIO e
-            Just (Right value) -> maybe (throwIO (KeyNameClash name)) return (fromDynamic value)
+            Just r -> either throwIO return r
             Nothing -> do
                 r <- try act
-                atomically (writeTVar fresh (Just (toDyn <$> r)))
-                either (throwIO :: SomeException -> IO a) return r
+                atomically (writeTVar fresh (Just r))
+                either (throwIO :: SomeException -> IO Result) return r
 
-    -- The rounds in turn; the needs of one round at once. The value is
-    -- forced to weak head normal form here, so that an exception from
-    -- computing that much is this key's. One from deeper in the value
-    -- is thrown wherever it is forced.
-    runTask :: [[KeyName]] -> Task k a -> IO (a, [[KeyName]])
-    runTask rounds = \case
-        Done a -> do
-            a' <- evaluate a
-            return (a', rounds)
-        Round needs@(Needs n) next -> do
-            x <- runConcurrently (n (Concurrently . fetchKey session (name : stack)))
-            runTask (needed sessionTasks needs : rounds) (next x)
+    -- Whether a trace stands: its rounds in turn, the keys of one round
+    -- at once, each brought up to date and its digest compared. A round
+    -- is looked at only when the ones before it stand, since its keys
+    -- are named by their values. What bringing a key up to date throws
+    -- is this key's too: computing the task would fetch the same key.
+    verify :: [[(KeyName, Digest)]] -> IO Bool
+    verify [] = return True
+    verify (keys : rest) = do
+        same <- runConcurrently (traverse (Concurrently . unchanged) keys)
+        if and same then verify rest else return False
+
+    unchanged :: (KeyName, Digest) -> IO Bool
+    unchanged (needName, d) = case keyNamed sessionTasks needName of
+        Nothing -> return False
+        Just (SomeKey needKey) -> (== Just d) . resultDigest <$> bring session (name : stack) needKey
+
+    -- The kept value of a task whose trace stood. One that is gone, is
+    -- under other inputs or does not decode is computed after all.
+    restore :: Typeable a => Codec a -> Task k a -> TaskTrace -> IO a
+    restore codec task trace = case Map.lookup name (taskValues sessionBefore) of
+        Just (inputs, bytes)
+            | inputs == inputsDigest (traceRounds trace)
+            , Just a <- decode codec bytes -> do
+                atomically (modifyTVar' sessionRestored (Set.insert name))
+                return a
+        _ -> fst <$> runAndKeep codec task
+
+    computeAndKeep :: Typeable a => Codec a -> Task k a -> IO Result
+    computeAndKeep codec task = do
+        (a, d) <- runAndKeep codec task
+        return (Result (Just d) (return (toDyn a)))
+
+    -- Compute a kept task: its value, and the digest of its serialised
+    -- form. The trace is recorded when every key it fetched has a digest;
+    -- one that fetched a key without has no trace, and is computed again
+    -- next time.
+    runAndKeep :: Codec a -> Task k a -> IO (a, Digest)
+    runAndKeep codec task = do
+        (a, rounds) <- run task
+        let bytes = encode codec a
+            d = hashBytes bytes
+        atomically $ case traverse (traverse (\(needName, needDigest) -> (,) needName <$> needDigest)) rounds of
+            Just digested -> do
+                modifyTVar' sessionTraces (Map.insert name (TaskTrace digested d))
+                modifyTVar' sessionValues (Map.insert name (inputsDigest digested, bytes))
+            Nothing -> do
+                modifyTVar' sessionTraces (Map.delete name)
+                modifyTVar' sessionValues (Map.delete name)
+        return (a, d)
+
+    -- Run a task: the rounds in turn, the needs of one round at once,
+    -- each with its value. The value is forced to weak head normal form
+    -- here, so that an exception from computing that much is this key's.
+    -- One from deeper in the value is thrown wherever it is forced.
+    run :: Task k a -> IO (a, [[(KeyName, Maybe Digest)]])
+    run task = do
+        (a, rounds) <- go [] task
+        atomically $ do
+            modifyTVar' sessionFetched (Map.insert name (map (map fst) rounds))
+            modifyTVar' sessionComputed (Set.insert name)
+        return (a, rounds)
+      where
+        go rounds = \case
+            Done a -> do
+                a' <- evaluate a
+                return (a', reverse rounds)
+            Round (Needs n) next -> do
+                (round', x) <- runConcurrently (getFetching (n (Fetching . Concurrently . needValue)))
+                go (round' : rounds) (next x)
+
+    needValue :: forall x. k x -> IO ([(KeyName, Maybe Digest)], x)
+    needValue needKey = case keyDefinition sessionTasks needKey of
+        Input{} -> typed
+        Computed{} -> typed
+        Kept{} -> typed
+      where
+        needName = keyName sessionTasks needKey
+        typed :: Typeable x => IO ([(KeyName, Maybe Digest)], x)
+        typed = do
+            result <- bring session (name : stack) needKey
+            x <- valueOf session needName result
+            return ([(needName, resultDigest result)], x)
+
+-- | The needs of a round, fetched at once: each key's name and digest, in
+-- the order the task declared them, with the values combined.
+newtype Fetching a = Fetching {getFetching :: Concurrently ([(KeyName, Maybe Digest)], a)}
+
+instance Functor Fetching where
+    fmap f (Fetching c) = Fetching (fmap (fmap f) c)
+
+instance Applicative Fetching where
+    pure a = Fetching (pure ([], a))
+    Fetching f <*> Fetching a = Fetching ((\(ks, g) (ks', x) -> (ks ++ ks', g x)) <$> f <*> a)
 
 -------------------------------------------------------------------------------
 -- Reading the world

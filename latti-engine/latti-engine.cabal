@@ -85,3 +85,4 @@ test-suite task
         , file-io
         , filepath
         , latti-engine
+        , serialise
