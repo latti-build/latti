@@ -698,8 +698,19 @@ cabal-install.
   Replaced by `TASK-39` and `TASK-125`.
 - **A constraint on a manual flag is not applied** (§4). `constraints:
   PKG +FLAG` sets an automatic flag and is checked against a lock, but a
-  manual flag stays at its default in the plan, with no message, and so
-  does a flag the package does not declare.
+  manual flag stays at its default in the plan, with no message. A bug
+  (TASK-147). A constraint on a flag the package does not declare is
+  ignored in silence too (TASK-150).
+- **A lock is not checked against a constraint on an installed
+  package** (§5). A constraint is compared with the packages the lock
+  has, and a package the plan takes installed with the compiler has no
+  entry, so a constraint that rules it out is ignored until the lock is
+  deleted. A bug (TASK-148).
+- **The solver and the plan compare versions differently** (§5). To
+  the solver `0.2.5` and `0.2.5.0` are one version, and to the plan,
+  which compares as `Cabal-syntax` does, they are two: a bound that
+  names a version with a trailing zero ends in "the solver's resolution
+  does not give a plan". A bug (TASK-149).
 - **Preferred versions are not consulted** (§5). The index reader parses
   each package's `preferred-versions` and nothing reads them: the solver
   chooses a deprecated version like any other, and no command warns of
@@ -1346,9 +1357,7 @@ that tightening `split`'s bound moves `split` only, and that a
 constraint added to the project file moves the package it rules out
 only, for a version and for an automatic flag; the `lock` suite pins
 the line for each kind of constraint a lock does not meet, and checks
-that the pin check passes a package that left the workspace. A
-constraint is checked against the packages the lock has, so one that a
-package installed with the compiler does not meet is not seen. Of
+that the pin check passes a package that left the workspace. Of
 `allow-newer:` and `allow-older:`, `latti-projects` locks `relax` under
 each form of each field for a workspace package's own bound, and under
 each field for a dependency's. That
