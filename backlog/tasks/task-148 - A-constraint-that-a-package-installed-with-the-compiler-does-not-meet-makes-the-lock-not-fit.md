@@ -3,11 +3,11 @@ id: TASK-148
 title: >-
   A constraint that a package installed with the compiler does not meet makes
   the lock not fit
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30T10:24:00Z'
-updated_date: '2026-11-30T13:04:18Z'
+updated_date: '2026-11-30T13:23:39Z'
 labels:
   - solver
   - project
@@ -40,8 +40,8 @@ Whether an installed choice is a lock entry is undecided (TASK-95). This does no
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
@@ -64,6 +64,8 @@ Seen failing before the fix: the new cases of the `lock` suite, written first, o
 Beyond the version constraint the criteria name, `PKG source` is checked too: the solver rules the installed package out for it, and the check of TASK-116 has the mirror case (`PKG installed` against a package locked from source). An installed package has no flags, so a flag constraint is not compared. The installed packages checked are those the main plan uses: what a package of the main plan depends on, its Setup aside, and what those depend on among the installed. In the fixture the last matters: `hashable` uses the installed `text`, which is built on the installed `binary` and `containers`.
 
 `DESIGN.md` §5 changes in one sentence, the list of mismatches that planning from a lock names: it said a constraint that a locked package's version or flags do not meet, and now also one that a package the main plan takes installed does not meet. Whether an installed choice is a lock entry (TASK-95) is not touched: the lock has no entry for one, before and after. The fixture steps in `latti/test/Projects.hs` were rehearsed by hand in a scratch copy; `latti-projects` itself was not run in this workspace.
+
+Integrated on one line with the other changes of the day and checked there: `cabal build all` and `cabal test all` pass (16 suites), `latti-projects` passes on its nine projects, and `bootstrap/check.sh` reports the committed export is the fixpoint.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

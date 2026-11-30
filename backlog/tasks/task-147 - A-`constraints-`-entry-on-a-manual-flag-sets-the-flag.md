@@ -1,11 +1,11 @@
 ---
 id: TASK-147
 title: A `constraints:` entry on a manual flag sets the flag
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30T10:23:59Z'
-updated_date: '2026-11-30T12:56:16Z'
+updated_date: '2026-11-30T13:23:40Z'
 labels:
   - solver
   - project
@@ -34,14 +34,14 @@ Cause: the plan gives every manual flag its default (`flagAssignment` in `Latti.
 - [x] #1 With `constraints: PKG +FLAG` for a manual flag of a package of the main plan, `latti plan` shows the flag set and the package is built with it
 - [x] #2 Adding or removing such a constraint changes the plan from an unchanged `latti.lock`, without solving
 - [x] #3 A flag set through a constraint enters the unit id, so the package is rebuilt and not taken from an earlier build
-- [ ] #4 A `latti-projects` fixture sets a manual flag of a dependency through `constraints:` and checks the plan, with and without a lock
+- [x] #4 A `latti-projects` fixture sets a manual flag of a dependency through `constraints:` and checks the plan, with and without a lock
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
@@ -66,6 +66,8 @@ Seen failing before the fix: the latti built from the parent commit, on a scratc
 Criterion 4 is left unchecked: the steps are in `latti/test/Projects.hs` (with-split), `latti-projects` compiles, and each step's command and expected texts were run by hand in a scratch copy brought to the state the fixture is in at that point, but the suite itself was not run in this workspace.
 
 A choice the task did not spell out: which package a constraint on a manual flag reaches. It follows the rule constraints already have (by name, scope not read, the main plan): the package of that name the main plan has. That package id is one package wherever it is, so a Setup's or a tool's namespace that takes it has it with the flag; another version of the name that only a Setup or a tool reaches keeps its defaults. A flag constrained both ways is an error line naming the package and the flag, from the plan and from the solver.
+
+Integrated on one line with the other changes of the day and checked there: `cabal build all` and `cabal test all` pass (16 suites), `latti-projects` passes on its nine projects, and `bootstrap/check.sh` reports the committed export is the fixpoint. The steps added to `with-split` in `latti-projects` ran there and passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

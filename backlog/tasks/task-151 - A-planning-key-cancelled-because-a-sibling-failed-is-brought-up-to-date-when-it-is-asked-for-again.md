@@ -3,11 +3,11 @@ id: TASK-151
 title: >-
   A planning key cancelled because a sibling failed is brought up to date when
   it is asked for again
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30T12:13:40Z'
-updated_date: '2026-11-30T12:40:38Z'
+updated_date: '2026-11-30T13:23:39Z'
 labels:
   - engine
   - planning
@@ -42,8 +42,8 @@ Cause: `claim` records whatever the computation threw, with `try` at `SomeExcept
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
@@ -60,6 +60,8 @@ Cause: `claim` records whatever the computation threw, with `try` at `SomeExcept
 
 <!-- SECTION:NOTES:BEGIN -->
 Seen failing on the code as it was: the new case of the `task` suite reported `the cancelled need has its value` as `AsyncCancelled` four times (held while digested or while read, asked for again later or by a chain that was waiting), then `5 cases passed` with the fix, 40 runs of 40. The claim is masked from the moment the slot is claimed, not only around its publication: an interrupt between the two would have left a claimed slot that no one publishes.
+
+Integrated on one line with the other changes of the day and checked there: `cabal build all` and `cabal test all` pass (16 suites), `latti-projects` passes on its nine projects, and `bootstrap/check.sh` reports the committed export is the fixpoint.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

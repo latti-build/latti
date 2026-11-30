@@ -1,10 +1,10 @@
 ---
 id: TASK-62
 title: The plugin's JSON names what a module reads of other units
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T12:49:46Z'
+updated_date: '2026-11-30T13:23:40Z'
 labels:
   - plugin
   - module-graph
@@ -35,8 +35,8 @@ Nothing reads the JSON yet, so the check is a suite over the JSON of a fixture. 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
@@ -65,6 +65,8 @@ Decisions, none of them the design's (`DESIGN.md` §10 already says what the JSO
 Checked by hand, with the built `latti` on a copy of the fixture: with `dep` made not to compile, `latti build --keep-going` still wrote `app`'s `modules.json`, naming `../.latti/build/dep-0.1-ccd1354954990f7b/build/Dep/Greeting.hi`, absent then; with `dep` restored the build finished, wrote that file, and a second run was up to date.
 
 `bootstrap/export-diff.sh OLD NEW`: every export with a discovery edge differs, by the plugin's source alone: one file of each Ninja export (`helpers/latti-make-deps/Latti/Plugin/MakeDeps.hs`, `build.ninja` the same) and one value of each JSON export (`helpers[0].commands[0].contents`). The committed export's copy of that file is not rewritten in this change.
+
+Integrated on one line with the other changes of the day and checked there: `cabal build all` and `cabal test all` pass (16 suites), `latti-projects` passes on its nine projects, and `bootstrap/check.sh` reports the committed export is the fixpoint. The committed bootstrap export was rewritten for the plugin's source in the same commit.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
