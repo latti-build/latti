@@ -123,8 +123,9 @@ code and the website refer to them.
 - **Backpack signatures are supported.** The one thing
   this requires of every other part: the identity of a build target and of
   a store entry is a *unit*, a component together with its instantiation,
-  never a bare package or component (§9). A session over an indefinite
-  unit is undecided (§13; TASK-75).
+  never a bare package or component (§9). What a session does with an
+  indefinite unit and its instantiations is in §13; whether the editor
+  helper supports an instantiation is undecided (TASK-75).
 - hpack (`package.yaml`) is read natively when stack support arrives,
   since most stack projects have no `.cabal` file checked in; undecided
   with it (TASK-107).
@@ -781,7 +782,7 @@ apart. Below, a version outside its package's range is *deprecated*.
   than planning does. It stays a warning under `--locked`, and changes
   no exit status. Each warning says how to move the package: the command
   that moves a locked version, `latti upgrade PKG` (§13; undecided,
-  TASK-106), which solves again for that package in the order above, and
+  TASK-126), which solves again for that package in the order above, and
   whose error says what asks for the version when nothing else fits; or
   a `constraints:` entry that rules the version out, which the lock then
   does not fit (`latti.lock`, below).
@@ -856,6 +857,10 @@ with a map from variable to value that becomes lock entries;
   implies the global db's contents. That assumption fails for a global db
   with packages installed by hand; whether to lock installed choices is
   undecided (TASK-95).
+- **A release the package model cannot use.** A revision the model
+  refuses and a release with a component that cannot be configured (§2)
+  are in the index like any other. What resolution does with one is
+  undecided (TASK-108).
 
 ### Universal resolution
 
@@ -1113,7 +1118,7 @@ URL sources with one HTTP client in its own process, `http-client` with
 ### Commands
 
 - `latti update` refreshes the index (§13).
-- `latti upgrade` moves locked versions (§13); undecided (TASK-106).
+- `latti upgrade` moves locked versions (§13); undecided (TASK-126).
 
 ## 6. Tests and benchmarks
 
@@ -1847,7 +1852,7 @@ Per unit, before its components:
 - *configure*: Configure units, main library and executables only (§3).
   Reads the script and whatever the script reads; writes
   `<pkg>.buildinfo`, a second input of the unit's compile, link and
-  register nodes.
+  register nodes; how they take what it adds is undecided (TASK-136).
 - *setup compile*: Custom and Hooks units. Writes `setup.hs` (a copy of
   `Setup.hs`, `Setup.lhs` unlit, or the generated Hooks main beside a
   copy of `SetupHooks.hs`) and `setup_macros.h`; runs `ghc --make
@@ -2238,12 +2243,12 @@ the export runs (§13). Template Haskell heavy code gains most.
 ### Toolchains
 
 **Toolchain abstraction.** The direction is set; the shape of the
-description is undecided, and is settled with the toolchain layer
-(TASK-21). Multiple compilers are wanted, and Cabal's
-approach is rejected: one large hard-coded module per compiler flavour;
-compiler conflated with target (the JavaScript backend became a separate
-flavour); `impl()` names baked into every `.cabal` file. Instead, a
-*toolchain* is a compiler plus a target platform, described declaratively:
+description is undecided (TASK-21). Multiple compilers are wanted, and
+Cabal's approach is rejected: one large hard-coded module per compiler
+flavour; compiler conflated with target (the JavaScript backend became a
+separate flavour); `impl()` names baked into every `.cabal` file.
+Instead, a *toolchain* is a compiler plus a target platform, described
+declaratively:
 how to query version and capabilities, how to compile one module, how to
 link, output file extensions, package database shape. GHC native,
 GHC→JavaScript and GHC→wasm are one compiler with three targets.
@@ -2577,6 +2582,9 @@ do,* for the reasons above.
 at `-O0`. It is the largest single win for incremental build time and the
 largest departure from cabal's default. Leaning yes.
 
+**Undecided** (TASK-127): how a profile, and each of its attributes, is
+chosen on the command line.
+
 ## 13. Command surface
 
 ### Principles
@@ -2623,21 +2631,20 @@ just enough").
   command takes `--offline` and `--locked` (§5).
 - **`latti run`**, below.
 - **`latti plan`**, below.
-- **The session, `latti repl` and the editor helper**, below; undecided
-  (TASK-75).
+- **The session, `latti repl` and the editor helper**, below.
 - **Undecided, and not reviewed as a whole (TASK-106):** `bench`, `check`
   (typecheck only, `-fno-code`), `clean` (what it removes is undecided,
   since there is no per-project build directory and environments are
   store outputs collected by age: TASK-98), `doc` (`--open`), `new` and
   `init` (minimal templates), `add` and `remove` (edit `build-depends`
   preserving formatting, through the editing layer below; TASK-43),
-  `upgrade`, `tree` (TASK-42), `why` (TASK-33), the command that prints
-  the target-level record (§8; TASK-105), `sdist`, `tool run` (the `uvx`
-  analogue), `--watch` on
-  `build` and `test`, shell completions. A diagnostic that several actions
-  of a unit report shown once (the rest of the output, its styles, the
-  live area, the plan and the closing summary, is settled: "Terminal
-  output" below).
+  `upgrade` (TASK-126), `tree` (TASK-42), `why` (TASK-33), the command
+  that prints the target-level record (§8; TASK-105), `sdist`, `tool run`
+  (the `uvx` analogue), `--watch` on `build` and `test`, shell
+  completions.
+- **Undecided (TASK-42):** a diagnostic that several actions of a unit
+  report, shown once. The rest of the output, its styles, the live area,
+  the plan and the closing summary, is settled: "Terminal output" below.
 
 ### `latti run`
 
@@ -2728,7 +2735,7 @@ With the store (§9) and `dependencies:` (§4):
 - The `dependencies:` entries (§4) and the `--with` packages in the
   environment: built into it, exposed by it, and their executables
   resolved after the workspace's and before the PATH.
-- The profile flags (§12).
+- The profile flags (§12), which are undecided (TASK-127).
 - On Windows, the closure's `extra-lib-dirs` on `PATH`, as cargo does.
 
 ### `latti plan`
@@ -3063,8 +3070,8 @@ separate step built on top of it, undecided with those commands
 
 ### The session, `latti repl` and the editor helper
 
-Undecided (TASK-75); what follows is the sketch, and the experiments
-behind it are at the end of the list.
+The experiments behind this design are at the end of the list. Five
+points are undecided (TASK-75), each named in its item below.
 
 - *One query, the session.* A session is a set of home units, one unit
   file of GHC arguments per home unit, and the package-db stack, computed
@@ -3082,9 +3089,11 @@ behind it are at the end of the list.
 - *Build what is not home, and nothing of what is.* Every unit of the
   session's closure that is not home is built; of each home unit, the
   actions its compile depends on (autogen, preprocessing and the build
-  tools it needs, C sources to objects) and not its compile. In the action
-  graph (§8): the nodes the home units' compile nodes depend on, less the
-  other home units' nodes.
+  tools it needs) and not its compile. In the action graph (§8): the
+  nodes the home units' compile nodes depend on, less the other home
+  units' nodes. Whether a home unit's C sources are compiled to objects
+  before GHC starts, and how the objects reach it, is undecided
+  (TASK-75).
 - *No promised units.* cabal configures a unit before its dependencies
   are built with `--promised-dependency`, a waiver of `Setup configure`'s
   check against the installed package db. Lattice has no configure step:
@@ -3114,7 +3123,9 @@ behind it are at the end of the list.
   reading `base`'s interfaces of the wrong way ("mismatched interface
   file profile tag"). `-O`, `-threaded`, `-fexternal-interpreter` and the
   extensions may differ per unit. A plan has one profile (§12), so the
-  session checks this rather than arranging it.
+  session checks this rather than arranging it. What a Template Haskell
+  splice in one home unit needs of another whose code it runs, compiled
+  code and in which way, is undecided (TASK-75).
 - *Backpack.* An indefinite unit is a home unit like any other. A home
   unit that instantiates one needs cabal's model in the session: the
   indefinite unit, one definite unit per instantiation (the component
@@ -3122,9 +3133,10 @@ behind it are at the end of the list.
   implementing unit, all home; a dependent naming the instantiation as
   `sig[Str=impl:Str]` against the indefinite home unit is refused by GHC.
   That session typechecks with `-fno-code -fwrite-interface`; with object
-  code or bytecode GHC 9.12.2 fails (`unknown unit`). So the editor helper
-  supports Backpack, and `latti repl` refuses a session with an
-  instantiation, naming it.
+  code or bytecode GHC 9.12.2 fails (`unknown unit`). So `latti repl`
+  refuses a session with an instantiation, naming it. Whether the editor
+  helper supports one is undecided (TASK-75): it rests on what HLS does
+  with that session.
 - *`latti repl [TARGET...]`* builds what the session needs and runs ghci
   with a `-unit @file` per home unit, the first target the active unit.
   GHCi takes the *last* `-unit` as the active one, so latti passes that
@@ -3151,13 +3163,15 @@ behind it are at the end of the list.
   arguments for every file, so the whole project session is set up on the
   first load, and as dependencies the `.cabal` files, `cabal.project` and
   `latti.lock`. Locking is as in `build` (cargo's `metadata` writes
-  `Cargo.lock` too). Files that belong to no component: the `Setup.hs` or
-  `SetupHooks.hs` of a Custom or Hooks package gets the Setup unit's
-  compile options, interactive; the `Setup.hs` of a Simple or Configure
-  package is an error saying Lattice does not use it, since there is no
-  `Cabal` in its plan to compile it against (§3); any other file gets the
-  `latti run ghci` environment. HLS asks once per session, not per edit,
-  so a session pays for one plan (§8).
+  `Cargo.lock` too). What it answers when planning fails, so that HLS
+  asks again once a `.cabal` file parses, is undecided (TASK-75). Files
+  that belong to no component: the `Setup.hs` or `SetupHooks.hs` of a
+  Custom or Hooks package gets the Setup unit's compile options,
+  interactive; the `Setup.hs` of a Simple or Configure package is an
+  error saying Lattice does not use it, since there is no `Cabal` in its
+  plan to compile it against (§3); what any other file gets, the session
+  or the `latti run ghci` environment, is undecided (TASK-75). HLS asks
+  once per session, not per edit, so a session pays for one plan (§8).
 - *Experiments (GHC 9.12.2, HLS 2.14.0.0)*, on this repository's
   `latti-parsing` and `cabal-parsing-description` libraries, with unit
   files made by hand from `latti plan --format json`. GHC typechecks the
