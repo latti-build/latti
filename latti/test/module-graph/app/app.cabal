@@ -1,0 +1,14 @@
+cabal-version: 3.0
+name:          app
+version:       0.1
+build-type:    Simple
+
+library
+    hs-source-dirs:   src
+    exposed-modules:  Plain
+                      Quoted
+                      Quoter
+                      Spliced
+                      Uses
+    build-depends:    base, dep, template-haskell
+    default-language: Haskell2010

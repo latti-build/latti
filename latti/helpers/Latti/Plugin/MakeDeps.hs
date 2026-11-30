@@ -10,7 +10,8 @@
 -- | The dependency plugin (DESIGN.md, section 10): a GHC frontend
 -- plugin that writes a component's module graph as a makefile, as
 -- @ghc -M@ writes it, and as JSON, with each module's sources, imports,
--- package dependencies, CPP includes, options and preprocessor.
+-- the modules it imports from other units with their interfaces, CPP
+-- includes, options, preprocessor, and whether it may run splices.
 --
 -- This is not a module of latti. latti embeds this file
 -- ("Latti.Plugin"), and a build compiles it against the project's GHC
@@ -40,6 +41,12 @@
 --   component depends on. To load a plugin GHC loads the library of
 --   every unit its command line exposes, and the module graph is wanted
 --   before those are built (DESIGN.md, section 10).
+-- * The JSON names what a module reads of other units (DESIGN.md,
+--   section 10). Its @packages@ field is written whatever
+--   @-include-pkg-deps@ says, which decides the makefile alone, and
+--   gives each imported module with the interface it is read from. A
+--   field @splices@ says whether @TemplateHaskell@ or @QuasiQuotes@ is
+--   on for the module.
 --
 -- Copyright 2002, The University Court of the University of Glasgow.
 -- All rights reserved.
@@ -77,7 +84,7 @@ import Control.Monad (unless, when)
 import Data.Foldable (for_, traverse_)
 import Data.IORef
 import Data.List (partition)
-import Data.Monoid ((<>))
+import Data.Monoid (Any (..), (<>))
 import GHC.Data.FastString (FastString, lexicalCompareFS, unpackFS)
 import GHC.Data.Graph.Directed (SCC (..))
 import GHC.Data.Maybe
@@ -367,7 +374,7 @@ processDeps dflags hsc_env excl_mods root hdl m_dep_json (AcyclicSCC (ModuleNode
             ++ [ import_deps IsBoot (ms_srcimps node)
                , import_deps NotBoot (ms_imps node)
                ]
-    updateJson m_dep_json (updateDepJSON include_pkg_deps pp dep_node deps)
+    updateJson m_dep_json (updateDepJSON pp dep_node deps)
     writeDependencies include_pkg_deps root hdl extra_suffixes dep_node deps
   where
     extra_suffixes = map unsafeEncodeUtf (depSuffixes dflags)
@@ -385,6 +392,7 @@ processDeps dflags hsc_env excl_mods root hdl m_dep_json (AcyclicSCC (ModuleNode
             , dn_hi = msHiFileOsPath node
             , dn_boot = isBootSummary node
             , dn_options = Set.fromList mopts
+            , dn_splices = isTemplateHaskellOrQQNonBoot node
             }
 
     preprocessor
@@ -733,6 +741,11 @@ data DepNode
     , dn_hi :: OsPath
     , dn_boot :: IsBootInterface
     , dn_options :: Set.Set String
+    , dn_splices :: Bool
+    -- ^ Whether @TemplateHaskell@ or @QuasiQuotes@ is on for the module,
+    -- by the command line or by its own pragmas, so that it may run
+    -- splices: GHC's own test for a module whose compile needs code. An
+    -- @.hs-boot@ file runs none.
     }
 
 data Dep
@@ -751,8 +764,15 @@ data Dep
 -- Payload for -dep-json
 --------------------------------------------------------------------------------
 
+-- | The modules a module imports from other units, by unit, each with
+-- the interface GHC's finder reads it from. The session has no way, so
+-- the interface is the plain one, @.hi@, as in the makefile: a compile
+-- in another way reads the file with its way's suffix (@dyn_hi@,
+-- @p_hi@), which @-dep-suffix@ gives the makefile's rules. The finder
+-- takes the path from the unit's record without looking for the file,
+-- which need not exist yet (DESIGN.md, section 8).
 newtype PackageDeps
-    = PackageDeps (Map.Map (String, UnitId, PackageId) (Set.Set ModuleName))
+    = PackageDeps (Map.Map (String, UnitId, PackageId) (Map.Map ModuleName OsPath))
     deriving newtype Monoid
 
 instance Semigroup PackageDeps where
@@ -766,6 +786,7 @@ data Deps
     , cpp :: Set.Set OsPath
     , options :: Set.Set String
     , preprocessor :: Maybe FilePath
+    , splices :: Any
     }
     deriving stock Generic
     deriving (Monoid, Semigroup) via (Generically Deps)
@@ -804,6 +825,7 @@ instance ToJson DepJSON where
             , ("cpp", array cpp (unsafeDecodeUtf . normalise))
             , ("options", array options id)
             , ("preprocessor", maybe JSNull JSString preprocessor)
+            , ("splices", JSBool (getAny splices))
             ]
 
         package name unit_id (PackageId package_id) mods =
@@ -811,7 +833,16 @@ instance ToJson DepJSON where
                 [ ("id", JSString (unitIdString unit_id))
                 , ("name", JSString name)
                 , ("package-id", JSString (unpackFS package_id))
-                , ("modules", array mods moduleNameString)
+                ,
+                    ( "modules"
+                    , JSArray
+                        [ JSObject
+                            [ ("name", JSString (moduleNameString name'))
+                            , ("interface", JSString (unsafeDecodeUtf (normalise interface)))
+                            ]
+                        | (name', interface) <- Map.toList mods
+                        ]
+                    )
                 ]
 
         array values render = JSArray (fmap (JSString . render) (Set.toList values))
@@ -827,8 +858,8 @@ insertDepJSON target is_boot dep (DepJSON m0) =
         | IsBoot <- is_boot = mempty{boot = Just dep}
         | otherwise = mempty{source = dep}
 
-updateDepJSON :: Bool -> Maybe FilePath -> DepNode -> [Dep] -> DepJSON -> DepJSON
-updateDepJSON include_pkgs preprocessor DepNode{..} deps =
+updateDepJSON :: Maybe FilePath -> DepNode -> [Dep] -> DepJSON -> DepJSON
+updateDepJSON preprocessor DepNode{..} deps =
     insertDepJSON (moduleName dn_mod) dn_boot payload
   where
     payload = node_data <> foldMap dep deps
@@ -838,24 +869,29 @@ updateDepJSON include_pkgs preprocessor DepNode{..} deps =
             { sources = Set.singleton dn_src
             , preprocessor
             , options = dn_options
+            , splices = Any dn_splices
             }
 
+    -- A module of another unit is named whatever @-include-pkg-deps@
+    -- says: the flag decides what the makefile names, and a build that
+    -- keeps the interfaces of other units out of the makefile still
+    -- reads them here.
     dep = \case
-        DepHi{dep_mod, dep_local, dep_unit, dep_boot}
+        DepHi{dep_mod, dep_path, dep_local, dep_unit, dep_boot}
             | dep_local
             , let set = Set.singleton (moduleName dep_mod)
                   value
                     | IsBoot <- dep_boot = (Set.empty, set)
                     | otherwise = (set, Set.empty) ->
                 mempty{modules = value}
-            | include_pkgs
-            , Just unit <- dep_unit
+            | Just unit <- dep_unit
             , let PackageName nameFS = GHC.unitPackageName unit
                   name = unpackFS nameFS
                   withLibName (PackageName c) = name ++ ":" ++ unpackFS c
                   lname = maybe name withLibName (GHC.unitComponentName unit)
-                  key = (lname, GHC.unitId unit, unitPackageId unit) ->
-                mempty{packages = PackageDeps (Map.singleton key (Set.singleton (moduleName dep_mod)))}
+                  key = (lname, GHC.unitId unit, unitPackageId unit)
+                  interface = addBootSuffix_maybe dep_boot dep_path ->
+                mempty{packages = PackageDeps (Map.singleton key (Map.singleton (moduleName dep_mod) interface))}
             | otherwise ->
                 mempty
         DepCpp{dep_path_cpp} ->

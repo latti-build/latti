@@ -380,6 +380,26 @@ test-suite depfile
       , filepath
       , latti
 
+-- The dependency plugin's JSON: what a module reads of other units, over
+-- the project under test/module-graph. It builds the plugin and runs it
+-- with the ghc on the PATH, offline, and checks nothing with a compiler
+-- the plugin does not run on.
+test-suite modulegraph
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          ModuleGraph.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , containers
+      , directory
+      , filepath
+      , process
+      , Cabal-syntax
+      , latti
+
 -- Commands as values: how an argument's pieces render, and its tags.
 test-suite cmd
     import:           warnings

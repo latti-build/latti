@@ -16,6 +16,7 @@ module Latti.Plugin (
     pluginPackage,
     pluginDependencies,
     pluginSupported,
+    pluginRunsOn,
 ) where
 
 import qualified Data.ByteString as BS
@@ -25,7 +26,7 @@ import qualified Data.ByteString.Lazy.Char8 as LBS8
 import qualified Data.Map as Map
 import Distribution.Package (PackageName, mkPackageName)
 import Distribution.Simple.Compiler (Compiler (..), CompilerFlavor (GHC), compilerFlavor, compilerVersion)
-import Distribution.Version (mkVersion)
+import Distribution.Version (Version, mkVersion)
 import Language.Haskell.TH.Syntax (addDependentFile, lift, runIO)
 
 -- | The plugin's source. The file is ASCII, so its bytes are its
@@ -57,13 +58,17 @@ pluginDependencies :: [PackageName]
 pluginDependencies = map mkPackageName ["base", "containers", "directory", "filepath", "os-string", "ghc"]
 
 -- | Whether a build uses the plugin with this compiler, rather than
--- @ghc -M@: the GHC API it is written against, GHC 9.12, and a compiler
--- that loads plugins as shared libraries. A static GHC, the usual one on
--- Windows, would need the plugin built static, which is untested
--- (latti/README.md).
+-- @ghc -M@: a GHC the plugin runs on.
 pluginSupported :: Compiler -> Bool
-pluginSupported comp =
-    compilerFlavor comp == GHC
-        && compilerVersion comp >= mkVersion [9, 12]
-        && compilerVersion comp < mkVersion [9, 13]
-        && Map.lookup "GHC Dynamic" (compilerProperties comp) == Just "YES"
+pluginSupported comp = compilerFlavor comp == GHC && pluginRunsOn (compilerVersion comp) (compilerProperties comp)
+
+-- | Whether the plugin runs on a GHC of this version, with what its
+-- @--info@ says: the GHC API it is written against, GHC 9.12, and a
+-- compiler that loads plugins as shared libraries. A static GHC, the
+-- usual one on Windows, would need the plugin built static, which is
+-- untested (latti/README.md).
+pluginRunsOn :: Version -> Map.Map String String -> Bool
+pluginRunsOn version properties =
+    version >= mkVersion [9, 12]
+        && version < mkVersion [9, 13]
+        && Map.lookup "GHC Dynamic" properties == Just "YES"
