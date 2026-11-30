@@ -1,11 +1,11 @@
 ---
 id: TASK-55
 title: A second run reads the workspace from its traces
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T13:34:34Z'
+updated_date: '2026-11-30T13:57:34Z'
 labels:
   - planning
 dependencies:
@@ -41,7 +41,7 @@ Depends on TASK-54: the traces and the kept values of planning tasks are the eng
 <!-- DOD:BEGIN -->
 - [x] #1 `cabal build all` and `cabal test all` pass
 - [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
@@ -71,6 +71,8 @@ Decisions made while building, each recorded in `latti/README.md` ("Planning run
 Measured on a copy of this repository, `latti plan --locked --offline latti:exe:latti`: 1,653 MB allocated before, 1,647 MB with the workspace read back, the time the same within noise (0.9 to 1.0 s).
 
 Not run: `bootstrap/check.sh`. The committed export under `bootstrap/` is not rewritten, and the plan changes: `latti` gains the module `Latti.Planning` and `latti-package` depends on `binary`.
+
+Integrated on one line with the other changes of the day and checked there: `cabal build all` and `cabal test all` pass (16 suites), `latti-projects` passes on its nine projects with the two oracle steps, and `bootstrap/check.sh` reports the export, rewritten for the new module and the new dependency in the same commit, is the fixpoint. Found on the way and filed: the database keeps the keys of a package that has left the project (TASK-153).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
