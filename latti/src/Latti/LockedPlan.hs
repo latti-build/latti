@@ -19,6 +19,10 @@
 --   and platform ("Latti.PackageDescription"); a component's dependencies
 --   count only if it is buildable and enabled. Test suites and benchmarks are enabled for the
 --   workspace packages at a path and for no others (§6).
+-- * A resolution has a package's automatic flags. Its manual flags are
+--   not a resolution's to choose: each is at its default unless a
+--   constraint of the project sets it ('manualFlags'), so they are read
+--   from the project every time a plan is made.
 -- * Every package is reached in a namespace (§5): the workspace
 --   packages in the main plan; a package's library dependencies in the
 --   package's own namespace; its setup dependencies in the namespace of its
@@ -51,6 +55,7 @@ module Latti.LockedPlan (
     planFromResolution,
     resolutionFromLock,
     unmetConstraints,
+    manualFlags,
     checkPin,
     canonicalOrder,
 ) where
@@ -77,6 +82,7 @@ import Distribution.Types.Dependency (Dependency (..))
 import Distribution.Types.ExeDependency (ExeDependency (..))
 import Distribution.Types.Flag (
     FlagAssignment,
+    FlagName,
     lookupFlagAssignment,
     mkFlagAssignment,
     showFlagAssignment,
@@ -213,7 +219,7 @@ planFromLock platform cinfo installed sources roots constraints lock = do
     -- The constraints the lock does not meet and what the plan lacks are
     -- reported together: one run of the solver answers both.
     let unmet = map Misfit (unmetConstraints constraints [packageId p | SpecificSourcePackage p <- roots] lock)
-    case planFromResolution platform cinfo installed sources roots (checkPin lock) (resolutionFromLock lock) of
+    case planFromResolution platform cinfo installed sources roots constraints (checkPin lock) (resolutionFromLock lock) of
         Left problems -> Left (unmet ++ problems)
         Right plan
             | null unmet -> Right plan
@@ -233,9 +239,10 @@ planFromLock platform cinfo installed sources roots constraints lock = do
 -- flags, so that is what can fail to meet a constraint: a version outside
 -- the range, an automatic flag with the other value, or being built from
 -- source at all when the constraint asks for an installed package. A
--- constraint on a flag the lock has no value for, a manual flag or one
--- the package does not declare, is not checked here, nor is one on a
--- package the plan takes installed, which has no lock entry.
+-- constraint on a manual flag is no mismatch: the lock has no value for
+-- the flag, and the plan takes it from the constraint ('manualFlags').
+-- One on a flag the package does not declare is not checked here, nor is
+-- one on a package the plan takes installed, which has no lock entry.
 unmetConstraints :: [LabeledPackageConstraint] -> [PackageIdentifier] -> Lock -> [String]
 unmetConstraints constraints workspace lock =
     nub
@@ -286,18 +293,61 @@ unmetConstraints constraints workspace lock =
     constrains name what = "the project constrains " ++ prettyShow name ++ " " ++ what ++ ", and "
     fromSource name pid = constrains name "installed" ++ renderNamespace MainPlan ++ " has " ++ prettyShow pid ++ " from source"
 
--- | Build the plan of a resolution. Each source package is first given to
--- the pin check, which is 'checkPin' for a lock.
+-- | The manual flags of a package, as the project sets them: each one the
+-- package declares, at the value the constraints give it, or at its
+-- default when none names it. A flag constrained both ways has no value,
+-- which is a line saying so.
+--
+-- The constraints are the ones that apply to the package: a constraint is
+-- for the main plan (@DESIGN.md@ §5), so they are the project's for the
+-- package of that name the main plan has, and none for another version of
+-- it that only a Setup or a tool reaches. The solver reads a release with
+-- the same values ("Latti.Solve"), so the dependencies it resolved are
+-- the ones the plan finds.
+manualFlags :: [LabeledPackageConstraint] -> PackageIdentifier -> Model.Package -> Either String [(FlagName, Bool)]
+manualFlags constraints pid model =
+    traverse
+        ( \f ->
+            let name = cabalFlagName (Model.flagName f)
+             in case nub [b | (n, b) <- asked, n == name] of
+                    [] -> Right (name, Model.flagDefault f)
+                    [b] -> Right (name, b)
+                    _ ->
+                        Left $
+                            "the project constrains "
+                                ++ prettyShow (pkgName pid)
+                                ++ " "
+                                ++ showFlagAssignment (mkFlagAssignment [(name, True)])
+                                ++ " and "
+                                ++ showFlagAssignment (mkFlagAssignment [(name, False)])
+                                ++ ", and "
+                                ++ prettyShow pid
+                                ++ " has one value for a manual flag"
+        )
+        [f | f <- Model.packageFlags model, Model.flagManual f]
+  where
+    asked =
+        [ fb
+        | LabeledPackageConstraint (PackageConstraint scope (PackagePropertyFlags flags)) _ <- constraints
+        , scopeToPackageName scope == pkgName pid
+        , fb <- unFlagAssignment flags
+        ]
+
+-- | Build the plan of a resolution. The constraints are the project's,
+-- read for the manual flags of the main plan's packages ('manualFlags');
+-- what else they ask is the resolution's to have met. Each source package
+-- is first given to the pin check, which is 'checkPin' for a lock.
 planFromResolution ::
     Platform ->
     CompilerInfo ->
     SI.InstalledPackageIndex ->
     CI.PackageIndex (SourcePackage PackageLocation) ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
+    [LabeledPackageConstraint] ->
     (SourcePackage PackageLocation -> Either String ()) ->
     Resolution ->
     Either [LockProblem] (SolverInstallPlan, Namespaces)
-planFromResolution platform cinfo installed sources roots pinCheck resolution = do
+planFromResolution platform cinfo installed sources roots constraints pinCheck resolution = do
     rootIds <- either (Left . map Misfit) Right (collect (map root roots))
     let (planned, reached, errs) = closure rootIds
     unless (null errs) (Left (nub errs))
@@ -491,20 +541,23 @@ planFromResolution platform cinfo installed sources roots pinCheck resolution = 
         CD.fromList [(comp, nub ids) | (comp, ids) <- Map.toList (Map.fromListWith (flip (++)) edges), not (null ids)]
 
     -- Every flag the package declares: automatic flags from the
-    -- resolution, manual flags at their defaults (nothing in the project
-    -- sets them).
+    -- resolution, manual flags from the project's constraints when the
+    -- package is the main plan's, as a workspace package is, and at
+    -- their defaults when it is not.
     flagAssignment :: PackageIdentifier -> Model.Package -> Maybe Choice -> Either String FlagAssignment
     flagAssignment pid model choice = do
         let chosen = maybe mempty choiceFlags choice
             declared = [(cabalFlagName (Model.flagName f), f) | f <- Model.packageFlags model]
             unknown = [n | (n, _) <- unFlagAssignment chosen, n `notElem` map fst declared]
+            inMain = Map.member (pkgName pid) locals || maybe False (Set.member MainPlan . choiceFor) choice
         unless (null unknown) . Left $
             prettyShow pid ++ ": the resolution sets flags the package does not declare: " ++ unwords (map prettyShow unknown)
+        manual <- manualFlags (if inMain then constraints else []) pid model
         mkFlagAssignment
             <$> traverse
                 ( \(name, f) ->
                     if Model.flagManual f
-                        then Right (name, Model.flagDefault f)
+                        then Right (name, fromMaybe (Model.flagDefault f) (lookup name manual))
                         else case lookupFlagAssignment name chosen of
                             Just v -> Right (name, v)
                             Nothing ->

@@ -412,6 +412,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                     (depResolverInstalledPkgIndex params)
                                     (depResolverSourcePkgIndex params)
                                     localPackages
+                                    (depResolverConstraints params)
                                     pinCheck
                                     resolution of
                                     Right plan -> return plan

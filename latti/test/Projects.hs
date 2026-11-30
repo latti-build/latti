@@ -10,7 +10,9 @@
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
 -- @latti lock@ must solve around the lock, moving only what it has to.
 -- Then the project file gains a constraint the lock does not meet, on a
--- version and on a flag, with the same two checks. @relax@ is never built:
+-- version and on a flag, with the same two checks, and one on a manual
+-- flag, which the lock does not record: the plan has the flag from the
+-- lock as it is, and from no lock. @relax@ is never built:
 -- each of its bounds has no solution until @allow-newer:@ or
 -- @allow-older:@ relaxes it, the workspace package's own bound in each
 -- form of the field and a dependency's bound, and the lock so made is
@@ -174,6 +176,24 @@ projects =
             ]
             ["Resolving dependencies"]
         , Succeeds ["lock"] ["the project constrains async +bench", "flags -bench -> +bench"] ["~ split", "splitmix", "hashable"]
+        , ColdLock
+        , -- A manual flag, splitmix's optimised-mixer, off by default. The
+          -- solver does not choose it and the lock does not record it, so
+          -- a constraint sets it in the plan made from the lock as it is,
+          -- without solving: the flag, and the option it gives the
+          -- compiler.
+          Succeeds ["plan", "--locked"] ["\"optimised-mixer\":false"] ["Resolving dependencies"]
+        , Edit "cabal.project" "async +bench\n" "async +bench, splitmix +optimised-mixer\n"
+        , Succeeds
+            ["plan", "--locked"]
+            ["\"optimised-mixer\":true", "-optP-DOPTIMISED_MIX32=1"]
+            ["Resolving dependencies", "\"optimised-mixer\":false"]
+        , ColdLock
+        , -- The same with no lock, and the lock then written plans it too.
+          Remove "latti.lock"
+        , Succeeds ["plan"] ["Resolving dependencies...", "\"optimised-mixer\":true"] ["\"optimised-mixer\":false"]
+        , Succeeds ["lock"] ["latti.lock created"] []
+        , Succeeds ["plan", "--locked"] ["\"optimised-mixer\":true"] ["Resolving dependencies"]
         , ColdLock
         ]
     , Project

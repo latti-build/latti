@@ -6,36 +6,53 @@
 -- reader reports, each with its full message, so a change to any message
 -- shows up here. Then the lines that report how a lock changed. Then the
 -- pin check of a package from the index, against each kind of lock entry.
--- Last, the constraints of a project that a lock does not meet, one case
--- per kind of constraint and per reason one is not checked.
+-- Then the constraints of a project that a lock does not meet, one case
+-- per kind of constraint and per reason one is not checked. Last, a
+-- manual flag set through a constraint, over a toy index: what the solver
+-- resolves ("Latti.Solve") and the plan made of it and of a lock.
 module Main (main) where
 
 import Control.Monad (unless)
 import Data.ByteString.Char8 qualified as B8
 import Data.ByteString.Lazy.Char8 qualified as LB8
+import Data.List (intercalate, sort)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
+import Distribution.Client.SolverInstallPlan qualified as SolverInstallPlan
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
+import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
 import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
 import Distribution.Client.Types.RepoName (RepoName (..))
+import Distribution.Compiler (AbiTag (NoAbiTag), CompilerId, CompilerInfo, unknownCompilerInfo)
+import Distribution.Package (packageId)
 import Distribution.Parsec (Parsec, simpleParsec)
+import Distribution.Pretty (prettyShow)
+import Distribution.Solver.Types.ComponentDeps qualified as CD
 import Distribution.Solver.Types.ConstraintSource (ConstraintSource (..))
 import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
 import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToplevel)
+import Distribution.Solver.Types.PackageIndex qualified as CI
+import Distribution.Solver.Types.ResolverPackage (ResolverPackage (..))
+import Distribution.Solver.Types.SolverId (SolverId (..))
+import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
-import Distribution.Types.Flag (FlagAssignment)
+import Distribution.System (Platform)
+import Distribution.Types.Flag (FlagAssignment, showFlagAssignment)
 import Distribution.Types.PackageId (PackageIdentifier)
+import Latti.DerivedIndex (StoredLookup (..))
 import Latti.Lock
-import Latti.LockedPlan (checkPin, unmetConstraints)
+import Latti.LockedPlan (Choice (..), LockProblem (..), Resolution (..), checkPin, planFromLock, planFromResolution, unmetConstraints)
 import Latti.Locking (lockChanges)
-import Latti.Namespace (Namespace (..), parseNamespace)
-import Latti.Package.Read (placeholder)
+import Latti.Logger (nullLogger)
+import Latti.Namespace (Namespace (..), parseNamespace, renderNamespace)
+import Latti.Package.Read (indexPackage, placeholder)
+import Latti.Solve (World (..), solve)
 import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases ++ manualFlagCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -429,6 +446,161 @@ constraintCases =
     constraint name prop = LabeledPackageConstraint (PackageConstraint (scopeToplevel (parse name)) prop) ConstraintSourceUserTarget
     version name range = constraint name (PackagePropertyVersion (parse range))
     flags name assignment = constraint name (PackagePropertyFlags (parse assignment))
+
+-------------------------------------------------------------------------------
+-- Manual flags
+-------------------------------------------------------------------------------
+
+-- | A manual flag set through a constraint (@DESIGN.md@ §4), over a toy
+-- index and no installed package. The workspace package @app@ needs the
+-- library @dep@ and the tool @tool@, which needs @dep@ too. @dep-1.0@ and
+-- @tool-1.0@ each have a manual flag @fast@, off by default, under which
+-- they need @extra@.
+--
+-- The solver chooses no manual flag and a lock records none, so the value
+-- is the project's each time: the solver has to resolve what the package
+-- needs with the flag as constrained, and the plan, from the resolution
+-- and from a lock alike, has to configure the package so. A constraint is
+-- for the main plan. The @dep@ the tool needs is the main plan's, one
+-- package configured once, so it has the flag there too, and @extra@ is
+-- in both namespaces; @tool@, which only the tools' namespace has, is not
+-- constrained.
+manualFlagCases :: [IO Bool]
+manualFlagCases =
+    [ solved "manual flag: at its default" [] (Right resolutionOff) (Right planOff)
+    , solved "manual flag: set by a constraint" [fast "dep" "+fast"] (Right resolutionOn) (Right planOn)
+    , solved "manual flag: set to its default by a constraint" [fast "dep" "-fast"] (Right resolutionOff) (Right planOff)
+    , solved "manual flag: of a package no namespace but the tools' has" [fast "tool" "+fast"] (Right resolutionOff) (Right planOff)
+    , solved "manual flag: a flag the package does not declare" [fast "dep" "+quick"] (Right resolutionOff) (Right planOff)
+    , solved "manual flag: constrained both ways" [fast "dep" "+fast", fast "dep" "-fast"] (Left bothWays) (Left [bothWays])
+    , -- One lock, which has extra: the constraint alone moves the plan,
+      -- and the solver is not asked.
+      check "manual flag: from a lock, set by a constraint" (Right planOn) (shape (fromLock [fast "dep" "+fast"] lockOn))
+    , check "manual flag: from the same lock, without the constraint" (Right planOff) (shape (fromLock [] lockOn))
+    , -- The flag brings a dependency the lock does not have: the lock
+      -- does not fit, which is what makes latti solve around it.
+      check
+        "manual flag: from a lock that lacks what the flag needs"
+        (Left ["dep-1.0 needs extra, which is neither in the resolution nor installed with the compiler"])
+        (shape (fromLock [fast "dep" "+fast"] lockOff))
+    , check "manual flag: from a lock, constrained both ways" (Left [bothWays]) (shape (fromLock [fast "dep" "+fast", fast "dep" "-fast"] lockOn))
+    ]
+  where
+    resolutionOff = ["dep-1.0 in main, tools: tool:tool", "tool-1.0 in tools: tool:tool"]
+    resolutionOn = ["dep-1.0 in main, tools: tool:tool", "extra-1.0 in main, tools: tool:tool", "tool-1.0 in tools: tool:tool"]
+    planOff = ["app-0.1 -> dep-1.0 tool-1.0", "dep-1.0 -fast", "tool-1.0 -fast -> dep-1.0"]
+    planOn = ["app-0.1 -> dep-1.0 tool-1.0", "dep-1.0 +fast -> extra-1.0", "extra-1.0", "tool-1.0 -fast -> dep-1.0"]
+    bothWays = "the project constrains dep +fast and -fast, and dep-1.0 has one value for a manual flag"
+
+    -- Solve, and plan from the resolution: the two must agree, so the
+    -- plan of a resolution is never a misfit.
+    solved label constraints expectedResolution expectedPlan = do
+        answer <- solve nullLogger (world constraints)
+        a <- check (label ++ ": the resolution") expectedResolution (resolved <$> answer)
+        b <-
+            check
+                (label ++ ": the plan")
+                expectedPlan
+                (either (Left . pure) (shape . planFromResolution toyPlatform toyCompiler mempty sources roots constraints (const (Right ()))) answer)
+        pure (a && b)
+
+    fromLock constraints lock = planFromLock toyPlatform toyCompiler mempty sources roots constraints lock
+
+    world constraints =
+        World
+            { wPlatform = toyPlatform
+            , wCompiler = toyCompiler
+            , wPkgConfig = Nothing
+            , wInstalled = mempty
+            , wSources = sources
+            , wRoots = roots
+            , wConstraints = constraints
+            , wStored = StoredLookup (\_ -> pure Nothing) (pure 0)
+            }
+
+    fast name assignment = LabeledPackageConstraint (PackageConstraint (scopeToplevel (parse name)) (PackagePropertyFlags (parse assignment))) ConstraintSourceUserTarget
+
+    -- The lock of the resolution with the flag on, and of the one with
+    -- it off.
+    lockOn = toyLock [("dep-1.0", [MainPlan, tools]), ("extra-1.0", [MainPlan, tools]), ("tool-1.0", [tools])]
+    lockOff = toyLock [("dep-1.0", [MainPlan, tools]), ("tool-1.0", [tools])]
+    tools = ToolsOf [parse "tool:tool"]
+
+    toyLock entries =
+        Lock
+            { lockCompiler = toyCompilerId
+            , lockPlatforms = [toyPlatform]
+            , lockIndexState = NoTimestamp
+            , lockPackages =
+                Map.fromList $
+                    (parse "app-0.1", inMain (SourcePath ".") mempty)
+                        : [ (packageId p, LockedPackage (SourceHackage (HackagePin 0 (pinned p) emptyHash)) mempty (Set.fromList nss))
+                          | (pid, nss) <- entries
+                          , p <- releases
+                          , packageId p == parse pid
+                          ]
+            }
+    pinned = maybe emptyHash (sha256 . LB8.toStrict) . srcpkgDescrOverride
+
+    roots = [SpecificSourcePackage app]
+    sources = CI.fromList (app : releases)
+    app =
+        toyPackage
+            (LocalUnpackedPackage ".")
+            "app-0.1"
+            ["library", "  build-depends: dep", "  build-tool-depends: tool:tool"]
+    releases =
+        [ release "dep-1.0" (manualFlag ++ ["library", "  if flag(fast)", "    build-depends: extra"])
+        , release "tool-1.0" (manualFlag ++ ["executable tool", "  main-is: Main.hs", "  build-depends: dep", "  if flag(fast)", "    build-depends: extra"])
+        , release "extra-1.0" ["library"]
+        ]
+    manualFlag = ["flag fast", "  manual: True", "  default: False"]
+    release pid = toyPackage (RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") (parse pid)) pid
+
+-- | A package of the toy index, from the lines of its @.cabal@ file after
+-- the name and the version.
+toyPackage :: PackageLocation -> String -> [String] -> SourcePackage PackageLocation
+toyPackage location pid body =
+    SourcePackage
+        { srcpkgPackageId = parse pid
+        , srcpkgModel = indexPackage (parse pid) (LB8.toStrict bytes)
+        , srcpkgSource = location
+        , srcpkgDescrOverride = Just bytes
+        }
+  where
+    (name, version) = case break (== '-') pid of
+        (n, '-' : v) -> (n, v)
+        _ -> error ("test fixture is no package id: " ++ pid)
+    bytes = LB8.pack (unlines (["cabal-version: 2.4", "name: " ++ name, "version: " ++ version, "build-type: Simple"] ++ body))
+
+toyPlatform :: Platform
+toyPlatform = parse "x86_64-linux"
+
+toyCompilerId :: CompilerId
+toyCompilerId = parse "ghc-9.12.4"
+
+toyCompiler :: CompilerInfo
+toyCompiler = unknownCompilerInfo toyCompilerId NoAbiTag
+
+-- | A resolution, a line for each package from the index: its id and the
+-- namespaces it is in.
+resolved :: Resolution -> [String]
+resolved resolution =
+    [ prettyShow pid ++ " in " ++ intercalate ", " (map renderNamespace (Set.toList (choiceFor c)))
+    | (pid, c) <- Map.toList (resPackages resolution)
+    ]
+
+-- | A plan, a line for each package built: its id, its flags, and what it
+-- depends on. Or each line that says why there is none.
+shape :: Either [LockProblem] (SolverInstallPlan.SolverInstallPlan, a) -> Either [String] [String]
+shape (Left problems) = Left [m | Misfit m <- problems]
+shape (Right (plan, _)) =
+    Right . sort $
+        [ unwords (filter (not . null) [prettyShow (packageId p), showFlagAssignment (solverPkgFlags p), deps])
+        | Configured p <- SolverInstallPlan.toList plan
+        , let ids = sort (concatMap snd (CD.toList (solverPkgLibDeps p) ++ CD.toList (solverPkgExeDeps p)))
+              deps = if null ids then "" else "-> " ++ unwords [prettyShow pid | PlannedId pid <- ids]
+        ]
 
 check :: (Eq a, Show a) => String -> a -> a -> IO Bool
 check label expected actual

@@ -696,11 +696,10 @@ cabal-install.
 - **`packages:` takes paths and `hackage:NAME[@VERSION]` only** (§4, §5).
   A tarball URL and a git repository are refused as unknown schemes.
   Replaced by `TASK-39` and `TASK-125`.
-- **A constraint on a manual flag is not applied** (§4). `constraints:
-  PKG +FLAG` sets an automatic flag and is checked against a lock, but a
-  manual flag stays at its default in the plan, with no message. A bug
-  (TASK-147). A constraint on a flag the package does not declare is
-  ignored in silence too (TASK-150).
+- **A constraint on a flag the package does not declare is ignored in
+  silence** (§4). `constraints: PKG +FLAG` sets a flag the package
+  declares, automatic or manual; one that names no flag of the package
+  changes nothing, and nothing says so (TASK-150).
 - **A lock is not checked against a constraint on an installed
   package** (§5). A constraint is compared with the packages the lock
   has, and a package the plan takes installed with the compiler has no
@@ -1360,7 +1359,12 @@ that tightening `split`'s bound moves `split` only, and that a
 constraint added to the project file moves the package it rules out
 only, for a version and for an automatic flag; the `lock` suite pins
 the line for each kind of constraint a lock does not meet, and checks
-that the pin check passes a package that left the workspace. Of
+that the pin check passes a package that left the workspace. Of a
+manual flag set through a constraint, the `lock` suite checks on a toy
+index that the solver resolves what the package needs with the flag so
+and that the plan has it, from the resolution and from a lock, and
+`latti-projects` checks the plan of `with-split`, from its lock and
+from none. Of
 `allow-newer:` and `allow-older:`, `latti-projects` locks `relax` under
 each form of each field for a workspace package's own bound, and under
 each field for a dependency's. That

@@ -30,6 +30,13 @@
 -- instances of their own, and those that cannot be reinstalled have no
 -- other.
 --
+-- A manual flag is not the solver's to choose: it reads a release with
+-- each manual flag at one value, the flag's default or the one a
+-- constraint of the project gives it ('manualFlags', which the plan reads
+-- too). A constraint is for the main plan, so the main solve reads every
+-- release so, and a namespace's solve the release the main plan chose,
+-- which is the same package there.
+--
 -- The host platform only, as cabal-install's solver; universal resolution
 -- follows (TASK-29 of the backlog).
 module Latti.Solve (
@@ -71,7 +78,7 @@ import Distribution.Types.VersionRange (withinRange)
 
 import qualified PubGrub
 import PubGrub.Cabal (Flag (Flag), Var, flagConstraint, foldFlags, request, varPackage)
-import PubGrub.Cabal.Flatten (FlagModel (..), PkgConfigPresent, allStanzas, noStanzas)
+import PubGrub.Cabal.Flatten (FlagModel (..), PkgConfigPresent, StoredRelease (..), allStanzas, noStanzas)
 import PubGrub.Cabal.InstanceSet (InstanceSet (..), sourceInstances)
 import PubGrub.Cabal.Installed (InstalledDb, InstalledPkg (..), mkInstalledDb)
 import PubGrub.Cabal.Provider (
@@ -99,7 +106,7 @@ import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
 import Latti.DerivedIndex (StoredLookup (..))
 import Latti.Lock (Lock (..), LockedPackage (..), LockedSource (..))
-import Latti.LockedPlan (Choice (..), Resolution (..))
+import Latti.LockedPlan (Choice (..), Resolution (..), manualFlags)
 import Latti.Logger (Logger, logDebug, logInfo)
 import Latti.Namespace (Namespace (..), renderNamespace, setupNamespace, toolsNamespace)
 import qualified Latti.Package as Model
@@ -212,7 +219,10 @@ resolveAroundLock logger world lock = do
 data Env = Env
     { envWorld :: World
     , envInstalledDb :: InstalledDb
-    , envSource :: ReleaseSource IO
+    , envSource :: (PackageName -> V.Version -> Bool) -> ReleaseSource IO
+    -- ^ the releases, for a solve that is told which of them the
+    -- project's constraints apply to: all of them in the main plan, and
+    -- in another namespace the ones the main plan chose
     , envLocals :: Map.Map PackageName (SourcePackage PackageLocation)
     , envPackage :: PackageName -> V.Version -> Maybe (SourcePackage PackageLocation)
     -- ^ the release a solver version stands for; versions compare with
@@ -228,9 +238,10 @@ newEnv :: World -> IO Env
 newEnv world = do
     memo <- newIORef Map.empty
     repeats <- newIORef (0 :: Int)
-    let readRelease name v = do
+    let readRelease constrained name v = do
+            let key = (name, v, constrained name v)
             seen <- readIORef memo
-            case Map.lookup (name, v) seen of
+            case Map.lookup key seen of
                 Just r -> modifyIORef' repeats (+ 1) >> pure r
                 Nothing -> do
                     r <- case package name v of
@@ -241,17 +252,18 @@ newEnv world = do
                             -- it; the model, which parses, where not.
                             stored <- lookupStored (wStored world) srcpkg
                             let sr = fromMaybe (toStoredRelease (srcpkgModel srcpkg)) stored
-                            pure (Right (releaseOfStored FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present sr))
-                    modifyIORef' memo (Map.insert (name, v) r)
+                                sr' = if constrained name v then withManualFlags world srcpkg sr else sr
+                            pure (Right (releaseOfStored FlagPackages (stanzas name) (wPlatform world) (wCompiler world) present sr'))
+                    modifyIORef' memo (Map.insert key r)
                     pure r
     pure
         Env
             { envWorld = world
             , envInstalledDb = installedDb
-            , envSource =
+            , envSource = \constrained ->
                 ReleaseSource
                     { rsVersionsOf = \name -> maybe Set.empty Map.keysSet (Map.lookup name releases)
-                    , rsReadRelease = readRelease
+                    , rsReadRelease = readRelease constrained
                     }
             , envLocals = locals
             , envPackage = package
@@ -297,15 +309,32 @@ newEnv world = do
             , let PackageIdentifier n v = IPI.sourcePackageId ipi
             ]
 
+-- | A release as the solver reads it when the project's constraints apply
+-- to it: the solver reads a manual flag at the default the release
+-- declares, so the value a constraint gives the flag is put there. A flag
+-- constrained both ways is left as it is; the package cannot be
+-- configured, and 'solveNamespaces' says so if the solver chooses it.
+withManualFlags :: World -> SourcePackage PackageLocation -> StoredRelease -> StoredRelease
+withManualFlags world srcpkg sr = case manualFlags (wConstraints world) (packageId srcpkg) (srcpkgModel srcpkg) of
+    Left _ -> sr
+    Right manual -> sr{srFlags = [(f, fromMaybe d (lookup f manual)) | (f, d) <- srFlags sr]}
+
 -------------------------------------------------------------------------------
 -- One solve
 -------------------------------------------------------------------------------
 
--- | Solve one namespace from its seeds. A failure is the proof, and the
--- names in its conflict set.
-solveWith :: Logger -> Env -> Preference -> [PubGrub.Incompatibility Var] -> IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
-solveWith logger env preference seeds = do
-    let provider = PubGrub.Provider (mkExpand textLog preference (envInstalledDb env) (envSource env))
+-- | Solve one namespace from its seeds, reading the releases the
+-- predicate names as the project constrains them. A failure is the proof,
+-- and the names in its conflict set.
+solveWith ::
+    Logger ->
+    Env ->
+    (PackageName -> V.Version -> Bool) ->
+    Preference ->
+    [PubGrub.Incompatibility Var] ->
+    IO (Either (String, Set PackageName) (Map.Map PackageName Resolved))
+solveWith logger env constrained preference seeds = do
+    let provider = PubGrub.Provider (mkExpand textLog preference (envInstalledDb env) (envSource env constrained))
     counts <- newIORef (0 :: Int, 0 :: Int)
     let count (PubGrub.Chose _ _) = modifyIORef' counts (\(d, c) -> (d + 1, c))
         count (PubGrub.Conflict _) = modifyIORef' counts (\(d, c) -> (d, c + 1))
@@ -354,7 +383,7 @@ solveWith logger env preference seeds = do
 solveMain :: Logger -> Env -> Held -> Held -> IO (Either (String, Set PackageName) (Map.Map PackageIdentifier FlagAssignment))
 solveMain logger env held preferred = do
     logDebug logger ("Solving the main plan, holding " ++ show (Map.size held) ++ " locked packages")
-    fmap (sourcePackages env) <$> solveWith logger env (fromHeld env preferred) seeds
+    fmap (sourcePackages env) <$> solveWith logger env (\_ _ -> True) (fromHeld env preferred) seeds
   where
     world = envWorld env
     db = envInstalledDb env
@@ -379,6 +408,8 @@ solveMain logger env held preferred = do
     -- A constraint names a package; its scope is not read, and it applies
     -- to the main plan only. A flag's variable is keyed by its declared
     -- default, which a constraint does not know, so both are constrained.
+    -- A manual flag has no variable, and what constrains one is read
+    -- where the release is ('withManualFlags').
     constraintSeeds (LabeledPackageConstraint (PackageConstraint scope prop) _) =
         let name = scopeToPackageName scope
          in case prop of
@@ -438,10 +469,14 @@ solveNamespaces logger env lockedIn main = do
     db = envInstalledDb env
     mainByName = Map.fromList [(pkgName pid, (pkgVersion pid, flags)) | (pid, flags) <- Map.toList main]
 
+    -- The releases the project's constraints apply to in a namespace's
+    -- solve: the ones the main plan chose.
+    inMain name v = fmap (V.fromCabalVersion . fst) (Map.lookup name mainByName) == Just v
+
     -- The packages chosen so far, the namespaces solved, and the packages
     -- whose own namespaces are still to be looked at.
     go chosen _ [] = pure (Right chosen)
-    go chosen solved (pid : rest) = case namespacesOf pid (choiceFlags (chosen Map.! pid)) of
+    go chosen solved (pid : rest) = case namespacesOf pid (chosen Map.! pid) of
         Left err -> pure (Left err)
         Right nss -> do
             let new = [ns | ns <- nss, ns `Set.notMember` solved, needsSolve ns]
@@ -453,7 +488,7 @@ solveNamespaces logger env lockedIn main = do
     solveOne _ (Left err) _ = pure (Left err)
     solveOne owner (Right (chosen, added)) ns = do
         logDebug logger ("Solving " ++ renderNamespace ns)
-        answer <- solveWith logger env (preferenceIn ns) (seedsOf ns)
+        answer <- solveWith logger env inMain (preferenceIn ns) (seedsOf ns)
         pure $ case answer of
             Left (msg, _) ->
                 Left ("Cannot resolve " ++ renderNamespace ns ++ ", which " ++ prettyShow owner ++ " needs:\n" ++ msg)
@@ -477,7 +512,7 @@ solveNamespaces logger env lockedIn main = do
 
     -- The namespaces a package's Setup and tools are resolved in, from its
     -- model configured for the flags the solver chose.
-    namespacesOf pid flags = case envPackage env (pkgName pid) (V.fromCabalVersion (pkgVersion pid)) of
+    namespacesOf pid choice = case envPackage env (pkgName pid) (V.fromCabalVersion (pkgVersion pid)) of
         Nothing -> Left (prettyShow pid ++ " is not in the package index")
         Just srcpkg -> do
             let model = srcpkgModel srcpkg
@@ -488,8 +523,11 @@ solveNamespaces logger env lockedIn main = do
                             [TestStanzas | not (null (Model.packageTestSuites model))]
                                 ++ [BenchStanzas | not (null (Model.packageBenchmarks model))]
                     | otherwise = mempty
-            -- The flags the solver chose are the automatic ones; a manual
-            -- flag is at its default.
+            -- The flags the solver chose are the automatic ones; the
+            -- manual ones are the project's for a package of the main
+            -- plan, and at their defaults for another.
+            manual <- manualFlags (if MainPlan `Set.member` choiceFor choice then wConstraints world else []) pid model
+            let flags = choiceFlags choice <> mkFlagAssignment manual
             pd <-
                 either (\e -> Left ("cannot configure " ++ prettyShow pid ++ " with the flags the solver chose:\n" ++ e)) Right $
                     configuredDescription (wPlatform world) (compilerInfoId (wCompiler world)) flags model
