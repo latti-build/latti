@@ -8,7 +8,7 @@
 -- Its input is the component's includes ("Latti.ComponentIncludes"); its
 -- output is the component's unit with its holes, the units of the
 -- libraries it includes, and its module shape. Instantiation
--- ("Distribution.Backpack.ReadyComponent") takes it from here.
+-- ("Latti.Instantiation") takes it from here.
 --
 -- It runs in steps:
 --

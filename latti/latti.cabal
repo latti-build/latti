@@ -54,6 +54,8 @@ library
         Latti.ComponentGraph
         Latti.ComponentIncludes
         Latti.MixinLinking
+        Latti.Instantiation
+        Latti.ComponentBuildInfo
         Latti.Component
         Latti.ConcretePlan
         Latti.Console
@@ -152,12 +154,9 @@ library
         Distribution.Solver.Types.SolverPackage
         Distribution.Solver.Types.SourcePackage
 
-        Distribution.Backpack.Configure
         Distribution.Backpack.FullUnitId
         Distribution.Backpack.Id
         Distribution.Backpack.ModuleShape
-        Distribution.Backpack.PreExistingComponent
-        Distribution.Backpack.ReadyComponent
         Distribution.Lex
         Distribution.ReadE
         Distribution.Simple.Build
@@ -600,3 +599,15 @@ test-suite mixinlinking
       , latti
       , latti-package
       , text
+
+test-suite instantiation
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Instantiation.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , Cabal-syntax
+      , containers
+      , latti

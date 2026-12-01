@@ -31,8 +31,10 @@ import Latti.ConcretePlan
 import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
-import Distribution.Backpack (OpenModule (..), OpenUnitId (..), abstractUnitId, mkDefUnitId)
-import Distribution.Backpack.Id (computeCompatPackageKey, computeComponentId)
+import Distribution.Backpack (OpenUnitId (..), abstractUnitId)
+import Distribution.Backpack.Id (computeCompatPackageKey)
+import Latti.ComponentBuildInfo (componentIdIn)
+import Latti.Instantiation (Unfilled (..), substUnitId)
 import Distribution.ModuleName (ModuleName)
 import qualified Distribution.ModuleName as ModuleName
 import Distribution.Package
@@ -44,7 +46,6 @@ import qualified Distribution.Simple.Build.PackageInfoModule.Z as PackageInfo
 import qualified Distribution.Simple.Build.PathsModule.Z as Paths
 import Distribution.Simple.BuildPaths (cppHeaderName)
 import Distribution.Simple.Compiler (Compiler, CompilerFlavor (..), compilerFlavor, compilerInfo)
-import Distribution.Simple.Flag (pattern Flag, pattern NoFlag)
 import Distribution.Simple.InstallDirs (CopyDest (..), InstallDirs (..))
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.PreProcess.Types (Suffix (..))
@@ -184,10 +185,8 @@ unitComponent plan elab cname = do
     pkgid = packageId elab
     backpack = unitBackpack elab
 
-    -- Backpack's configure is given the unit's id as the installed
-    -- package id and derives each component's from it.
     wholePackageComponentId :: ComponentName -> ComponentId
-    wholePackageComponentId c = computeComponentId False (Flag (prettyShow (unitComponentId elab))) NoFlag pkgid c Nothing
+    wholePackageComponentId = componentIdIn elab
 
     insts = Unit.backpackInstantiation backpack
     indefinite = Map.null insts && not (Map.null (Unit.backpackRequirements backpack))
@@ -203,7 +202,7 @@ unitComponent plan elab cname = do
                 excluded = Set.fromList (includes ++ concat made ++ [unDefUnitId d | DefiniteUnitId d <- linked])
             return (ordNub (includes ++ filter (`Set.notMember` excluded) (Unit.backpackOrder backpack)))
         | otherwise = do
-            includes <- traverse (fmap unDefUnitId . substUnitId insts) linked
+            includes <- traverse (fmap unDefUnitId . substituted insts) linked
             return (ordNub (includes ++ [unDefUnitId uid | Module uid _ <- Map.elems insts]))
       where
         linked = Unit.backpackIncludes backpack
@@ -221,16 +220,11 @@ unitComponent plan elab cname = do
 
     missing uid = "The dependency " ++ prettyShow uid ++ " of " ++ prettyShow (unitId elab) ++ " is not in the plan."
 
--- | A unit id with an instantiation substituted, as Backpack's
--- 'Distribution.Backpack.ReadyComponent' instantiates it.
-substUnitId :: Map ModuleName Module -> OpenUnitId -> Either String DefUnitId
-substUnitId _ (DefiniteUnitId uid) = Right uid
-substUnitId subst (IndefFullUnitId cid holes) = mkDefUnitId cid <$> traverse (substModule subst) holes
-
-substModule :: Map ModuleName Module -> OpenModule -> Either String Module
-substModule subst (OpenModuleVar m) =
-    maybe (Left ("The requirement " ++ prettyShow m ++ " is not filled.")) Right (Map.lookup m subst)
-substModule subst (OpenModule uid m) = (\uid' -> Module uid' m) <$> substUnitId subst uid
+-- | A unit id with an instantiation substituted ("Latti.Instantiation").
+substituted :: Map ModuleName Module -> OpenUnitId -> Either String DefUnitId
+substituted subst u = case substUnitId subst u of
+    Left (Unfilled m) -> Left ("The requirement " ++ prettyShow m ++ " is not filled.")
+    Right d -> Right d
 
 --------------------------------------------------------------------------------
 -- The files

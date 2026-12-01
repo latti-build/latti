@@ -26,9 +26,9 @@
 -- the install directories against an index read from @ghc-pkg@. Here it
 -- is a projection, 'localBuildInfo': the plan node, the unit's place on
 -- this machine, and the providers of its dependencies, assembled into the
--- record. The component graph is built by Cabal's Backpack
--- configure ('configureComponentLocalBuildInfos'), which is the planner's
--- own linking code applied once more; it is pure.
+-- record. The build information of its components is linked once
+-- more, from its dependencies' records ("Latti.ComponentBuildInfo"); it
+-- is pure.
 --
 -- The providers of a plan are computed lazily, each from those of its
 -- dependencies, so forcing one unit's analysis forces exactly what it
@@ -57,9 +57,8 @@ import Latti.ConcretePlan
 import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
-import Distribution.Backpack.Configure (configureComponentLocalBuildInfos)
+import Latti.ComponentBuildInfo (componentBuildInfos)
 import Latti.ComponentGraph (packageComponentGraph, renderComponentCycle)
-import Distribution.Backpack.PreExistingComponent (ipiToPreExistingComponent)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
 import Distribution.PackageDescription
@@ -72,7 +71,6 @@ import Distribution.Simple.Configure (
     unsupportedForeignLibs,
  )
 import Distribution.Simple.Errors (CabalException (..), exceptionMessage)
-import Distribution.Simple.Flag (Flag, toFlag)
 import qualified Distribution.Simple.InstallDirs as InstallDirs
 import Distribution.Simple.LocalBuildInfo
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
@@ -261,7 +259,7 @@ localBuildInfo
         -- The library dependencies, as the records their units provide.
         externalDeps <- for (unitLibraries elab) $ \(ConfiguredId srcid _ cid) ->
             case PackageIndex.lookupComponentId index cid of
-                Just ipi -> return (ipiToPreExistingComponent ipi)
+                Just ipi -> return ipi
                 Nothing ->
                     dieProgress $
                         text "The dependency"
@@ -271,31 +269,15 @@ localBuildInfo
                             <+> text "has no registration record for"
                             <+> pretty cid
 
-        -- The component graph: Cabal's Backpack configure, which the
-        -- planner ran to find the unit's identity, run once more to
-        -- produce the per-component build information the build phases
-        -- consume. The identity it computes is forced to the planner's
-        -- through the ipid and cid flags, as cabal-install forced it
-        -- through the command line.
+        -- The component graph, and the build information of each
+        -- component, linked once more from the dependencies' records.
         components <-
             either
                 (dieProgress . text . T.unpack . renderComponentCycle (packageId elab))
                 return
                 (packageComponentGraph enabledSpec (unitModel elab))
         (clbis, packageDependsIndex) <-
-            configureComponentLocalBuildInfos
-                (unitModel elab)
-                useExternalInternalDeps
-                components
-                False -- deterministic: the ids are given
-                ipidFlag
-                cidFlag
-                pkgDescr
-                (externalDeps, [])
-                (unitFlags elab)
-                (Map.toList (Unit.backpackInstantiation (unitBackpack elab)))
-                index
-                compiler
+            componentBuildInfos compiler elab pkgDescr components externalDeps index
 
         let pbd =
                 LBC.PackageBuildDescr
@@ -370,18 +352,6 @@ localBuildInfo
                         , benchmarksRequested = BenchStanzas `optStanzaSetMember` Unit.partStanzas parts
                         }
 
-        useExternalInternalDeps :: Bool
-        useExternalInternalDeps =
-            case enabledSpec of
-                OneComponentRequestedSpec{} -> True
-                ComponentRequestedSpec{} -> False
-
-        ipidFlag :: Flag String
-        cidFlag :: Flag ComponentId
-        (ipidFlag, cidFlag) =
-            case unitScope elab of
-                Unit.WholePackage _ -> (toFlag (prettyShow (unitComponentId elab)), mempty)
-                Unit.OneComponent _ -> (mempty, toFlag (unitComponentId elab))
 
 -- | A unit's build options: the plan's, less what the compiler cannot
 -- do with these programs.

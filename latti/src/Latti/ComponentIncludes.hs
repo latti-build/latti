@@ -9,8 +9,7 @@
 -- A library is included explicitly by a @mixins@ entry, which says how
 -- its modules are renamed, and implicitly by a @build-depends@ entry that
 -- no @mixins@ entry names, with every module under its own name. Mix-in
--- linking ("Distribution.Backpack.LinkedComponent") takes the includes
--- from here.
+-- linking ("Latti.MixinLinking") takes the includes from here.
 module Latti.ComponentIncludes (
     Included (..),
     includedComponentId,
