@@ -15,7 +15,6 @@ module Distribution.Client.ProjectPlanning.Types (
     ElaboratedInstallPlan,
     SolvedPackage (..),
     PackageConfiguration (..),
-    normalisePackageConfiguration,
     ElaboratedConfiguredPackage (..),
     UnitTargets (..),
     noTargets,
@@ -73,9 +72,9 @@ module Distribution.Client.ProjectPlanning.Types (
     SetupScriptStyle (..),
 ) where
 
+import Distribution.Client.HashValue (PackageSourceHash)
 import Distribution.Pretty (Pretty (..), prettyShow)
 
-import Distribution.Client.PackageHash
 
 import Distribution.Client.InstallPlan (
     GenericInstallPlan,
@@ -464,11 +463,6 @@ elabBenchTargets = targetsBench . elabTargets
 elabStanzasEnabled :: ElaboratedConfiguredPackage -> OptionalStanzaSet
 elabStanzasEnabled = targetsStanzasEnabled . elabTargets
 
--- | A configuration as the unit hash sees it: the
--- program arguments replaced by their normalised form, so that two
--- configurations that mean the same thing compare equal.
-normalisePackageConfiguration :: PackageConfiguration -> PackageConfiguration
-normalisePackageConfiguration cfg = cfg{cfgProgramArgs = cfgProgramArgsNormalised cfg}
 
 
 -- | The package/component contains/is a library and so must be registered

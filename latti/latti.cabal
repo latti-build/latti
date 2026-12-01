@@ -90,6 +90,7 @@ library
         Latti.Targets
         Latti.Toolchain
         Latti.Unit
+        Latti.UnitId
         Latti.Unit.Model
         Latti.Unit.Planned
         Latti.Update
@@ -108,7 +109,6 @@ library
         Distribution.Client.IndexUtils.IndexState
         Distribution.Client.IndexUtils.Timestamp
         Distribution.Client.InstallPlan
-        Distribution.Client.PackageHash
         Distribution.Client.ProjectBuilding.SetupFlags
         Distribution.Client.ProjectBuilding.UnpackedPackage
         Distribution.Client.ProjectConfig
@@ -476,6 +476,21 @@ test-suite workspace
       , latti-engine
       , latti-package
       , latti-parsing
+
+-- Unit ids: one case per input set to a value other than its default,
+-- each with the id cabal-install's code gave.
+test-suite unitid
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          UnitId.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , Cabal-syntax
+      , containers
+      , latti
 
 -- A package's component graph from its model: the order, the components
 -- requested, what needs a library, and the message for a cycle.

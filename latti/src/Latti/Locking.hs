@@ -60,8 +60,7 @@ import Distribution.Types.Flag (
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Utils.Generic (writeFileAtomic)
 
-import Distribution.Client.HashValue (hashValueFromBytes, showHashValue)
-import Distribution.Client.PackageHash (PackageSourceHash)
+import Distribution.Client.HashValue (PackageSourceHash, hashValueFromBytes, showHashValue)
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.IndexUtils.IndexState (
     RepoIndexState (..),

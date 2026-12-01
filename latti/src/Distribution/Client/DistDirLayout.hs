@@ -48,7 +48,7 @@ data DistDirLayout = DistDirLayout
     -- ^ A unit's directory: its build, its package db and its executables.
     -- One per unit, named by the unit id,
     -- every one a sibling of the others under 'distBuildRootDirectory'
-    -- (latti/README.md). Unit ids are short ("Distribution.Client.PackageHash"),
+    -- (latti/README.md). Unit ids are short ("Latti.UnitId"),
     -- which keeps the paths below it within Windows' limit (DESIGN.md §14).
     , distBuildRootDirectory :: FilePath
     , distDownloadSrcDirectory :: FilePath

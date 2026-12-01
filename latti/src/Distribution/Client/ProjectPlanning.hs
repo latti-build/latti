@@ -52,10 +52,6 @@ module Distribution.Client.ProjectPlanning (
 
     -- * Producing the elaborated install plan
     rebuildInstallPlan,
-
-    -- * The unit hash
-    packageHashInputs,
-    elabPackageHashInputs,
 ) where
 
 import Distribution.Pretty (Pretty (..), prettyShow)
@@ -89,7 +85,7 @@ import Distribution.Client.DistDirLayout
 import Distribution.Client.FetchUtils
 import Distribution.Client.GlobalFlags (RepoContext (..))
 import Distribution.Client.HashValue
-import Distribution.Client.PackageHash
+import Latti.UnitId (UnitIdInputs (..), hashedComponentId)
 import Distribution.Client.ProjectConfig
 import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
 import Latti.Toolchain (Toolchain (..), probeToolchain)
@@ -1752,8 +1748,8 @@ elaborateComponent pelab (cc_map, lc_map) comp =
             -- the solved package, its configuration and these
             -- dependencies. Fix up cc_id correctly.
             let cid =
-                    hashedInstalledPackageId
-                        ( packageHashInputs
+                    hashedComponentId
+                        ( unitIdInputs
                             (ectxShared ctx)
                             (pelabSolved pelab)
                             (pelabConfig pelab)
@@ -1921,8 +1917,8 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
             (find (matchElabPkg (== CLibName LMainLibName)) comps)
 
     pkgInstalledId =
-        hashedInstalledPackageId
-            ( packageHashInputs
+        hashedComponentId
+            ( unitIdInputs
                 (ectxShared (pelabContext pelab))
                 src
                 cfg
@@ -2239,125 +2235,56 @@ instantiateInstallPlan plan =
                 void $ indefiniteUnitId (elabComponentId elab)
         pkg -> void $ instantiateUnitId (getComponentId pkg) Map.empty
 
--- | The inputs to a unit's hash: the layers that precede its identity. What
--- the solver decided, the configuration applied to it, and its
--- dependencies. Nothing here can refer to the unit itself, which is what
--- lets the id be computed before the plan node exists.
-packageHashInputs ::
+-- | The inputs to a unit's id ("Latti.UnitId"): the layers that precede
+-- its identity. What the solver decided, the configuration applied to it,
+-- and its dependencies. Nothing here can refer to the unit itself, which
+-- is what lets the id be computed before the plan node exists.
+unitIdInputs ::
     ElaboratedSharedConfig ->
     SolvedPackage ->
     PackageConfiguration ->
     ElaboratedPackageOrComponent ->
-    PackageHashInputs
-packageHashInputs pkgshared src cfg pkgOrComp =
-            PackageHashInputs
-                { pkgHashPkgId = solvedPkgId src
-                , pkgHashComponent =
-                    case pkgOrComp of
-                        ElabPackage _ -> Nothing
-                        ElabComponent comp -> Just (compSolverName comp)
-                , pkgHashSourceHash = solvedSourceHash src
-                , pkgHashPkgConfigDeps =
-                    Set.fromList . map fst $ case pkgOrComp of
-                        ElabPackage pkg -> pkgPkgConfigDependencies pkg
-                        ElabComponent comp -> compPkgConfigDependencies comp
-                , pkgHashDirectDeps =
-                    case pkgOrComp of
-                        ElabPackage (ElaboratedPackage{..}) ->
-                            Set.fromList $
-                                [ confInstId dep
-                                | dep <- CD.select relevantDeps pkgLibDependencies
-                                ]
-                                    ++ [ confInstId dep
-                                       | dep <- CD.select relevantDeps pkgExeDependencies
-                                       ]
-                        ElabComponent comp ->
-                            Set.fromList
-                                ( map
-                                    confInstId
-                                    (compLibDependencies comp ++ compExeDependencies comp)
-                                )
-                , pkgHashOtherConfig = packageHashConfigInputs pkgshared src cfg
-                }
-  where
-    -- Obviously the main deps are relevant
-    relevantDeps CD.ComponentLib = True
-    relevantDeps (CD.ComponentSubLib _) = True
-    relevantDeps (CD.ComponentFLib _) = True
-    relevantDeps (CD.ComponentExe _) = True
-    -- Setup deps can affect the Setup.hs behaviour and thus what is built
-    relevantDeps CD.ComponentSetup = True
-    -- However testsuites and benchmarks do not get installed and should not
-    -- affect the result, so we do not include them.
-    relevantDeps (CD.ComponentTest _) = False
-    relevantDeps (CD.ComponentBench _) = False
-
--- | 'packageHashInputs' of a finished plan node.
-elabPackageHashInputs ::
-    ElaboratedSharedConfig ->
-    ElaboratedConfiguredPackage ->
-    PackageHashInputs
-elabPackageHashInputs pkgshared elab =
-    packageHashInputs pkgshared (elabPackage elab) (elabConfiguration elab) (elabPkgOrComp elab)
-
-packageHashConfigInputs ::
-    ElaboratedSharedConfig ->
-    SolvedPackage ->
-    PackageConfiguration ->
-    PackageHashConfigInputs
-packageHashConfigInputs ElaboratedSharedConfig{..} SolvedPackage{solvedFlagAssignment} cfg =
-    PackageHashConfigInputs
-        { pkgHashCompilerId = compilerId pkgConfigCompiler
-        , pkgHashCompilerABI = compilerAbiTag pkgConfigCompiler
-        , pkgHashPlatform = pkgConfigPlatform
-        , pkgHashFlagAssignment = solvedFlagAssignment
-        , pkgHashConfigureScriptArgs = cfgConfigureScriptArgs
-        , pkgHashVanillaLib = withVanillaLib
-        , pkgHashSharedLib = withSharedLib
-        , pkgHashDynExe = withDynExe
-        , pkgHashFullyStaticExe = withFullyStaticExe
-        , pkgHashGHCiLib = withGHCiLib
-        , pkgHashProfLib = withProfLib
-        , pkgHashProfExe = withProfExe
-        , pkgHashProfLibDetail = withProfLibDetail
-        , pkgHashProfExeDetail = withProfExeDetail
-        , pkgHashBytecodeLib = withBytecodeLib
-        , pkgHashCoverage = exeCoverage
-        , pkgHashOptimization = withOptimization
-        , pkgHashSplitSections = splitSections
-        , pkgHashSplitObjs = splitObjs
-        , pkgHashStripLibs = stripLibs
-        , pkgHashStripExes = stripExes
-        , pkgHashDebugInfo = withDebugInfo
-        , pkgHashProgramArgs = cfgProgramArgs
-        , pkgHashExtraLibDirs = cfgExtraLibDirs
-        , pkgHashExtraLibDirsStatic = cfgExtraLibDirsStatic
-        , pkgHashExtraFrameworkDirs = cfgExtraFrameworkDirs
-        , pkgHashExtraIncludeDirs = cfgExtraIncludeDirs
-        , pkgHashProgPrefix = cfgProgPrefix
-        , pkgHashProgSuffix = cfgProgSuffix
-        , pkgHashPackageDbs = cfgPackageDbs
-        , pkgHashDocumentation = cfgBuildHaddocks
-        , pkgHashHaddockHoogle = cfgHaddockHoogle
-        , pkgHashHaddockHtml = cfgHaddockHtml
-        , pkgHashHaddockHtmlLocation = cfgHaddockHtmlLocation
-        , pkgHashHaddockForeignLibs = cfgHaddockForeignLibs
-        , pkgHashHaddockExecutables = cfgHaddockExecutables
-        , pkgHashHaddockTestSuites = cfgHaddockTestSuites
-        , pkgHashHaddockBenchmarks = cfgHaddockBenchmarks
-        , pkgHashHaddockInternal = cfgHaddockInternal
-        , pkgHashHaddockCss = cfgHaddockCss
-        , pkgHashHaddockLinkedSource = cfgHaddockLinkedSource
-        , pkgHashHaddockQuickJump = cfgHaddockQuickJump
-        , pkgHashHaddockContents = cfgHaddockContents
-        , pkgHashHaddockIndex = cfgHaddockIndex
-        , pkgHashHaddockBaseUrl = cfgHaddockBaseUrl
-        , pkgHashHaddockResourcesDir = cfgHaddockResourcesDir
-        , pkgHashHaddockOutputDir = cfgHaddockOutputDir
-        , pkgHashHaddockUseUnicode = cfgHaddockUseUnicode
+    UnitIdInputs
+unitIdInputs ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} src cfg pkgOrComp =
+    UnitIdInputs
+        { inputsPackage = solvedPkgId src
+        , inputsComponent =
+            case pkgOrComp of
+                ElabPackage _ -> Nothing
+                ElabComponent comp -> compComponentName comp
+        , inputsSourceHash = solvedSourceHash src
+        , inputsPkgconfigDepends =
+            Set.fromList . map fst $ case pkgOrComp of
+                ElabPackage pkg -> pkgPkgConfigDependencies pkg
+                ElabComponent comp -> compPkgConfigDependencies comp
+        , inputsDependencies =
+            case pkgOrComp of
+                ElabPackage ElaboratedPackage{pkgLibDependencies, pkgExeDependencies} ->
+                    Set.fromList $
+                        map confInstId (CD.select relevantDeps pkgLibDependencies)
+                            ++ map confInstId (CD.select relevantDeps pkgExeDependencies)
+                ElabComponent comp ->
+                    Set.fromList (map confInstId (compLibDependencies comp ++ compExeDependencies comp))
+        , inputsCompiler = compilerId pkgConfigCompiler
+        , inputsAbi = compilerAbiTag pkgConfigCompiler
+        , inputsPlatform = pkgConfigPlatform
+        , inputsFlags = solvedFlagAssignment src
+        , inputsConfigureArgs = cfgConfigureScriptArgs cfg
+        , inputsBuildOptions = cfgBuildOptions cfg
+        , inputsProgramArgs = cfgProgramArgsNormalised cfg
+        , inputsExtraLibDirs = cfgExtraLibDirs cfg
+        , inputsExtraLibDirsStatic = cfgExtraLibDirsStatic cfg
+        , inputsExtraFrameworkDirs = cfgExtraFrameworkDirs cfg
+        , inputsExtraIncludeDirs = cfgExtraIncludeDirs cfg
+        , inputsProgPrefix = cfgProgPrefix cfg
+        , inputsProgSuffix = cfgProgSuffix cfg
         }
   where
-    PackageConfiguration{..} = normalisePackageConfiguration cfg
-    LBC.BuildOptions{..} = cfgBuildOptions
+    -- A whole package's dependencies, but for its test suites' and
+    -- benchmarks', which are not installed and do not change what is.
+    relevantDeps c = case c of
+        CD.ComponentTest _ -> False
+        CD.ComponentBench _ -> False
+        _ -> True
 
 

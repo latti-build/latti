@@ -2,6 +2,7 @@
 
 module Distribution.Client.HashValue (
     HashValue,
+    PackageSourceHash,
     hashValue,
     hashValueFromBytes,
     truncateHash,
@@ -40,6 +41,9 @@ import System.IO (IOMode (..), withBinaryFile)
 newtype HashValue = HashValue BS.ByteString
     deriving (Eq, Generic, Show)
 
+-- | The hash of a package's source tarball.
+type PackageSourceHash = HashValue
+
 
 -- | A hash from its raw bytes, as a lock file records it.
 hashValueFromBytes :: BS.ByteString -> HashValue
@@ -70,6 +74,6 @@ hashFromTUF (Sec.Hash hashstr) =
         Left _ -> error "hashFromTUF: cannot decode base16"
 
 -- | Truncate a 32 byte SHA256 hash to its first @n@ bytes. 8 bytes render
--- as 16 hex chars, which unit ids use ("Distribution.Client.PackageHash").
+-- as 16 hex chars, which unit ids use ("Latti.UnitId").
 truncateHash :: Int -> HashValue -> HashValue
 truncateHash n (HashValue h) = HashValue (BS.take n h)
