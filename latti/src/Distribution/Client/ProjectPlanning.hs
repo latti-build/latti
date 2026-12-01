@@ -154,7 +154,7 @@ import Distribution.Types.LibraryName
 import qualified Distribution.Types.LocalBuildConfig as LBC
 
 import Distribution.Backpack
-import Distribution.Backpack.ComponentsGraph
+import Latti.ComponentGraph
 import Distribution.Backpack.ConfiguredComponent
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.LinkedComponent
@@ -194,6 +194,7 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 import Data.Set (Set)
 import qualified Data.Set as Set
+import qualified Data.Text as T
 import Data.Traversable (for)
 import Distribution.Client.Errors
 import Text.PrettyPrint ((<+>))
@@ -1573,20 +1574,19 @@ elaboratePackage ctx mapDep spkg = do
                 , pelabConfig = cfg
                 , pelabMapDep = mapDep
                 }
-    case mkComponentsGraph (cfgEnabledSpec cfg) (cfgPkgDescription cfg) of
+    case packageComponentGraph (cfgEnabledSpec cfg) (cfgConfigured cfg) of
         Right g -> do
-            let src_comps = componentsGraphToList g
             infoProgress $
                 hang
                     (text "Component graph for" <+> pretty (pelabPkgId pelab) Disp.<> colon)
                     4
-                    (dispComponentsWithDeps src_comps)
+                    (vcat (map (text . T.unpack) (renderComponentGraph g)))
             (_, comps) <-
                 mapAccumM
                     (elaborateComponent pelab)
                     (Map.empty, Map.empty)
-                    (map fst src_comps)
-            case NE.nonEmpty (notPerComponentReasons ctx (solvedModel src) src_comps) of
+                    [PD.getComponent (cfgPkgDescription cfg) cname | (cname, _) <- graphComponents g]
+            case NE.nonEmpty (notPerComponentReasons ctx (solvedModel src) g) of
                 Nothing -> do
                     elaborationWarnings
                     return comps
@@ -1594,12 +1594,7 @@ elaboratePackage ctx mapDep spkg = do
                     checkPerPackageOk comps reasons
                     elaborationWarnings
                     return [elaborateWholePackage pelab reasons g comps (setupComponent pelab)]
-        Left cns ->
-            dieProgress $
-                hang
-                    (text "Dependency cycle between the following components:")
-                    4
-                    (vcat (map (text . componentNameStanza) cns))
+        Left cyclic -> dieProgress (text (T.unpack (renderComponentCycle (pelabPkgId pelab) cyclic)))
   where
     src = solvedPackage ctx spkg
 
@@ -1621,7 +1616,7 @@ elaboratePackage ctx mapDep spkg = do
 notPerComponentReasons ::
     ElaborationContext ->
     Model.Package ->
-    [(Cabal.Component, [ComponentName])] ->
+    ComponentGraph ->
     [NotPerComponentReason]
 notPerComponentReasons ctx model g =
     cuz_buildtype ++ cuz_spec ++ cuz_length ++ cuz_flag
@@ -1661,7 +1656,7 @@ notPerComponentReasons ctx model g =
     -- 0 component graph nodes and effectively vanishes. We want to
     -- keep it around at least for error reporting purposes.
     cuz_length
-        | length g > 0 = []
+        | not (null (graphComponents g)) = []
         | otherwise = [CuzNoBuildableComponents]
     -- 'projectConfigPerComponent' can turn per-component builds off;
     -- nothing in latti sets it.
@@ -1881,7 +1876,7 @@ elaborateLibSolverId mapDep = filter (matchPlanPkg (== CLibName LMainLibName)) .
 elaborateWholePackage ::
     PackageElaboration ->
     NE.NonEmpty NotPerComponentReason ->
-    ComponentsGraph ->
+    ComponentGraph ->
     [ElaboratedConfiguredPackage] ->
     Maybe ElaboratedComponent ->
     ElaboratedConfiguredPackage
@@ -1951,14 +1946,8 @@ elaborateWholePackage pelab pkgWhyNotPerComponent compGraph comps setupComp =
     pkgDependsOnSelfLib =
         CD.fromList
             [ (CD.componentNameToComponent cn, [()])
-            | Graph.N _ cn _ <- fromMaybe [] mb_closure
+            | cn <- Set.toList (needingLibrary compGraph)
             ]
-      where
-        mb_closure = Graph.revClosure compGraph [k | k <- Graph.keys compGraph, is_lib k]
-        -- NB: the sublib case should not occur, because sub-libraries
-        -- are not supported without per-component builds
-        is_lib (CLibName _) = True
-        is_lib _ = False
 
     buildComponentDeps :: Monoid a => (ElaboratedComponent -> a) -> CD.ComponentDeps a
     buildComponentDeps f =

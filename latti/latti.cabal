@@ -51,6 +51,7 @@ library
         Latti.Analysis.Sources
         Latti.Build
         Latti.Cmd
+        Latti.ComponentGraph
         Latti.Component
         Latti.ConcretePlan
         Latti.Console
@@ -149,7 +150,6 @@ library
         Distribution.Solver.Types.SolverPackage
         Distribution.Solver.Types.SourcePackage
 
-        Distribution.Backpack.ComponentsGraph
         Distribution.Backpack.Configure
         Distribution.Backpack.ConfiguredComponent
         Distribution.Backpack.FullUnitId
@@ -476,6 +476,23 @@ test-suite workspace
       , latti-engine
       , latti-package
       , latti-parsing
+
+-- A package's component graph from its model: the order, the components
+-- requested, what needs a library, and the message for a cycle.
+test-suite componentgraph
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          ComponentGraph.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , bytestring
+      , Cabal-syntax
+      , containers
+      , latti
+      , latti-package
+      , text
 
 -- The graph constructor of the analysis: one case per check it makes.
 test-suite graph

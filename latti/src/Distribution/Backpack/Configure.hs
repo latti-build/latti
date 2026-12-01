@@ -18,7 +18,6 @@ import Data.Map (Map)
 import Data.Maybe (fromMaybe)
 
 import Distribution.Backpack
-import Distribution.Backpack.ComponentsGraph
 import Distribution.Backpack.ConfiguredComponent
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.Id
@@ -45,10 +44,11 @@ import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as PackageIndex
 import Distribution.Types.AnnotatedId
 import Distribution.Types.ComponentInclude
-import Distribution.Types.ComponentRequestedSpec
 import Distribution.Types.MungedPackageName
 import Distribution.Utils.LogProgress
+import Latti.ComponentGraph (ComponentGraph, graphComponents, renderComponentGraph)
 import Latti.Logger (Logger)
+import qualified Data.Text as T
 
 import Data.Either
   ( lefts
@@ -65,7 +65,7 @@ import Text.PrettyPrint
 configureComponentLocalBuildInfos
   :: Logger
   -> Bool -- use_external_internal_deps
-  -> ComponentRequestedSpec
+  -> ComponentGraph -- the requested components ("Latti.ComponentGraph")
   -> Bool -- deterministic
   -> Flag String -- configIPID
   -> Flag ComponentId -- configCID
@@ -79,7 +79,7 @@ configureComponentLocalBuildInfos
 configureComponentLocalBuildInfos
   logger
   use_external_internal_deps
-  enabled
+  graph
   deterministic
   ipid_flag
   cid_flag
@@ -91,14 +91,12 @@ configureComponentLocalBuildInfos
   comp = do
     -- NB: In single component mode, this returns a *single* component.
     -- In this graph, the graph is NOT closed.
-    graph0 <- case mkComponentsGraph enabled pkg_descr of
-      Left ccycle -> dieProgress (componentCycleMsg (package pkg_descr) ccycle)
-      Right g -> return (componentsGraphToList g)
+    let graph0 = [(getComponent pkg_descr cname, deps) | (cname, deps) <- graphComponents graph]
     infoProgress $
       hang
         (text "Source component graph:")
         4
-        (dispComponentsWithDeps graph0)
+        (vcat (map (text . T.unpack) (renderComponentGraph graph)))
 
     let conf_pkg_map =
           Map.fromListWith

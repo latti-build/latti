@@ -58,6 +58,7 @@ import Latti.Unit (Unit (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.Backpack.Configure (configureComponentLocalBuildInfos)
+import Latti.ComponentGraph (packageComponentGraph, renderComponentCycle)
 import Distribution.Backpack.PreExistingComponent (ipiToPreExistingComponent)
 import Distribution.InstalledPackageInfo (InstalledPackageInfo)
 import Distribution.Package
@@ -94,6 +95,7 @@ import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
 import Data.Functor.Identity (runIdentity)
 import Data.Map (Map)
+import qualified Data.Text as T
 import qualified Data.Map as Map
 import Data.Maybe (mapMaybe)
 import Data.Traversable (for)
@@ -278,11 +280,16 @@ localBuildInfo
         -- consume. The identity it computes is forced to the planner's
         -- through the ipid and cid flags, as cabal-install forced it
         -- through the command line.
+        components <-
+            either
+                (dieProgress . text . T.unpack . renderComponentCycle (packageId elab))
+                return
+                (packageComponentGraph enabledSpec (unitModel elab))
         (clbis, packageDependsIndex) <-
             configureComponentLocalBuildInfos
                 logger
                 useExternalInternalDeps
-                enabledSpec
+                components
                 False -- deterministic: the ids are given
                 ipidFlag
                 cidFlag
