@@ -472,9 +472,10 @@ cabal-install.
   each node of the pruned plan becomes its configured unit
   (`Latti.Unit`, made by `Latti.Unit.Planned`), and the concrete plan,
   the providers, the analysis, the exports, the build and `plan.json`
-  read the unit. The planner itself, the lock it writes and target
-  selection keep the node until resolution and the configured target
-  graph are planning tasks (`TASK-57`, `TASK-138`, `TASK-58`). A component's
+  read the unit. Target selection, the pruning to targets and the lock
+  the planner writes read the node too (`TASK-158`), and the planner
+  makes it until the units are made by Lattice's own code
+  (`TASK-162`). A component's
   modules, sources and options are data in the unit, from the package
   model, and the analysis reads them: the inventory of its sources, its
   generated files, its preprocessors' invocations and its GHC commands
