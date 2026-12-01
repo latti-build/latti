@@ -12,16 +12,23 @@
 -- one key space with the first stage's ("Latti.Workspace"), so that one
 -- session brings both up to date and one database keeps them. What it
 -- reads of the world is its inputs: the lock, the releases the lock
--- pins, and two registers, the toolchain and the configuration. A
--- register is read, never bound on: its value is what the toolchain's
--- probe found and what the project file and the command line configure,
--- and its digest is that of its value.
+-- pins, the toolchain's installation, and a register, the configuration.
+-- A register is read, never bound on: its value is what the project file
+-- and the command line configure, and its digest is that of its value.
 --
--- The registers are known only once the first stage is read: the
--- configuration is the project file's, and the toolchain is probed with
--- the compiler it names. The keys of both stages are one 'Tasks', made
--- when planning starts, and the registers are given to it later, before
--- a key of this stage is fetched ('planningTasks').
+-- The toolchain is the probe of its installation ("Latti.Toolchain"), a
+-- task of two rounds: the installation, whose digest is the settings and
+-- where each program is found, then a stamp of each file the probe's
+-- answer came from. Its value is kept, so the probe runs only when one
+-- of them changed. Resolution reads the part of it a plan is resolved
+-- for ('Toolchain'), so a probe that finds that part the same stops
+-- there.
+--
+-- What the registers say, and the settings that choose the toolchain's
+-- programs, are known only once the first stage is read: they are the
+-- project file's, and the command line's. The keys of both stages are
+-- one 'Tasks', made when planning starts, and the registers are given to
+-- it later, before a key of this stage is fetched ('planningTasks').
 --
 -- A pinned release is an input named by the version alone. Its digest is
 -- the index state and the stamp of the index files, so it is read only by
@@ -42,14 +49,17 @@ module Latti.Resolution (
     workspaceRoots,
 ) where
 
+import Data.Binary (Binary)
 import qualified Data.Binary as Binary
 import Data.ByteString (ByteString)
+import Data.Foldable (traverse_)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (catMaybes)
 import System.FilePath ((</>))
 
 import Distribution.Compiler (CompilerInfo)
+import Distribution.Simple.Compiler (compilerInfo)
 import Distribution.Parsec (simpleParsec)
 import Distribution.Pretty (prettyShow)
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
@@ -67,13 +77,14 @@ import Distribution.Solver.Types.OptionalStanza (OptionalStanza)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
-import Latti.Engine.Digest (Digest, hashDigests, hashLazyBytes, hashString)
+import Latti.Engine.Digest (Digest, hashDigests, hashString)
 import Latti.Engine.Task
 import Latti.Lock (Lock (..), parseLock)
 import Latti.LockedPlan (LockProblem (..), Resolution, planFromLock, resolutionFromLock)
 import Latti.Locking (lockFileName)
 import Latti.Package.Read (modelPackageId)
 import Latti.Path (fromFilePath)
+import Latti.Toolchain (Installation (installationFiles, installationToolchain), Toolchain (toolchainCompiler, toolchainInstalled, toolchainPlatform), installationFile)
 import Latti.Workspace (Member (..), binary)
 import qualified Latti.Workspace as W
 
@@ -84,6 +95,10 @@ data ToolchainRegister = ToolchainRegister
     , resolvingCompiler :: CompilerInfo
     , resolvingInstalled :: InstalledPackageIndex
     }
+
+instance Binary ToolchainRegister where
+    put (ToolchainRegister platform compiler installed) = Binary.put (platform, compiler, installed)
+    get = (\(platform, compiler, installed) -> ToolchainRegister platform compiler installed) <$> Binary.get
 
 -- | The configuration, as resolution reads it: the solver's settings
 -- (constraints, flag assignments, allow-newer and allow-older), the
@@ -104,8 +119,7 @@ data Pins = Pins
 
 -- | What the stage reads that the first stage decides.
 data Registers = Registers
-    { registerToolchain :: ToolchainRegister
-    , registerConfiguration :: Configuration
+    { registerConfiguration :: Configuration
     , registerPins :: Pins
     }
 
@@ -115,7 +129,14 @@ data Key a where
     -- | Input: @latti.lock@'s contents, if there is one. The name is
     -- fixed, as the project file's is.
     LockFile :: Key (Maybe ByteString)
-    -- | Register: the toolchain.
+    -- | Input: the toolchain's installation, whose value is its probe.
+    Installation :: Key Installation
+    -- | Input: a file the probe's answer came from, by its stamp.
+    InstallationFile :: FilePath -> Key ()
+    -- | The toolchain, probed when its installation or a file of it
+    -- changed.
+    Probe :: Key Toolchain
+    -- | The toolchain, as resolution reads it.
     Toolchain :: Key ToolchainRegister
     -- | Register: the configuration.
     Settings :: Key Configuration
@@ -127,22 +148,29 @@ data Key a where
     -- not.
     Resolved :: Key (Either [LockProblem] Resolution)
 
--- | The keys of the first two stages, for the running @latti@, a project
--- root and its project file, and the registers. Fetching a key of this
--- stage runs the action that gives the registers, which may fail until
--- they are known.
-planningTasks :: Source () -> FilePath -> FilePath -> IO Registers -> Tasks Key
-planningTasks latti root projectFile registers =
+-- | The keys of the first two stages, for the running @latti@, the
+-- toolchain's installation, a project root and its project file, and the
+-- registers. Fetching a key of this stage runs the action that gives the
+-- registers, which may fail until they are known; the installation's
+-- source may too, until the settings it reads are.
+planningTasks :: Source () -> Source Installation -> FilePath -> FilePath -> IO Registers -> Tasks Key
+planningTasks latti toolchainInstallation root projectFile registers =
     Tasks
         { keyName = \case
             FirstStage k -> keyName workspace k
             LockFile -> KeyName "lock-file"
+            Installation -> KeyName "installation"
+            InstallationFile path -> KeyName ("installation-file " ++ path)
+            Probe -> KeyName "probe"
             Toolchain -> KeyName "toolchain"
             Settings -> KeyName "configuration"
             Pinned pid -> KeyName ("pinned " ++ prettyShow pid)
             Resolved -> KeyName "resolution"
         , keyNamed = \name@(KeyName text) -> case break (== ' ') text of
             ("lock-file", "") -> Just (SomeKey LockFile)
+            ("installation", "") -> Just (SomeKey Installation)
+            ("installation-file", ' ' : path) -> Just (SomeKey (InstallationFile path))
+            ("probe", "") -> Just (SomeKey Probe)
             ("toolchain", "") -> Just (SomeKey Toolchain)
             ("configuration", "") -> Just (SomeKey Settings)
             ("pinned", ' ' : pid) -> SomeKey . Pinned <$> simpleParsec pid
@@ -157,7 +185,10 @@ planningTasks latti root projectFile registers =
     definition = \case
         FirstStage k -> mapDefinition FirstStage (keyDefinition workspace k)
         LockFile -> Input (deferred (fileSource <$> fromFilePath (root </> lockFileName)))
-        Toolchain -> Input (register registerToolchain digestToolchain)
+        Installation -> Input toolchainInstallation
+        InstallationFile path -> Input (installationFile path)
+        Probe -> Kept binary probe
+        Toolchain -> Kept binary toolchain
         Settings -> Input (register registerConfiguration digestConfiguration)
         Pinned pid -> Input . source $ \_ -> do
             Pins{pinsStamp, pinsRead} <- registerPins <$> registers
@@ -169,9 +200,6 @@ planningTasks latti root projectFile registers =
         value <- get <$> registers
         return (digest value, return value)
 
-    digestToolchain ToolchainRegister{resolvingPlatform, resolvingCompiler, resolvingInstalled} =
-        hashLazyBytes (Binary.encode (resolvingPlatform, resolvingCompiler, resolvingInstalled))
-
     -- The settings' types have no serialised form but their 'Show',
     -- which is a function of the value.
     digestConfiguration Configuration{configurationSolver, configurationStanzas, configurationNamed} =
@@ -181,6 +209,17 @@ planningTasks latti root projectFile registers =
     -- made stands.
     first :: Needs Key x -> Needs Key x
     first needs = need (FirstStage W.Latti) *> needs
+
+    -- Two rounds: the probe names the files its answer came from.
+    probe :: Task Key Toolchain
+    probe =
+        needing (first (need Installation)) $ \found ->
+            compute (traverse_ (need . InstallationFile) (installationFiles found)) (const (installationToolchain found))
+
+    toolchain :: Task Key ToolchainRegister
+    toolchain =
+        compute (first (need Probe)) $ \tc ->
+            ToolchainRegister (toolchainPlatform tc) (compilerInfo (toolchainCompiler tc)) (toolchainInstalled tc)
 
     -- Two rounds: the lock names the releases it pins.
     resolved :: Task Key (Either [LockProblem] Resolution)

@@ -73,8 +73,8 @@ import Latti.LockedPlan (LockProblem (..), checkPin, planFromResolution)
 import Latti.Namespace (Namespaces)
 import Latti.DerivedIndex (storedLookup)
 import Latti.IndexByVersion (indexFilesStamp, openPinnedReader)
-import Latti.Planning (Planning (..), keepPlanning, setRegisters)
-import Latti.Resolution (Configuration (..), Key (Pinned, Resolved), Pins (..), Registers (..), ToolchainRegister (..))
+import Latti.Planning (Planning (..), keepPlanning, setRegisters, setToolchainSettings)
+import Latti.Resolution (Configuration (..), Key (Pinned, Probe, Resolved), Pins (..), Registers (..))
 import Latti.Engine.Task (fetch)
 import Latti.Solve (World (..), resolveAroundLock)
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
@@ -88,7 +88,7 @@ import Distribution.Client.HashValue
 import Latti.UnitId (UnitIdInputs (..), hashedComponentId)
 import Distribution.Client.ProjectConfig
 import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
-import Latti.Toolchain (Toolchain (..), probeToolchain)
+import Latti.Toolchain (Toolchain (..), toolchainSettings)
 import Latti.Unit (UnitPlan)
 import Latti.Unit.Planned (plannedUnits)
 import System.Directory (makeAbsolute)
@@ -175,6 +175,7 @@ import qualified Distribution.Solver.Types.ComponentDeps as CD
 
 import qualified Distribution.Utils.Graph as Graph
 
+import Control.Exception (onException)
 import Control.Monad (liftM2, when)
 import Control.Monad.State as State (State, execState, gets, modify, state)
 import Data.Either (partitionEithers)
@@ -266,12 +267,14 @@ rebuildInstallPlan ::
         , IndexUtils.TotalIndexState
         )
 rebuildInstallPlan logger distDirLayout projectConfig localPackages planning lockUse = do
-    -- The toolchain, found by running programs, is kept between runs
-    -- under a fingerprint of the installation. Resolution is a planning
-    -- task ("Latti.Resolution"); what follows it is computed every run.
-    toolchain <- probeToolchain logger distDirLayout projectConfig
+    -- The toolchain, found by running programs, and resolution are
+    -- planning tasks ("Latti.Toolchain", "Latti.Resolution"); what
+    -- follows them is computed every run. Planning is kept when the
+    -- solver fails too, so that the next run does not probe again.
+    setToolchainSettings planning =<< toolchainSettings projectConfig
+    toolchain <- fetch (planningSession planning) Probe
     (solverPlan, namespaces, totalIndexState) <-
-        phaseRunSolver toolchain
+        phaseRunSolver toolchain `onException` keepPlanning logger distDirLayout planning
     keepPlanning logger distDirLayout planning
     (elaboratedPlan, elaboratedShared) <-
         phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
@@ -439,8 +442,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                                 setRegisters
                                     planning
                                     Registers
-                                        { registerToolchain = ToolchainRegister platform (compilerInfo compiler) installedPkgIndex
-                                        , registerConfiguration =
+                                        { registerConfiguration =
                                             Configuration
                                                 { configurationSolver = solverSettings
                                                 , configurationStanzas = localPackagesEnabledStanzas

@@ -45,15 +45,9 @@ module Distribution.Client.ProjectConfig (
     resolveSolverSettings,
     BuildTimeSettings (..),
     resolveBuildTimeSettings,
-
-    -- * Checking configuration
-    checkBadPerPackageCompilerPaths,
-    BadPerPackageCompilerPaths (..),
-
 ) where
 
 import Distribution.Parsec ( simpleParsec )
-import Distribution.Pretty (prettyShow)
 import Latti.Logger (Logger)
 import Latti.Engine.Task (fetch)
 import Latti.Package.Read (PackageFileError (..), warnUnknownFields)
@@ -102,9 +96,6 @@ import Distribution.Simple.InstallDirs (
     substPathTemplate,
     toPathTemplate,
  )
-import Distribution.Simple.Program (
-    ConfiguredProgram (..),
- )
 import Distribution.Simple.Setup (
     TestFlags (..),
     defaultTestFlags,
@@ -152,7 +143,6 @@ import Control.Exception (Exception (..), throwIO)
 import Data.Foldable (for_)
 import Data.List (intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set (Set)
 import Latti.Directories (
@@ -602,48 +592,3 @@ instance Exception BadPackageLocations where
                 ++ "There is no cabal.project file in this directory or above it, so the "
                 ++ "project is the package in the current directory."
         | otherwise = unlines problems
-
----------------------------------------------
--- Checking configuration sanity
---
-
-data BadPerPackageCompilerPaths
-    = BadPerPackageCompilerPaths [(PackageName, String)]
-    deriving Show
-
-instance Exception BadPerPackageCompilerPaths where
-    displayException = renderBadPerPackageCompilerPaths
-
-renderBadPerPackageCompilerPaths :: BadPerPackageCompilerPaths -> String
-renderBadPerPackageCompilerPaths
-    (BadPerPackageCompilerPaths ((pkgname, progname) : _)) =
-        "The path to the compiler program (or programs used by the compiler) "
-            ++ "cannot be specified on a per-package basis (i.e. setting the '"
-            ++ progname
-            ++ "-location' for package '"
-            ++ prettyShow pkgname
-            ++ "'). All packages have to use the same compiler."
-renderBadPerPackageCompilerPaths _ = error "renderBadPerPackageCompilerPaths"
-
--- | The project configuration is not allowed to specify program locations for
--- programs used by the compiler as these have to be the same for each set of
--- packages.
---
--- We cannot check this until we know which programs the compiler uses, which
--- in principle is not until we've configured the compiler.
---
--- Throws 'BadPerPackageCompilerPaths'
-checkBadPerPackageCompilerPaths ::
-    [ConfiguredProgram] ->
-    Map PackageName PackageConfig ->
-    IO ()
-checkBadPerPackageCompilerPaths compilerPrograms packagesConfig =
-    case [ (pkgname, progname)
-         | let compProgNames = Set.fromList (map programId compilerPrograms)
-         , (pkgname, pkgconf) <- Map.toList packagesConfig
-         , progname <- Map.keys (getMapLast (packageConfigProgramPaths pkgconf))
-         , progname `Set.member` compProgNames
-         ] of
-        [] -> return ()
-        ps -> throwIO (BadPerPackageCompilerPaths ps)
-

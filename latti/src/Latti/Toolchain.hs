@@ -2,7 +2,6 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TupleSections #-}
 
 -- | The toolchain: what latti learns about this machine by running its
 -- programs (DESIGN.md §8, "Toolchain probes"; §10). The compiler's
@@ -10,53 +9,66 @@
 -- known program (@alex --version@, @pkg-config --version@, ...), the
 -- global package db (@ghc-pkg dump@) and what @pkg-config@ knows. None of
 -- it is an action, and none of it is a function of the plan; it is a fact
--- about the machine, found once and kept between runs.
+-- about the machine.
 --
--- The memo is one record under a fingerprint of the installation: the
--- settings that choose the programs (the compiler flags, the search path,
--- and the configuration's program paths and package dbs, which no input
--- sets) and a stamp of every file and directory the answer came from (the
--- programs found, the directories searched, the package dbs, the
--- @pkg-config@ directories). A run whose fingerprint matches reads the
--- record; any other probes again. This is
--- latti's one planning cache, where cabal-install has its @Rebuild@
--- monad: the plan itself is cheap to recompute, and the lock holds the
--- solver's output.
+-- The probe is an input of planning (DESIGN.md §11, "Planning tasks"),
+-- digested by the installation's fingerprint, in two parts that planning
+-- checks one after the other ("Latti.Resolution"):
+--
+-- * the installation ('installation'): the settings that choose the
+--   programs, and where a search of the search path finds each known
+--   program, which takes a look at the file system and runs nothing;
+--
+-- * a stamp of each file the answer came from ('installationFile'): the
+--   programs found, the package db files and the @pkg-config@
+--   directories, which the probe names.
+--
+-- The directories of the search path are not stamped: a change to one
+-- that leaves every program where it was moves nothing the probe found,
+-- and the search says whether one moved.
 module Latti.Toolchain (
     Toolchain (..),
-    probeToolchain,
+
+    -- * The installation
+    ToolchainSettings,
+    toolchainSettings,
+    Installation (..),
+    installation,
+    installationFile,
+
+    -- * A check of the configuration
+    BadPerPackageCompilerPaths (..),
 ) where
 
-import Latti.Logger (Logger, logDebug)
+import Latti.Engine.Digest (hashLazyBytes)
+import Latti.Engine.Task (Source, source)
+import Latti.Logger (Logger, logDebug, nullLogger)
 
-import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import qualified Distribution.Client.IndexUtils as IndexUtils
-import Distribution.Client.ProjectConfig (checkBadPerPackageCompilerPaths)
 import Distribution.Client.ProjectConfig.Types (MapLast (..), MapMappend (..), PackageConfig (..), ProjectConfig (..), ProjectConfigShared (..))
 import Distribution.Solver.Types.PkgConfigDb (PkgConfigDb, getPkgConfigDbDirs, readPkgConfigDb)
 
 import Distribution.Compiler (CompilerFlavor)
+import Distribution.Pretty (prettyShow)
 import Distribution.Simple.Compiler (Compiler, PackageDBCWD, coercePackageDBStack)
 import qualified Distribution.Simple.Configure as Cabal
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
-import Distribution.Simple.Program (ProgramDb, builtinPrograms, defaultProgramDb, programPath, restoreProgramDb, userSpecifyPaths)
-import Distribution.Simple.Program.Db (clearUnconfiguredPrograms, configureAllKnownPrograms, configuredPrograms, prependProgramSearchPath)
-import Distribution.Simple.Program.Find (getSystemSearchPath)
+import Distribution.Simple.Program (ProgramDb, builtinPrograms, defaultProgramDb, programFindLocation, programId, programName, programPath, restoreProgramDb, userSpecifyPaths)
+import Distribution.Simple.Program.Db (clearUnconfiguredPrograms, configureAllKnownPrograms, configuredPrograms, getProgramSearchPath, knownPrograms, prependProgramSearchPath)
+import Distribution.Simple.Program.Find (findProgramOnSearchPath, getSystemSearchPath)
 import Distribution.Simple.Setup (flagToMaybe)
-import Distribution.Simple.Utils (ordNub)
+import Distribution.Simple.Utils (doesExecutableExist, ordNub)
 import Distribution.System (Platform)
+import Distribution.Types.PackageName (PackageName)
 import Distribution.Utils.NubList (fromNubList)
 
-import Control.Exception (IOException, try)
-import Data.Binary (Binary, decodeOrFail, encode)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy as LBS
+import Control.Exception (Exception (..), IOException, throwIO, try)
+import Data.Binary (Binary, encode)
 import qualified Data.Map as Map
+import qualified Data.Set as Set
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import Data.Word (Word32)
 import GHC.Generics (Generic)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getFileSize, getModificationTime, renameFile)
-import System.FilePath ((<.>))
+import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getModificationTime)
 
 -- | What the probes found.
 data Toolchain = Toolchain
@@ -71,41 +83,26 @@ data Toolchain = Toolchain
     }
     deriving (Generic, Binary)
 
--- | The settings that choose the programs.
-data Key = Key
-    { keyFlavor :: Maybe CompilerFlavor
-    , keyCompilerPath :: Maybe FilePath
-    , keyPkgPath :: Maybe FilePath
-    , keySearchPath :: [FilePath]
-    , keyProgramPaths :: [(String, FilePath)]
-    , keyExtraPaths :: [FilePath]
-    , keyPackageDBs :: [Maybe PackageDBCWD]
-    }
-    deriving (Eq, Generic, Binary)
-
--- | What a file or directory looked like: modification time in nanoseconds
--- since the epoch, and a file's size.
-data Stamp = Stamp Integer (Maybe Integer)
-    deriving (Eq, Generic, Binary)
-
--- | The record on disk: the fingerprint and the toolchain it fingerprints.
-data Record = Record
-    { recordKey :: Key
-    , recordStamps :: [(FilePath, Maybe Stamp)]
-    , recordToolchain :: Toolchain
+-- | The settings that choose the programs: the compiler flags, the search
+-- path, and the configuration's program paths, extra paths and package
+-- dbs, which no input sets. The names of the programs a package gives a
+-- path of its own are here for 'BadPerPackageCompilerPaths'.
+data ToolchainSettings = ToolchainSettings
+    { settingsFlavor :: Maybe CompilerFlavor
+    , settingsCompilerPath :: Maybe FilePath
+    , settingsPkgPath :: Maybe FilePath
+    , settingsSearchPath :: [FilePath]
+    , settingsProgramPaths :: [(String, FilePath)]
+    , settingsExtraPaths :: [FilePath]
+    , settingsPackageDBs :: [Maybe PackageDBCWD]
+    , settingsPackagePrograms :: [(PackageName, [String])]
     }
     deriving (Generic, Binary)
 
--- | Bumped when the encoding changes; an older record is probed over.
-recordFormat :: Word32
-recordFormat = 1
-
--- | The toolchain of this project, from the record when the fingerprint
--- matches, else probed and recorded.
-probeToolchain :: Logger -> DistDirLayout -> ProjectConfig -> IO Toolchain
-probeToolchain
-    logger
-    DistDirLayout{distProjectCacheFile, distProjectCacheDirectory}
+-- | The settings of a project's configuration, with the search path of
+-- this invocation.
+toolchainSettings :: ProjectConfig -> IO ToolchainSettings
+toolchainSettings
     ProjectConfig
         { projectConfigShared =
             ProjectConfigShared{projectConfigHcFlavor, projectConfigHcPath, projectConfigHcPkg, projectConfigProgPathExtra, projectConfigPackageDBs}
@@ -113,110 +110,147 @@ probeToolchain
         , projectConfigSpecificPackage
         } = do
         searchPath <- getSystemSearchPath
-        let key =
-                Key
-                    { keyFlavor = flagToMaybe projectConfigHcFlavor
-                    , keyCompilerPath = flagToMaybe projectConfigHcPath
-                    , keyPkgPath = flagToMaybe projectConfigHcPkg
-                    , keySearchPath = searchPath
-                    , keyProgramPaths = Map.toList (getMapLast packageConfigProgramPaths)
-                    , keyExtraPaths = extraPaths
-                    , keyPackageDBs = projectConfigPackageDBs
+        return
+            ToolchainSettings
+                { settingsFlavor = flagToMaybe projectConfigHcFlavor
+                , settingsCompilerPath = flagToMaybe projectConfigHcPath
+                , settingsPkgPath = flagToMaybe projectConfigHcPkg
+                , settingsSearchPath = searchPath
+                , settingsProgramPaths = Map.toList (getMapLast packageConfigProgramPaths)
+                , -- The shared ones first.
+                  settingsExtraPaths = fromNubList projectConfigProgPathExtra ++ fromNubList packageConfigProgramPathExtra
+                , settingsPackageDBs = projectConfigPackageDBs
+                , settingsPackagePrograms =
+                    [ (name, Map.keys (getMapLast paths))
+                    | (name, PackageConfig{packageConfigProgramPaths = paths}) <- Map.toList (getMapMappend projectConfigSpecificPackage)
+                    ]
+                }
+
+-- | What the probe found, and the files its answer came from.
+data Installation = Installation
+    { installationToolchain :: Toolchain
+    , installationFiles :: [FilePath]
+    -- ^ The programs found, the package db files and the @pkg-config@
+    -- directories.
+    }
+
+-- | The installation the settings choose. Its digest is the settings and
+-- where each program is found; its value is the probe, run when a task
+-- that computes reads it.
+installation :: Logger -> IO ToolchainSettings -> Source Installation
+installation logger getSettings = source $ \_ -> do
+    settings <- getSettings
+    found <- locate settings
+    return (hashLazyBytes (encode (settings, found)), probe logger settings)
+
+-- | Where the probe would find each program, by the search it makes and
+-- without running one: every known program by its own name, in the order
+-- of their names, which is the program db's, and each program the
+-- settings name, by that name. 'Nothing' for one that is not found.
+locate :: ToolchainSettings -> IO [(String, Maybe FilePath)]
+locate settings = do
+    progdb <- searching settings nullLogger
+    let searchPath = getProgramSearchPath progdb
+    known <- sequence [(,) (programName prog) . fmap fst <$> programFindLocation prog nullLogger searchPath | (prog, _) <- knownPrograms progdb]
+    given <- sequence [(,) path <$> named searchPath path | path <- givenPaths]
+    return (known ++ given)
+  where
+    givenPaths = concat [maybe [] pure (settingsCompilerPath settings), maybe [] pure (settingsPkgPath settings), map snd (settingsProgramPaths settings)]
+    -- As a path the configuration gives is found: where it is, if it is
+    -- there, or else on the search path.
+    named searchPath path = do
+        here <- doesExecutableExist path
+        if here then return (Just path) else fmap fst <$> findProgramOnSearchPath nullLogger searchPath path
+
+-- | The program db before any program is found: the extra paths ahead
+-- of the search path, and the program paths the configuration gives.
+searching :: ToolchainSettings -> Logger -> IO ProgramDb
+searching ToolchainSettings{settingsProgramPaths, settingsExtraPaths} logger =
+    userSpecifyPaths settingsProgramPaths <$> prependProgramSearchPath logger settingsExtraPaths [] defaultProgramDb
+
+-- | Run the programs: what the installation is.
+probe :: Logger -> ToolchainSettings -> IO Installation
+probe logger settings@ToolchainSettings{settingsFlavor, settingsCompilerPath, settingsPkgPath, settingsPackageDBs, settingsPackagePrograms} = do
+    logDebug logger "Probing the toolchain: the compiler, the programs, the package db, pkg-config..."
+    progdb0 <- searching settings logger
+    (compiler, platform, hcProgDb) <- Cabal.configCompiler settingsFlavor settingsCompilerPath progdb0 logger
+    -- The compiler's own tools (ar, ld, ...) are added as unconfigured
+    -- programs, found relative to the compiler. Planning keeps configured
+    -- programs only (the 'Binary' instance of 'ProgramDb' drops the
+    -- others), so the fresh result is normalised the same way, and a
+    -- probed run and a run that reads what planning kept see one
+    -- toolchain.
+    progdb1 <- Cabal.configCompilerProgDb logger compiler (clearUnconfiguredPrograms hcProgDb) settingsPkgPath
+    checkBadPerPackageCompilerPaths (map programId (configuredPrograms progdb1)) settingsPackagePrograms
+    progdb <- restoreProgramDb builtinPrograms . clearUnconfiguredPrograms <$> configureAllKnownPrograms logger progdb1
+    let dbs = Cabal.interpretPackageDbFlags False settingsPackageDBs
+    installed <- IndexUtils.getInstalledPackages logger compiler dbs progdb
+    dbFiles <- Cabal.getInstalledPackagesMonitorFiles logger compiler Nothing (coercePackageDBStack dbs) progdb platform
+    pkgConfigDirs <- getPkgConfigDbDirs logger progdb
+    pkgConfig <- readPkgConfigDb logger progdb
+    return
+        Installation
+            { installationToolchain =
+                Toolchain
+                    { toolchainCompiler = compiler
+                    , toolchainPlatform = platform
+                    , toolchainPrograms = progdb
+                    , toolchainInstalled = installed
+                    , toolchainPkgConfig = pkgConfig
                     }
-            file = distProjectCacheFile "toolchain"
-        recorded <- readRecord file
-        case recorded of
-            Just Record{recordKey, recordStamps, recordToolchain} | recordKey == key -> do
-                now <- stamps (map fst recordStamps)
-                if now == recordStamps
-                    then return recordToolchain
-                    else probe key file
-            _ -> probe key file
-      where
-        -- The configuration's extra program paths, the shared ones first;
-        -- no input sets either.
-        extraPaths = fromNubList projectConfigProgPathExtra ++ fromNubList packageConfigProgramPathExtra
+            , installationFiles = ordNub (map programPath (configuredPrograms progdb) ++ dbFiles ++ pkgConfigDirs)
+            }
 
-        probe key file = do
-            logDebug logger "Probing the toolchain: the compiler, the programs, the package db, pkg-config..."
-            progdb0 <-
-                userSpecifyPaths (Map.toList (getMapLast packageConfigProgramPaths))
-                    <$> prependProgramSearchPath logger extraPaths [] defaultProgramDb
-            (compiler, platform, hcProgDb) <- Cabal.configCompiler (keyFlavor key) (keyCompilerPath key) progdb0 logger
-            -- The compiler's own tools (ar, ld, ...) are added as
-            -- unconfigured programs, found relative to the compiler. The
-            -- record on disk keeps configured programs only (the 'Binary'
-            -- instance drops the others and restores the builtins when
-            -- read), so the fresh result is normalised the same way, and a
-            -- probed run and a recorded run see one toolchain.
-            progdb1 <- Cabal.configCompilerProgDb logger compiler (clearUnconfiguredPrograms hcProgDb) (keyPkgPath key)
-            checkBadPerPackageCompilerPaths (configuredPrograms progdb1) (getMapMappend projectConfigSpecificPackage)
-            progdb <- restoreProgramDb builtinPrograms . clearUnconfiguredPrograms <$> configureAllKnownPrograms logger progdb1
-            let dbs = Cabal.interpretPackageDbFlags False (keyPackageDBs key)
-            installed <- IndexUtils.getInstalledPackages logger compiler dbs progdb
-            dbFiles <- Cabal.getInstalledPackagesMonitorFiles logger compiler Nothing (coercePackageDBStack dbs) progdb platform
-            pkgConfigDirs <- getPkgConfigDbDirs logger progdb
-            pkgConfig <- readPkgConfigDb logger progdb
-            -- What the answer came from: the programs found, every directory
-            -- a program could appear in ahead of them, the package dbs and
-            -- the pkg-config directories.
-            let watched =
-                    ordNub $
-                        map programPath (configuredPrograms progdb)
-                            ++ keySearchPath key
-                            ++ extraPaths
-                            ++ dbFiles
-                            ++ pkgConfigDirs
-            recordStamps <- stamps watched
-            let toolchain =
-                    Toolchain
-                        { toolchainCompiler = compiler
-                        , toolchainPlatform = platform
-                        , toolchainPrograms = progdb
-                        , toolchainInstalled = installed
-                        , toolchainPkgConfig = pkgConfig
-                        }
-            createDirectoryIfMissing True distProjectCacheDirectory
-            writeRecord file Record{recordKey = key, recordStamps, recordToolchain = toolchain}
-            return toolchain
+-- | A file or directory the installation's answer came from, digested by
+-- its stamp: its modification time and, for a file, its size. It is not
+-- read: a program is large, and one replaced by another has another
+-- stamp. One that does not exist has a digest too.
+installationFile :: FilePath -> Source ()
+installationFile path = source $ \_ -> do
+    s <- stamp path
+    return (hashLazyBytes (encode s), return ())
 
--- | A stamp per path, 'Nothing' for one that does not exist.
-stamps :: [FilePath] -> IO [(FilePath, Maybe Stamp)]
-stamps = mapM (\path -> (path,) <$> stamp path)
-
-stamp :: FilePath -> IO (Maybe Stamp)
+-- | Modification time in nanoseconds since the epoch, and a file's size;
+-- 'Nothing' for a path that does not exist.
+stamp :: FilePath -> IO (Maybe (Integer, Maybe Integer))
 stamp path = do
     isFile <- doesFileExist path
     isDir <- doesDirectoryExist path
     r <- try $ do
         modified <- getModificationTime path
         size <- if isFile then Just <$> getFileSize path else return Nothing
-        return (Stamp (floor (utcTimeToPOSIXSeconds modified * 1000000000)) size)
+        return (floor (utcTimeToPOSIXSeconds modified * 1000000000), size)
     return $ case r of
         Right s | isFile || isDir -> Just s
         Right _ -> Nothing
         Left (_ :: IOException) -> Nothing
 
--- | The record, or nothing when there is none or it does not decode.
-readRecord :: FilePath -> IO (Maybe Record)
-readRecord file = do
-    exists <- doesFileExist file
-    if not exists
-        then return Nothing
-        else do
-            -- Strictly, so the file is closed before 'writeRecord' renames
-            -- over it: the decoder does not ask for the end of the file, and
-            -- Windows cannot rename over an open one.
-            r <- try (LBS.fromStrict <$> BS.readFile file)
-            return $ case r of
-                Left (_ :: IOException) -> Nothing
-                Right bytes -> case decodeOrFail bytes of
-                    Right (_, _, (format, record)) | format == recordFormat -> Just record
-                    _ -> Nothing
+-- | The configuration gives a package a path of its own for a program the
+-- compiler uses, which every package has to share.
+newtype BadPerPackageCompilerPaths
+    = BadPerPackageCompilerPaths [(PackageName, String)]
+    deriving (Show)
 
--- | Written to a temporary name first and then over the old record.
-writeRecord :: FilePath -> Record -> IO ()
-writeRecord file record = do
-    let tmp = file <.> "tmp"
-    LBS.writeFile tmp (encode (recordFormat, record))
-    renameFile tmp file
+instance Exception BadPerPackageCompilerPaths where
+    displayException (BadPerPackageCompilerPaths ps) = case ps of
+        (pkgname, progname) : _ ->
+            "The path to the compiler program (or programs used by the compiler) "
+                ++ "cannot be specified on a per-package basis (i.e. setting the '"
+                ++ progname
+                ++ "-location' for package '"
+                ++ prettyShow pkgname
+                ++ "'). All packages have to use the same compiler."
+        [] -> "BadPerPackageCompilerPaths"
+
+-- | Throws 'BadPerPackageCompilerPaths' when a package names one of the
+-- compiler's programs, which are known only once the compiler is.
+checkBadPerPackageCompilerPaths :: [String] -> [(PackageName, [String])] -> IO ()
+checkBadPerPackageCompilerPaths compilerPrograms packagePrograms =
+    case [ (pkgname, progname)
+         | let names = Set.fromList compilerPrograms
+         , (pkgname, prognames) <- packagePrograms
+         , progname <- prognames
+         , progname `Set.member` names
+         ] of
+        [] -> return ()
+        ps -> throwIO (BadPerPackageCompilerPaths ps)

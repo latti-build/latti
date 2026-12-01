@@ -3,8 +3,9 @@
 
 -- | What planning keeps between runs (DESIGN.md §11, "Planning tasks"):
 -- the engine's database of planning tasks, which is their traces, their
--- values and the stamps of the files they read, and the register that
--- says which @latti@ is running.
+-- values and the stamps of the files they read, the register that says
+-- which @latti@ is running, and the toolchain's installation, the input
+-- the toolchain is probed from ("Latti.Toolchain").
 --
 -- Planning is one session ('Planning') over the keys of its stages
 -- ("Latti.Resolution"), opened where the workspace is read and kept once
@@ -19,6 +20,7 @@ module Latti.Planning (
     Planning (..),
     openPlanning,
     setRegisters,
+    setToolchainSettings,
     keepPlanning,
 
     -- * The database
@@ -47,14 +49,17 @@ import Latti.Engine.Task (Session, Source, TaskDatabase, computed, emptyTaskData
 import Latti.Logger (Logger, logDebug, logWarn)
 import Latti.Resolution (Key, Registers, planningTasks)
 import Latti.Path (fromFilePath)
+import Latti.Toolchain (ToolchainSettings, installation)
 import Latti.Version (versionLine)
 
 -- | Planning under way: the session of its stages, the database it
--- started from, and the registers once they are known.
+-- started from, and the registers and the toolchain's settings once they
+-- are known.
 data Planning = Planning
     { planningSession :: Session Key
     , planningKept :: TaskDatabase
     , planningRegisters :: IORef (Maybe Registers)
+    , planningToolchainSettings :: IORef (Maybe ToolchainSettings)
     }
 
 -- | Start planning from what the last run kept.
@@ -62,13 +67,26 @@ openPlanning :: Logger -> DistDirLayout -> IO Planning
 openPlanning logger layout@DistDirLayout{distProjectRootDirectory, distProjectFile} = do
     kept <- loadPlanning logger layout
     registers <- newIORef Nothing
-    let known = readIORef registers >>= maybe (throwIO (userError "a planning register was read before it was known")) return
-    session <- resumeSession (planningTasks runningLatti distProjectRootDirectory (distProjectFile "") known) kept
-    return Planning{planningSession = session, planningKept = kept, planningRegisters = registers}
+    settings <- newIORef Nothing
+    let known what ref = readIORef ref >>= maybe (throwIO (userError (what ++ " was read before it was known"))) return
+        tasks =
+            planningTasks
+                runningLatti
+                (installation logger (known "the toolchain's settings" settings))
+                distProjectRootDirectory
+                (distProjectFile "")
+                (known "a planning register" registers)
+    session <- resumeSession tasks kept
+    return Planning{planningSession = session, planningKept = kept, planningRegisters = registers, planningToolchainSettings = settings}
 
 -- | Give planning the registers, once the first stage says what they are.
 setRegisters :: Planning -> Registers -> IO ()
 setRegisters Planning{planningRegisters} = writeIORef planningRegisters . Just
+
+-- | Give planning the settings that choose the toolchain's programs, once
+-- the project's configuration is known.
+setToolchainSettings :: Planning -> ToolchainSettings -> IO ()
+setToolchainSettings Planning{planningToolchainSettings} = writeIORef planningToolchainSettings . Just
 
 -- | Keep what the session computed for the next run. A session that
 -- computed nothing and digested no file anew keeps what it started from,

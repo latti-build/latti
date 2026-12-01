@@ -453,6 +453,7 @@ test-suite resolution
       , filepath
       , latti
       , latti-engine
+      , time
 
 test-suite workspace
     import:           warnings

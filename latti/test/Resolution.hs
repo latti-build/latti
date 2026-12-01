@@ -8,11 +8,13 @@
 -- which the lock pins. The properties: with a lock that fits, the stage's
 -- value is the resolution the lock records, and the task read the pinned
 -- release; a session started from what that one kept computes no task,
--- reads no pinned release, and gives the same value; and the resolution
--- is computed again when the lock changes, when a constraint changes,
--- when the compiler changes, or when the index files change. A lock that
--- no longer fits, and one whose pin the index disagrees with, are the
--- value then.
+-- reads no pinned release, runs no probe of the toolchain, and gives the
+-- same value; and the resolution is computed again when the lock
+-- changes, when a constraint changes, when the compiler changes, or when
+-- the index files change. A lock that no longer fits, and one whose pin
+-- the index disagrees with, are the value then. The toolchain is probed
+-- again when its installation changes or a file of it does, and only
+-- then; a probe that finds the same toolchain computes no resolution.
 module Main (main) where
 
 import Control.Exception (try)
@@ -29,13 +31,16 @@ import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
 import Distribution.Client.Types.RepoName (RepoName (..))
 import Distribution.Client.UserConstraint (readUserConstraint)
-import Distribution.Compiler (AbiTag (..), CompilerFlavor (..), CompilerId (..), unknownCompilerInfo)
+import Distribution.Compiler (AbiTag (..), CompilerFlavor (..), CompilerId (..))
+import Distribution.Simple.Compiler (Compiler (..))
+import Distribution.Simple.Program (emptyProgramDb)
 import Distribution.Solver.Types.ConstraintSource (ConstraintSource (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.System (Arch (..), OS (..), Platform (..))
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Types.PackageName (mkPackageName)
 import Distribution.Types.Version (mkVersion)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Latti.Engine.Digest (hashString)
 import Latti.Engine.Task
 import Latti.Lock
@@ -44,7 +49,8 @@ import Latti.LockedPlan (LockProblem (..), Resolution, resolutionFromLock)
 import Latti.Namespace (Namespace (..))
 import Latti.Package.Read (indexPackage)
 import Latti.Resolution
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import Latti.Toolchain qualified as T
+import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive, setModificationTime)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 
@@ -55,6 +61,7 @@ main = do
     _ <- try (removeDirectoryRecursive root) :: IO (Either IOError ())
     createDirectoryIfMissing True root
     writeFile (root </> "app.cabal") "cabal-version: 3.0\nname: app\nversion: 1\nlibrary\n  build-depends: dep\n"
+    writeFile (root </> "ghc") "a compiler"
     results <- cases root
     removeDirectoryRecursive root
     let failed = length (filter not results)
@@ -94,25 +101,41 @@ lockOf v =
                 ]
         }
 
--- | What one run of planning is given.
+-- | What one run of planning is given: the toolchain is the compiler's
+-- version, where the installation is, and the time of its one file, the
+-- compiler.
 data World = World
     { worldLock :: Lock
     , worldCompiler :: [Int]
+    , worldInstallation :: String
+    , worldCompilerTime :: Int
     , worldConstraints :: [String]
     , worldStamp :: String
     , worldIndex :: Map.Map PackageIdentifier B8.ByteString
     }
 
 world :: World
-world = World (lockOf 1) [9, 12, 2] [] "index 1" releases
+world = World (lockOf 1) [9, 12, 2] "here" 1000000000 [] "index 1" releases
 
--- | One session over the world, from what an earlier one kept: its value
--- of the resolution, the tasks it computed, the pinned releases it read,
--- and what it keeps.
-run :: FilePath -> TaskDatabase -> World -> IO (Either [LockProblem] Resolution, Set.Set KeyName, Int, TaskDatabase)
+-- | What one session over the world did: its value of the resolution,
+-- the tasks it computed, the pinned releases it read, the probes it
+-- ran, and what it keeps.
+data Ran = Ran
+    { ranValue :: Either [LockProblem] Resolution
+    , ranComputed :: Set.Set KeyName
+    , ranReads :: Int
+    , ranProbes :: Int
+    , ranKept :: TaskDatabase
+    }
+
+-- | One session over the world, from what an earlier one kept.
+run :: FilePath -> TaskDatabase -> World -> IO Ran
 run root kept w = do
     B8.writeFile (root </> "latti.lock") (renderLock (worldLock w))
+    let compilerFile = root </> "ghc"
+    setModificationTime compilerFile (posixSecondsToUTCTime (fromIntegral (worldCompilerTime w)))
     reads' <- newIORef (0 :: Int)
+    probes <- newIORef (0 :: Int)
     let repo = RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) root
         readPin pid = do
             modifyIORef' reads' (+ 1)
@@ -127,15 +150,24 @@ run root kept w = do
                             , srcpkgDescrOverride = Just (LBS.fromStrict text)
                             }
         constraints = [(either error id (readUserConstraint c), ConstraintSourceConfigFlagOrTarget) | c <- worldConstraints w]
+        toolchain =
+            T.Toolchain
+                { T.toolchainCompiler = Compiler (CompilerId GHC (mkVersion (worldCompiler w))) NoAbiTag [] [] [] Nothing mempty
+                , T.toolchainPlatform = Platform X86_64 Linux
+                , T.toolchainPrograms = emptyProgramDb
+                , T.toolchainInstalled = mempty
+                , T.toolchainPkgConfig = Nothing
+                }
+        -- Digested as the installation's fingerprint is, from what
+        -- chooses the compiler and where it is found, without probing.
+        installation = source $ \_ ->
+            return
+                ( hashString (show (worldCompiler w, worldInstallation w))
+                , T.Installation toolchain [compilerFile] <$ modifyIORef' probes (+ 1)
+                )
         registers =
             Registers
-                { registerToolchain =
-                    ToolchainRegister
-                        { resolvingPlatform = Platform X86_64 Linux
-                        , resolvingCompiler = unknownCompilerInfo (CompilerId GHC (mkVersion (worldCompiler w))) NoAbiTag
-                        , resolvingInstalled = mempty
-                        }
-                , registerConfiguration =
+                { registerConfiguration =
                     Configuration
                         { configurationSolver = (resolveSolverSettings mempty){solverSettingConstraints = constraints}
                         , configurationStanzas = mempty
@@ -143,44 +175,64 @@ run root kept w = do
                         }
                 , registerPins = Pins (worldStamp w) readPin
                 }
-        tasks = planningTasks (valueSource (const (hashString "this")) (return ())) root (root </> "cabal.project") (return registers)
+        tasks = planningTasks (valueSource (const (hashString "this")) (return ())) installation root (root </> "cabal.project") (return registers)
     session <- resumeSession tasks kept
     value <- fetch session Resolved
-    names <- computed session
-    n <- readIORef reads'
-    keeping <- sessionDatabase session
-    return (value, names, n, keeping)
+    Ran value <$> computed session <*> readIORef reads' <*> readIORef probes <*> sessionDatabase session
 
-resolution :: KeyName
+resolution, probe :: KeyName
 resolution = KeyName "resolution"
+probe = KeyName "probe"
 
 cases :: FilePath -> IO [Bool]
 cases root = do
-    (first, firstComputed, firstReads, kept) <- run root emptyTaskDatabase world
-    (again, againComputed, againReads, _) <- run root kept world
+    firstRun <- run root emptyTaskDatabase world
+    again <- run root (ranKept firstRun) world
+    let first = ranValue firstRun
+        kept = ranKept firstRun
     fits <-
         check
             "a lock that fits"
             [ ("the value is the lock's resolution", first == Right (resolutionFromLock (lockOf 1)))
-            , ("the first session computes it", resolution `Set.member` firstComputed)
+            , ("the first session computes it", resolution `Set.member` ranComputed firstRun)
             , -- Every package the lock names is looked up, the workspace
               -- package too, as the plan made from a lock reads them.
-              ("the first session reads what the lock pins", firstReads == Map.size (lockPackages (lockOf 1)))
-            , ("a second session computes no task", Set.null againComputed)
-            , ("a second session reads no pinned release", againReads == 0)
-            , ("a second session has the same value", again == first)
+              ("the first session reads what the lock pins", ranReads firstRun == Map.size (lockPackages (lockOf 1)))
+            , ("the first session probes the toolchain once", ranProbes firstRun == 1)
+            , ("a second session computes no task", Set.null (ranComputed again))
+            , ("a second session reads no pinned release", ranReads again == 0)
+            , ("a second session probes nothing", ranProbes again == 0)
+            , ("a second session has the same value", ranValue again == first)
             ]
     changes <- for
-        [ ("the lock pins another version", world{worldLock = lockOf 2}, \case Right r -> r == resolutionFromLock (lockOf 2); _ -> False)
-        , ("a constraint the lock does not meet", world{worldConstraints = ["dep > 1"]}, misfit)
-        , ("another compiler", world{worldCompiler = [9, 10, 1]}, misfit)
-        , ("the index files change", world{worldStamp = "index 2"}, (== first))
-        , ("the index disagrees with the pin", world{worldStamp = "index 3", worldIndex = Map.adjust (<> B8.pack "\n") (dep 1) releases}, mismatch)
+        [ ("the lock pins another version", world{worldLock = lockOf 2}, \case Right r -> r == resolutionFromLock (lockOf 2); _ -> False, 0)
+        , ("a constraint the lock does not meet", world{worldConstraints = ["dep > 1"]}, misfit, 0)
+        , ("another compiler", world{worldCompiler = [9, 10, 1]}, misfit, 1)
+        , ("the index files change", world{worldStamp = "index 2"}, (== first), 0)
+        , ("the index disagrees with the pin", world{worldStamp = "index 3", worldIndex = Map.adjust (<> B8.pack "\n") (dep 1) releases}, mismatch, 0)
         ]
-        $ \(what, w, expected) -> do
-            (value, names, _, _) <- run root kept w
-            check what [("computes the resolution", resolution `Set.member` names), ("has the value expected", expected value)]
-    return (fits : changes)
+        $ \(what, w, expected, probes) -> do
+            ran <- run root kept w
+            check
+                what
+                [ ("computes the resolution", resolution `Set.member` ranComputed ran)
+                , ("has the value expected", expected (ranValue ran))
+                , ("probes the toolchain " ++ show probes ++ " times", ranProbes ran == probes)
+                ]
+    -- A probe that finds the toolchain it found before stops there.
+    reprobes <- for
+        [ ("a file of the installation changes", world{worldCompilerTime = 2000000000})
+        , ("the installation is found elsewhere", world{worldInstallation = "there"})
+        ]
+        $ \(what, w) -> do
+            ran <- run root kept w
+            check
+                what
+                [ ("probes the toolchain again", ranProbes ran == 1 && probe `Set.member` ranComputed ran)
+                , ("computes no resolution", not (resolution `Set.member` ranComputed ran))
+                , ("has the same value", ranValue ran == first)
+                ]
+    return (fits : changes ++ reprobes)
   where
     misfit = \case
         Left problems@(_ : _) -> all (\case Misfit _ -> True; _ -> False) problems

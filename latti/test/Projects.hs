@@ -120,6 +120,14 @@ data Step
       -- back. Without @--locked@: @latti plan@ never writes the lock, and
       -- where the edit leaves it unfitting both runs solve around it.
       PlanAfterEdit FilePath String String
+    | -- | 'PlanAfterEdit' for a change of compiler: after this text,
+      -- @cabal.project@ names the @ghc@ on the PATH by a path of its
+      -- own, through @.@ in its directory, which is the same compiler at
+      -- another path, and the JSON plan names it by the path given (the
+      -- Ninja export names a program by its file name, and does not
+      -- move). A planning that did not probe the toolchain again would
+      -- plan with the compiler it found by name.
+      PlanAfterCompilerPath String
 
 data Project = Project
     { projectName :: String
@@ -143,6 +151,8 @@ projects =
         , Write "aside/Aside.hs" "module Aside (aside) where\n\naside :: String\naside = \"aside\"\n"
         , PlanAfterEdit "cabal.project" "packages: .\n" "packages: . aside\n"
         , Remove "aside"
+        , -- And for the compiler the project file names.
+          PlanAfterCompilerPath "packages: .\n"
         , -- And for the lock, which is then for another compiler: the
           -- resolution kept from before the edit fits, and the one made
           -- after it does not, and says so.
@@ -558,7 +568,51 @@ runStep latti cache dir step = case step of
         (code, out) <- runLatti ["build", "--locked"]
         mapM_ (setWritable True) sources
         report "latti build --locked, with read-only sources" (code == ExitSuccess) out
-    PlanAfterEdit file old new -> do
+    PlanAfterEdit file old new -> planAfterEdit ["json", "ninja"] file old new
+    PlanAfterCompilerPath after -> do
+        found <- findExecutable "ghc"
+        case found of
+            Nothing -> report "find ghc on the PATH" False ""
+            Just ghc ->
+                let path = takeDirectory ghc </> "." </> takeFileName ghc
+                 in -- The Ninja export names a program by its file name,
+                    -- so only the JSON plan moves.
+                    planAfterEdit ["json"] "cabal.project" after (after ++ "with-compiler: " ++ path ++ "\n")
+    Export exes -> do
+        ninja <- findExecutable "ninja"
+        case ninja of
+            Nothing -> do
+                hPutStrLn stderr ("--- " ++ takeFileName dir ++ ": export skipped, ninja is not on the PATH")
+                return True
+            Just _ -> do
+                -- A fresh copy: the export fetches and unpacks what it needs.
+                let fresh = dir ++ "-ninja"
+                removePathForcibly fresh
+                copyFixture fresh
+                (code, out) <- runLattiIn fresh ["plan", "--format", "ninja"]
+                okPlan <- report "latti plan --format ninja" (code == ExitSuccess) out
+                if not okPlan
+                    then return False
+                    else do
+                        let ninjaIn args = readCreateProcessWithExitCode (proc "ninja" ("-f" : ".latti/ninja/build.ninja" : args)){cwd = Just fresh} ""
+                        (c1, o1, e1) <- ninjaIn []
+                        ok1 <- report "ninja" (c1 == ExitSuccess) (o1 ++ e1)
+                        (c2, o2, e2) <- ninjaIn ["-n"]
+                        ok2 <- report "ninja again (nothing to do)" (c2 == ExitSuccess && "no work to do" `isInfixOf` o2) (o2 ++ e2)
+                        (c3, o3, e3) <- ninjaIn ["test"]
+                        ok3 <- report "ninja test" (c3 == ExitSuccess) (o3 ++ e3)
+                        oks <- forM exes $ \(exe, expected) -> do
+                            found <- findBuilt fresh exe
+                            case found of
+                                Nothing -> report ("ninja: run " ++ exe) False "executable not found under .latti"
+                                Just path -> do
+                                    (c, o, e) <- readProcessWithExitCode path [] ""
+                                    report ("ninja: run " ++ exe) (c == ExitSuccess && o == expected) (o ++ e)
+                        return (and (ok1 : ok2 : ok3 : oks))
+  where
+    -- The oracle of planning, for an edit ('PlanAfterEdit'), where the
+    -- plan in each of the formats named must move.
+    planAfterEdit moving file old new = do
         let path = dir </> file
             planning = dir </> ".latti" </> "cache" </> "planning"
             -- Beside the project, so that no listing of it changes.
@@ -603,42 +657,12 @@ runStep latti cache dir step = case step of
                     unmoved =
                         [ "The " ++ format ++ " plan is the same before and after the edit to " ++ file ++ ", so the comparison shows nothing.\n"
                         | ((format, a), (_, b)) <- zip before upToDate
+                        , format `elem` moving
                         , a == b
                         ]
                     failed = [concatMap snd plans | (False, plans) <- [(okKept, upToDate), (okNothing, fromNothing)]]
                 report what (okKept && okNothing && null differences && null unmoved) (concat (take 1 failed ++ differences ++ unmoved))
-    Export exes -> do
-        ninja <- findExecutable "ninja"
-        case ninja of
-            Nothing -> do
-                hPutStrLn stderr ("--- " ++ takeFileName dir ++ ": export skipped, ninja is not on the PATH")
-                return True
-            Just _ -> do
-                -- A fresh copy: the export fetches and unpacks what it needs.
-                let fresh = dir ++ "-ninja"
-                removePathForcibly fresh
-                copyFixture fresh
-                (code, out) <- runLattiIn fresh ["plan", "--format", "ninja"]
-                okPlan <- report "latti plan --format ninja" (code == ExitSuccess) out
-                if not okPlan
-                    then return False
-                    else do
-                        let ninjaIn args = readCreateProcessWithExitCode (proc "ninja" ("-f" : ".latti/ninja/build.ninja" : args)){cwd = Just fresh} ""
-                        (c1, o1, e1) <- ninjaIn []
-                        ok1 <- report "ninja" (c1 == ExitSuccess) (o1 ++ e1)
-                        (c2, o2, e2) <- ninjaIn ["-n"]
-                        ok2 <- report "ninja again (nothing to do)" (c2 == ExitSuccess && "no work to do" `isInfixOf` o2) (o2 ++ e2)
-                        (c3, o3, e3) <- ninjaIn ["test"]
-                        ok3 <- report "ninja test" (c3 == ExitSuccess) (o3 ++ e3)
-                        oks <- forM exes $ \(exe, expected) -> do
-                            found <- findBuilt fresh exe
-                            case found of
-                                Nothing -> report ("ninja: run " ++ exe) False "executable not found under .latti"
-                                Just path -> do
-                                    (c, o, e) <- readProcessWithExitCode path [] ""
-                                    report ("ninja: run " ++ exe) (c == ExitSuccess && o == expected) (o ++ e)
-                        return (and (ok1 : ok2 : ok3 : oks))
-  where
+
     expect success args has lacks = do
         (code, out) <- runLatti args
         let ok =

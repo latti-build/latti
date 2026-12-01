@@ -143,7 +143,7 @@ every reader to the model. The one exception is the derived index, which
 |---|---|
 | Hackage index and tarballs | `packages/` under `$LATTI_CACHE_DIR`. Never cabal's package cache: the two tools write its index cache in different formats, and each would rewrite the other's if they shared it. `latti update` downloads the index there |
 | build logs of dependencies | `logs/COMPILER/UNIT/` under `$LATTI_CACHE_DIR`, default `~/.cache/latti`, one file per edge (`ghc-4.log`), so that edges of one unit running at once never share a file |
-| what a build keeps between runs | `.latti/cache/`: `plan.json`, `toolchain` (the probes, `Latti.Toolchain`), `planning` (planning's tasks, `Latti.Planning`), `traces` (the engine's, of the actions, `Latti.Build`) and `environments/` (`latti run`'s) |
+| what a build keeps between runs | `.latti/cache/`: `plan.json`, `planning` (planning's tasks, the toolchain's probe among them, `Latti.Planning`), `traces` (the engine's, of the actions, `Latti.Build`) and `environments/` (`latti run`'s) |
 | every unit's build | `.latti/` in the project root: the project's packages and every dependency alike ("Is it the design?"). A dependency's tarball is unpacked under `.latti/src/`; each unit builds in its own directory, `.latti/build/<unit>/`, named by its unit id, which holds its `build/`, its executables in `bin/`, its `package.db`, its `include/` of copied `install-includes` and its `data/` of copied `data-files`: `latti` itself is `.latti/build/latti-0.1.0.0-e-latti-<hash>/bin/latti`. There is no store |
 
 ## The package model at the solver's boundary
@@ -308,17 +308,15 @@ differences are deliberate:
   cabal-install caches the parsed project, the configured compiler and
   programs, the solver's plan and the elaborated plan between runs, each
   under a file monitor. latti makes the plan every run: the lock holds
-  the solver's output. What it keeps is `.latti/cache/toolchain`,
-  the toolchain probes under a fingerprint of the installation
-  (`Latti.Toolchain`); `.latti/cache/planning`, the engine's database of
-  planning tasks, which so far are the project file and the workspace
-  `.cabal` files as read, and whether the lock fits them
-  (`Latti.Planning`, `Latti.Workspace`, `Latti.Resolution`); and
-  `.latti/cache/traces`, the engine's traces of the actions
-  (`Latti.Build`). The planning tasks are computed again by another
-  `latti` executable; the other two do not record the executable that
-  made them, and each has a format number, a file of another format
-  being dropped.
+  the solver's output. What it keeps is `.latti/cache/planning`, the
+  engine's database of planning tasks, which so far are the project file
+  and the workspace `.cabal` files as read, the toolchain's probe, and
+  whether the lock fits them (`Latti.Planning`, `Latti.Workspace`,
+  `Latti.Toolchain`, `Latti.Resolution`); and `.latti/cache/traces`, the
+  engine's traces of the actions (`Latti.Build`). The planning tasks are
+  computed again by another `latti` executable; the traces do not record
+  the executable that made them, and have a format number, a file of
+  another format being dropped.
 
 ## Is it the design?
 
@@ -679,8 +677,8 @@ cabal-install.
   `Paths_<pkg>` bakes (§9, known limit). A Custom or Hooks unit's record
   is the one its Setup writes with `register --inplace --gen-pkg-config`
   into the unit's db, which latti does not rewrite. The engine's traces live in `.latti/cache/traces`,
-  planning's in `.latti/cache/planning` and
-  the toolchain probes in `.latti/cache/toolchain`. Whether to copy the
+  and planning's, the toolchain's probe among them, in
+  `.latti/cache/planning`. Whether to copy the
   project's executables somewhere shorter, as cargo copies them up to
   `target/debug/`, is left open with TASK-98.
 - **A Custom package is one per-package unit**, as cabal-install builds
@@ -779,26 +777,32 @@ cabal-install.
   resolution with a lock is a planning task in the same session
   (`Latti.Resolution`): whether the lock fits, with the lock's
   resolution as its value when it does. Its inputs are the lock, the
-  releases it pins and two registers, the toolchain (the platform, the
-  compiler and the installed packages, digested in their serialised
-  form) and the configuration (the solver's settings, the stanzas each
-  workspace package enables and the packages listed by name, digested
-  in their `Show` form, which is all their types have). The first stage
-  decides both registers, so the session is opened with a slot for them
-  that planning fills before it asks for the resolution, and is kept
-  once resolution is done. A pinned release is read only by a task that
+  releases it pins, the toolchain (the platform, the compiler and the
+  installed packages, of the toolchain's probe) and a register, the
+  configuration (the solver's settings, the stanzas each workspace
+  package enables and the packages listed by name, digested in their
+  `Show` form, which is all their types have). The toolchain's probe is
+  a planning task of two rounds (`Latti.Toolchain`): the installation,
+  an input whose digest is the settings that choose the programs and
+  where a search of the search path finds each known program, which
+  runs nothing, and whose value is the probe; then a stamp of each file
+  the probe's answer came from, the programs found, the package db files
+  and the `pkg-config` directories. The directories of the search path
+  are not stamped, so a change to one that moves no program probes
+  nothing, and a probe that finds the same toolchain stops there. The
+  first stage decides the register and the settings, so the session is
+  opened with a slot for each that planning fills before it asks for
+  the toolchain and the resolution, and is kept once resolution is
+  done, when the solver fails too. A pinned release is read only by a task that
   computes: its digest is the lock's index state and the stamp of the
   index files, so `latti update` computes the resolution again. Over a
   lock, a workspace, a toolchain and a configuration that stand, the
   resolution is read back, and the pinned releases are read only to
   make the plan, which is made every run from the resolution. Solving,
   with no lock or around one that does not fit, is in IO and reads the
-  whole index (`TASK-138`); the toolchain's probe is not an input yet
-  (`TASK-56`). Everything after resolution is
+  whole index (`TASK-138`). Everything after resolution is
   `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
-  reads the engine does not see. The toolchain's probe is a memo of its
-  own, read from `.latti/cache/toolchain` when the installation's
-  fingerprint matches (§10). So a no-op build takes most of a second,
+  reads the engine does not see. So a no-op build takes most of a second,
   most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
   packages, index state 2026-11-09T09:46:15Z), a no-op build of one
   executable, `latti build latti:exe:latti`, takes about 0.7 s and
@@ -928,7 +932,7 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `ProjectConfig.Types` | fields for removed features dropped |
 | `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders are in `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over a `GenericPackageDescription`, which no plan node carries: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, Backpack's configure and the unit hash's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase asks planning's resolution task whether the lock fits (`Latti.Resolution`) and builds the plan from its resolution (`Latti.LockedPlan`), with the versions the lock pins alone (`Latti.IndexByVersion`), solves around the lock when it does not fit, or solves when there is none, reading the whole index only to solve; elaboration takes the source hashes from the lock and looks up only the rest; `solverParams` (`ProjectPlanning.SolverParams`), in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
-| `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps between runs the toolchain (`Latti.Toolchain`) and, as planning tasks with traces, the project file and the workspace `.cabal` files as read (`Latti.Planning`); the index (with a lock, the pinned versions) and the plan are read and computed every run, until the rest of planning is tasks ("Is it the design?") |
+| `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps between runs, as planning tasks with traces, the project file and the workspace `.cabal` files as read, and the toolchain's probe (`Latti.Planning`, `Latti.Toolchain`); the index (with a lock, the pinned versions) and the plan are read and computed every run, until the rest of planning is tasks ("Is it the design?") |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | the engine runs the export's edges (`Latti.Build`). `ProjectBuilding`, `PackageFileMonitor` and `SourceFiles` are **removed**, and with them `Client.SrcDist` and `Simple.SrcDist`, the repl phase and the running installed package index that `ProjectBuilding` keeps in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration); the unpacking is `Latti.Build.unpackSources`, the build's outcomes (`ProjectBuilding.Types`, `Types.BuildResults`) are `Latti.Build`'s, and a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `ProjectPlanOutput` keeps `plan.json` only; `UnpackedPackage` keeps `unitProgramDb` (the environment's programs with the unit's build tools at the paths the plan gives them; nothing searched but a `build-tools` entry the plan does not build) and the Setup executable's options (`SetupScriptOptions`, its compile options, command line and environment), which the export reads, and runs nothing. Both run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; neither imports `DistDirLayout`: a unit's build and source directories are fields of the concrete unit, and `plan.json`'s path is passed in |
 | `InLibrary` | `configureAction` and `componentTargets`, for the export. `configureAction` is the configure action of a Configure unit: Cabal's `runConfigureScript`, then the `.buildinfo`, read by `Latti.PackageDescription`, merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do. No configure step, no hooks, and no build phase: `Latti.Analysis.Component` lists a component's actions, and Cabal's `build_setupHooks` and `buildComponent` are not kept. Nothing is carried between components: Cabal registers each library of a per-package build into an internal package db and puts the package's own build tools on the path, which no in-library unit needs (a unit is one component, or a pre-1.8 package) |
 | `ProjectBuilding.SetupFlags` | the `setupHs*` flag builders of `ProjectPlanning`, with its sanity checks and `determineCoverageFor`, rendering a concrete unit as Setup flags |
@@ -984,9 +988,9 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `Latti.Export.Ninja` | the graph as a Ninja build in a directory: `build.ninja` (two rules, `run` and `run_rsp`, both `restat`; a pool for downloads; the `console` pool for tests; a phony target per unit, `all` and `test`), `vars.ninja` (the tools as variables, defaulting to the names latti found them by, less the compiler's version suffix), `ghc.ninja` (the compiler's library directory) and the generated inputs, a closure's response file among them, stored under a directory per unit and copied into place by their edges. Every path relative to the project root, where the build runs, a statement's from its root's directory; each command `cd`s into its unit's source directory and the paths under the root in its arguments are rewritten relative to it; a configure script and a Setup phase get them absolute through a `root` variable the shell sets; the `<pkg>_datadir` variables go in the environment of preprocessor and test runs. The shell is `sh` or `cmd`, which is where the two renderings differ (copy, stamp, hash check, environment) |
 | `Latti.Export.Json` | the graph as JSON, its paths absolute: `plan.json` with each unit's `steps`, `edges`, `outputs` and `tests`, plus the `sources` and `helpers` edges and the `root` |
 | `Latti.Plan` | `latti plan`: plan as `build` does with the lock left alone, select the build targets and the test runs of the test suites among them, fetch and unpack the sources, compute the graph, write it |
-| `Latti.Toolchain` | the toolchain probes: `configCompiler`, every known program configured, `ghc-pkg dump` of the project's dbs and `pkg-config`, as one record in `.latti/cache/toolchain` under a fingerprint of the installation, the settings that choose the programs and a stamp of every file and directory the answer came from; a memo of its own, beside the engine's planning tasks (`Latti.Planning`), in place of `ProjectPlanning`'s `compiler`, `programs` and the probing half of `solver-plan` |
-| `Latti.Planning` | what planning keeps between runs (`DESIGN.md` §11, "Planning tasks"): the engine's database of planning tasks, their traces, their values and the stamps of the files they read, in `.latti/cache/planning`, read where planning starts and written when the session changed it, a file that does not read being dropped with a warning; and the register of the running `latti` that every planning task needs, its version line and a fingerprint of its executable. The tasks so far are the workspace's (`Latti.Workspace`) and resolution's (`Latti.Resolution`), in one session (`Planning`), opened where the workspace is read and kept once resolution is done, each task kept in the form `binary` gives its value |
-| `Latti.Resolution` | planning's second stage with a lock (`DESIGN.md` §8): the keys of the first two stages as one key space, the lock and the releases it pins as inputs, the toolchain and the configuration as registers that planning gives the session once the first stage decides them, and the kept task whose value is the lock's resolution when the lock fits (the check `Latti.LockedPlan` makes, with the source packages `solverParams` gives) or what does not fit |
+| `Latti.Toolchain` | the toolchain probes: `configCompiler`, every known program configured, `ghc-pkg dump` of the project's dbs and `pkg-config`, as the value of a planning input, the installation, digested by the settings that choose the programs and where a search of the search path finds each, with a stamp of every file the answer came from as a second input (`Latti.Resolution`'s `Probe`); in place of `ProjectPlanning`'s `compiler`, `programs` and the probing half of `solver-plan`, and of `ProjectConfig`'s `checkBadPerPackageCompilerPaths`, which the probe runs |
+| `Latti.Planning` | what planning keeps between runs (`DESIGN.md` §11, "Planning tasks"): the engine's database of planning tasks, their traces, their values and the stamps of the files they read, in `.latti/cache/planning`, read where planning starts and written when the session changed it, a file that does not read being dropped with a warning; the register of the running `latti` that every planning task needs, its version line and a fingerprint of its executable; and the toolchain's installation, over the settings planning gives it once the project's configuration is known. The tasks so far are the workspace's (`Latti.Workspace`) and resolution's (`Latti.Resolution`), in one session (`Planning`), opened where the workspace is read and kept once resolution is done, each task kept in the form `binary` gives its value |
+| `Latti.Resolution` | planning's second stage with a lock (`DESIGN.md` §8): the keys of the first two stages as one key space, the lock and the releases it pins as inputs, the toolchain's installation and the files of it as inputs, the probe as a kept task over them and the toolchain resolution reads as one over the probe, the configuration as a register that planning gives the session once the first stage decides it, and the kept task whose value is the lock's resolution when the lock fits (the check `Latti.LockedPlan` makes, with the source packages `solverParams` gives) or what does not fit |
 | `Latti.Depfile` | what GHC and the C compiler say a build read: a dependency file in Make's syntax, from `-MD` or `ghc -M`, parsed; the files the modules read and each module's source, from `ghc -M`'s makefile, the interfaces of home modules left out; where GHC writes a module's interface dump, and the `addDependentFile` usages in it; a printed path resolved against the directory the program ran in. Its suite is `depfile` |
 | `Latti.Build` | the build: the export's graph as the engine's actions, an edge keyed by its first output, its command digested from its commands, outputs and discovered files as the JSON export spells them (`edgeCommandDigest`), its dyndep file the discovery edge; the interpreter of an edge's commands, which spells the edge's paths as `FilePath`s when it runs it, a program through `Latti.Process` with its response file and environment, the writes, copies and stamps, the dyndep file in Ninja's syntax; the edges' outcomes as the units', for the failure report, a helper's failure (the dependency plugin's) reported by each unit that waited on it; the dry run for the plan report; the traces in `.latti/cache/traces`. The fetch and unpack edges are the export's: `ensureSources` fetches and unpacks in-process before the graph is made. A test run is the export's `test` edge, the executable with its arguments and environment, run in the console one at a time; the package log is not an edge (`TASK-5`), nor is the `hpc markup` report. An edge's discovered inputs are read after it ran (`discoveredInputs`): a dependency file's paths, and the `addDependentFile` usages of each module's interface dump, less the edge's own outputs; the discovery edge's makefile becomes its dyndep file in-process; a `Stamp` holds the digests of the edge's inputs. A workspace unit's whole source tree is an input only of the edges the export marks as reading it (`edgeReadsSourceTree`): preprocessing, a configure script, the Setup phases, an extra source that is neither C nor C++, a link with a library directory in the package |
 | `Latti.Provider` | the analysis of a unit (`DESIGN.md` §8): its *provider*, the registration records of its libraries computed from its node and install directories before it is built, or read off the node for a pre-existing unit; and `localBuildInfo`, the projection of a concrete unit, its dependency closure's providers and its programs into the `LocalBuildInfo` the inherited build phases consume. The component graph inside it is still built by Cabal's Backpack configure, which is the planner's own linking code run once more, over the package's component graph that `Latti.ComponentGraph` makes from the unit's model. The providers of a plan are a lazy map, each computed from its dependencies' |
