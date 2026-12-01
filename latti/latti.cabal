@@ -53,6 +53,7 @@ library
         Latti.Cmd
         Latti.ComponentGraph
         Latti.ComponentIncludes
+        Latti.MixinLinking
         Latti.Component
         Latti.ConcretePlan
         Latti.Console
@@ -154,15 +155,9 @@ library
         Distribution.Backpack.Configure
         Distribution.Backpack.FullUnitId
         Distribution.Backpack.Id
-        Distribution.Backpack.LinkedComponent
-        Distribution.Backpack.MixLink
-        Distribution.Backpack.ModSubst
-        Distribution.Backpack.ModuleScope
         Distribution.Backpack.ModuleShape
         Distribution.Backpack.PreExistingComponent
-        Distribution.Backpack.PreModuleShape
         Distribution.Backpack.ReadyComponent
-        Distribution.Backpack.UnifyM
         Distribution.Lex
         Distribution.ReadE
         Distribution.Simple.Build
@@ -226,7 +221,6 @@ library
         Distribution.Utils.ModTime
         Distribution.Utils.NubList
         Distribution.Utils.Progress
-        Distribution.Utils.UnionFind
         Distribution.Verbosity
         Distribution.ZinzaPrelude
     build-depends:
@@ -591,3 +585,17 @@ executable solver-differential
       , latti
       , latti-package
       , pubgrub-cabal
+
+test-suite mixinlinking
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          MixinLinking.hs
+    default-language: GHC2021
+    build-depends:
+      , base
+      , Cabal-syntax
+      , containers
+      , latti
+      , latti-package
+      , text

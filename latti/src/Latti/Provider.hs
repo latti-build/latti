@@ -89,7 +89,6 @@ import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Distribution.Utils.LogProgress
 import Distribution.Utils.Path
-import Latti.Logger (Logger, nullLogger)
 
 import Control.Monad (unless, when)
 import Data.Foldable (traverse_)
@@ -137,7 +136,7 @@ providers env plan = provs
         -- the environment's programs stand in.
         lbi <-
             snd . runLogProgressPure $
-                localBuildInfo nullLogger Normal env plan index unit srcdir builddir (envPrograms env) False
+                localBuildInfo Normal env plan index unit srcdir builddir (envPrograms env) False
         return (Provider (unitRecords srcdir lbi))
       where
         (srcdir, builddir) = analysisDirectories unit
@@ -211,7 +210,6 @@ dependencyIndex provs plan unit =
 -- is not in the index, a language, extension or foreign library the
 -- compiler does not support, a component graph that does not link.
 localBuildInfo ::
-    Logger ->
     -- | How chatty the tools are, for the configure flags on the record.
     VerbosityLevel ->
     BuildEnvironment ->
@@ -229,7 +227,6 @@ localBuildInfo ::
     Bool ->
     LogProgress LocalBuildInfo
 localBuildInfo
-    logger
     toolLevel
     env@BuildEnvironment
         { envShared =
@@ -287,7 +284,6 @@ localBuildInfo
                 (packageComponentGraph enabledSpec (unitModel elab))
         (clbis, packageDependsIndex) <-
             configureComponentLocalBuildInfos
-                logger
                 (unitModel elab)
                 useExternalInternalDeps
                 components

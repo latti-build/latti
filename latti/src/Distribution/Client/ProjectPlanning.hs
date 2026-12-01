@@ -152,8 +152,8 @@ import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Backpack
 import Latti.ComponentGraph
 import Latti.ComponentIncludes
+import Latti.MixinLinking (LinkedMap, LinkedComponent (..), extendLinkedMap, linkComponent, linkedComponentId, linkedInstantiation, linkedUnit, renderLinkError, renderLinked)
 import Distribution.Backpack.FullUnitId
-import Distribution.Backpack.LinkedComponent
 import Distribution.Backpack.ModuleShape
 
 import Distribution.Simple.Utils
@@ -575,7 +575,6 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                 (elaboratedPlan, elaboratedShared) <-
                     runLogProgress logger $
                         elaborateInstallPlan
-                            logger
                             platform
                             compiler
                             configuredCompilerProgDb
@@ -858,7 +857,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
 --
 -- Backpack instantiation is a separate pass, 'instantiateInstallPlan'.
 elaborateInstallPlan ::
-    Logger ->
     Platform ->
     Compiler ->
     -- | __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
@@ -873,7 +871,6 @@ elaborateInstallPlan ::
     Map PackageName PackageConfig ->
     LogProgress (ElaboratedInstallPlan, ElaboratedSharedConfig)
 elaborateInstallPlan
-    logger
     platform
     compiler
     compilerProgDb
@@ -890,7 +887,6 @@ elaborateInstallPlan
       where
         ctx =
             elaborationContext
-                logger
                 platform
                 compiler
                 compilerProgDb
@@ -912,8 +908,7 @@ elaborateInstallPlan
 -- from the whole solver plan (which packages are local, which need shared
 -- or profiling libraries).
 data ElaborationContext = ElaborationContext
-    { ectxLogger :: Logger
-    , ectxCompiler :: Compiler
+    { ectxCompiler :: Compiler
     , ectxCompilerProgDb :: ProgramDb
     -- ^ __Configured__ compiler program database (ghc, ghc-pkg, haddock, ld, etc)
     , ectxPkgConfigDb :: Maybe PkgConfigDb
@@ -934,7 +929,6 @@ data ElaborationContext = ElaborationContext
     }
 
 elaborationContext ::
-    Logger ->
     Platform ->
     Compiler ->
     ProgramDb ->
@@ -948,7 +942,6 @@ elaborationContext ::
     Map PackageName PackageConfig ->
     ElaborationContext
 elaborationContext
-    logger
     platform
     compiler
     compilerProgDb
@@ -961,8 +954,7 @@ elaborationContext
     localPackagesConfig
     perPackageConfig =
         ElaborationContext
-            { ectxLogger = logger
-            , ectxCompiler = compiler
+            { ectxCompiler = compiler
             , ectxCompilerProgDb = compilerProgDb
             , ectxPkgConfigDb = pkgConfigDB
             , ectxSolverPlan = solverPlan
@@ -1696,12 +1688,12 @@ setupComponent pelab
 elaborateComponent ::
     PackageElaboration ->
     ( Available
-    , LinkedComponentMap
+    , LinkedMap
     ) ->
     Cabal.Component ->
     LogProgress
         ( ( Available
-          , LinkedComponentMap
+          , LinkedMap
           )
         , ElaboratedConfiguredPackage
         )
@@ -1766,14 +1758,10 @@ elaborateComponent pelab (available, lc_map) comp =
                         Just full -> full
                         Nothing -> error ("lookup_uid: " ++ prettyShow def_uid)
             lc <-
-                toLinkedComponent
-                    (ectxLogger ctx)
-                    False
-                    lookup_uid
-                    pkgid
-                    (Map.union external_lc_map lc_map)
-                    cc
-            infoProgress $ dispLinkedComponent lc
+                case linkComponent lookup_uid pkgid (Map.union external_lc_map lc_map) cc of
+                    Model.Success linked -> return linked
+                    Model.Failure errors -> dieProgress (vcat [text (T.unpack l) | e <- toList errors, l <- T.lines (renderLinkError e)])
+            infoProgress $ vcat (map (text . T.unpack) (renderLinked lc))
             -- NB: elab is setup to be the correct form for an
             -- indefinite library, or a definite library with no holes.
             -- We will modify it in 'instantiateInstallPlan' to handle
@@ -1782,23 +1770,23 @@ elaborateComponent pelab (available, lc_map) comp =
             -- 5. Construct the plan node, now that its identity is known
             let elab =
                     ElaboratedConfiguredPackage
-                        { elabUnitId = abstractUnitId (lc_uid lc)
-                        , elabComponentId = lc_cid lc
+                        { elabUnitId = abstractUnitId (linkedUnit lc)
+                        , elabComponentId = linkedComponentId lc
                         , elabInstantiatedWith = Map.empty
-                        , elabLinkedInstantiatedWith = Map.fromList (lc_insts lc)
+                        , elabLinkedInstantiatedWith = Map.fromList (linkedInstantiation lc)
                         , elabIsCanonical = True
-                        , elabModuleShape = lc_shape lc
+                        , elabModuleShape = linkedShape lc
                         , elabPackage = pelabSolved pelab
                         , elabConfiguration = pelabConfig pelab
                         , elabPkgOrComp =
                             ElabComponent $
                                 elab_comp
-                                    { compLinkedLibDependencies = ordNub (map ci_id (lc_includes lc))
+                                    { compLinkedLibDependencies = ordNub (map ci_id (linkedLibraries lc))
                                     , compOrderLibDependencies =
                                         ordNub
                                             ( map
                                                 (abstractUnitId . ci_id)
-                                                (lc_includes lc ++ lc_sig_includes lc)
+                                                (linkedLibraries lc ++ linkedSignatures lc)
                                             )
                                     }
                         , elabTargets = noTargets
@@ -1806,7 +1794,7 @@ elaborateComponent pelab (available, lc_map) comp =
 
             -- 6. Construct the updated local maps
             let available' = extendAvailable cc available
-                lc_map' = extendLinkedComponentMap lc lc_map
+                lc_map' = extendLinkedMap lc lc_map
 
             return ((available', lc_map'), elab)
   where
@@ -2194,7 +2182,7 @@ instantiateInstallPlan plan =
                 -- want to build those too; see #5634.
                 --
                 -- This code mimics similar code in Distribution.Backpack.ReadyComponent;
-                -- however, unlike the conversion from LinkedComponent to
+                -- however, unlike the conversion from a linked component to
                 -- ReadyComponent, this transformation is done *without*
                 -- changing the type in question; and what we are simply
                 -- doing is enforcing tighter invariants on the data

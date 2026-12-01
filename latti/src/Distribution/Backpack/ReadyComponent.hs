@@ -20,7 +20,7 @@ import Data.Map (Map)
 import Data.Maybe (catMaybes, fromMaybe)
 
 import Distribution.Backpack
-import Distribution.Backpack.LinkedComponent
+import Latti.MixinLinking (LinkedComponent (..), linkedComponentId, linkedInstantiation, linkedUnit)
 import Distribution.Backpack.ModuleShape
 
 import Distribution.Utils.Graph (IsNode (..))
@@ -65,16 +65,16 @@ data ReadyComponent = ReadyComponent
   -- equality, whereas 'UnitId' cannot always be used in this
   -- case.
   , rc_cid :: ComponentId
-  -- ^ Corresponds to 'lc_cid'.  Invariant: if 'rc_open_uid'
+  -- ^ Corresponds to 'linkedComponentId'.  Invariant: if 'rc_open_uid'
   -- records a 'ComponentId', it coincides with this one.
   , rc_component :: Component
-  -- ^ Corresponds to 'lc_component'.
+  -- ^ Corresponds to 'linkedComponent'.
   , rc_exe_deps :: [AnnotatedId UnitId]
-  -- ^ Corresponds to 'lc_exe_deps'.
+  -- ^ Corresponds to 'linkedTools'.
   -- Build-tools don't participate in mix-in linking.
   -- (but what if they could?)
   , rc_public :: Bool
-  -- ^ Corresponds to 'lc_public'.
+  -- ^ Corresponds to 'linkedPublic'.
   , rc_i :: Either IndefiniteComponent InstantiatedComponent
   -- ^ Extra metadata depending on whether or not this is an
   -- indefinite library (typechecked only) or an instantiated
@@ -86,7 +86,7 @@ data ReadyComponent = ReadyComponent
 rc_uid :: ReadyComponent -> UnitId
 rc_uid = ann_id . rc_ann_id
 
--- | Corresponds to 'lc_pkgid'.
+-- | The package of the component.
 rc_pkgid :: ReadyComponent -> PackageId
 rc_pkgid = ann_pid . rc_ann_id
 
@@ -187,7 +187,7 @@ dispReadyComponent rc =
             Right _ -> "definite"
         )
         <+> pretty (nodeKey rc)
-        {- <+> dispModSubst (Map.fromList (lc_insts lc)) -}
+        {- <+> dispModSubst (Map.fromList (linkedInstantiation lc)) -}
     )
     4
     $ vcat
@@ -246,7 +246,7 @@ toReadyComponents
 toReadyComponents pid_map subst0 comps =
   catMaybes (Map.elems ready_map)
   where
-    cmap = Map.fromList [(lc_cid lc, lc) | lc <- comps]
+    cmap = Map.fromList [(linkedComponentId lc, lc) | lc <- comps]
 
     instantiateUnitId
       :: ComponentId
@@ -277,13 +277,13 @@ toReadyComponents pid_map subst0 comps =
       -> InstM (Maybe ReadyComponent)
     instantiateComponent uid cid insts
       | Just lc <- Map.lookup cid cmap = do
-          provides <- traverse (substModule insts) (modShapeProvides (lc_shape lc))
-          -- NB: lc_sig_includes is omitted here, because we don't
+          provides <- traverse (substModule insts) (modShapeProvides (linkedShape lc))
+          -- NB: linkedSignatures is omitted here, because we don't
           -- need them to build
-          includes <- forM (lc_includes lc) $ \ci -> do
+          includes <- forM (linkedLibraries lc) $ \ci -> do
             uid' <- substUnitId insts (ci_id ci)
             return ci{ci_ann_id = fmap (const uid') (ci_ann_id ci)}
-          exe_deps <- traverse (substExeDep insts) (lc_exe_deps lc)
+          exe_deps <- traverse (substExeDep insts) (linkedTools lc)
           s <- InstM $ \s -> (s, s)
           let getDep (Module dep_def_uid _)
                 | let dep_uid = unDefUnitId dep_def_uid =
@@ -317,12 +317,12 @@ toReadyComponents pid_map subst0 comps =
           return $
             Just
               ReadyComponent
-                { rc_ann_id = (lc_ann_id lc){ann_id = uid}
+                { rc_ann_id = (linkedId lc){ann_id = uid}
                 , rc_open_uid = DefiniteUnitId (unsafeMkDefUnitId uid)
-                , rc_cid = lc_cid lc
-                , rc_component = lc_component lc
+                , rc_cid = linkedComponentId lc
+                , rc_component = linkedComponent lc
                 , rc_exe_deps = exe_deps
-                , rc_public = lc_public lc
+                , rc_public = linkedPublic lc
                 , rc_i = Right instc
                 }
       | otherwise = return Nothing
@@ -369,29 +369,29 @@ toReadyComponents pid_map subst0 comps =
           -- We're going to process includes, in case some of them
           -- are fully definite even without any substitution.  We
           -- want to build those too; see #5634.
-          inst_includes <- forM (lc_includes lc) $ \ci ->
+          inst_includes <- forM (linkedLibraries lc) $ \ci ->
             if Set.null (openUnitIdFreeHoles (ci_id ci))
               then do
                 uid' <- substUnitId Map.empty (ci_id ci)
                 return $ ci{ci_ann_id = fmap (const (DefiniteUnitId uid')) (ci_ann_id ci)}
               else return ci
-          exe_deps <- traverse (substExeDep Map.empty) (lc_exe_deps lc)
+          exe_deps <- traverse (substExeDep Map.empty) (linkedTools lc)
           let indefc =
                 IndefiniteComponent
-                  { indefc_requires = map fst (lc_insts lc)
-                  , indefc_provides = modShapeProvides (lc_shape lc)
-                  , indefc_includes = inst_includes ++ lc_sig_includes lc
+                  { indefc_requires = map fst (linkedInstantiation lc)
+                  , indefc_provides = modShapeProvides (linkedShape lc)
+                  , indefc_includes = inst_includes ++ linkedSignatures lc
                   }
           return $
             Just
               ReadyComponent
-                { rc_ann_id = (lc_ann_id lc){ann_id = uid}
-                , rc_cid = lc_cid lc
-                , rc_open_uid = lc_uid lc
-                , rc_component = lc_component lc
+                { rc_ann_id = (linkedId lc){ann_id = uid}
+                , rc_cid = linkedComponentId lc
+                , rc_open_uid = linkedUnit lc
+                , rc_component = linkedComponent lc
                 , -- It's always fully built
                   rc_exe_deps = exe_deps
-                , rc_public = lc_public lc
+                , rc_public = linkedPublic lc
                 , rc_i = Left indefc
                 }
       | otherwise = return Nothing
@@ -401,10 +401,10 @@ toReadyComponents pid_map subst0 comps =
     work
       -- Top-level instantiation per subst0
       | not (Map.null subst0)
-      , [lc] <- filter lc_public (Map.elems cmap) =
-          void $ instantiateUnitId (lc_cid lc) subst0
+      , [lc] <- filter linkedPublic (Map.elems cmap) =
+          void $ instantiateUnitId (linkedComponentId lc) subst0
       | otherwise =
           forM_ (Map.elems cmap) $ \lc ->
-            if null (lc_insts lc)
-              then void $ instantiateUnitId (lc_cid lc) Map.empty
-              else void $ indefiniteUnitId (lc_cid lc)
+            if null (linkedInstantiation lc)
+              then void $ instantiateUnitId (linkedComponentId lc) Map.empty
+              else void $ indefiniteUnitId (linkedComponentId lc)

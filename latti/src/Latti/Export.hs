@@ -956,7 +956,7 @@ inLibraryGraph
         index <- either (die' . render) return (dependencyIndex provs plan unit)
         lbi0 <-
             runLogProgress logger $
-                localBuildInfo logger buildSettingToolVerbosity env plan index unit ctxWorkDir unitDistDir progdb buildSettingKeepTempFiles
+                localBuildInfo buildSettingToolVerbosity env plan index unit ctxWorkDir unitDistDir progdb buildSettingKeepTempFiles
 
         -- A Configure unit's script runs now, as the build would run it,
         -- so that what its .buildinfo adds is in the actions; the export

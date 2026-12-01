@@ -462,9 +462,10 @@ cabal-install.
   the model. A package's component graph and what each component
   includes are made from the configured package too
   (`Latti.ComponentGraph`, `Latti.ComponentIncludes`), for the planner
-  and for the provider. The rest of the planner (Cabal's mix-in
-  linking, which reads a component's modules off the description, and
-  its Backpack configure, the program arguments the unit id hashes) and,
+  and for the provider, and mix-in linking is latti's own
+  (`Latti.MixinLinking`), though it reads a component's modules off the
+  description. The rest of the planner (Cabal's Backpack configure, the
+  program arguments the unit id hashes) and,
   after it, the `LocalBuildInfo` of `Latti.Provider` read the
   `PackageDescription` rendered from the configured package
   (`Latti.PackageDescription`), once per package.
@@ -957,6 +958,7 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.ComponentGraph` | a package's component graph, from its configured model (`DESIGN.md` §2): the buildable components requested, each with the components of its package it depends on through `build-tool-depends` and `build-depends`, in the order Cabal's `mkComponentsGraph` gave (checked against it over the Hackage index); the components that need a library, which a whole-package unit records; and a cycle, as an error |
 | `Latti.ComponentIncludes` | what a component includes before mix-in linking, from its configured model (`DESIGN.md` §2, §8): the libraries its `mixins` name, each with its renaming, then the other libraries of its `build-depends` with every module under its own name (for a `cabal-version` below 1.8, the main library of every other package), and the executables of its `build-tool-depends` the plan holds; every library named that is not available, as errors |
+| `Latti.MixinLinking` | mix-in linking of a component (`DESIGN.md` §8), from what it includes: each include renamed, the component's requirements and its unit with a hole for each, the requirements filled by unification, and the shape read back and checked (no requirement left in a component that is not a library, every re-export naming one module). The unifier is Huet's over a union-find held in a value, where a class takes the term of the second of the two it joins, as Cabal's does, so that the units are the ones Cabal's linker gave; checked against it over every component of up to three includes of a set of definite, indefinite, signature and instantiated libraries under every renaming. Its errors are values, rendered in Cabal's words |
 | `Latti.UnitId` | a unit's id (`DESIGN.md` §8), in place of cabal-install's `PackageHash`: one form on every platform, `<package id>[-<component>]-<16 hex digits>`, where cabal-install has three (the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS); the hash is over cabal-install's inputs, rendered as it rendered them, but for `pkgconfig-depends`, hashed by name without the system library's version, and the Haddock options and package databases, which latti never sets and which are not inputs |
 | `Latti.Unit` | the configured unit (`DESIGN.md` §8), Lattice's own: `Unit` is its identity (unit id, component id, package, one component or the package whole, flags, Backpack links), its source, how its phases run, the options its profile gives it, its edges, what one invocation asks of it, what the analysis reads of its package (build type, `cabal-version`, revision, data files, executables, the programs it needs on the search path) and its components. A `Component` is what the package model has of it, configured and joined: its kind (a library's modules, a program's main file, or a test suite or benchmark Lattice does not build), its source directories, language and extensions, the options of each tool and its C and other sources, as data, each path rooted at the package's sources (`Latti.Root`) or, for a directory of the system, nowhere. Everything after planning reads it. `Latti.Unit.Model` makes the components from the configured model, joining the search directories the profile adds and whatever its caller joins; `Latti.Unit.Planned` reads a unit off a node of the planner's plan, which is the last the node is read |
 | `Latti.Analysis` | the other half of a unit's analysis (`DESIGN.md` §8): `UnitBuild`, what building the unit consists of, as data: where its sources come from, whether its phases run in-library or through a Setup executable, and what the configure, build, register and test phases are given, each a function of the plan, the environment and the build settings. `analysePlan` makes one per unit before the dry run; the plan report prints its steps under `-v` and in `--message-format json`; the export reads it. A pure function, the package db paths a Setup executable is given being absolute already; a Hooks package whose setup closure lacks Cabal is refused here, so by a dry run too, not by the Setup compile |
@@ -1024,10 +1026,21 @@ plan.
   includes read from the description: `Latti.ComponentIncludes` reads
   it from the package model, the libraries of `build-depends` and
   `mixins` with their renamings and the executables of
-  `build-tool-depends`, and mix-in linking
-  (`Distribution.Backpack.LinkedComponent`) takes it from there. The
-  libraries a component names that are not available are reported
-  together, where Cabal stopped at the first;
+  `build-tool-depends`, and mix-in linking (`Latti.MixinLinking`) takes
+  it from there. The libraries a component names that are not available
+  are reported together, where Cabal stopped at the first;
+- `Distribution.Backpack.LinkedComponent`, `MixLink` and `UnifyM`, mix-in
+  linking, with `ModuleScope`, `PreModuleShape`, `ModSubst` and
+  `Distribution.Utils.UnionFind`: `Latti.MixinLinking` links a component
+  in plain steps, its unifier over a union-find held in a value rather
+  than in `ST` references, and its errors are values. The units and
+  shapes it gives are Cabal's: a unit unified with a definite unit reads
+  back as the definite one, as in Cabal's union-find. The problems of a
+  component's includes (a `requires hiding`, a requirement renamed
+  twice or not required, a module not exposed) are reported together,
+  where Cabal stopped at the first module not exposed; a unification
+  that fails is one message, where Cabal gave two; a re-export of a
+  promised unit, which latti never has, is not provided for;
 - `Distribution.Simple` (`defaultMain` and the `UserHooks` interface) and
   `Distribution.Simple.UserHooks`. latti runs no Cabal phase in-library:
   `Distribution.Client.InLibrary` keeps the configure action of a
@@ -1178,7 +1191,7 @@ compiler, `pkg-config` and `strip` found on the PATH, which no package
 declares and which made the export differ between machines (`DESIGN.md`
 §8). No package in latti's closure tests those macros.
 
-**Unchanged:** everything else, including the Backpack modules but for the component graph and the includes, the program
+**Unchanged:** everything else, including the Backpack modules but for the component graph, the includes and mix-in linking, the program
 database, `GHC` (less its three `build*` entry points and its installs),
 and the `Setup.*` flag types of the phases latti runs.
 

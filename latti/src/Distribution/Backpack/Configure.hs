@@ -20,7 +20,6 @@ import Data.Maybe (fromMaybe)
 import Distribution.Backpack
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.Id
-import Distribution.Backpack.LinkedComponent
 import Distribution.Backpack.PreExistingComponent
 import Distribution.Backpack.ReadyComponent
 
@@ -35,7 +34,7 @@ import Distribution.InstalledPackageInfo
 import qualified Distribution.InstalledPackageInfo as Installed
 import Distribution.ModuleName
 import Distribution.Package
-import Distribution.PackageDescription (FlagAssignment, PackageDescription (..), libName)
+import Distribution.PackageDescription (FlagAssignment, PackageDescription (..), componentNameStanza, libName)
 import Distribution.Simple.Compiler
 import Distribution.Simple.Flag
 import Distribution.Simple.LocalBuildInfo
@@ -46,8 +45,8 @@ import Distribution.Types.ComponentInclude
 import Distribution.Types.MungedPackageName
 import Distribution.Utils.LogProgress
 import Latti.ComponentGraph (ComponentGraph, graphComponents, renderComponentGraph)
-import Latti.ComponentIncludes (Included (..), resolveIncludes, extendAvailable, renderIncludeError, renderIncluded)
-import Latti.Logger (Logger)
+import Latti.ComponentIncludes (Included (..), includedName, resolveIncludes, extendAvailable, renderIncludeError, renderIncluded)
+import Latti.MixinLinking (extendLinkedMap, linkComponent, renderLinkError, renderLinked)
 import qualified Latti.Package.Configure as Model (Validation (..))
 import Latti.PackageDescription (ConfiguredPackage)
 import Data.Foldable (toList)
@@ -67,8 +66,7 @@ import Text.PrettyPrint
 ------------------------------------------------------------------------------
 
 configureComponentLocalBuildInfos
-  :: Logger
-  -> ConfiguredPackage -- the package model configured
+  :: ConfiguredPackage -- the package model configured
   -> Bool -- use_external_internal_deps
   -> ComponentGraph -- the requested components ("Latti.ComponentGraph")
   -> Bool -- deterministic
@@ -82,7 +80,6 @@ configureComponentLocalBuildInfos
   -> Compiler
   -> LogProgress ([ComponentLocalBuildInfo], InstalledPackageIndex)
 configureComponentLocalBuildInfos
-  logger
   model
   use_external_internal_deps
   graph
@@ -176,20 +173,19 @@ configureComponentLocalBuildInfos
           | otherwise = error ("uid_lookup: " ++ prettyShow uid)
           where
             uid = unDefUnitId def_uid
-    graph2 <-
-      toLinkedComponents
-        logger
-        (not (null promisedPkgDeps))
-        uid_lookup
-        (package pkg_descr)
-        shape_pkg_map
-        graph1
+    -- Each component linked, with the components linked before it.
+    let link linked cc =
+          addProgressCtx (text "In the stanza" <+> text (componentNameStanza (includedName cc))) $
+            case linkComponent uid_lookup (package pkg_descr) linked cc of
+              Model.Success l -> return (extendLinkedMap l linked, l)
+              Model.Failure errors -> dieProgress (vcat [text (T.unpack l) | e <- toList errors, l <- T.lines (renderLinkError e)])
+    graph2 <- fmap snd (mapAccumM link shape_pkg_map graph1)
 
     infoProgress $
       hang
         (text "Linked component graph:")
         4
-        (vcat (map dispLinkedComponent graph2))
+        (vcat [vcat (map (text . T.unpack) (renderLinked l)) | l <- graph2])
 
     let pid_map =
           Map.fromList $
