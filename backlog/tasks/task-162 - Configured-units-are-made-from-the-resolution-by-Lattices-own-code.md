@@ -4,9 +4,11 @@ title: Configured units are made from the resolution by Lattice's own code
 status: To Do
 assignee: []
 created_date: '2026-12-01T09:30:58Z'
+updated_date: '2026-12-01T15:27:13Z'
 labels:
   - planning
   - project
+milestone: m-7
 dependencies:
   - TASK-158
 priority: medium
@@ -21,7 +23,7 @@ The configured units are made by the inherited `ProjectPlanning`: `elaborateInst
 
 Who benefits: whoever works on planning, who then has one representation of a configured unit, made in one place from the resolution, the configuration and the package models (`DESIGN.md` §8); and every later change to how units are made, which no longer has to go through cabal-install's types.
 
-It is large, and is taken in parts when it is picked up. The component graph, the unit ids and Backpack's linking are tasks of their own (TASK-159, TASK-160, TASK-161), each replacing a piece inside the inherited elaboration; this task uses whichever of them stands and the inherited code for the rest.
+It is large, and is taken in parts when it is picked up. The component graph, the unit ids, and Backpack's includes, linking and instantiation are tasks of their own (TASK-159, TASK-160, TASK-163, TASK-164, TASK-161), each replacing a piece inside the inherited elaboration; this task uses whichever of them stands and the inherited code for the rest.
 
 Depends on TASK-158: the inherited plan's types can go only when nothing past planning reads them.
 <!-- SECTION:DESCRIPTION:END -->
