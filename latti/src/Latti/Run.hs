@@ -79,11 +79,6 @@ import Distribution.Utils.Generic (toUTF8LBS, writeFileAtomic)
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Distribution.Client.HashValue (hashValue, showHashValue, truncateHash)
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectPlanning (TargetAction (..))
-import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedInstallPlan,
-    elabPkgSourceLocation,
- )
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 
@@ -93,8 +88,9 @@ import Latti.ConcretePlan
 import Latti.Logger (Logger)
 import Latti.Orchestration
 import Latti.Process (inherit, runProcess)
+import Latti.Prune (TargetAction (..))
 import Latti.Targets
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit (..), UnitPlan)
 import qualified Latti.Unit as Unit
 
 -- | What the command line asks to run.
@@ -206,7 +202,7 @@ runRun logger ctx opts command = do
 -- | The executable to run when the command line names none: the only one
 -- of the package in the current directory, or else the only one of the
 -- project.
-defaultRunnable :: Set PackageName -> ElaboratedInstallPlan -> IO Runnable
+defaultRunnable :: Set PackageName -> UnitPlan -> IO Runnable
 defaultRunnable named plan = do
     cwd <- getCurrentDirectory
     let exes = projectExecutables named plan
@@ -221,10 +217,10 @@ defaultRunnable named plan = do
     which rs = "which executable? Give one of " ++ intercalate ", " (map renderRunnable rs) ++ ", or another command."
 
     packageDirectory r = case InstallPlan.lookup plan (runnableUnit r) of
-        Just (InstallPlan.Configured elab) -> localDirectory elab
-        Just (InstallPlan.Installed elab) -> localDirectory elab
+        Just (InstallPlan.Configured unit) -> localDirectory unit
+        Just (InstallPlan.Installed unit) -> localDirectory unit
         _ -> Nothing
-    localDirectory elab = case elabPkgSourceLocation elab of
+    localDirectory unit = case unitLocation unit of
         LocalUnpackedPackage dir -> Just dir
         _ -> Nothing
 

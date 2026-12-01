@@ -69,23 +69,15 @@ import Distribution.Client.IndexUtils.IndexState (
     makeTotalIndexState,
  )
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
-import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedConfiguredPackage,
-    ElaboratedInstallPlan,
-    ElaboratedSharedConfig (..),
-    SolvedPackage (..),
-    elabFlagAssignment,
-    elabPackage,
-    elabPkgDescriptionOverride,
-    elabPkgSourceHash,
-    elabPkgSourceLocation,
- )
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (repoName)
 import Distribution.Client.Types.RepoName (RepoName (..))
 
 import Latti.Lock
 import qualified Latti.Package as Model
+import Latti.PackageDescription (ConfiguredPackage (..))
+import Latti.Unit (Unit (..), UnitPlan)
 import Latti.Package.Solver (cabalFlagName)
 import Latti.Namespace (Namespace (..), Namespaces, renderNamespace)
 
@@ -174,20 +166,20 @@ lockSourceHashes lock =
 -- Out of planning
 -------------------------------------------------------------------------------
 
--- | The lock for a plan. Takes the project root, the elaborated plan, the
+-- | The lock for a plan. Takes the project root, the configured target graph, the
 -- namespaces planning reached each package in, the shared configuration
 -- and the index state planning reports. Fails, naming the package, if a
 -- package lacks what its pin needs; that would be a bug in the planner,
 -- not a user error.
 lockFromPlan ::
     FilePath ->
-    ElaboratedInstallPlan ->
+    UnitPlan ->
     Namespaces ->
     ElaboratedSharedConfig ->
     TotalIndexState ->
     Either String Lock
 lockFromPlan root plan namespaces ElaboratedSharedConfig{pkgConfigCompiler, pkgConfigPlatform} totalIndexState = do
-    entries <- traverse entry [elab | InstallPlan.Configured elab <- InstallPlan.toList plan]
+    entries <- traverse entry [unit | InstallPlan.Configured unit <- InstallPlan.toList plan]
     packages <- foldM insert Map.empty entries
     pure
         Lock
@@ -216,55 +208,49 @@ lockFromPlan root plan namespaces ElaboratedSharedConfig{pkgConfigCompiler, pkgC
                         ++ " and "
                         ++ showFlagAssignment (lpFlags lp)
 
-    entry :: ElaboratedConfiguredPackage -> Either String (PackageIdentifier, LockedPackage)
-    entry elab = do
-        src <- lockedSource root elab
+    entry :: Unit -> Either String (PackageIdentifier, LockedPackage)
+    entry unit = do
+        src <- lockedSource root unit
         pure
-            ( packageId elab
-            , LockedPackage src (automaticFlags elab) (Map.findWithDefault (Set.singleton MainPlan) (packageId elab) namespaces)
+            ( packageId unit
+            , LockedPackage src (automaticFlags unit) (Map.findWithDefault (Set.singleton MainPlan) (packageId unit) namespaces)
             )
 
-lockedSource :: FilePath -> ElaboratedConfiguredPackage -> Either String LockedSource
-lockedSource root elab = case elabPkgSourceLocation elab of
+lockedSource :: FilePath -> Unit -> Either String LockedSource
+lockedSource root unit = case unitLocation unit of
     LocalUnpackedPackage dir -> Right (SourcePath (projectRelative root dir))
     RepoTarballPackage repo _ -> do
         checkRepo repo
-        cabalText <- maybe (missing "its .cabal file from the index") Right (elabPkgDescriptionOverride elab)
-        sourceHash <- maybe (missing "its tarball hash") Right (elabPkgSourceHash elab)
+        cabalText <- maybe (missing "its .cabal file from the index") Right (unitCabalFile unit)
+        sourceHash <- maybe (missing "its tarball hash") Right (unitSourceHash unit)
         tarballHash <-
             maybe (missing "a SHA-256 tarball hash") Right $
                 either (const Nothing) sha256FromBytes (Base16.decode (B8.pack (showHashValue sourceHash)))
         Right . SourceHackage $
             HackagePin
-                { hpRevision = revisionOf elab
+                { hpRevision = unitRevision unit
                 , hpCabalHash = sha256 (LBS.toStrict cabalText)
                 , hpTarballHash = tarballHash
                 }
   where
-    missing what = Left ("cannot lock " ++ prettyShow (packageId elab) ++ ": the plan lacks " ++ what)
+    missing what = Left ("cannot lock " ++ prettyShow (packageId unit) ++ ": the plan lacks " ++ what)
     checkRepo repo
         | repoName repo == hackageRepoName = Right ()
-        | otherwise = Left ("cannot lock " ++ prettyShow (packageId elab) ++ ": unknown repository " ++ unRepoName (repoName repo))
-
--- | The metadata revision of a planned package's @.cabal@ file, from the
--- @x-revision@ field Hackage adds to a revised file, as the package model
--- reads it. A file without it is revision 0.
-revisionOf :: ElaboratedConfiguredPackage -> Int
-revisionOf = Model.packageRevision . solvedModel . elabPackage
+        | otherwise = Left ("cannot lock " ++ prettyShow (packageId unit) ++ ": unknown repository " ++ unRepoName (repoName repo))
 
 -- | The flags the solver chose: the assignment restricted to the flags the
 -- package declares automatic. Manual flags are not the resolution's choice.
-automaticFlags :: ElaboratedConfiguredPackage -> FlagAssignment
-automaticFlags elab =
+automaticFlags :: Unit -> FlagAssignment
+automaticFlags unit =
     mkFlagAssignment
         [ (name, value)
-        | (name, value) <- unFlagAssignment (elabFlagAssignment elab)
+        | (name, value) <- unFlagAssignment (unitFlags unit)
         , name `elem` automatic
         ]
   where
     automatic =
         [ cabalFlagName (Model.flagName f)
-        | f <- Model.packageFlags (solvedModel (elabPackage elab))
+        | f <- Model.packageFlags (configuredPackage (unitModel unit))
         , not (Model.flagManual f)
         ]
 

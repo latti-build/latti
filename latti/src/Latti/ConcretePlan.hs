@@ -12,9 +12,9 @@
 -- programs, the package dbs, what @pkg-config@ says and the installed
 -- packages. The 'DistDirLayout' is where the project configuration puts
 -- the build products: its root and its build directory, @.latti@.
--- 'concretise' joins the three once, after the planner's plan is pruned
--- to the targets: every node becomes its unit ("Latti.Unit.Planned"),
--- with its directory and the layout inside it, its own package db and
+-- 'concretise' joins the three once, after the configured target graph
+-- is pruned to the targets ("Latti.Prune"): every unit gets
+-- its directory and the layout inside it, its own package db and
 -- the stack of its dependencies' dbs, its source directory and the paths
 -- of the build tools it depends on, as a 'ConcreteUnit'. The dry run,
 -- the build and @plan.json@ read the concrete plan, the environment, and
@@ -56,7 +56,7 @@ import Distribution.Pretty (prettyShow)
 import Distribution.Client.DistDirLayout
 import Distribution.Client.InstallPlan (GenericInstallPlan, GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectPlanning.Types (ElaboratedInstallPlan, ElaboratedSharedConfig (..))
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (HasConfiguredId (..))
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.ReadyPackage (GenericReadyPackage)
@@ -77,9 +77,8 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Latti.Logger (Logger, quieter)
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit (..), UnitPlan)
 import qualified Latti.Unit as Unit
-import Latti.Unit.Planned (plannedUnit)
 import Distribution.Version (Version, mkVersion, orLaterVersion)
 
 import qualified Data.Map as Map
@@ -257,22 +256,15 @@ instance IsNode ConcreteUnit where
     nodeNeighbors = nodeNeighbors . unitConfigured
 
 -- | The units of a plan, each with the layout and the environment
--- attached. The graph is the planner's; its nodes become units.
-concretise :: DistDirLayout -> BuildEnvironment -> ElaboratedInstallPlan -> ConcreteInstallPlan
-concretise layout env plan =
+-- attached.
+concretise :: DistDirLayout -> BuildEnvironment -> UnitPlan -> ConcreteInstallPlan
+concretise layout env units =
     InstallPlan.new $
         Graph.fromDistinctList
             [ concretePlanPackage node
             | node <- InstallPlan.toList units
             ]
   where
-    units :: GenericInstallPlan InstalledPackageInfo Unit
-    units = InstallPlan.new (Graph.fromDistinctList (map planned (InstallPlan.toList plan)))
-
-    planned (PreExisting ipkg) = PreExisting ipkg
-    planned (Configured elab) = Configured (plannedUnit elab)
-    planned (Installed elab) = Installed (plannedUnit elab)
-
     concretePlanPackage (PreExisting ipkg) = PreExisting ipkg
     concretePlanPackage (Configured unit) = Configured (concreteUnit layout env units unit)
     concretePlanPackage (Installed unit) = Installed (concreteUnit layout env units unit)

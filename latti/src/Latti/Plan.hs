@@ -24,14 +24,15 @@ import Latti.Export.Json (encodeGraph)
 import Latti.Export.Ninja (writeNinjaExport)
 import Latti.Logger (Logger, logInfo)
 import Latti.Orchestration
+import Latti.Prune (TargetAction (..), pruneToTargets)
 import Latti.Targets
+import Latti.Unit (Targets (..), Unit (..), UnitPlan, setTargets)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectPlanning (TargetAction (..), pruneInstallPlanToTargets)
-import Distribution.Client.ProjectPlanning.Types
 import qualified Distribution.Client.Utils.Json as J
 import Distribution.Package (UnitId, installedUnitId)
+import Distribution.Types.ComponentName (ComponentName)
 import Distribution.Simple.Utils (die', writeFileAtomic)
 import qualified Distribution.Utils.Graph as Graph
 
@@ -54,17 +55,17 @@ data PlanFormat
 runPlan :: Logger -> BaseContext -> Options -> PlanFormat -> Maybe FilePath -> IO ()
 runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
     -- The lock is read and never written.
-    (elaboratedPlan, env) <- planProject logger ctx opts{optDryRun = True}
+    (unitPlan, env) <- planProject logger ctx opts{optDryRun = True}
 
     -- What the targets name, and the test runs of the test suites among
     -- them.
     let named = namedPackages ctx
     TargetSelection{selectedTargets = buildTargets, selectionNotes} <-
-        either (die' . unlines) pure (selectBuildTargets named elaboratedPlan optTargets)
+        either (die' . unlines) pure (selectBuildTargets named unitPlan optTargets)
     traverse_ (logInfo logger) selectionNotes
     TargetSelection{selectedTargets = testTargets} <-
-        either (die' . unlines) pure (selectTestTargets named elaboratedPlan optTargets)
-    let pruned = withTestTargets testTargets (pruneInstallPlanToTargets TargetActionBuild buildTargets elaboratedPlan)
+        either (die' . unlines) pure (selectTestTargets named unitPlan optTargets)
+    let pruned = withTestTargets testTargets (pruneToTargets TargetActionBuild buildTargets unitPlan)
         plan = concretise ctxDistDirLayout env pruned
     builds <- either die' return (analysePlan env ctxBuildSettings plan)
 
@@ -94,15 +95,15 @@ runPlan logger ctx@BaseContext{..} opts@Options{optTargets} format output = do
 
 -- | The plan with these test targets set on its units: the pruning gave
 -- them as build targets, which builds the suites; this adds their runs.
-withTestTargets :: Map.Map UnitId [ComponentTarget] -> ElaboratedInstallPlan -> ElaboratedInstallPlan
+withTestTargets :: Map.Map UnitId [ComponentName] -> UnitPlan -> UnitPlan
 withTestTargets tests plan =
     InstallPlan.new $
         Graph.fromDistinctList (map setTests (InstallPlan.toList plan))
   where
     setTests node = case node of
-        InstallPlan.Configured elab -> InstallPlan.Configured (set elab)
-        InstallPlan.Installed elab -> InstallPlan.Installed (set elab)
+        InstallPlan.Configured unit -> InstallPlan.Configured (set unit)
+        InstallPlan.Installed unit -> InstallPlan.Installed (set unit)
         InstallPlan.PreExisting ipi -> InstallPlan.PreExisting ipi
-    set elab = case Map.lookup (installedUnitId elab) tests of
-        Just targets -> onTargets (\t -> t{targetsTest = targets}) elab
-        Nothing -> elab
+    set unit = case Map.lookup (installedUnitId unit) tests of
+        Just names -> setTargets (unitTargets unit){testTargets = names} unit
+        Nothing -> unit

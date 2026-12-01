@@ -5,10 +5,13 @@
 -- 'plannedUnit' reads the unit off a finished one. This is where
 -- planning ends: nothing past it holds the planner's node.
 module Latti.Unit.Planned (
-    plannedUnit,
+    plannedUnits,
 ) where
 
 import qualified Data.Set as Set
+
+import qualified Distribution.Client.InstallPlan as InstallPlan
+import qualified Distribution.Utils.Graph as Graph
 
 import Distribution.Backpack.ModuleShape (ModuleShape (..))
 import Distribution.Client.ProjectPlanning.Types
@@ -17,11 +20,20 @@ import qualified Distribution.PackageDescription as PD
 import Distribution.Types.UnqualComponentName (mkUnqualComponentName)
 import Distribution.Utils.Graph (nodeNeighbors)
 
-import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), TestSettings (..), Unit (..))
+import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), TestSettings (..), Unit (..), UnitPlan)
 import qualified Latti.Unit as Unit
 import Latti.Unit.Model (componentsWith, packagePath, text)
 import qualified Latti.Package as Model
 import Latti.PackageDescription (Configured (..), ConfiguredPackage (..), cabalSpecVersion, renderPackagePath, requiredPrograms)
+
+-- | The configured target graph of the planner's plan: every node its
+-- unit, with the same edges.
+plannedUnits :: ElaboratedInstallPlan -> UnitPlan
+plannedUnits plan = InstallPlan.new (Graph.fromDistinctList (map planned (InstallPlan.toList plan)))
+  where
+    planned (InstallPlan.PreExisting ipi) = InstallPlan.PreExisting ipi
+    planned (InstallPlan.Configured elab) = InstallPlan.Configured (plannedUnit elab)
+    planned (InstallPlan.Installed elab) = InstallPlan.Installed (plannedUnit elab)
 
 -- | The unit of a plan node.
 plannedUnit :: ElaboratedConfiguredPackage -> Unit
@@ -72,6 +84,9 @@ plannedUnit elab =
         , unitRequiredPrograms = requiredPrograms (elabEnabledSpec elab) (cfgConfigured cfg)
         , unitDescription = elabPkgDescription elab
         , unitAvailable = elabEnabledSpec elab
+        , unitStanzasRequested = elabStanzasRequested elab
+        , unitStanzasAvailable = elabStanzasAvailable elab
+        , unitCanonical = elabIsCanonical elab
         , unitThroughSetup = case elabSetupScriptStyle elab of
             SetupCustomExplicitDeps -> True
             SetupNonCustomInternalLib -> False
@@ -132,6 +147,7 @@ plannedUnit elab =
                     { partLibraries = pkgLibDependencies pkg
                     , partTools = pkgExeDependencies pkg
                     , partStanzas = elabStanzasEnabled elab
+                    , partSelfLibrary = pkgDependsOnSelfLib pkg
                     }
 
     -- latti's target syntax names whole components only

@@ -19,7 +19,6 @@ module Distribution.Client.ProjectPlanning.Types (
     ElaboratedConfiguredPackage (..),
     UnitTargets (..),
     noTargets,
-    onTargets,
     showElaboratedInstallPlan,
 
     -- * Flattened views of a plan node
@@ -399,13 +398,6 @@ noTargets =
         , targetsStanzasEnabled = mempty
         }
 
-
--- | Apply a function to the targets layer of a node.
-onTargets ::
-    (UnitTargets -> UnitTargets) ->
-    ElaboratedConfiguredPackage ->
-    ElaboratedConfiguredPackage
-onTargets f elab = elab{elabTargets = f (elabTargets elab)}
 
 -- Flattened views of the layers, for the many readers that want one field
 -- of a node without caring which layer it comes from.

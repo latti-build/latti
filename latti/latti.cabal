@@ -78,6 +78,7 @@ library
         Latti.Process
         Latti.ProjectFile
         Latti.Provider
+        Latti.Prune
         Latti.Relax
         Latti.ResponseFile
         Latti.Root

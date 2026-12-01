@@ -2,7 +2,7 @@
 
 -- | Command-line targets for @latti build@, @latti test@, @latti plan@ and
 -- @latti run@: their syntax, and their resolution against the workspace
--- packages of an elaborated plan.
+-- packages of the configured target graph ("Latti.Unit").
 --
 -- The workspace packages are those given by path and those listed by name
 -- in @packages:@ (@hackage:NAME@). Both are targets (@DESIGN.md@ §4); a
@@ -51,9 +51,12 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 
 import Distribution.Package (
+    PackageId,
     PackageName,
     UnitId,
+    installedUnitId,
     newSimpleUnitId,
+    packageId,
     packageName,
  )
 import Distribution.Parsec (eitherParsec)
@@ -69,24 +72,12 @@ import Distribution.Types.UnqualComponentName (
  )
 
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectPlanning (
-    AvailableTarget (..),
-    AvailableTargetStatus (..),
-    ComponentTarget (..),
-    SubComponentTarget (..),
-    availableTargets,
- )
-import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedComponent (..),
-    ElaboratedInstallPlan,
-    ElaboratedPackageOrComponent (..),
-    elabLibDependencies,
-    elabLocalToProject,
-    elabPkgOrComp,
- )
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
+import Distribution.Solver.Types.OptionalStanza (OptionalStanza (..), optStanzaLookup, optStanzaSetMember)
 
 import Latti.Component (renderComponent)
+import Latti.Unit (Scope (..), Unit (..), UnitPlan)
+import Latti.Unit.Model (packageComponents)
 
 ------------------------------------------------------------------------------
 -- Syntax
@@ -143,7 +134,94 @@ renderTarget (TargetComponent pn c) = renderComponent pn c
 ------------------------------------------------------------------------------
 -- What the plan offers
 
-type Avail = AvailableTarget (UnitId, ComponentName)
+-- | A component of a package of the plan that a target could name, in
+-- one unit, whether or not that unit can build it.
+data Avail = Avail
+    { availPackageId :: PackageId
+    , availComponentName :: ComponentName
+    , availStatus :: Status
+    , availWorkspace :: Bool
+    -- ^ Its package is a workspace package given by path.
+    }
+
+-- | Whether a unit can build a component, and if not, why not.
+data Status
+    = -- | A test suite or a benchmark the configuration disables.
+      DisabledByUser
+    | -- | A test suite or a benchmark whose dependencies the resolution
+      -- did not find.
+      DisabledBySolver
+    | -- | @buildable: False@ in this configuration.
+      NotBuildable
+    | -- | A test suite or a benchmark, or a component other than a
+      -- library or an executable of a package built whole, of a package
+      -- that is not a workspace package.
+      NotLocal
+    | -- | The unit builds it.
+      Buildable (UnitId, ComponentName)
+
+-- | Every component of every package of the plan, by package and name,
+-- with each unit that is it or holds it.
+--
+-- A unit that is one component knows its package's other components by
+-- name only: they stand in, once each, for the components the plan has
+-- no unit of, which it cannot build. A unit that is an instantiation of
+-- an indefinite one offers nothing: a target names the indefinite unit.
+availableTargets :: UnitPlan -> Map (PackageId, ComponentName) [Avail]
+availableTargets plan =
+    Map.union
+        (Map.fromListWith (++) [((availPackageId a, availComponentName a), [a]) | (False, a) <- offered])
+        (Map.fromList [((availPackageId a, availComponentName a), [a]) | (True, a) <- offered])
+  where
+    offered = concatMap offers (InstallPlan.toList plan)
+
+    offers node = case node of
+        InstallPlan.PreExisting ipi ->
+            [(False, Avail (packageId ipi) (CLibName LMainLibName) (Buildable (installedUnitId ipi, CLibName LMainLibName)) False)]
+        InstallPlan.Configured unit -> ofUnit unit
+        InstallPlan.Installed unit -> ofUnit unit
+
+    -- Each with whether it only stands in for another unit's.
+    ofUnit unit =
+        [ (standIn, Avail (packageId unit) cname status (unitWorkspace unit))
+        | unitCanonical unit
+        , (cname, buildable) <- packageComponents (unitModel unit)
+        , let standIn = case unitScope unit of
+                OneComponent own -> own /= cname
+                WholePackage _ -> False
+              status = statusOf unit cname buildable
+        , case status of
+            Buildable _ -> not standIn
+            _ -> True
+        ]
+
+    statusOf unit cname buildable = case stanzaOf cname of
+        Nothing
+            | not buildable -> NotBuildable
+            | otherwise -> Buildable (unitId unit, cname)
+        Just stanza
+            | not (inUnit unit cname) -> NotLocal
+            | otherwise -> case (optStanzaLookup stanza (unitStanzasRequested unit), optStanzaSetMember stanza (unitStanzasAvailable unit)) of
+                (Just False, _) -> DisabledByUser
+                (Nothing, False) -> DisabledBySolver
+                _ | not buildable -> NotBuildable
+                (Just True, True) -> Buildable (unitId unit, cname)
+                (Nothing, True) -> Buildable (unitId unit, cname)
+                (Just True, False) -> error ("availableTargets: requested and not available: " ++ prettyShow cname)
+
+    -- A workspace package offers every component; another, the one its
+    -- unit is, or the library and executables of a package built whole.
+    inUnit unit cname =
+        unitWorkspace unit || case unitScope unit of
+            OneComponent own -> own == cname
+            WholePackage _ -> case cname of
+                CLibName LMainLibName -> True
+                CExeName _ -> True
+                _ -> False
+
+    stanzaOf CTestName{} = Just TestStanzas
+    stanzaOf CBenchName{} = Just BenchStanzas
+    stanzaOf _ = Nothing
 
 -- | One component of a workspace package, with every instance of it in the
 -- plan (normally exactly one).
@@ -162,9 +240,9 @@ data PlanIndex = PlanIndex
     }
 
 -- | Index the plan with 'availableTargets'. Which packages were given by
--- path the planner decides ('elabLocalToProject'), not this module; the
+-- path the planner decides ('unitWorkspace'), not this module; the
 -- packages named in @packages:@ are passed in.
-indexPlan :: Set PackageName -> ElaboratedInstallPlan -> PlanIndex
+indexPlan :: Set PackageName -> UnitPlan -> PlanIndex
 indexPlan named plan =
     PlanIndex
         { localComponents =
@@ -175,10 +253,10 @@ indexPlan named plan =
         , nonLocalPackages = allNames `Set.difference` projectNames
         }
   where
-    elabs =
-        [elab | InstallPlan.Configured elab <- InstallPlan.toList plan]
-            ++ [elab | InstallPlan.Installed elab <- InstallPlan.toList plan]
-    localNames = Set.fromList [packageName elab | elab <- elabs, elabLocalToProject elab]
+    units =
+        [unit | InstallPlan.Configured unit <- InstallPlan.toList plan]
+            ++ [unit | InstallPlan.Installed unit <- InstallPlan.toList plan]
+    localNames = Set.fromList [packageName unit | unit <- units, unitWorkspace unit]
     allNames = Set.fromList (map packageName (InstallPlan.toList plan))
     projectNames = localNames `Set.union` (named `Set.intersection` allNames)
 
@@ -188,11 +266,11 @@ indexPlan named plan =
             Map.toList $
                 Map.fromListWith
                     (flip (++))
-                    [ ((packageName (availableTargetPackageId a), availableTargetComponentName a), [a])
+                    [ ((packageName (availPackageId a), availComponentName a), [a])
                     | as' <- Map.elems (availableTargets plan)
                     , a <- as'
-                    , availableTargetLocalToProject a
-                        || packageName (availableTargetPackageId a) `Set.member` named
+                    , availWorkspace a
+                        || packageName (availPackageId a) `Set.member` named
                     ]
         ]
 
@@ -260,10 +338,10 @@ resolveTarget idx target = case target of
 ------------------------------------------------------------------------------
 -- Selection: components to plan roots
 
--- | The roots to pass to 'pruneInstallPlanToTargets', and notes about
+-- | The roots to pass to 'Latti.Prune.pruneToTargets', and notes about
 -- components that were skipped or ignored on the way.
 data TargetSelection = TargetSelection
-    { selectedTargets :: Map UnitId [ComponentTarget]
+    { selectedTargets :: Map UnitId [ComponentName]
     , selectionNotes :: [String]
     }
 
@@ -273,7 +351,7 @@ data TargetSelection = TargetSelection
 -- Every target must select at least one buildable component, and the
 -- selection is never empty: either would mean there is nothing to build,
 -- which is an error.
-selectBuildTargets :: Set PackageName -> ElaboratedInstallPlan -> [Target] -> Either [String] TargetSelection
+selectBuildTargets :: Set PackageName -> UnitPlan -> [Target] -> Either [String] TargetSelection
 selectBuildTargets named plan targets = do
     groups <- resolveAll idx targets
     picked <- traverseCollect (\(t, rs) -> (,) t <$> pickAll (const True) rs) groups
@@ -289,7 +367,7 @@ selectBuildTargets named plan targets = do
 -- With no targets, every test suite of every workspace package. Explicitly
 -- named components that are not test suites are dropped with a note. The
 -- selection may be empty; the caller reports that.
-selectTestTargets :: Set PackageName -> ElaboratedInstallPlan -> [Target] -> Either [String] TargetSelection
+selectTestTargets :: Set PackageName -> UnitPlan -> [Target] -> Either [String] TargetSelection
 selectTestTargets named plan targets = do
     groups <- resolveAll (indexPlan named plan) targets
     let resolved = concatMap snd groups
@@ -325,7 +403,7 @@ mkSelection picked =
             Map.map nub $
                 Map.fromListWith
                     (flip (++))
-                    [ (uid, [ComponentTarget cname WholeComponent])
+                    [ (uid, [cname])
                     | (ks, _) <- picked
                     , (uid, cname) <- ks
                     ]
@@ -348,7 +426,7 @@ pickAll wanted resolved =
         <$> traverseCollect pick (filter (wanted . snd) resolved)
   where
     pick (origin, c@Component{componentInstances}) =
-        case ([k | AvailableTarget{availableTargetStatus = TargetBuildable k _} <- componentInstances], origin) of
+        case ([k | Avail{availStatus = Buildable k} <- componentInstances], origin) of
             (ks@(_ : _), _) -> Right (ks, Nothing)
             ([], Explicit) -> Left [render c ++ " cannot be built: " ++ reason c ++ "."]
             ([], Implied)
@@ -357,31 +435,31 @@ pickAll wanted resolved =
 
     render c = renderComponent (componentPackage c) (componentName c)
 
-    statuses c = [availableTargetStatus a | a <- componentInstances c]
+    statuses c = [availStatus a | a <- componentInstances c]
 
     isMissingStanza c = case statuses c of
-        TargetDisabledByUser : _ -> True
-        TargetDisabledBySolver : _ -> True
+        DisabledByUser : _ -> True
+        DisabledBySolver : _ -> True
         _ -> False
 
     reason c = case statuses c of
         [] -> "it is not in the plan"
         status : _ -> case status of
-            TargetDisabledByUser ->
+            DisabledByUser ->
                 "it is not in the plan because the "
                     ++ stanza c
                     ++ " of '"
                     ++ prettyShow (componentPackage c)
                     ++ "' are disabled in the project configuration"
-            TargetDisabledBySolver ->
+            DisabledBySolver ->
                 "it is not in the plan because the solver could not satisfy the dependencies of the "
                     ++ stanza c
                     ++ " of '"
                     ++ prettyShow (componentPackage c)
                     ++ "'"
-            TargetNotBuildable -> "it is marked 'buildable: False' in this configuration"
-            TargetNotLocal -> "it does not belong to a local package"
-            TargetBuildable{} -> "it is buildable" -- not reached: buildable instances are picked above
+            NotBuildable -> "it is marked 'buildable: False' in this configuration"
+            NotLocal -> "it does not belong to a local package"
+            Buildable{} -> "it is buildable" -- not reached: buildable instances are picked above
 
     stanza c = case componentName c of
         CBenchName _ -> "benchmarks"
@@ -404,7 +482,7 @@ renderRunnable r = renderComponent (runnablePackage r) (runnableComponent r)
 
 -- | The buildable executables of the workspace packages, the components a bare
 -- name on @latti run@'s command line can mean.
-projectExecutables :: Set PackageName -> ElaboratedInstallPlan -> [Runnable]
+projectExecutables :: Set PackageName -> UnitPlan -> [Runnable]
 projectExecutables named plan =
     [ r
     | cs <- Map.elems (localComponents (indexPlan named plan))
@@ -419,7 +497,7 @@ projectExecutables named plan =
 buildableRunnables :: Component -> [Runnable]
 buildableRunnables c =
     [ Runnable (componentPackage c) cname uid
-    | AvailableTarget{availableTargetStatus = TargetBuildable (uid, cname) _} <- componentInstances c
+    | Avail{availStatus = Buildable (uid, cname)} <- componentInstances c
     ]
 
 -- | Read the first word of @latti run@'s command as a target (DESIGN.md
@@ -427,7 +505,7 @@ buildableRunnables c =
 -- no executable has that name: 'Nothing', so the caller looks for a
 -- command. A word with a colon is a target, and must name exactly one
 -- executable or test suite that can be built.
-resolveRunnable :: Set PackageName -> ElaboratedInstallPlan -> String -> Either String (Maybe Runnable)
+resolveRunnable :: Set PackageName -> UnitPlan -> String -> Either String (Maybe Runnable)
 resolveRunnable named plan word
     | ':' `notElem` word =
         case [r | r <- projectExecutables named plan, fmap prettyShow (componentNameString (runnableComponent r)) == Just word] of
@@ -470,7 +548,7 @@ runnableSelection r = mkSelection [([(runnableUnit r, runnableComponent r)], [])
 -- workspace package, and the libraries the test suites and benchmarks
 -- depend on, since the environment exposes them, but not the test suites
 -- and benchmarks themselves. Unlike 'selectBuildTargets' it may be empty.
-selectEnvironmentTargets :: Set PackageName -> ElaboratedInstallPlan -> Either [String] TargetSelection
+selectEnvironmentTargets :: Set PackageName -> UnitPlan -> Either [String] TargetSelection
 selectEnvironmentTargets named plan = do
     groups <- resolveAll (indexPlan named plan) []
     let resolved = concatMap snd groups
@@ -479,8 +557,8 @@ selectEnvironmentTargets named plan = do
     let dependencies =
             [ (uid, cname)
             | (testUid, _) <- testOnly
-            , Just (InstallPlan.Configured elab) <- [InstallPlan.lookup plan testUid]
-            , dep <- elabLibDependencies elab
+            , Just (InstallPlan.Configured unit) <- [InstallPlan.lookup plan testUid]
+            , dep <- unitLibraries unit
             , let uid = newSimpleUnitId (confInstId dep)
             , Just node <- [InstallPlan.lookup plan uid]
             , cname <- InstallPlan.foldPlanPackage (const []) libraryComponent node
@@ -491,6 +569,6 @@ selectEnvironmentTargets named plan = do
     inEnvironment CExeName{} = True
     inEnvironment _ = False
 
-    libraryComponent elab = case elabPkgOrComp elab of
-        ElabComponent comp -> maybe [] pure (compComponentName comp)
-        ElabPackage _ -> [CLibName LMainLibName]
+    libraryComponent unit = case unitScope unit of
+        OneComponent cname -> [cname]
+        WholePackage _ -> [CLibName LMainLibName]

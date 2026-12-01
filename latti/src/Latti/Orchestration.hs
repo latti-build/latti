@@ -12,12 +12,12 @@
 -- 0. Read @latti.lock@, if there is one. With a lock, planning builds the
 --    plan from it instead of solving ("Latti.LockedPlan").
 -- 1. Plan the whole project with 'rebuildInstallPlan', independently of the
---    targets. This also writes @plan.json@ (cabal-install does it there too,
+--    targets: the configured target graph ("Latti.Unit"). This also writes @plan.json@ (cabal-install does it there too,
 --    not after the build). Then make the lock from the plan and compare it
 --    with the one read: write it if it changed, or with @--locked@, stop.
 -- 2. Resolve the targets against the workspace packages of the plan
 --    ("Latti.Targets").
--- 3. Prune the plan to them with 'pruneInstallPlanToTargets', and analyse
+-- 3. Prune the plan to them ("Latti.Prune"), and analyse
 --    it into unit records ("Latti.Analysis") and its action graph
 --    ("Latti.Export"), the one @latti plan@ exports, with the sources of
 --    every unit in place first.
@@ -86,6 +86,7 @@ import Distribution.Types.Flag (
     diffFlagAssignment,
     showFlagAssignment,
  )
+import Distribution.Types.ComponentName (ComponentName)
 import Distribution.Types.PackageVersionConstraint (PackageVersionConstraint (..))
 import Latti.Logger (FinishedReport (..), LockOutcome (..), LockReport (..), Logger, Message (..), PlanReport (..), PlanUnit (..), logDebug, logInfo, (<&))
 
@@ -104,16 +105,8 @@ import Distribution.Client.ProjectConfig.Types (
     ProjectConfig (..),
     ProjectConfigBuildOnly (..),
  )
-import Distribution.Client.ProjectPlanning (
-    ComponentTarget,
-    TargetAction (..),
-    pruneInstallPlanToTargets,
-    rebuildInstallPlan,
- )
-import Distribution.Client.ProjectPlanning.Types (
-    ElaboratedInstallPlan,
-    ElaboratedSharedConfig (..),
- )
+import Distribution.Client.ProjectPlanning (rebuildInstallPlan)
+import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.PackageLocation
     ( PackageLocation )
 import Distribution.Client.Types.PackageSpecifier
@@ -126,8 +119,9 @@ import Distribution.Solver.Types.SourcePackage
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import qualified Latti.Lock as L
 import Latti.Locking
+import Latti.Prune (TargetAction (..), pruneToTargets)
 import Latti.Targets
-import Latti.Unit (Unit)
+import Latti.Unit (Unit, UnitPlan)
 import qualified Latti.Unit as Unit
 
 ------------------------------------------------------------------------------
@@ -207,19 +201,19 @@ data Options = Options
 -- run. 'Lock' stops after phase 1.
 runCommand :: Logger -> BaseContext -> Command -> Options -> IO ()
 runCommand logger ctx command opts@Options{optDryRun, optVerbose, optTargets, optConsole} = do
-    (elaboratedPlan, env) <- planProject logger ctx opts
+    (unitPlan, env) <- planProject logger ctx opts
     unless (command == Lock) $ do
         -- Phase 2: select what the targets ask for.
         let (select, action) = case command of
                 Test -> (selectTestTargets, TargetActionTest)
                 _ -> (selectBuildTargets, TargetActionBuild)
         TargetSelection{selectedTargets, selectionNotes} <-
-            either (die' . unlines) pure (select (namedPackages ctx) elaboratedPlan optTargets)
+            either (die' . unlines) pure (select (namedPackages ctx) unitPlan optTargets)
         traverse_ (logInfo logger) selectionNotes
         if Map.null selectedTargets
             then -- Only 'Test' can get here; 'selectBuildTargets' never selects nothing.
                 logInfo logger "No test suites to run."
-            else () <$ buildSelected logger ctx optConsole optDryRun optVerbose True action selectedTargets elaboratedPlan env
+            else () <$ buildSelected logger ctx optConsole optDryRun optVerbose True action selectedTargets unitPlan env
 
 -- | The packages @packages:@ lists by name. They are workspace packages
 -- (DESIGN.md §4), as the ones at a path are.
@@ -230,7 +224,7 @@ namedPackages BaseContext{ctxProjectConfig} =
 -- | Phases 0 and 1: read the lock, plan the whole project independently of
 -- any target, bring the lock up to date and write @plan.json@. Returns the
 -- plan and the environment it is to be built in.
-planProject :: Logger -> BaseContext -> Options -> IO (ElaboratedInstallPlan, BuildEnvironment)
+planProject :: Logger -> BaseContext -> Options -> IO (UnitPlan, BuildEnvironment)
 planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     -- Phase 0: read the lock, if there is one. It replaces solving; with
     -- --locked, nothing else may.
@@ -246,7 +240,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
 
     -- Phase 1: plan the whole project, independently of the targets, and
     -- bring the lock up to date with the plan.
-    (elaboratedPlan, namespaces, elaboratedShared, env, totalIndexState) <-
+    (unitPlan, namespaces, elaboratedShared, env, totalIndexState) <-
         rebuildInstallPlan
             logger
             ctxDistDirLayout
@@ -255,7 +249,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             lockUse
     planned <-
         either die' pure $
-            lockFromPlan root elaboratedPlan namespaces elaboratedShared totalIndexState
+            lockFromPlan root unitPlan namespaces elaboratedShared totalIndexState
     -- With a lock, planning read the index at the lock's index state, which
     -- need not be the timestamp of an entry: then the plan's state is the
     -- last entry before it. Both name the same index, and the lock keeps
@@ -272,8 +266,8 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     writePlanExternalRepresentation
         (distProjectCacheFile ctxDistDirLayout "plan.json")
         elaboratedShared
-        (concretise ctxDistDirLayout env elaboratedPlan)
-    pure (elaboratedPlan, env)
+        (concretise ctxDistDirLayout env unitPlan)
+    pure (unitPlan, env)
 
 -- | Phases 3 to 5 for the units a selection names: prune the plan to them,
 -- find what is out of date, report the plan, build, and say how it went.
@@ -288,14 +282,14 @@ buildSelected ::
     Bool ->
     Bool ->
     TargetAction ->
-    Map UnitId [ComponentTarget] ->
-    ElaboratedInstallPlan ->
+    Map UnitId [ComponentName] ->
+    UnitPlan ->
     BuildEnvironment ->
     IO ConcreteInstallPlan
-buildSelected logger ctx@BaseContext{..} console optDryRun optVerbose reportUpToDate action selectedTargets elaboratedPlan env = do
+buildSelected logger ctx@BaseContext{..} console optDryRun optVerbose reportUpToDate action selectedTargets unitPlan env = do
     -- The plan so far is pure: what to build. From here on it is concrete:
     -- where things are, in this project and on this machine.
-    let prunedPlan = concretise ctxDistDirLayout env (pruneInstallPlanToTargets action selectedTargets elaboratedPlan)
+    let prunedPlan = concretise ctxDistDirLayout env (pruneToTargets action selectedTargets unitPlan)
 
     logDebug logger (InstallPlan.showInstallPlan prunedPlan)
 

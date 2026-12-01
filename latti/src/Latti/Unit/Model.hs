@@ -12,6 +12,7 @@
 -- @Cabal-syntax@ classifies its name as.
 module Latti.Unit.Model (
     componentsWith,
+    packageComponents,
     searchDirs,
     packagePath,
     text,
@@ -40,6 +41,22 @@ import Latti.Path (Rooted (..), relPath)
 import Latti.Root (Root (..))
 import Latti.Unit (Build (..), Profile (..), Scope (..))
 import qualified Latti.Unit as Unit
+
+-- | Every component of the package, by name, with whether it is
+-- buildable in this configuration: libraries first, then executables,
+-- test suites and benchmarks, each kind in the order of the file.
+packageComponents :: ConfiguredPackage -> [(C.ComponentName, Bool)]
+packageComponents cp =
+    concat
+        [ [(C.CLibName C.LMainLibName, isBuildable c) | Just c <- [configuredLibrary cp]]
+        , [(C.CLibName (C.LSubLibName (unqualified n)), isBuildable c) | (n, c) <- configuredSublibraries cp]
+        , [(C.CExeName (unqualified n), isBuildable c) | (n, c) <- configuredExecutables cp]
+        , [(C.CTestName (unqualified n), isBuildable c) | (n, c) <- configuredTestSuites cp]
+        , [(C.CBenchName (unqualified n), isBuildable c) | (n, c) <- configuredBenchmarks cp]
+        ]
+  where
+    isBuildable :: Configured a -> Bool
+    isBuildable = buildable . componentBuildFields . configuredComponent
 
 -- | The components of a unit of this scope, from its package configured.
 -- Each component's build fields are first joined with the search
