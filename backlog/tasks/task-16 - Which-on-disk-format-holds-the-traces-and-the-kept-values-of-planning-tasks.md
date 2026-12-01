@@ -4,10 +4,9 @@ title: Which on-disk format holds the traces and the kept values of planning tas
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:12:30Z'
+updated_date: '2026-12-01T14:34:13Z'
 labels:
   - engine
-milestone: m-5
 dependencies: []
 type: spike
 ordinal: 65000
@@ -21,6 +20,8 @@ ordinal: 65000
 What is blocked: a trace database that the builds of several projects write at the same time (`DESIGN.md` §9, §11), which a file written whole by each run does not allow, and the place where the kept values of planning tasks end up. It cannot be answered without measuring, because what the database must store and how fast it must be follow from the traces of a real build: one per module once workspace components compile per module (TASK-15), and the planning values once they are kept (TASK-54). A measurement taken before those exist undercounts both.
 
 Two-way: the database is a cache, and its format can change with a version bump.
+
+The measurement is taken with the command TASK-166 adds, where it exists.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

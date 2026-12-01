@@ -4,7 +4,7 @@ title: A version that cannot build on a declared platform is rejected at lock ti
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:03Z'
-updated_date: '2026-11-30T14:12:48Z'
+updated_date: '2026-12-01T14:33:22Z'
 labels:
   - solver
 milestone: m-6
@@ -39,6 +39,7 @@ Depends on TASK-29: buildability on each declared platform is a constraint of th
 - [ ] #5 Fixtures pin both errors
 - [ ] #6 The error of a version that cannot build on a declared platform says that `platforms:` in the project file narrows the declared platforms, and `latti lock` writes no lock
 - [ ] #7 A component of a workspace package that is `buildable: False` on a declared platform is skipped there: the project locks, and what the component depends on is not required for that platform
+- [ ] #8 With the default platforms, `latti lock` is run on this repository and on the `hls` harness project (`harness/README.md`), and the outcome of each (a lock, or the package and platform that stop it) is in `DESIGN.md` §5's evidence with the index state
 <!-- AC:END -->
 
 ## Definition of Done

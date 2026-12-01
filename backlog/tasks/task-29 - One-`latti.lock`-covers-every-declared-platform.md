@@ -4,7 +4,7 @@ title: One `latti.lock` covers every declared platform
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T14:12:35Z'
+updated_date: '2026-12-01T14:33:22Z'
 labels:
   - solver
 milestone: m-6
@@ -38,7 +38,7 @@ Depends on TASK-155: the declared platforms are those of the project file's `pla
 - [ ] #2 The lock holds the packages that any declared platform needs: written on Linux for this repository, it has the entries the Windows plan adds (`temporary`, `zlib-clib`)
 - [ ] #3 A project that declares `platforms: x86_64-linux aarch64-linux` gets a lock with no entry that only another platform needs
 - [ ] #4 A lock whose `platforms:` header is not the declared platforms does not fit: `latti lock` solves around it, holding the locked versions, and writes the header anew, and `latti lock --locked` fails and names both sets
-- [ ] #5 On Windows, `latti lock --locked` succeeds on this repository with the lock committed from Linux: the plan comes from the lock without solving, and the lock would not change. CI runs it
+- [ ] #5 On Windows and on macOS, `latti lock --locked` succeeds on this repository with the lock committed from Linux: the plan comes from the lock without solving, and the lock would not change. CI runs it on both
 <!-- AC:END -->
 
 ## Definition of Done

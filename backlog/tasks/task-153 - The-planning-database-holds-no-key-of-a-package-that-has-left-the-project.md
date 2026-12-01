@@ -4,9 +4,11 @@ title: The planning database holds no key of a package that has left the project
 status: To Do
 assignee: []
 created_date: '2026-11-30T13:39:05Z'
+updated_date: '2026-12-01T14:32:13Z'
 labels:
   - planning
   - engine
+milestone: m-7
 dependencies: []
 type: enhancement
 ordinal: 123500

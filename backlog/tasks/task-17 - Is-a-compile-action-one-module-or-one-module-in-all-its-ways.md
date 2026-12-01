@@ -4,10 +4,9 @@ title: Is a compile action one module, or one module in all its ways?
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:12:30Z'
+updated_date: '2026-12-01T14:32:14Z'
 labels:
   - engine
-milestone: m-5
 dependencies:
   - TASK-15
 type: spike

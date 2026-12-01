@@ -4,11 +4,12 @@ title: '`latti-projects` passes on Windows'
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:12:25Z'
+updated_date: '2026-12-01T14:32:14Z'
 labels:
   - windows-export
   - windows
   - repo-ci
+milestone: m-5
 dependencies: []
 type: chore
 ordinal: 134000

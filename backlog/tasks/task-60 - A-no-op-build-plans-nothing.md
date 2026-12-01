@@ -4,10 +4,11 @@ title: A no-op build plans nothing
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:11:40Z'
+updated_date: '2026-12-01T14:34:11Z'
 labels:
   - planning
   - engine
+milestone: m-7
 dependencies:
   - TASK-59
 priority: medium
@@ -23,6 +24,8 @@ With every stage a planning task, a no-op run still has to hand the engine its a
 The form matters. A graph kept with `String` paths is not it: decoding one costs a fifth to a third of planning it. The kept graph is in the engine's `Path` form with the command digests, so that reading it converts nothing and digests nothing; on a no-op run that also takes away the rendering of each command to digest it and the conversion of the analysis's graph for the engine.
 
 The kept graph's keys follow the engine's `Path` as it is. If the engine's keys become rooted (TASK-49), the kept form is rewritten with them: the kept graph is a cache whose format can change, so that is a preference of order and not a prerequisite.
+
+The measurement is taken with the command TASK-166 adds, where it exists.
 
 Depends on TASK-59: the kept graph stands while the inputs the analyses name stand.
 <!-- SECTION:DESCRIPTION:END -->

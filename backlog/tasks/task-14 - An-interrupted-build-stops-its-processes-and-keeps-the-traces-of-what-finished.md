@@ -4,10 +4,9 @@ title: An interrupted build stops its processes and keeps the traces of what fin
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:11:53Z'
+updated_date: '2026-12-01T14:32:14Z'
 labels:
   - engine
-milestone: m-5
 dependencies: []
 type: enhancement
 ordinal: 103000

@@ -4,7 +4,7 @@ title: The build and the Ninja export take the analysis's graph as it is
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:05Z'
-updated_date: '2026-11-30T09:12:45Z'
+updated_date: '2026-12-01T14:34:12Z'
 labels:
   - graph-constructor
   - no-op
@@ -22,6 +22,8 @@ The graph is made once and its paths are converted four times. A unit's analysis
 It is also a cost of every run: making the engine's graph was a twelfth of the allocation of a no-op `latti build`, and resolving rooted paths to `String`s a twelfth to a fifteenth (`latti/README.md`, "Is it the design?": this repository, index state 2026-11-09T09:46:15Z). Those numbers predate the configured unit (TASK-53) and are retaken first.
 
 The constructor already lets its consumer say what a rooted path is to it, each artifact's made once (`Latti.Analysis.Graph.runAnalysis`). So one analysis can give the build the engine's `Path` and the Ninja export the rooted path, with no `FilePath` between. The engine's keys stay absolute here; rooted keys are TASK-49.
+
+The measurement is taken with the command TASK-166 adds, where it exists.
 
 Depends on TASK-48: `rootIn` cannot go while a component's steps name their paths as `FilePath`s for `componentNodes` to root.
 <!-- SECTION:DESCRIPTION:END -->

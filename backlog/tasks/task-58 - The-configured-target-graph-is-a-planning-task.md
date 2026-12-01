@@ -4,10 +4,11 @@ title: The configured target graph is a planning task
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-01T12:07:46Z'
+updated_date: '2026-12-01T14:32:13Z'
 labels:
   - planning
   - project
+milestone: m-7
 dependencies:
   - TASK-57
   - TASK-158

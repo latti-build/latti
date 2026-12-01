@@ -4,7 +4,7 @@ title: Each file stamped once a run
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:12:45Z'
+updated_date: '2026-12-01T14:34:11Z'
 labels:
   - no-op
   - engine
@@ -21,6 +21,8 @@ ordinal: 138000
 Those numbers predate the configured unit (TASK-53) and the graph of `OsPath`s. The baseline is retaken first, with the same commands, and recorded with the index state it was measured at.
 
 A file an action has just written is another matter: the stamp taken before the write is not the file's (`fileDigestAfterWrite`).
+
+The measurement is taken with the command TASK-166 adds, where it exists.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

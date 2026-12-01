@@ -4,10 +4,12 @@ title: CI runs `latti-projects` on Linux
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:08Z'
-updated_date: '2026-11-30T09:12:26Z'
+updated_date: '2026-12-01T14:32:15Z'
 labels:
   - repo-ci
+milestone: m-5
 dependencies: []
+priority: high
 type: chore
 ordinal: 133500
 ---
