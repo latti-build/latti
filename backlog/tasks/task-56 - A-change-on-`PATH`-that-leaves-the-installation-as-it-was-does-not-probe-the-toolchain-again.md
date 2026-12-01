@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:11:38Z'
+updated_date: '2026-12-01T11:42:17Z'
 labels:
   - planning
   - toolchain
@@ -24,7 +24,7 @@ The toolchain's probe (the compiler's properties, every known program's version,
 
 `DESIGN.md` §8 rejects a memo beside the engine for that reason, and §11 has the probe be an input of planning, digested by the installation's fingerprint: a trace names the input that changed, and a probe that finds the same installation stops its dependents.
 
-The other registers (the target platform, the flags) become inputs with the stage that reads them (TASK-57, TASK-58).
+Resolution reads the toolchain as a register (`Latti.Resolution`: the target platform, the compiler and the installed packages), which planning gives its session after probing, outside the engine, and which is digested in its serialised form. The probe as an input is what that register is then read from. The configuration register is resolution's too; the registers the configured graph reads come with it (TASK-58).
 
 Depends on TASK-55: `latti` keeps a planning session between runs, and has the oracle to which this adds a change of compiler.
 <!-- SECTION:DESCRIPTION:END -->

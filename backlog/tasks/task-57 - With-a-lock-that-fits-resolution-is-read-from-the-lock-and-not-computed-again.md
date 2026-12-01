@@ -1,10 +1,10 @@
 ---
 id: TASK-57
 title: With a lock that fits, resolution is read from the lock and not computed again
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-01T09:19:52Z'
+updated_date: '2026-12-01T11:53:29Z'
 labels:
   - planning
   - solver
@@ -29,20 +29,20 @@ Depends on TASK-55: `latti` keeps a planning session between runs, and has the o
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With a lock that fits, resolution is a planning task whose value is what the lock records, and a no-op run computes no task of it
-- [ ] #2 The lock, and the compiler, the target platform and the flag assignment, are inputs of planning
-- [ ] #3 The lock is written from the task's value by the command, not by the task
-- [ ] #4 The oracle in `latti-projects` edits `latti.lock`, and the plan brought up to date equals the plan made with no traces
-- [ ] #5 With no lock, or with one that does not fit, the plan and the lock written are what they were
-- [ ] #6 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
+- [x] #1 With a lock that fits, resolution is a planning task whose value is what the lock records, and a no-op run computes no task of it
+- [x] #2 The lock, and the compiler, the target platform and the flag assignment, are inputs of planning
+- [x] #3 The lock is written from the task's value by the command, not by the task
+- [x] #4 The oracle in `latti-projects` edits `latti.lock`, and the plan brought up to date equals the plan made with no traces
+- [x] #5 With no lock, or with one that does not fit, the plan and the lock written are what they were
+- [x] #6 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 `cabal build all` and `cabal test all` pass
-- [ ] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
-- [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
-- [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
+- [x] #1 `cabal build all` and `cabal test all` pass
+- [x] #2 `cabal run latti-projects` passes, when the change touches `latti/` or `latti-engine/`
+- [x] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
+- [x] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -57,3 +57,23 @@ Depends on TASK-55: `latti` keeps a planning session between runs, and has the o
 7. Tests: the latti suite for the stage (a second session computes nothing; an edit to the lock, to a constraint or to the compiler computes the resolution again). In `latti-projects`, the oracle edits `latti.lock` and compares with the plan made from nothing.
 8. READMEs (`latti`, `latti/test/projects`); `cabal build all`, `cabal test all`, `latti-projects`, `bootstrap/export-diff.sh OLD NEW`, `mise run bootstrap-check`.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Verification, against TASK-158's latti (OLD):
+- cabal build all, no warnings; cabal test all: 17 suites pass, the new one `resolution` among them (a fitting lock's value; a resumed session computes nothing and reads no pinned release; the lock, a constraint, the compiler and the index stamp each compute it again; a pin the index disagrees with is the value).
+- bootstrap/export-diff.sh OLD NEW: no difference in the exports of 10 projects.
+- Locks written from no lock: the 7 written are byte-identical; custom-no-setup and relax write none with either, with the same output.
+- With a lock, 15 invocations (build, test, run, plan, lock --locked), each run twice: the same output and exit code, but for the debug line that says which planning tasks computed, which now covers resolution. The second run computes no planning task.
+- cabal run latti-projects: all 9 projects ok, with the new step that edits with-split's latti.lock to another compiler.
+- sh bootstrap/check.sh: the fixpoint holds after the export is rewritten (the module lists gain Latti.Resolution and ProjectPlanning.SolverParams). mise run bootstrap-check cannot run in the sandbox (mise cannot write its state); the script it runs was run directly.
+
+Decisions within the plan: the registers are given to the one session through a slot planning fills after probing (Latti.Planning.setRegisters), since the first stage decides them; a pinned release's digest is the lock's index state and the index files' stamp, so latti update computes the resolution again; the configuration register is digested in its Show form, the toolchain register in its Binary form. The session is kept once resolution is done, so a run that fails between the stages keeps nothing of the first stage.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+With a lock, whether it fits is a kept planning task (Latti.Resolution.Resolved) in the same session as the workspace stage: one key space for both stages (FirstStage wraps the workspace keys; the engine gains mapKeys and mapDefinition), one session opened where the workspace is read and kept once resolution is done (Latti.Planning.Planning). Its inputs are latti.lock (read through the session by the command too, so both see the same bytes), the releases the lock pins (an input per version, read through a per-version reader of the index by version, digested by index state and index stamp), and two registers: the toolchain (platform, compiler, installed packages) and the configuration (solver settings, stanzas, packages by name). Its value is the lock's resolution when it fits, or the misfits and pin mismatches; the command builds the plan from it with planFromResolution and still writes the lock itself. solverParams moved to ProjectPlanning.SolverParams so the task can use it. A no-op run computes no planning task; it still reads the pinned releases to make the plan, which is made every run until the configured graph is a task (TASK-58). Exports, locks and output are unchanged but for the debug line on planning tasks.
+<!-- SECTION:FINAL_SUMMARY:END -->
