@@ -408,10 +408,10 @@ shown :: Message -> Bool
 shown = not . null . styledLines
 
 lineLogger :: (Message -> String) -> Handle -> IO Logger
-lineLogger shown h = do
+lineLogger format h = do
     lock <- newMVar ()
     pure $ LogAction $ \msg -> withMVar lock $ \() -> do
-        hPutStr h (shown msg ++ "\n")
+        hPutStr h (format msg ++ "\n")
         hFlush h
 
 -- | Drops everything.

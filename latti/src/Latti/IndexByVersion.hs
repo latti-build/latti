@@ -79,9 +79,7 @@ import Distribution.Client.IndexUtils.IndexState (RepoIndexState (..), TotalInde
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp), epochTimeToTimestamp, timestampToEpochTime)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (Repo (..), repoName)
-import Distribution.Client.Types.SourcePackageDb (SourcePackageDb (..))
 import Distribution.Simple.Utils (writeFileAtomic)
-import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.Types.PackageId (PackageIdentifier (..))
 import Distribution.Types.PackageName (unPackageName)
