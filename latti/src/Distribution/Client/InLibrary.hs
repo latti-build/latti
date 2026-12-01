@@ -2,7 +2,7 @@
 {-# LANGUAGE PatternSynonyms #-}
 
 -- | What of Cabal's in-library build the export asks for, on the
--- 'LocalBuildInfo' that "Latti.Provider" projects from the plan node:
+-- 'LocalBuildInfo' that "Latti.Provider" projects from the unit:
 -- a Configure unit's configure action, which runs the package's
 -- @configure@ script and merges the @.buildinfo@ it writes (DESIGN.md
 -- §3), and the unit's targets in build order. There is no configure

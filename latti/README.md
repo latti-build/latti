@@ -270,7 +270,7 @@ differences are deliberate:
   are rebuilt per project, cargo's model, until the §9 store exists.
 - **Setup methods.** Simple and Configure packages run in-library, and
   in-library there is no configure step: the `LocalBuildInfo` the build
-  phases consume is a projection of the plan node (`Latti.Provider`,
+  phases consume is a projection of the configured unit (`Latti.Provider`,
   `DESIGN.md` §8). A Configure unit adds one action in front of its build,
   which runs the package's `configure` script with Cabal's
   `runConfigureScript`, reads the `.buildinfo` it writes with the package
@@ -353,9 +353,9 @@ cabal-install.
   index-state rule, the tarball check, and PubGrub (`pubgrub` and
   `pubgrub-cabal`, from Hackage) as the solver. The index is verified
   with hackage-security (§5).
-- The plan is pure. The elaborated plan and its nodes hold what to build
-  for one compiler and platform and nothing about the machine; the unit
-  hash is a function of the node alone. The build environment (configured
+- The plan is pure. Its units hold what to build for one compiler and
+  platform and nothing about the machine; a unit's id is a function of
+  the plan alone. The build environment (configured
   programs, install-dir templates, package dbs, scratch directory, what
   `pkg-config` said) is a separate value that is never locked. The
   project's build directory is project configuration, consumed when the
@@ -364,7 +364,7 @@ cabal-install.
   directory, which root the graph's paths and hold the traces. This is cargo's `Unit`/`CompilationFiles` split and the static
   target graph of §8.
 - Providers and no configure step (§8): a unit's `LocalBuildInfo` is
-  projected from its plan node and the build environment by
+  projected from its unit and the build environment by
   `Latti.Provider`; nothing is read from a package db at build time and
   nothing is persisted between runs. Not carried over from cabal-install:
   the per-project installed package index kept in a shared variable, the
@@ -472,14 +472,14 @@ cabal-install.
   `latti update` stores `pubgrub-cabal`'s reduction of
   `cabal-parsing-description`'s reading, in a library of its own,
   `latti:cabal-reduce` (§7, TASK-104). The lock and the plan name
-  `Cabal-syntax`'s types. The planner's node is cabal-install's
-  `ElaboratedConfiguredPackage`, which nothing after planning reads:
-  where planning ends, each node of the planner's plan becomes its
-  configured unit (`Latti.Unit`, made by `Latti.Unit.Planned`), and
-  target selection, the pruning to targets (`Latti.Prune`), the lock,
-  the concrete plan, the providers, the analysis, the exports, the
-  build and `plan.json` read the unit. The planner makes the node until
-  the units are made by Lattice's own code (`TASK-162`). A component's
+  `Cabal-syntax`'s types. The configured units (`Latti.Unit`) are
+  Lattice's own, made from the resolved plan by `Latti.Unit.Make` (see
+  [The configured units](#the-configured-units)), and target selection,
+  the pruning to targets (`Latti.Prune`), the lock, the concrete plan,
+  the providers, the analysis, the exports, the build and `plan.json`
+  read them. The resolved plan they are made from is cabal-install's
+  `SolverInstallPlan`, built from the resolution (`Latti.LockedPlan`)
+  until it is Lattice's own (`TASK-168`). A component's
   modules, sources and options are data in the unit, from the package
   model, and the analysis reads them: the inventory of its sources, its
   generated files, its preprocessors' invocations and its GHC commands
@@ -802,7 +802,7 @@ cabal-install.
   make the plan, which is made every run from the resolution. Solving,
   with no lock or around one that does not fit, is in IO and reads the
   whole index (`TASK-138`). Everything after resolution is
-  `ProjectPlanning` and `Latti.Analysis`, in IO: no key, no trace, and
+  `Latti.Unit.Make` and `Latti.Analysis`, in IO: no key, no trace, and
   reads the engine does not see. So a no-op build takes most of a second,
   most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
   packages, index state 2026-11-09T09:46:15Z), a no-op build of one
@@ -812,15 +812,15 @@ cabal-install.
   2.6 GB. A third of the time is in the garbage collector, and a
   larger allocation area makes it slower. By allocation, for every
   workspace component, three-fifths is making the action graph, a tenth
-  resolving and elaborating the plan (a fortieth reading the pinned
+  resolving and making the units (a fortieth reading the pinned
   `.cabal` files into the package model), and a quarter the dry run,
   the engine's graph and its traces. No part of the action graph
   stands out: the generated files, the inventory of the sources,
   Cabal's `LocalBuildInfo` for each unit and resolving rooted paths to
   `String`s are each a twelfth to a fifteenth of the run. Replaced
   stage by stage, as Lattice's own code for a stage is written as
-  planning tasks: the configured target graph in place of
-  `ProjectPlanning`'s, a unit's analysis over the listings of its source
+  planning tasks: the configured target graph, a unit's analysis over
+  the listings of its source
   directories, and the build graph kept in the engine's form
   (the `planning` tasks).
 - **An action's trace is keyed by its first output** (§9, §11), not by
@@ -855,12 +855,13 @@ cabal-install.
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
 cabal-install is 90 modules and about 45,000 lines. latti keeps 35 of them
 under their cabal-install module names, plus one split out of
-`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 36 modules, about 12,500
+`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 36 modules, about 9,000
 lines. They are not kept diffable against upstream ("Is it the design?"): the
-planner's node type and its elaboration are restructured, and the plan is
-split from the build environment, see [The plan node](#the-plan-node).
-latti adds about 18,800 lines of its own: the 49 `Latti.*` modules of the
-library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
+planner's node type and its elaboration are replaced by Lattice's
+configured units, and the plan is split from the build environment, see
+[The configured units](#the-configured-units). latti adds about 28,000
+lines of its own: the 67 `Latti.*` modules of the library, about 21,900
+lines, `latti:cabal-reduce`, `app/` and `test/`.
 
 **Removed:**
 
@@ -931,7 +932,7 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 |---|---|
 | `ProjectConfig` | the project file and the workspace packages are read by planning tasks in the engine (`Latti.Workspace`; `DESIGN.md` §8), in planning's session, which starts from what the last run kept (`Latti.Planning`), and `readWorkspace` turns what they found into configuration and source packages, in place of `readProjectConfig`, `findProjectPackages` and `fetchAndReadSourcePackages`; local and by-name packages only; `defaultProjectConfig` replaces the global config file. A workspace package's `.cabal` file is read into the package model (`Latti.Package.Read`), whose errors are the error and whose unknown-field warning is the only warning; no `GenericPackageDescription` is made of it |
 | `ProjectConfig.Types` | fields for removed features dropped |
-| `ProjectPlanning`, `ProjectPlanning.Types` | the plan node is built from layers, with no knot-tying, by one function per phase, and holds nothing about the build environment (see [The plan node](#the-plan-node)); `ElaboratedSharedConfig` is the compiler and platform only; the Setup flag builders are in `ProjectBuilding.SetupFlags`; `rebuildProjectConfig` reads the project file directly (no conditionals, no compiler needed); planning-failure reports, `repl`, the haddock and configure target actions removed. A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over a `GenericPackageDescription`, which no plan node carries: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, the components' build information and the unit hash's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase asks planning's resolution task whether the lock fits (`Latti.Resolution`) and builds the plan from its resolution (`Latti.LockedPlan`), with the versions the lock pins alone (`Latti.IndexByVersion`), solves around the lock when it does not fit, or solves when there is none, reading the whole index only to solve; elaboration takes the source hashes from the lock and looks up only the rest; `solverParams` (`ProjectPlanning.SolverParams`), in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
+| `ProjectPlanning`, `ProjectPlanning.Types` | what remains of cabal-install's planner: `rebuildProjectConfig`, which reads the project file directly (no conditionals, no compiler needed), and `rebuildInstallPlan`, which probes the toolchain, resolves, has `Latti.Unit.Make` make the configured units and builds the environment. The elaboration (`elaborateInstallPlan`, `ElaboratedConfiguredPackage`, `ElaboratedInstallPlan`) is gone, replaced by `Latti.Unit.Make` and `Latti.Unit.Profile`; `ProjectPlanning.Types` keeps `ElaboratedSharedConfig`, the compiler and platform only, and the Setup policy's `SetupScriptStyle`. The Setup flag builders are in `ProjectBuilding.SetupFlags`; planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase asks planning's resolution task whether the lock fits (`Latti.Resolution`) and builds the plan from its resolution (`Latti.LockedPlan`), with the versions the lock pins alone (`Latti.IndexByVersion`), solves around the lock when it does not fit, or solves when there is none, reading the whole index only to solve; the source hashes come from the lock, and only the rest are looked up; `solverParams` (`ProjectPlanning.SolverParams`), in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
 | `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
 | `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps between runs, as planning tasks with traces, the project file and the workspace `.cabal` files as read, and the toolchain's probe (`Latti.Planning`, `Latti.Toolchain`); the index (with a lock, the pinned versions) and the plan are read and computed every run, until the rest of planning is tasks ("Is it the design?") |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | the engine runs the export's edges (`Latti.Build`). `ProjectBuilding`, `PackageFileMonitor` and `SourceFiles` are **removed**, and with them `Client.SrcDist` and `Simple.SrcDist`, the repl phase and the running installed package index that `ProjectBuilding` keeps in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration); the unpacking is `Latti.Build.unpackSources`, the build's outcomes (`ProjectBuilding.Types`, `Types.BuildResults`) are `Latti.Build`'s, and a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `ProjectPlanOutput` keeps `plan.json` only; `UnpackedPackage` keeps `unitProgramDb` (the environment's programs with the unit's build tools at the paths the plan gives them; nothing searched but a `build-tools` entry the plan does not build) and the Setup executable's options (`SetupScriptOptions`, its compile options, command line and environment), which the export reads, and runs nothing. Both run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; neither imports `DistDirLayout`: a unit's build and source directories are fields of the concrete unit, and `plan.json`'s path is passed in |
@@ -959,7 +960,7 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `Latti.PackageDescription` | the package model (`latti-package`, `DESIGN.md` §2) configured for one flag assignment, platform and compiler, every component of every kind, and rendered as the `PackageDescription` `finalizePD` makes of the same file, for resolution, the lock and the check of a plan (`configuredDescription`), which read a package configured; and a Configure package's `.buildinfo`, read by the model and rendered as the `HookedBuildInfo` Cabal's merge takes, for `InLibrary.configureAction`. The one place besides its check, `description-differential`, that turns the model into `Cabal-syntax`'s description. The planner configures every package of the plan through it and reads a component's `pkgconfig-depends` from the configured package |
 | `Latti.Namespace` | the namespaces of a plan (`DESIGN.md` §5): the main plan, and each distinct set of setup dependencies or of build tools; the one place the solver and the lock reader compute a package's namespaces, and their spelling in the lock's `for:` |
 | `Latti.Component` | a component in the target syntax, for `Latti.Targets` and for every message that names one |
-| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, its own package db and the stack of its dependency closure's dbs (`DESIGN.md` §9), build and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The plan node](#the-plan-node)) |
+| `Latti.ConcretePlan` | the build environment and the concrete plan: the pure plan with every unit's install directories, its own package db and the stack of its dependency closure's dbs (`DESIGN.md` §9), build and source directories and build-tool paths attached after pruning, from the environment and the project's `DistDirLayout` (see [The configured units](#the-configured-units)) |
 | `Latti.Directories` | latti's cache root and the directories under it |
 | `Latti.ComponentGraph` | a package's component graph, from its configured model (`DESIGN.md` §2): the buildable components requested, each with the components of its package it depends on through `build-tool-depends` and `build-depends`, in the order Cabal's `mkComponentsGraph` gave (checked against it over the Hackage index); the components that need a library, which a whole-package unit records; and a cycle, as an error |
 | `Latti.ComponentIncludes` | what a component includes before mix-in linking, from its configured model (`DESIGN.md` §2, §8): the libraries its `mixins` name, each with its renaming, then the other libraries of its `build-depends` with every module under its own name (for a `cabal-version` below 1.8, the main library of every other package), and the executables of its `build-tool-depends` the plan holds; every library named that is not available, as errors |
@@ -967,7 +968,9 @@ library, about 15,200 lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `Latti.Instantiation` | instantiation of Backpack units (`DESIGN.md` §8): an instantiation substituted into a unit or a module, an unfilled requirement as a value, and the instances a set of units reaches, each component's under what fills its holes, by unit id. The planner adds the instances to its plan from it, and `Latti.ComponentBuildInfo` makes the units of a package's components |
 | `Latti.ComponentBuildInfo` | the build information of a unit's components (`DESIGN.md` §8), the `ComponentLocalBuildInfo`s of its `LocalBuildInfo`: each component's id (made from the unit's for a whole-package unit), its includes and its linking, from the registration records of the unit's dependencies; the units the components make, each instance and each indefinite library type-checked alone; and the installed packages they reach, all of which must be in the unit's dependency closure. The units are in the order Cabal's Backpack configure gave, by unit id then dependencies first |
 | `Latti.UnitId` | a unit's id (`DESIGN.md` §8), in place of cabal-install's `PackageHash`: one form on every platform, `<package id>[-<component>]-<16 hex digits>`, where cabal-install has three (the full SHA-256 on Linux, a cut name and 40 hex digits on Windows, a vowel-less name and 8 hex digits on macOS); the hash is over cabal-install's inputs, rendered as it rendered them, but for `pkgconfig-depends`, hashed by name without the system library's version, and the Haddock options and package databases, which latti never sets and which are not inputs |
-| `Latti.Unit` | the configured unit (`DESIGN.md` §8), Lattice's own: `Unit` is its identity (unit id, component id, package, one component or the package whole, flags, Backpack links), its source, how its phases run, the options its profile gives it, its edges, what one invocation asks of it, what the analysis reads of its package (build type, `cabal-version`, revision, data files, executables, the programs it needs on the search path) and its components. A `Component` is what the package model has of it, configured and joined: its kind (a library's modules, a program's main file, or a test suite or benchmark Lattice does not build), its source directories, language and extensions, the options of each tool and its C and other sources, as data, each path rooted at the package's sources (`Latti.Root`) or, for a directory of the system, nowhere. Everything after planning reads it. `Latti.Unit.Model` makes the components from the configured model, joining the search directories the profile adds and whatever its caller joins; `Latti.Unit.Planned` reads a unit off a node of the planner's plan, which is the last the node is read |
+| `Latti.Unit` | the configured unit (`DESIGN.md` §8), Lattice's own: `Unit` is its identity (unit id, component id, package, one component or the package whole, flags, Backpack links), its source, how its phases run, the options its profile gives it, its edges, what one invocation asks of it, what the analysis reads of its package (build type, `cabal-version`, revision, data files, executables, the programs it needs on the search path) and its components. A `Component` is what the package model has of it, configured and joined: its kind (a library's modules, a program's main file, or a test suite or benchmark Lattice does not build), its source directories, language and extensions, the options of each tool and its C and other sources, as data, each path rooted at the package's sources (`Latti.Root`) or, for a directory of the system, nowhere. Everything after planning reads it. `Latti.Unit.Model` makes the components from the configured model, joining the search directories the profile adds and whatever its caller joins |
+| `Latti.Unit.Make` | the configured target graph made from the resolved plan, in place of cabal-install's elaboration (see [The configured units](#the-configured-units)): each package's model configured for its flags, its components ordered (`Latti.ComponentGraph`), and a unit per component, with its includes, its id and its linking, or one for the package whole; then the units of Backpack instances (`Latti.Instantiation`). A package is configured by the package model (`Latti.PackageDescription`), not by `finalizePD` over a `GenericPackageDescription`: the build type, the `cabal-version`, whether there are test suites or benchmarks and a component's `pkgconfig-depends` come from the configured model, and the component graph, the components' build information and the unit id's program arguments read the description rendered from it, which equals `finalizePD`'s there, so the unit ids are cabal-install's; a package the model cannot configure (a `main-is` outside the package) is a planning error, where `finalizePD` accepts it. The haddock options cabal-install's node carries are not read: latti has no `haddock` |
+| `Latti.Unit.Profile` | the project configuration applied to a package (`DESIGN.md` §12): its option layers merged, the library ways closed over the packages that depend on it, the build options adjusted to the compiler, with their warnings, and the programs' arguments, as the unit's `Profile`; cabal-install's `configurePackage`, `lookupPerPkgOption` and the `needs*Lib` functions |
 | `Latti.Analysis` | the other half of a unit's analysis (`DESIGN.md` §8): `UnitBuild`, what building the unit consists of, as data: where its sources come from, whether its phases run in-library or through a Setup executable, and what the configure, build, register and test phases are given, each a function of the plan, the environment and the build settings. `analysePlan` makes one per unit before the dry run; the plan report prints its steps under `-v` and in `--message-format json`; the export reads it. A pure function, the package db paths a Setup executable is given being absolute already; a Hooks package whose setup closure lacks Cabal is refused here, so by a dry run too, not by the Setup compile |
 | `Latti.Action` | the actions of a component's build as data (`DESIGN.md` §8): a closed sum type, `Step`, one constructor per kind of the vocabulary that a component yields (autogen, preprocess, compile, the `.mix` copy, compile extra source, archive, combine objects, link, rename; stripping is a field of the link and archive steps, not a step), each holding its invocation as data and its inputs and outputs as paths, with no closure anywhere. A GHC action holds its command (`Latti.Cmd`) and, as fields, what the command line does not say: its outputs, its interface dumps, a C source's dependency file, whether it reads the source tree; a workspace component's module graph is a step, `Depend`; `Step` takes its path type as a parameter, and `actionOutputs` lists the outputs (the export wires the inputs). `Preprocess` is one action per source with its `Invocation` (`Latti.Invocation`: the configured program, its arguments, the response-file ones apart), `CopyFile` the hs-boot beside it; a preprocess action's optional outputs, `c2hs`'s C file, are removed before it runs and written empty if the preprocessor did not write them |
 | `Latti.Analysis.Sources` | the inventory of a component's sources: the planning queries of `DESIGN.md` §8 resolved before the actions are made and recorded as fields, from the component as the unit holds it (its kind, main file, modules, source directories and install-includes) and the unit's data files. Where its modules are looked for; the main file, as found or as the preprocessor will write it; per module and main file, the preprocessable source if there is one, its preprocessor, whether an `.hs-boot` sits beside it, and whether `hsc2hs` will write a C file for it (the source has a `#def`, which is hsc2hs's own test). A test suite or a benchmark of a kind Lattice does not build is refused here. The one place the in-library build reads the source tree before building, and it looks for modules and main files in source directories only: cabal-install also searches the build and autogen directories, so a plan depended on whether a build had run. An `install-includes` header is also looked for under the component's build directory, where a configure script run during the analysis may have written it. A tarball's shipped `dist/` of preprocessed sources stays in the unpacked tree, as one more source directory, where cabal-install moves it into the build directory (`DESIGN.md` §8) |
@@ -1077,8 +1080,9 @@ plan.
 - `Distribution.Simple.Haddock` and `Distribution.Simple.Bench`, with the
   haddock and bench phases of the builder and their flag filters and flag
   builders in `SetupCompat` and `ProjectPlanning`. latti has no `haddock`
-  or `bench` command. The haddock and benchmark *settings* stay in the plan
-  node because they are hash inputs;
+  or `bench` command. The haddock and benchmark settings of the
+  configuration are not read, but for `documentation: True`, which
+  compiles with `-haddock`;
 - the repl entry points left in `Distribution.Simple.Build` and
   `Distribution.Simple.GHC`, and `InLibrary.repl`; with the build driver
   (below) the repl branches of the compile, extra-source and link code
@@ -1304,40 +1308,47 @@ The moved code leaves out its unused functions (`copyFileChanged`,
 Windows branches of the moved code were checked by reading, not by a
 Windows build.
 
-## The plan node
+## The configured units
 
-cabal-install's `ElaboratedConfiguredPackage` is one record of about ninety
-fields, built with seven of them set to `error` thunks, then updated at
-each later phase; its component id is a hash of the half-built record,
-which works only because the hash never reads the fields that are still
-bottoms. The planner's node of the same name in latti is instead
-assembled from layers, each computed once from the ones before it and
-never changed afterwards:
+cabal-install's planner node, `ElaboratedConfiguredPackage`, is one
+record of about ninety fields, built with seven of them set to `error`
+thunks and updated at each later phase; its component id is a hash of
+the half-built record, which works only because the hash never reads the
+fields that are still bottoms. latti makes its own configured unit
+(`Latti.Unit`) instead, in `Latti.Unit.Make`, from layers, each computed
+once from the ones before it and never changed afterwards:
 
 | layer | holds | computed by |
 |---|---|---|
-| `SolvedPackage` | what the solver decided: id, package model, source and its hash, flags, available stanzas | `solvedPackage` |
-| `PackageConfiguration` | the project configuration applied to it: the package model configured for its flags, platform and compiler, the description `finalizePD` would make rendered from that once, build options, programs, Setup policy, haddock and test settings | `configureModel`, `configurePackage` |
-| `ElaboratedPackageOrComponent` | the dependencies, per component or for the whole package | `elaborateComponent`, `elaborateWholePackage` |
-| identity | component and unit id, module shape, Backpack instantiation | the same, after mix-in linking; `instantiateInstallPlan` adds the instantiated units (`Latti.Instantiation`) |
-| `UnitTargets` | the optional stanzas a whole-package unit is configured with, as the configuration asks; what one invocation asks is the unit's, set by `Latti.Prune` | `elaborateWholePackage` |
+| the resolution's | the package's source and its hash, its model, its flags, its available stanzas and what each component depends on | `Latti.LockedPlan`, as cabal-install's `SolverPackage` (`TASK-168`) |
+| the model configured | the package model configured for its flags, platform and compiler, and the description `finalizePD` would make, rendered from it once | `configureModel` |
+| the profile | the project configuration applied to the package: build options, programs and their arguments, test settings | `Latti.Unit.Profile` |
+| a component's unit | what it includes, its id, its mix-in linking | `componentUnit`, with `Latti.ComponentIncludes`, `Latti.UnitId` and `Latti.MixinLinking` |
+| a package's unit | for a package built whole, its components' dependencies and its Setup's | `wholePackageUnit` |
+| instances | the unit of every instance of an indefinite unit the others need | `instantiate`, with `Latti.Instantiation` |
 
-`unitIdInputs` takes the first three layers, so the identity is a
-function of them and nothing refers back to the node. Every unit's id is
-that hash (cabal-install gives local packages `-inplace` ids); a workspace
-package has no source hash, so its id is stable across edits. The project-wide inputs live
-in an `ElaborationContext`, built once by `elaborationContext`, and
-`elaborateInstallPlan` is a short driver over the functions above.
+A unit's id is a hash of the layers below it and of its dependencies'
+ids (`unitIdInputs`), so the identity is known before the unit is, and
+nothing refers back to it. Every unit's id is that hash (cabal-install
+gives local packages `-inplace` ids); a workspace package has no source
+hash, so its id is stable across edits. A package's units are made from
+its layers and its dependencies' units, and from three things of the
+whole resolved plan, computed once (`Context`): the library ways, since a
+package is built with a way that a package depending on it asks for; the
+Cabal a Setup executable speaks, the version in the closure of its setup
+dependencies; and the definite units installed with the compiler, which
+linking may meet.
 
-**The plan and the environment.** The elaborated plan says what to build,
-for one compiler and platform (`ElaboratedSharedConfig` is those two and
-nothing else), and holds nothing about this machine: no program paths, no
-store, no build directory, no package db. The node does not hold the three
-facts cabal-install stores on it that are about the machine, the paths of
+**The plan and the environment.** The plan says what to build, for one
+compiler and platform (`ElaboratedSharedConfig` is those two and nothing
+else), and holds nothing about this machine: no program paths, no store,
+no build directory, no package db. The unit does not hold the three facts
+cabal-install stores on its node that are about the machine, the paths of
 its build-tool dependencies, the compiler's configured programs and their
-paths; it keeps the program *arguments*, and a normalised copy of them
-(`cfgProgramArgsNormalised`, computed once with the program versions) for
-the unit hash, which is how the hash stays a function of the node alone.
+paths; it keeps the program *arguments*, and the hash reads a normalised
+copy of them (`profileProgramArgsNormalised`, computed once with the
+program versions), which is how the hash stays a function of the plan
+alone.
 Where things are comes from two places, kept apart because they answer to
 different owners. The `BuildEnvironment` (`Latti.ConcretePlan`) is what
 the machine provides: the configured programs, the package dbs, what
@@ -1346,9 +1357,8 @@ returns it next to the plan, built every run from the toolchain probes
 (`Latti.Toolchain`). The `DistDirLayout` is project configuration: the
 project root and the build directory, `.latti`, which say where the
 project's own build products go. The planner finds the project file and
-the project's packages through it. `rebuildInstallPlan` makes each node
-its configured unit (`Latti.Unit`), the last the planner's node is
-read; after pruning, `concretise` attaches both to the unit as a
+the project's packages through it. After pruning, `concretise` attaches
+both to the unit as a
 `ConcreteUnit`: its directory
 and the layout inside it, its own package db and the stack of its
 dependencies' dbs, source directory (a checkout, or where the tarball is

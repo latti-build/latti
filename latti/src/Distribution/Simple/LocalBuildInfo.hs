@@ -17,8 +17,8 @@
 -- The 'LocalBuildInfo' is used to hold all this information. It holds the
 -- install dirs, the compiler, the exact package dependencies, the configured
 -- programs, the package database to use and a bunch of miscellaneous configure
--- flags. latti never saves it: "Latti.Provider" projects it from the unit's
--- plan node and the build environment. It gets passed in to very many
+-- flags. latti never saves it: "Latti.Provider" projects it from the unit
+-- and the build environment. It gets passed in to very many
 -- subsequent build actions.
 module Distribution.Simple.LocalBuildInfo
   ( LocalBuildInfo (..)

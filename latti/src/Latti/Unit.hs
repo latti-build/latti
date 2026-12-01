@@ -11,10 +11,9 @@
 -- concrete plan's ("Latti.ConcretePlan").
 --
 -- A unit is a function of the resolved plan and the package model
--- configured for it. Every reader after planning reads it: the concrete
--- plan, the providers, the analysis, the exports, the build and
--- @plan.json@. "Latti.Unit.Planned" makes it from a node of the
--- inherited planner's plan.
+-- configured for it, made by "Latti.Unit.Make". Every reader after
+-- planning reads it: the concrete plan, the providers, the analysis, the
+-- exports, the build and @plan.json@.
 module Latti.Unit (
     -- * The configured target graph
     UnitPlan,
@@ -24,6 +23,7 @@ module Latti.Unit (
     Scope (..),
     Parts (..),
     Backpack (..),
+    backpackOpen,
     Profile (..),
     TestSettings (..),
     Targets (..),
@@ -54,7 +54,10 @@ module Latti.Unit (
 import Data.Foldable (fold)
 import Data.Map.Strict (Map)
 
+import qualified Data.Set as Set
+
 import Distribution.Backpack (OpenModule, OpenUnitId)
+import Distribution.Backpack.ModuleShape (ModuleShape (..))
 import Distribution.ModuleName (ModuleName)
 import Distribution.Package (ComponentId, HasUnitId (..), Module, Package (..), PackageId, UnitId, newSimpleUnitId)
 import qualified Distribution.PackageDescription as PD
@@ -159,9 +162,9 @@ data Unit = Unit
     -- the search path when the unit's programs are made.
     , unitDescription :: PD.PackageDescription
     -- ^ 'unitModel' as Cabal's description, for the inherited code that
-    -- reads one: Cabal's Backpack configure, the @LocalBuildInfo@ of
-    -- "Latti.Provider" and a Setup executable's flags. Rendered once per
-    -- package and shared by its units.
+    -- reads one: the @LocalBuildInfo@ of "Latti.Provider" and a Setup
+    -- executable's flags. Rendered once per package and shared by its
+    -- units.
     , unitAvailable :: ComponentRequestedSpec
     -- ^ The components the package is configured with: its optional
     -- stanzas as the configuration enables them.
@@ -238,9 +241,14 @@ data Backpack = Backpack
     , backpackOrder :: [UnitId]
     -- ^ The libraries built before it: those, instantiated, with the
     -- indefinite units they abstract.
-    , backpackOpen :: Bool
-    -- ^ It has holes, filled or not.
+    , backpackShape :: ModuleShape
+    -- ^ The modules it provides and its requirements, as linking left
+    -- them, before any instantiation: what a dependent links against.
     }
+
+-- | It has holes, filled or not.
+backpackOpen :: Backpack -> Bool
+backpackOpen = not . Set.null . modShapeRequires . backpackShape
 
 -- | The options a unit's build profile and the project's configuration
 -- give it (DESIGN.md §12).

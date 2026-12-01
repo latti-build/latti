@@ -20,8 +20,7 @@
 -- the build and @plan.json@ read the concrete plan, the environment, and
 -- from the layout only the project root and the build directory, which
 -- root the graph's paths and hold the traces. The planner never sees the
--- concrete plan, nothing after it sees the planner's node, and the
--- environment is never serialised.
+-- concrete plan, and the environment is never serialised.
 --
 -- There is one build style (latti/README.md): every unit,
 -- workspace package or dependency, builds in a directory of its own under

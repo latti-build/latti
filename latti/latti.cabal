@@ -95,8 +95,9 @@ library
         Latti.Toolchain
         Latti.Unit
         Latti.UnitId
+        Latti.Unit.Make
         Latti.Unit.Model
-        Latti.Unit.Planned
+        Latti.Unit.Profile
         Latti.Update
         Latti.Version
         Latti.Workspace

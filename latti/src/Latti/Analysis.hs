@@ -102,7 +102,7 @@ data Source
 -- | How the unit's phases run.
 data SetupMode
     = -- | In the Cabal library latti carries, on the 'LocalBuildInfo'
-      -- projected from the plan node ("Latti.Provider"): Simple and
+      -- projected from the unit ("Latti.Provider"): Simple and
       -- Configure packages.
       InLibrary
     | -- | Through the package's own Setup executable: Custom and Hooks
@@ -119,7 +119,7 @@ data SetupMode
 
 -- | The configure phase.
 data ConfigureStep
-    = -- | Nothing to configure: the projection of the plan node is not a
+    = -- | Nothing to configure: the projection of the unit is not a
       -- step.
       NoConfigure
     | -- | A Configure unit's main library or executable: run the package's

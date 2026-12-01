@@ -24,8 +24,8 @@
 -- flattening the plan node into @Setup configure@ flags and having Cabal
 -- parse them back, re-deriving the dependencies, the component graph and
 -- the install directories against an index read from @ghc-pkg@. Here it
--- is a projection, 'localBuildInfo': the plan node, the unit's place on
--- this machine, and the providers of its dependencies, assembled into the
+-- is a projection, 'localBuildInfo': the unit, its place on this
+-- machine, and the providers of its dependencies, assembled into the
 -- record. The build information of its components is linked once
 -- more, from its dependencies' records ("Latti.ComponentBuildInfo"); it
 -- is pure.
@@ -167,8 +167,7 @@ unitRecords srcdir lbi =
     pkg = localPkgDescr lbi
 
 -- | The installed package index a unit is configured against: the records
--- of every unit in the dependency closure of its plan node, and nothing
--- else. cabal-install reads the whole package db stack from @ghc-pkg@
+-- of every unit in its dependency closure, and nothing else. cabal-install reads the whole package db stack from @ghc-pkg@
 -- here, then lets Cabal cut it down to this closure.
 dependencyIndex :: Providers -> ConcreteInstallPlan -> ConcreteUnit -> Either Doc InstalledPackageIndex
 dependencyIndex provs plan unit =
@@ -198,7 +197,7 @@ dependencyIndex provs plan unit =
 --------------------------------------------------------------------------------
 -- The projection
 
--- | A unit's 'LocalBuildInfo', from its plan node and its place on this
+-- | A unit's 'LocalBuildInfo', from the unit and its place on this
 -- machine. It takes what Cabal's @configure@ took from the command line
 -- and from the machine: the directories the build runs in, the programs
 -- the unit builds with (found by the builder, see

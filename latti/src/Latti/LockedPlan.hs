@@ -11,8 +11,8 @@
 -- from their @.cabal@ files. The solver's answer is the same kind of thing,
 -- a version and automatic flags per package and the namespaces each is in,
 -- and its plan is built the same way, so the two paths cannot disagree.
--- The result is a 'SolverInstallPlan', so everything downstream
--- (elaboration, unit ids, the build) is unchanged.
+-- The result is a 'SolverInstallPlan', which the configured units are
+-- made from ("Latti.Unit.Make").
 --
 -- The lock records no edges (@DESIGN.md@ §5); each edge is recovered as
 -- follows:
