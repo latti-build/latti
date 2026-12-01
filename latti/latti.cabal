@@ -52,6 +52,7 @@ library
         Latti.Build
         Latti.Cmd
         Latti.ComponentGraph
+        Latti.ComponentIncludes
         Latti.Component
         Latti.ConcretePlan
         Latti.Console
@@ -151,7 +152,6 @@ library
         Distribution.Solver.Types.SourcePackage
 
         Distribution.Backpack.Configure
-        Distribution.Backpack.ConfiguredComponent
         Distribution.Backpack.FullUnitId
         Distribution.Backpack.Id
         Distribution.Backpack.LinkedComponent

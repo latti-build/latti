@@ -18,7 +18,6 @@ import Data.Map (Map)
 import Data.Maybe (fromMaybe)
 
 import Distribution.Backpack
-import Distribution.Backpack.ConfiguredComponent
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.Id
 import Distribution.Backpack.LinkedComponent
@@ -47,7 +46,12 @@ import Distribution.Types.ComponentInclude
 import Distribution.Types.MungedPackageName
 import Distribution.Utils.LogProgress
 import Latti.ComponentGraph (ComponentGraph, graphComponents, renderComponentGraph)
+import Latti.ComponentIncludes (Included (..), resolveIncludes, extendAvailable, renderIncludeError, renderIncluded)
 import Latti.Logger (Logger)
+import qualified Latti.Package.Configure as Model (Validation (..))
+import Latti.PackageDescription (ConfiguredPackage)
+import Data.Foldable (toList)
+import Distribution.Utils.MapAccum (mapAccumM)
 import qualified Data.Text as T
 
 import Data.Either
@@ -64,6 +68,7 @@ import Text.PrettyPrint
 
 configureComponentLocalBuildInfos
   :: Logger
+  -> ConfiguredPackage -- the package model configured
   -> Bool -- use_external_internal_deps
   -> ComponentGraph -- the requested components ("Latti.ComponentGraph")
   -> Bool -- deterministic
@@ -78,6 +83,7 @@ configureComponentLocalBuildInfos
   -> LogProgress ([ComponentLocalBuildInfo], InstalledPackageIndex)
 configureComponentLocalBuildInfos
   logger
+  model
   use_external_internal_deps
   graph
   deterministic
@@ -120,21 +126,30 @@ configureComponentLocalBuildInfos
               [ (pkg, Map.singleton (ann_cname aid) aid)
               | ConfiguredPromisedComponent pkg aid <- promisedPkgDeps
               ]
-    graph1 <-
-      toConfiguredComponents
-        use_external_internal_deps
-        flags
-        deterministic
-        ipid_flag
-        cid_flag
-        pkg_descr
-        conf_pkg_map
-        (map fst graph0)
+    -- Each component's id, computed from the components available to
+    -- it, and its includes.
+    let configureOne available component = do
+          let this_cid =
+                computeComponentId
+                  deterministic
+                  ipid_flag
+                  cid_flag
+                  (package pkg_descr)
+                  (componentName component)
+                  (Just ([ann_id aid | m <- Map.elems available, aid <- Map.elems m], flags))
+          included <- case resolveIncludes model (package pkg_descr) this_cid available available component of
+            Model.Success i -> return i
+            Model.Failure errors -> dieProgress (vcat [text (T.unpack (renderIncludeError e)) | e <- toList errors])
+          -- With the package's own libraries taken as dependencies, every
+          -- component is one an instantiation may apply to.
+          let cc = included{includedPublic = includedPublic included || use_external_internal_deps}
+          return (extendAvailable cc available, cc)
+    graph1 <- fmap snd (mapAccumM configureOne conf_pkg_map (map fst graph0))
     infoProgress $
       hang
         (text "Configured component graph:")
         4
-        (vcat (map dispConfiguredComponent graph1))
+        (vcat [vcat (map (text . T.unpack) (renderIncluded c)) | c <- graph1])
 
     let shape_pkg_map =
           Map.fromList

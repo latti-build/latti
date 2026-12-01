@@ -22,7 +22,7 @@ import Data.Map (Map)
 import Text.PrettyPrint ((<+>))
 
 import Distribution.Backpack
-import Distribution.Backpack.ConfiguredComponent
+import Latti.ComponentIncludes (Included (..), includedName)
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.MixLink
 import Distribution.Backpack.ModuleScope
@@ -48,21 +48,22 @@ import Text.PrettyPrint (Doc, hang, hsep, quotes, text, vcat, ($+$))
 -- | A linked component is a component that has been mix-in linked, at
 -- which point we have determined how all the dependencies of the
 -- component are explicitly instantiated (in the form of an OpenUnitId).
--- 'ConfiguredComponent' is mix-in linked into 'LinkedComponent', which
+-- A component's includes ('Latti.ComponentIncludes.Included') are mix-in
+-- linked into 'LinkedComponent', which
 -- is then instantiated into 'ReadyComponent'.
 data LinkedComponent = LinkedComponent
   { lc_ann_id :: AnnotatedId ComponentId
   -- ^ Uniquely identifies linked component
   , lc_component :: Component
-  -- ^ Corresponds to 'cc_component'.
+  -- ^ Corresponds to 'includedComponent'.
   , lc_exe_deps :: [AnnotatedId OpenUnitId]
   -- ^ @build-tools@ and @build-tool-depends@ dependencies.
-  -- Corresponds to 'cc_exe_deps'.
+  -- Corresponds to 'includedTools'.
   , lc_public :: Bool
   -- ^ Is this the public library of a package?  Corresponds to
-  -- 'cc_public'.
+  -- 'includedPublic'.
   , lc_includes :: [ComponentInclude OpenUnitId ModuleRenaming]
-  -- ^ Corresponds to 'cc_includes', but (1) this does not contain
+  -- ^ Corresponds to 'includedLibraries', but (1) this does not contain
   -- includes of signature packages (packages with no exports),
   -- and (2) the 'ModuleRenaming' for requirements (stored in
   -- 'IncludeRenaming') has been removed, as it is reflected in
@@ -72,11 +73,11 @@ data LinkedComponent = LinkedComponent
   -- signature packages which have no exports.
   , lc_shape :: ModuleShape
   -- ^ The module shape computed by mix-in linking.  This is
-  -- newly computed from 'ConfiguredComponent'
+  -- newly computed from the includes
   }
 
 -- | Uniquely identifies a 'LinkedComponent'.  Corresponds to
--- 'cc_cid'.
+-- 'includedComponentId'.
 lc_cid :: LinkedComponent -> ComponentId
 lc_cid = ann_id . lc_ann_id
 
@@ -116,7 +117,7 @@ toLinkedComponent
   -> FullDb
   -> PackageId
   -> LinkedComponentMap
-  -> ConfiguredComponent
+  -> Included
   -> LogProgress LinkedComponent
 toLinkedComponent
   logger
@@ -124,12 +125,12 @@ toLinkedComponent
   db
   this_pid
   pkg_map
-  ConfiguredComponent
-    { cc_ann_id = aid@AnnotatedId{ann_id = this_cid}
-    , cc_component = component
-    , cc_exe_deps = exe_deps
-    , cc_public = is_public
-    , cc_includes = cid_includes
+  Included
+    { includedId = aid@AnnotatedId{ann_id = this_cid}
+    , includedComponent = component
+    , includedTools = exe_deps
+    , includedPublic = is_public
+    , includedLibraries = cid_includes
     } = do
     let
       -- The explicitly specified requirements, provisions and
@@ -418,18 +419,18 @@ toLinkedComponents
   -> FullDb
   -> PackageId
   -> LinkedComponentMap
-  -> [ConfiguredComponent]
+  -> [Included]
   -> LogProgress [LinkedComponent]
 toLinkedComponents logger anyPromised db this_pid lc_map0 comps =
   fmap snd (mapAccumM go lc_map0 comps)
   where
     go
       :: Map ComponentId (OpenUnitId, ModuleShape)
-      -> ConfiguredComponent
+      -> Included
       -> LogProgress (Map ComponentId (OpenUnitId, ModuleShape), LinkedComponent)
     go lc_map cc = do
       lc <-
-        addProgressCtx (text "In the stanza" <+> text (componentNameStanza (cc_name cc))) $
+        addProgressCtx (text "In the stanza" <+> text (componentNameStanza (includedName cc))) $
           toLinkedComponent logger anyPromised db this_pid lc_map cc
       return (extendLinkedComponentMap lc lc_map, lc)
 

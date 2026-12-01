@@ -151,7 +151,7 @@ import qualified Distribution.Types.LocalBuildConfig as LBC
 
 import Distribution.Backpack
 import Latti.ComponentGraph
-import Distribution.Backpack.ConfiguredComponent
+import Latti.ComponentIncludes
 import Distribution.Backpack.FullUnitId
 import Distribution.Backpack.LinkedComponent
 import Distribution.Backpack.ModuleShape
@@ -1529,9 +1529,6 @@ data PackageElaboration = PackageElaboration
 pelabPkgId :: PackageElaboration -> PackageId
 pelabPkgId = solvedPkgId . pelabSolved
 
-pelabPkgDescription :: PackageElaboration -> PD.PackageDescription
-pelabPkgDescription = cfgPkgDescription . pelabConfig
-
 -- | Elaborate one package of the solver plan into plan nodes.
 elaboratePlanPackage ::
     ElaborationContext ->
@@ -1694,46 +1691,51 @@ setupComponent pelab
     compPkgConfigDependencies = []
 
 -- | Elaborate one component of a package into a plan node, threading the
--- configured and linked components of the package so far.
+-- components of the package so far, as they are available to the next
+-- one and as they are linked.
 elaborateComponent ::
     PackageElaboration ->
-    ( ConfiguredComponentMap
+    ( Available
     , LinkedComponentMap
     ) ->
     Cabal.Component ->
     LogProgress
-        ( ( ConfiguredComponentMap
+        ( ( Available
           , LinkedComponentMap
           )
         , ElaboratedConfiguredPackage
         )
-elaborateComponent pelab (cc_map, lc_map) comp =
+elaborateComponent pelab (available, lc_map) comp =
     addProgressCtx
         ( text "In the stanza"
             <+> quotes (text (componentNameStanza cname))
         )
         $ do
-            -- 1. Configure the component, but with a place holder ComponentId.
+            -- 1. What the component includes, with a place holder
+            -- ComponentId.
             cc0 <-
-                toConfiguredComponent
-                    pd
-                    (error "Distribution.Client.ProjectPlanning.cc_cid: filled in later")
-                    (Map.unionWith Map.union external_lib_cc_map cc_map)
-                    (Map.unionWith Map.union external_exe_cc_map cc_map)
-                    comp
+                case resolveIncludes
+                    (cfgConfigured (pelabConfig pelab))
+                    pkgid
+                    (error "Distribution.Client.ProjectPlanning.includedComponentId: filled in later")
+                    (Map.unionWith Map.union external_lib_cc_map available)
+                    (Map.unionWith Map.union external_exe_cc_map available)
+                    comp of
+                    Model.Success included -> return included
+                    Model.Failure errors -> dieProgress (vcat [text (T.unpack (renderIncludeError e)) | e <- toList errors])
 
-            -- 2. Read out the dependencies from the ConfiguredComponent cc0
+            -- 2. Read out the dependencies from what it includes
             let compLibDependencies =
                     -- Nub because includes can show up multiple times
                     ordNub
                         ( map
                             (annotatedIdToConfiguredId . ci_ann_id)
-                            (cc_includes cc0)
+                            (includedLibraries cc0)
                         )
                 compExeDependencies =
                     map
                         annotatedIdToConfiguredId
-                        (cc_exe_deps cc0)
+                        (includedTools cc0)
                 -- The linked dependencies are only known after
                 -- mix-in linking, in step 5. They are not part of
                 -- the hash.
@@ -1746,7 +1748,7 @@ elaborateComponent pelab (cc_map, lc_map) comp =
 
             -- 3. Compute the component ID from the layers so far:
             -- the solved package, its configuration and these
-            -- dependencies. Fix up cc_id correctly.
+            -- dependencies, and give it to the component.
             let cid =
                     hashedComponentId
                         ( unitIdInputs
@@ -1755,8 +1757,8 @@ elaborateComponent pelab (cc_map, lc_map) comp =
                             (pelabConfig pelab)
                             (ElabComponent elab_comp)
                         )
-                cc = cc0{cc_ann_id = fmap (const cid) (cc_ann_id cc0)}
-            infoProgress $ dispConfiguredComponent cc
+                cc = cc0{includedId = fmap (const cid) (includedId cc0)}
+            infoProgress $ vcat (map (text . T.unpack) (renderIncluded cc))
 
             -- 4. Perform mix-in linking
             let lookup_uid def_uid =
@@ -1803,16 +1805,15 @@ elaborateComponent pelab (cc_map, lc_map) comp =
                         }
 
             -- 6. Construct the updated local maps
-            let cc_map' = extendConfiguredComponentMap cc cc_map
+            let available' = extendAvailable cc available
                 lc_map' = extendLinkedComponentMap lc lc_map
 
-            return ((cc_map', lc_map'), elab)
+            return ((available', lc_map'), elab)
   where
     ctx = pelabContext pelab
     mapDep = pelabMapDep pelab
     SolverPackage _ _ _ deps0 exe_deps0 = pelabSolver pelab
     pkgid = pelabPkgId pelab
-    pd = pelabPkgDescription pelab
 
     cname = Cabal.componentName comp
     compComponentName = Just cname

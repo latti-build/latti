@@ -288,6 +288,7 @@ localBuildInfo
         (clbis, packageDependsIndex) <-
             configureComponentLocalBuildInfos
                 logger
+                (unitModel elab)
                 useExternalInternalDeps
                 components
                 False -- deterministic: the ids are given

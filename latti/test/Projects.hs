@@ -256,6 +256,16 @@ projects =
         , Export [("backpack", "instantiated\n")]
         , UpToDate ["build", "--locked"]
         , ColdLock
+        , -- A signature no package fills: the executable no longer
+          -- depends on the library that implements Str, so mix-in linking
+          -- leaves Str a requirement of a component that is no library.
+          Edit "backpack.cabal" "build-depends: base, backpack:sig, backpack:impl" "build-depends: base, backpack:sig"
+        , Fails
+            ["build", "--locked"]
+            [ "error: Non-library component has unfilled requirements:\n    Str brought into scope by build-depends: backpack:sig\nIn the stanza 'executable backpack'\nIn the package 'backpack-0.1'"
+            ]
+            ["Building"]
+        , Edit "backpack.cabal" "build-depends: base, backpack:sig\n" "build-depends: base, backpack:sig, backpack:impl\n"
         , -- An index state between two entries of the index plans at the
           -- earlier one and is kept as written: --locked allows no change.
           -- The project depends on base alone, so no pin can disagree with

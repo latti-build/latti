@@ -27,11 +27,15 @@ module Latti.PackageDescription (
     configuredDescription,
     renderConfigureError,
     configuredPkgconfigDepends,
+    configuredFields,
     requiredPrograms,
     cabalSpecVersion,
 
     -- * Cabal's description
     toPackageDescription,
+    joinedDependencies,
+    cabalMixin,
+    cabalPackageName,
     renderPackagePath,
     renderSourceFile,
 
@@ -212,21 +216,26 @@ renderConfigureError (kind, e) = stanza ++ ": " ++ problem
 configuredPkgconfigDepends :: ConfiguredPackage -> C.ComponentName -> [C.PkgconfigName]
 configuredPkgconfigDepends cp cname =
     [ C.mkPkgconfigName (string n)
-    | Just fs <- [fields]
+    | Just (fs, _) <- [configuredFields cp cname]
     , PkgconfigDependency n _ <- pkgconfigDepends fs
     ]
+
+-- | The build fields of a component configured, by cabal's name for the
+-- component: its blocks that hold joined, and each of those blocks. A
+-- foreign library, which the model does not hold, has none.
+configuredFields :: ConfiguredPackage -> C.ComponentName -> Maybe (BuildFields, [BuildFields])
+configuredFields cp cname = case cname of
+    C.CLibName C.LMainLibName -> fields <$> configuredLibrary cp
+    C.CLibName (C.LSubLibName n) -> byName n (configuredSublibraries cp)
+    C.CFLibName _ -> Nothing
+    C.CExeName n -> byName n (configuredExecutables cp)
+    C.CTestName n -> byName n (configuredTestSuites cp)
+    C.CBenchName n -> byName n (configuredBenchmarks cp)
   where
-    fields = case cname of
-        C.CLibName C.LMainLibName -> build <$> configuredLibrary cp
-        C.CLibName (C.LSubLibName n) -> byName n (configuredSublibraries cp)
-        C.CFLibName _ -> Nothing
-        C.CExeName n -> byName n (configuredExecutables cp)
-        C.CTestName n -> byName n (configuredTestSuites cp)
-        C.CBenchName n -> byName n (configuredBenchmarks cp)
-    build :: Configured a -> BuildFields
-    build = componentBuildFields . configuredComponent
-    byName :: C.UnqualComponentName -> [(ComponentName, Configured a)] -> Maybe BuildFields
-    byName n cs = build <$> lookup n [(componentName m, c) | (m, c) <- cs]
+    fields :: Configured a -> (BuildFields, [BuildFields])
+    fields c = (componentBuildFields (configuredComponent c), configuredBlocks c)
+    byName :: C.UnqualComponentName -> [(ComponentName, Configured a)] -> Maybe (BuildFields, [BuildFields])
+    byName n cs = fields <$> lookup n [(componentName m, c) | (m, c) <- cs]
 
 -- | The programs a package's components run that its plan does not
 -- build, with the versions they may have: for each buildable component
@@ -356,7 +365,7 @@ toPackageDescription cp =
     buildInfo' build blocks =
         buildInfo spec build $
             if buildable build
-                then fromDepMap (foldl (<>) mempty [toDepMap (map dependency (buildDepends b)) | b <- blocks])
+                then joinedDependencies blocks
                 else []
 
     library name (Configured (Component fs build) blocks) =
@@ -455,11 +464,25 @@ buildInfo spec fs depends =
         , C.sharedOptions = ghc ghcSharedOptions
         , C.profSharedOptions = ghc ghcProfSharedOptions
         , C.targetBuildDepends = depends
-        , C.mixins = map mixin (mixins fs)
+        , C.mixins = map cabalMixin (mixins fs)
         }
   where
     ghc f = PerCompilerFlavor (map string (f fs)) []
-    mixin (Mixin p l provides requires) = C.Mixin (packageName' p) (libraryName l) (C.IncludeRenaming (renaming provides) (renaming requires))
+
+-- | A component's @build-depends@ as @finalizePD@ joins the blocks that
+-- hold: one dependency per package, in the order of the packages' names,
+-- its ranges intersected and its libraries joined.
+joinedDependencies :: [BuildFields] -> [C.Dependency]
+joinedDependencies blocks = fromDepMap (foldl (<>) mempty [toDepMap (map dependency (buildDepends b)) | b <- blocks])
+
+-- | A package's name as cabal holds it.
+cabalPackageName :: PackageName -> C.PackageName
+cabalPackageName = packageName'
+
+-- | A @mixins@ entry as cabal holds it.
+cabalMixin :: Mixin -> C.Mixin
+cabalMixin (Mixin p l provides requires) = C.Mixin (packageName' p) (libraryName l) (C.IncludeRenaming (renaming provides) (renaming requires))
+  where
     renaming r = case r of
         DefaultRenaming -> C.DefaultRenaming
         ModuleRenaming rns -> C.ModuleRenaming [(moduleName a, moduleName b) | (a, b) <- rns]
