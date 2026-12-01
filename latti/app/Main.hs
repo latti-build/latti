@@ -32,6 +32,7 @@ import Distribution.Client.ProjectConfig (
     projectConfigWithSolverRepoContext,
  )
 import Distribution.Client.ProjectPlanning (rebuildProjectConfig)
+import Latti.Planning (openPlanning)
 import Latti.Version (versionLine)
 import Distribution.Simple.Flag (pattern Flag)
 
@@ -350,8 +351,9 @@ runWith logger console flags cmd positional = do
                 _ -> either failWith' pure (traverse parseTarget positional)
             root <- findProjectRoot
             let distDirLayout = defaultDistDirLayout root Nothing Nothing
-            (projectConfig, localPackages) <- rebuildProjectConfig logger distDirLayout cliConfig
-            ctx <- mkBaseContext logger distDirLayout projectConfig localPackages
+            planning <- openPlanning logger distDirLayout
+            (projectConfig, localPackages) <- rebuildProjectConfig logger distDirLayout planning cliConfig
+            ctx <- mkBaseContext logger distDirLayout projectConfig localPackages planning
             let opts =
                     Options
                         { optDryRun = flagDryRun flags

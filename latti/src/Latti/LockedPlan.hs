@@ -1,3 +1,5 @@
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
 -- | The solver's plan, built from a resolution: from @latti.lock@, or from
@@ -64,6 +66,8 @@ module Latti.LockedPlan (
 ) where
 
 import Control.Monad (unless)
+import Data.Binary (Binary)
+import GHC.Generics (Generic)
 import Data.Foldable (toList)
 import Data.List (nub, sort, sortBy)
 import qualified Data.Map.Strict as Map
@@ -141,7 +145,7 @@ data LockProblem
     | -- | The index disagrees with a pin: the lock or the index is wrong,
       -- and solving would only hide it.
       PinMismatch String
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic, Binary)
 
 -- | What a resolution decided for one package: its automatic flags and the
 -- namespaces it is in.
@@ -149,7 +153,7 @@ data Choice = Choice
     { choiceFlags :: FlagAssignment
     , choiceFor :: Set Namespace
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic, Binary)
 
 -- | A resolution: the packages from a source other than the project, by
 -- name and version, and the project's own packages, by name, since their
@@ -159,7 +163,7 @@ data Resolution = Resolution
     { resPackages :: Map.Map PackageIdentifier Choice
     , resLocals :: Map.Map PackageName Choice
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic, Binary)
 
 -- | The resolution a lock records. A workspace package at a path listed
 -- more than once is left out, so that its flags are reported missing.

@@ -80,6 +80,7 @@ library
         Latti.Provider
         Latti.Prune
         Latti.Relax
+        Latti.Resolution
         Latti.ResponseFile
         Latti.Root
         Latti.Run
@@ -114,6 +115,7 @@ library
         Distribution.Client.ProjectPlanOutput
         Distribution.Client.ProjectPlanning
         Distribution.Client.ProjectPlanning.SetupPolicy
+        Distribution.Client.ProjectPlanning.SolverParams
         Distribution.Client.ProjectPlanning.Types
         Distribution.Client.Security.DNS
         Distribution.Client.Security.HTTP
@@ -441,6 +443,23 @@ test-suite listing
       , latti
 
 -- Planning's first stage as tasks: the workspace of a project on disk.
+test-suite resolution
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Resolution.hs
+    default-language: GHC2021
+    ghc-options:      -threaded
+    build-depends:
+      , base
+      , bytestring
+      , Cabal-syntax
+      , containers
+      , directory
+      , filepath
+      , latti
+      , latti-engine
+
 test-suite workspace
     import:           warnings
     type:             exitcode-stdio-1.0

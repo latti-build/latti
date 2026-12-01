@@ -29,6 +29,7 @@ module Latti.Locking (
     lockUseKey,
     lockFileName,
     readLockFile,
+    readLockBytes,
     lockTotalIndexState,
     lockSourceHashes,
     lockFromPlan,
@@ -103,11 +104,15 @@ readLockFile root = do
     exists <- doesFileExist path
     if not exists
         then pure (Right Nothing)
-        else do
-            bytes <- BS.readFile path
-            pure $ case parseLock bytes of
-                Right lock -> Right (Just lock)
-                Left errs -> Left (unlines (map (renderLockError path) errs))
+        else readLockBytes root . Just <$> BS.readFile path
+
+-- | The lock in the project root, from its contents if there is one, as
+-- 'readLockFile' reads it.
+readLockBytes :: FilePath -> Maybe BS.ByteString -> Either String (Maybe Lock)
+readLockBytes _ Nothing = Right Nothing
+readLockBytes root (Just bytes) = case parseLock bytes of
+    Right lock -> Right (Just lock)
+    Left errs -> Left (unlines (map (renderLockError (root </> lockFileName)) errs))
 
 -- | Write the lock to the project root, atomically.
 writeLockFile :: FilePath -> Lock -> IO ()

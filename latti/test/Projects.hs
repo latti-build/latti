@@ -8,9 +8,10 @@
 -- must reach its registration record, though the unit id does not hash
 -- the modules. Planning keeps its session between runs, and its oracle is
 -- a plan made from nothing (DESIGN.md §8): after an edit to
--- @with-split@'s @.cabal@ file and after one to its project file,
--- @latti plan@ brought up to date must write the JSON and the Ninja
--- build it writes with nothing kept. Then @with-split@ gains a dependency and a
+-- @with-split@'s @.cabal@ file, after one to its project file, and after
+-- one to its lock, which then does not fit, @latti plan@ brought up to
+-- date must write the JSON and the Ninja build, and say, what it writes
+-- and says with nothing kept. Then @with-split@ gains a dependency and a
 -- tighter bound, which the lock does not fit: @--locked@ must refuse, and
 -- @latti lock@ must solve around the lock, moving only what it has to.
 -- Then the project file gains a constraint the lock does not meet, on a
@@ -142,6 +143,10 @@ projects =
         , Write "aside/Aside.hs" "module Aside (aside) where\n\naside :: String\naside = \"aside\"\n"
         , PlanAfterEdit "cabal.project" "packages: .\n" "packages: . aside\n"
         , Remove "aside"
+        , -- And for the lock, which is then for another compiler: the
+          -- resolution kept from before the edit fits, and the one made
+          -- after it does not, and says so.
+          PlanAfterEdit "latti.lock" "compiler: ghc-" "compiler: ghc-1"
         , BuildReadOnly
         , Export [("with-split", "a b\n")]
         , Runs ["with-split"] ExitSuccess "a b\n"

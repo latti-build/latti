@@ -118,7 +118,10 @@ import Distribution.Solver.Types.SourcePackage
 
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
 import qualified Latti.Lock as L
+import Latti.Engine.Task (fetch)
 import Latti.Locking
+import Latti.Planning (Planning (..))
+import Latti.Resolution (Key (LockFile))
 import Latti.Prune (TargetAction (..), pruneToTargets)
 import Latti.Targets
 import Latti.Unit (Unit, UnitPlan)
@@ -138,6 +141,9 @@ data BaseContext = BaseContext
     -- ^ Every package of the project. Which of them the planner treats as
     -- local is decided by @shouldBeLocal@ in "Distribution.Client.ProjectPlanning".
     , ctxBuildSettings :: BuildTimeSettings
+    , ctxPlanning :: Planning
+    -- ^ Planning's session, which read the workspace and goes on to
+    -- resolution.
     }
 
 -- | Build a 'BaseContext' the way cabal-install's
@@ -155,8 +161,9 @@ mkBaseContext ::
     DistDirLayout ->
     ProjectConfig ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
+    Planning ->
     IO BaseContext
-mkBaseContext logger ctxDistDirLayout ctxProjectConfig ctxLocalPackages = do
+mkBaseContext logger ctxDistDirLayout ctxProjectConfig ctxLocalPackages ctxPlanning = do
     when (null ctxLocalPackages) $
         die' ("There are no packages in the project at " ++ distProjectRootDirectory ctxDistDirLayout ++ ".")
     createDirectoryIfMissing True (distDirectory ctxDistDirLayout)
@@ -227,9 +234,10 @@ namedPackages BaseContext{ctxProjectConfig} =
 planProject :: Logger -> BaseContext -> Options -> IO (UnitPlan, BuildEnvironment)
 planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     -- Phase 0: read the lock, if there is one. It replaces solving; with
-    -- --locked, nothing else may.
+    -- --locked, nothing else may. It is an input of planning, read through
+    -- its session, so that resolution reads the bytes read here.
     let root = distProjectRootDirectory ctxDistDirLayout
-    oldLock <- either die' pure =<< readLockFile root
+    oldLock <- either die' pure . readLockBytes root =<< fetch (planningSession ctxPlanning) LockFile
     lockUse <- case oldLock of
         Nothing
             | optLocked -> die' (lockFileName ++ " is missing, and --locked does not allow creating it.")
@@ -246,6 +254,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
             ctxDistDirLayout
             ctxProjectConfig
             ctxLocalPackages
+            ctxPlanning
             lockUse
     planned <-
         either die' pure $

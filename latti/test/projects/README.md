@@ -16,10 +16,11 @@ is weaker there). Each buildable project also deletes its `.latti` and
 runs `latti lock --locked`, which must not solve. Planning keeps its
 session between runs, and its oracle is a plan made from nothing
 (`DESIGN.md` §8): in `with-split`, after an edit to the package's
-`.cabal` file and after one to the project file, `latti plan` as JSON
-and as a Ninja build, brought up to date from what planning kept before
-the edit, must be byte for byte what it writes with nothing kept, and
-must not be the plan before the edit. A difference fails the suite and
+`.cabal` file, after one to the project file, and after one to the
+lock, which is then for another compiler and does not fit, `latti plan`
+as JSON and as a Ninja build, brought up to date from what planning kept
+before the edit, must be byte for byte what it writes, and say what it
+says, with nothing kept, and must not be the plan before the edit. A difference fails the suite and
 names the file edited. After that, `with-split`
 gains a dependency (`splitmix`) and a tighter bound on
 `split`, which the lock does not fit: `build --locked` must refuse without

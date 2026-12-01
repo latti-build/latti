@@ -73,10 +73,13 @@ import Text.PrettyPrint (
  )
 
 import Latti.Lock (Lock (..))
-import Latti.LockedPlan (LockProblem (..), checkPin, planFromLock, planFromResolution)
+import Latti.LockedPlan (LockProblem (..), checkPin, planFromResolution)
 import Latti.Namespace (Namespaces)
 import Latti.DerivedIndex (storedLookup)
-import Latti.IndexByVersion (pinnedSourcePackages)
+import Latti.IndexByVersion (indexFilesStamp, openPinnedReader)
+import Latti.Planning (Planning (..), keepPlanning, setRegisters)
+import Latti.Resolution (Configuration (..), Key (Pinned, Resolved), Pins (..), Registers (..), ToolchainRegister (..))
+import Latti.Engine.Task (fetch)
 import Latti.Solve (World (..), resolveAroundLock)
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
 import qualified Latti.Solve
@@ -93,6 +96,7 @@ import Latti.Toolchain (Toolchain (..), probeToolchain)
 import Latti.Unit (UnitPlan)
 import Latti.Unit.Planned (plannedUnits)
 import System.Directory (makeAbsolute)
+import Distribution.Client.ProjectPlanning.SolverParams (solverParams)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     NonSetupLibDepSolverPlanPackage (..),
     packageSetupScriptSpecVersion,
@@ -111,8 +115,7 @@ import Distribution.Client.Types.PackageSpecifier
 import Distribution.Client.Types.Repo
     ( Repo(RepoSecure), repoName )
 import Distribution.Client.Types.SourcePackageDb
-    ( SourcePackageDb )
-import Distribution.Client.UserConstraint (userToPackageConstraint)
+    ( SourcePackageDb (..) )
 import Distribution.Client.Utils (concatMapM, duplicatesBy)
 import Distribution.Simple.Setup
 
@@ -127,9 +130,7 @@ import Distribution.Utils.NubList
 
 import qualified Hackage.Security.Client as Sec
 
-import Distribution.Solver.Types.ConstraintSource
 import Distribution.Solver.Types.InstSolverPackage
-import Distribution.Solver.Types.LabeledPackageConstraint
 import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PkgConfigDb
 import Distribution.Solver.Types.SolverId
@@ -142,7 +143,6 @@ import Distribution.Simple.Compiler
 import Distribution.Simple.LocalBuildInfo (componentName)
 
 import Distribution.Simple.BuildWay
-import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import Distribution.Simple.Program
 import Distribution.Simple.Program.Db
 import Distribution.System
@@ -190,7 +190,8 @@ import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
+import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Traversable (for)
@@ -213,15 +214,16 @@ import qualified Text.PrettyPrint as Disp
 rebuildProjectConfig ::
     Logger ->
     DistDirLayout ->
+    Planning ->
     ProjectConfig ->
     IO
         ( ProjectConfig
         , [PackageSpecifier (SourcePackage PackageLocation)]
         )
-rebuildProjectConfig logger distDirLayout cliConfig = do
+rebuildProjectConfig logger distDirLayout planning cliConfig = do
     -- Through the engine, from what the last run's planning kept
     -- ("Latti.Planning").
-    (projectConfig, sourcePackages) <- readWorkspace logger distDirLayout
+    (projectConfig, sourcePackages) <- readWorkspace logger distDirLayout planning
 
     case duplicatesBy (comparing srcpkgPackageId) [pkg | SpecificSourcePackage pkg <- sourcePackages] of
         [] -> return ()
@@ -253,6 +255,8 @@ rebuildInstallPlan ::
     DistDirLayout ->
     ProjectConfig ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
+    -- | Planning's session, which read the workspace.
+    Planning ->
     -- | The project's lock, if it has one. With a lock that fits the
     -- project the solver does not run: the plan is built from the lock
     -- ("Latti.LockedPlan").
@@ -264,14 +268,14 @@ rebuildInstallPlan ::
         , BuildEnvironment
         , IndexUtils.TotalIndexState
         )
-rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
-    -- The plan is computed every run: with the lock holding the solver's
-    -- output it is cheap, and nothing of it is cached (DESIGN.md §8).
-    -- The toolchain, found by running programs, is the one thing kept
-    -- between runs, under a fingerprint of the installation.
+rebuildInstallPlan logger distDirLayout projectConfig localPackages planning lockUse = do
+    -- The toolchain, found by running programs, is kept between runs
+    -- under a fingerprint of the installation. Resolution is a planning
+    -- task ("Latti.Resolution"); what follows it is computed every run.
     toolchain <- probeToolchain logger distDirLayout projectConfig
     (solverPlan, namespaces, totalIndexState) <-
         phaseRunSolver toolchain
+    keepPlanning logger distDirLayout planning
     (elaboratedPlan, elaboratedShared) <-
         phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
     -- The build environment is where this plan is executed, not part of
@@ -316,17 +320,19 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                     (toolchainInstalled toolchain)
 
         -- Get the solver's install plan: from the lock when there is one,
-        -- without solving, or else by running the solver. Nothing of it is
-        -- cached: with a lock there is no solving, and the lock itself is
-        -- the solver's output kept between runs.
+        -- without solving, or else by running the solver.
         --
-        -- With a lock, the source packages are read at the lock's index state,
-        -- and only the versions it pins (DESIGN.md §5): the index by version
-        -- ("Latti.IndexByVersion") finds them without reading the rest of
-        -- the index. The plan is built from the source index the solver
-        -- would have been given ('solverParams'), so that it holds the same
-        -- package models (relaxed bounds). The whole index is read
-        -- only to solve: with no lock, or around a lock that does not fit.
+        -- With a lock, whether it fits is planning's resolution task
+        -- ("Latti.Resolution"), kept between runs: over a lock, a
+        -- workspace, a toolchain and a configuration that stand, it is not
+        -- computed. The source packages are read at the lock's index
+        -- state, and only the versions it pins (DESIGN.md §5): the index
+        -- by version ("Latti.IndexByVersion") finds them without reading
+        -- the rest of the index. The plan is built from the task's
+        -- resolution and the source index the solver would have been
+        -- given ('solverParams'), so that it holds the same package
+        -- models (relaxed bounds). The whole index is read only to solve:
+        -- with no lock, or around a lock that does not fit.
         --
         phaseRunSolver ::
             Toolchain ->
@@ -339,14 +345,31 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                     logger
                                     withRepoCtx
                                     (maybe (solverSettingIndexState solverSettings) lockTotalIndexState (usedLock lockUse))
-                            -- The versions the lock pins, at its index state;
-                            -- the whole index when they cannot be read alone.
-                            readPinned lock = case lockTotalIndexState lock of
-                                Nothing -> readIndex
-                                Just indexState ->
-                                    withRepoCtx (\ctx -> pinnedSourcePackages logger ctx indexState (Map.keys (lockPackages lock))) >>= \case
-                                        Just db -> return (db, indexState)
-                                        Nothing -> readIndex
+                            -- How the versions the lock pins are read, at its
+                            -- index state: through the index by version, or
+                            -- from the whole index when they cannot be read
+                            -- alone.
+                            openPins lock = do
+                                pinned <- case lockTotalIndexState lock of
+                                    Nothing -> return Nothing
+                                    Just indexState ->
+                                        withRepoCtx $ \ctx ->
+                                            openPinnedReader logger ctx indexState >>= \case
+                                                Nothing -> return Nothing
+                                                Just reader -> do
+                                                    stamp <- indexFilesStamp ctx
+                                                    return (Just (Pins (unwords [show indexState, stamp]) reader, indexState))
+                                case pinned of
+                                    Just found -> return found
+                                    Nothing -> do
+                                        (sourcePkgDb, tis) <- readIndex
+                                        stamp <- withRepoCtx indexFilesStamp
+                                        return
+                                            ( Pins
+                                                (unwords [show tis, stamp, "whole"])
+                                                (return . PackageIndex.lookupPackageId (packageIndex sourcePkgDb))
+                                            , tis
+                                            )
                             paramsOf sourcePkgDb =
                                 solverParams
                                     solverSettings
@@ -412,18 +435,34 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                                 Latti.Solve.solve logger world >>= \case
                                     Left msg -> dieWithException (PhaseRunSolverErr msg)
                                     Right resolution -> (,tis) <$> planResolution params (const (Right ())) resolution
+                            -- The resolution is the task's; the plan is
+                            -- made from it, with the releases it read.
                             fromLock lock onMisfit = do
-                                (sourcePkgDb, tis) <- readPinned lock
-                                let params = paramsOf sourcePkgDb
-                                case planFromLock
-                                    platform
-                                    (compilerInfo compiler)
-                                    (depResolverInstalledPkgIndex params)
-                                    (depResolverSourcePkgIndex params)
-                                    localPackages
-                                    (depResolverConstraints params)
-                                    lock of
-                                    Right plan -> return (plan, tis)
+                                (pins, tis) <- openPins lock
+                                setRegisters
+                                    planning
+                                    Registers
+                                        { registerToolchain = ToolchainRegister platform (compilerInfo compiler) installedPkgIndex
+                                        , registerConfiguration =
+                                            Configuration
+                                                { configurationSolver = solverSettings
+                                                , configurationStanzas = localPackagesEnabledStanzas
+                                                , configurationNamed = [named | named@NamedPackage{} <- localPackages]
+                                                }
+                                        , registerPins = pins
+                                        }
+                                fetch session Resolved >>= \case
+                                    Right resolution -> do
+                                        pinned <- for (Map.keys (lockPackages lock)) (fetch session . Pinned)
+                                        let params =
+                                                paramsOf
+                                                    SourcePackageDb
+                                                        { packageIndex = PackageIndex.fromList (catMaybes pinned)
+                                                        , packagePreferences = mempty
+                                                        , packageBlocks = mempty
+                                                        }
+                                        -- The task checked the pins.
+                                        (,tis) <$> planResolution params (const (Right ())) resolution
                                     Left problems
                                         | mismatches@(_ : _) <- [m | PinMismatch m <- problems] ->
                                             dieWithException . PhaseRunSolverErr . unlines $
@@ -460,6 +499,8 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages lockUse = do
                             problems -> dieWithException . PhaseRunSolverErr $ unlines problems
                         return (plan, namespaces, tis)
               where
+                session = planningSession planning
+
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
                     projectConfigWithSolverRepoContext
@@ -715,86 +756,6 @@ getPackageSourceHashes logger withRepoCtx allPkgLocations = do
 -- * Installation planning
 
 -- ------------------------------------------------------------
-
--- | Everything the solver is given: the source and installed package
--- indexes and the constraints. Separate from solving so
--- that a plan built from a lock sees the same source packages the solver
--- would ('phaseRunSolver').
-solverParams ::
-    SolverSettings ->
-    InstalledPackageIndex ->
-    SourcePackageDb ->
-    [PackageSpecifier (SourcePackage PackageLocation)] ->
-    Map PackageName (Map OptionalStanza Bool) ->
-    DepResolverParams
-solverParams
-    SolverSettings{..}
-    installedPkgIndex
-    sourcePkgDb
-    localPackages
-    pkgStanzasEnable =
-        resolverParams
-      where
-        resolverParams :: DepResolverParams
-        resolverParams =
-            removeLowerBounds solverSettingAllowOlder
-                . removeUpperBounds solverSettingAllowNewer
-                . addConstraints
-                    -- version constraints from the config file or command line
-                    [ LabeledPackageConstraint (userToPackageConstraint pc) src
-                    | (pc, src) <- solverSettingConstraints
-                    ]
-                . addConstraints
-                    -- enable stanza constraints where the user asked to enable
-                    [ LabeledPackageConstraint
-                        ( PackageConstraint
-                            (scopeToplevel pkgname)
-                            (PackagePropertyStanzas stanzas)
-                        )
-                        ConstraintSourceConfigFlagOrTarget
-                    | pkg <- localPackages
-                    , let pkgname = pkgSpecifierTarget pkg
-                          stanzaM = Map.findWithDefault Map.empty pkgname pkgStanzasEnable
-                          stanzas =
-                            [ stanza | stanza <- [minBound .. maxBound], Map.lookup stanza stanzaM == Just True
-                            ]
-                    , not (null stanzas)
-                    ]
-                . addConstraints
-                    -- TODO: [nice to have] should have checked at some point that the
-                    -- package in question actually has these flags.
-                    [ LabeledPackageConstraint
-                        ( PackageConstraint
-                            (scopeToplevel pkgname)
-                            (PackagePropertyFlags flags)
-                        )
-                        ConstraintSourceConfigFlagOrTarget
-                    | (pkgname, flags) <- Map.toList solverSettingFlagAssignments
-                    ]
-                . addConstraints
-                    -- TODO: [nice to have] we have user-supplied flags for unspecified
-                    -- local packages (as well as specific per-package flags). For the
-                    -- former we just apply all these flags to all local targets which
-                    -- is silly. We should check if the flags are appropriate.
-                    [ LabeledPackageConstraint
-                        ( PackageConstraint
-                            (scopeToplevel pkgname)
-                            (PackagePropertyFlags flags)
-                        )
-                        ConstraintSourceConfigFlagOrTarget
-                    | let flags = solverSettingFlagAssignment
-                    , not (PD.nullFlagAssignment flags)
-                    , pkg <- localPackages
-                    , let pkgname = pkgSpecifierTarget pkg
-                    ]
-                $ stdResolverParams
-
-        stdResolverParams :: DepResolverParams
-        stdResolverParams =
-            basicInstallPolicy
-                installedPkgIndex
-                sourcePkgDb
-                localPackages
 
 ------------------------------------------------------------------------------
 

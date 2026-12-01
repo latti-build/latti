@@ -35,6 +35,10 @@ module Latti.Workspace (
     -- * Its keys
     Key (..),
     workspaceTasks,
+
+    -- * Kept values
+    binary,
+    codec,
 ) where
 
 import Data.Binary (Binary (..), Get, Put)

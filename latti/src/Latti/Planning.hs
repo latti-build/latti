@@ -1,3 +1,4 @@
+{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- | What planning keeps between runs (DESIGN.md §11, "Planning tasks"):
@@ -5,10 +6,21 @@
 -- values and the stamps of the files they read, and the register that
 -- says which @latti@ is running.
 --
+-- Planning is one session ('Planning') over the keys of its stages
+-- ("Latti.Resolution"), opened where the workspace is read and kept once
+-- resolution is done, so that what both stages computed is written
+-- once.
+--
 -- The database is one file of the project's cache directory, beside the
 -- actions' traces ("Latti.Build") and until the store of DESIGN.md §9
 -- holds both. Its encoding is the engine's.
 module Latti.Planning (
+    -- * The session
+    Planning (..),
+    openPlanning,
+    setRegisters,
+    keepPlanning,
+
     -- * The database
     planningFile,
     loadPlanning,
@@ -18,7 +30,11 @@ module Latti.Planning (
     runningLatti,
 ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, throwIO, try)
+import Control.Monad (when)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (intercalate)
+import qualified Data.Set as Set
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import System.Directory (createDirectoryIfMissing)
 import System.Directory.OsPath (getFileSize, getModificationTime)
@@ -27,10 +43,46 @@ import System.FilePath (takeDirectory)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Latti.Engine.Digest (hashDigests, hashString)
-import Latti.Engine.Task (Source, TaskDatabase, emptyTaskDatabase, loadTaskDatabase, saveTaskDatabase, valueSource)
-import Latti.Logger (Logger, logWarn)
+import Latti.Engine.Task (Session, Source, TaskDatabase, computed, emptyTaskDatabase, loadTaskDatabase, resumeSession, saveTaskDatabase, sessionDatabase, valueSource)
+import Latti.Logger (Logger, logDebug, logWarn)
+import Latti.Resolution (Key, Registers, planningTasks)
 import Latti.Path (fromFilePath)
 import Latti.Version (versionLine)
+
+-- | Planning under way: the session of its stages, the database it
+-- started from, and the registers once they are known.
+data Planning = Planning
+    { planningSession :: Session Key
+    , planningKept :: TaskDatabase
+    , planningRegisters :: IORef (Maybe Registers)
+    }
+
+-- | Start planning from what the last run kept.
+openPlanning :: Logger -> DistDirLayout -> IO Planning
+openPlanning logger layout@DistDirLayout{distProjectRootDirectory, distProjectFile} = do
+    kept <- loadPlanning logger layout
+    registers <- newIORef Nothing
+    let known = readIORef registers >>= maybe (throwIO (userError "a planning register was read before it was known")) return
+    session <- resumeSession (planningTasks runningLatti distProjectRootDirectory (distProjectFile "") known) kept
+    return Planning{planningSession = session, planningKept = kept, planningRegisters = registers}
+
+-- | Give planning the registers, once the first stage says what they are.
+setRegisters :: Planning -> Registers -> IO ()
+setRegisters Planning{planningRegisters} = writeIORef planningRegisters . Just
+
+-- | Keep what the session computed for the next run. A session that
+-- computed nothing and digested no file anew keeps what it started from,
+-- and writes nothing.
+keepPlanning :: Logger -> DistDirLayout -> Planning -> IO ()
+keepPlanning logger layout Planning{planningSession, planningKept} = do
+    -- In the order of their names as text, which is the set's.
+    tasks <- computed planningSession
+    logDebug logger $
+        if Set.null tasks
+            then "Planning stands: no planning task computed."
+            else "Planning tasks computed: " ++ intercalate ", " (map show (Set.toList tasks))
+    keeping <- sessionDatabase planningSession
+    when (keeping /= planningKept) (savePlanning layout keeping)
 
 -- | Where the planning database lives.
 planningFile :: DistDirLayout -> FilePath

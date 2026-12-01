@@ -10,7 +10,7 @@
 -- lists every entry of the index in one list, which costs a third of a
 -- no-op build to decode; this file is sorted by version, so a lookup is a
 -- binary search, and planning from a lock reads the entries of the pinned
--- versions only ('pinnedSourcePackages').
+-- versions only ('openPinnedReader').
 --
 -- It is derived from the index cache and written beside it, by @latti
 -- update@ and by the first planning that finds it missing or behind the
@@ -38,7 +38,8 @@ module Latti.IndexByVersion (
     versionEntries,
     readIndexByVersion,
     updateIndexByVersion,
-    pinnedSourcePackages,
+    openPinnedReader,
+    indexFilesStamp,
 
     -- * The file
     encodeIndexByVersion,
@@ -58,7 +59,7 @@ import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Traversable (for)
 import Data.Word (Word32)
-import System.Directory (getFileSize)
+import System.Directory (getFileSize, getModificationTime)
 import System.FilePath ((<.>))
 import System.IO (IOMode (ReadMode), withBinaryFile)
 
@@ -272,17 +273,20 @@ sourceStamp index = do
     sizes <- mapM getFileSize [indexFile index, cacheFile index]
     pure (B8.pack (unwords (show formatVersion : map show sizes)))
 
--- | The source packages of the given versions at an index state: what
+-- | A reader of single versions at an index state, through each
+-- repository's index by version: what
 -- 'Distribution.Client.IndexUtils.getSourcePackagesAtIndexState' gives for
--- them, read through each repository's index by version, so that only
--- their entries are read. A version is taken at its newest revision at the
--- index state; a version the index does not have at the state is left out.
--- It checks the index state as reading the whole index does.
+-- a version, reading only its entry. A version is taken at its newest
+-- revision at the index state; a version the index does not have at the
+-- state is 'Nothing'. Where two repositories have a version, the later
+-- one's is taken, as merging their indexes does.
 --
--- 'Nothing' when a repository is not a secure remote one, or has no index
--- by version; then the whole index has to be read.
-pinnedSourcePackages :: Logger -> RepoContext -> TotalIndexState -> [PackageIdentifier] -> IO (Maybe SourcePackageDb)
-pinnedSourcePackages logger repoCtxt totalState pids = do
+-- Opening it checks the index state as reading the whole index does, and
+-- reads each repository's index by version. 'Nothing' when a repository
+-- is not a secure remote one, or has no index by version; then the whole
+-- index has to be read.
+openPinnedReader :: Logger -> RepoContext -> TotalIndexState -> IO (Maybe (PackageIdentifier -> IO (Maybe (SourcePackage PackageLocation))))
+openPinnedReader logger repoCtxt totalState = do
     found <- for (repoContextRepos repoCtxt) $ \repo -> case repo of
         RepoSecure{} -> do
             let index = RepoIndex repoCtxt repo
@@ -292,37 +296,40 @@ pinnedSourcePackages logger repoCtxt totalState pids = do
         Nothing -> pure Nothing
         Just [] -> pure Nothing
         Just repos -> do
-            perRepo <- for repos $ \(repo, index, ibv) -> do
-                let state = lookupIndexState (repoName repo) totalState
-                checkRepoIndexState logger repo state (ibvHead ibv)
-                let atState = case state of
-                        IndexStateHead -> const True
-                        IndexStateTime t -> (<= t)
-                    chosen =
-                        [ (pid, blk)
-                        | pid <- pids
-                        , (blk, _) : _ <- [reverse (filter (atState . snd) (versionEntries ibv pid))]
-                        ]
-                _ <- evaluate (length chosen)
-                packages <- withBinaryFile (indexFile index) ReadMode $ \h ->
-                    for chosen $ \(pid, blk) -> do
-                        text <- readIndexEntry h blk
-                        -- The model of a pinned release is read now, as
-                        -- the plan reads it.
-                        model <- evaluate (indexPackage pid (BL.toStrict text))
-                        pure
-                            SourcePackage
-                                { srcpkgPackageId = pid
-                                , srcpkgModel = model
-                                , srcpkgSource = RepoTarballPackage repo pid
-                                , srcpkgDescrOverride = Just text
-                                }
-                pure (repoName repo, packages, Map.fromList chosen)
-            let db =
-                    SourcePackageDb
-                        { packageIndex = foldl' (\acc (_, ps, _) -> PackageIndex.merge acc (PackageIndex.fromList ps)) mempty perRepo
-                        , packagePreferences = mempty
-                        , packageBlocks = Map.fromList [(name, blocks) | (name, _, blocks) <- perRepo]
-                        }
-            _ <- evaluate (packageIndex db)
-            pure (Just db)
+            for_ repos $ \(repo, _, ibv) ->
+                checkRepoIndexState logger repo (lookupIndexState (repoName repo) totalState) (ibvHead ibv)
+            pure (Just (readFrom (reverse repos)))
+  where
+    readFrom [] _ = pure Nothing
+    readFrom ((repo, index, ibv) : rest) pid =
+        let atState = case lookupIndexState (repoName repo) totalState of
+                IndexStateHead -> const True
+                IndexStateTime t -> (<= t)
+         in case reverse (filter (atState . snd) (versionEntries ibv pid)) of
+                [] -> readFrom rest pid
+                (blk, _) : _ -> do
+                    text <- withBinaryFile (indexFile index) ReadMode (\h -> readIndexEntry h blk)
+                    -- The model of a pinned release is read now, as the
+                    -- plan reads it.
+                    model <- evaluate (indexPackage pid (BL.toStrict text))
+                    pure . Just $
+                        SourcePackage
+                            { srcpkgPackageId = pid
+                            , srcpkgModel = model
+                            , srcpkgSource = RepoTarballPackage repo pid
+                            , srcpkgDescrOverride = Just text
+                            }
+
+-- | What the index files of a repository context look like: the size
+-- and modification time of each secure repository's index and of its
+-- cache, which an update changes. A version read at an index state is
+-- the same while the stamp is.
+indexFilesStamp :: RepoContext -> IO String
+indexFilesStamp repoCtxt =
+    fmap (unwords . concat) . for (repoContextRepos repoCtxt) $ \repo -> case repo of
+        RepoSecure{} -> do
+            let index = RepoIndex repoCtxt repo
+            for [indexFile index, cacheFile index] $ \file -> do
+                stamp <- tryAny ((,) <$> getFileSize file <*> getModificationTime file)
+                pure (either (const (file ++ " missing")) (\(size, time) -> file ++ " " ++ show size ++ " " ++ show time) stamp)
+        _ -> pure []

@@ -67,6 +67,8 @@ module Latti.Engine.Task (
     SomeKey (..),
     Definition (..),
     Tasks (..),
+    mapKeys,
+    mapDefinition,
 
     -- * Inputs
     Source,
@@ -214,6 +216,20 @@ data Tasks k = Tasks
     , keyNamed :: KeyName -> Maybe (SomeKey k)
     , keyDefinition :: forall a. k a -> Definition k a
     }
+
+-- | A task over the keys of a wider key type: of a stage whose keys are
+-- among the keys of planning as a whole.
+mapKeys :: (forall x. k x -> k' x) -> Task k a -> Task k' a
+mapKeys f = \case
+    Done a -> Done a
+    Round (Needs n) next -> Round (Needs (\get -> n (get . f))) (mapKeys f . next)
+
+-- | A definition over the keys of a wider key type ('mapKeys').
+mapDefinition :: (forall x. k x -> k' x) -> Definition k a -> Definition k' a
+mapDefinition f = \case
+    Input s -> Input s
+    Computed t -> Computed (mapKeys f t)
+    Kept c t -> Kept c (mapKeys f t)
 
 -------------------------------------------------------------------------------
 -- Inputs
