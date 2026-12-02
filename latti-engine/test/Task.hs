@@ -43,6 +43,7 @@ import Control.Concurrent.MVar
 import Control.Exception (SomeException, fromException, try)
 import Control.Monad (unless, void)
 import Data.ByteString.Char8 qualified as B8
+import Data.ByteString.Lazy qualified as LBS
 import Data.IORef
 import Data.List (isSuffixOf)
 import Data.Map.Strict (Map)
@@ -202,7 +203,7 @@ main = do
     file "two/b.pkg" "b"
     file "note" "four"
     file "extra" "x"
-    results <- sequence [values root, shared root, failures root, cancelled, kept root, onDisk root, modelBased]
+    results <- sequence [values root, shared root, failures root, cancelled, kept root, forgotten root, onDisk root, modelBased]
     removeDirectoryRecursive root
     let failed = length (filter not results)
     unless (failed == 0) $ do
@@ -432,6 +433,59 @@ kept root = do
         , ("a file and a directory that appear are seen: " ++ show computed5, computed5 == names ["package missing", "present", "workspace"])
         , ("their values", present5 && Map.lookup "missing" workspace5 == Just (Right "the third"))
         , ("a file whose stamp stands is not read: " ++ show (computed6, reads6), Set.null computed6 && Map.null reads6 && report6 == "even x")
+        ]
+
+-- | What a session no longer keeps: a task that every task which needed
+-- it has been computed again without, with what only it needed and the
+-- file digests of its inputs. A session that reaches part of the keys
+-- leaves the rest as they were.
+forgotten :: OsPath -> IO Bool
+forgotten above = do
+    let root = above </> unsafeEncodeUtf "forgotten"
+        file path = File.writeFile' (root </> unsafeEncodeUtf path) . B8.pack
+        names = Set.fromList . map KeyName
+        session ts before fetches = do
+            s <- resumeSession ts (deserialise (serialise before))
+            _ <- fetches s
+            (,) <$> computed s <*> sessionDatabase s
+    createDirectory root
+    createDirectory (root </> unsafeEncodeUtf "one")
+    createDirectory (root </> unsafeEncodeUtf "two")
+    file "project" "one\ntwo\n"
+    file "one/one.pkg" "the first"
+    file "two/two.pkg" "the second"
+    file "note" "four"
+    file "extra" "x"
+    readCounts <- newIORef Map.empty
+    let ts = tasks root readCounts
+        everything s = fetch s Workspace >> fetch s Report >> fetch s Present
+    (_, db1) <- session ts emptyTaskDatabase everything
+
+    -- The project loses a package, and the session reaches the workspace
+    -- alone: the package's task and its file go, and the report, which
+    -- the session did not ask for, stays with all it needs.
+    file "project" "one\n"
+    (computed2, db2) <- session ts db1 (\s -> fetch s Workspace)
+    (computed3, db3) <- session ts db2 everything
+
+    -- A key space that no longer reads a name.
+    let narrower = ts{keyNamed = \name -> if name == KeyName "present" then Nothing else keyNamed ts name}
+    (_, db4) <- session narrower db3 (\s -> fetch s Workspace)
+
+    let keys1 = taskDatabaseKeys db1
+        keys2 = taskDatabaseKeys db2
+        gone = names ["package two", "file two/two.pkg"]
+        rest = names ["report", "verdict", "parity", "present", "file note", "file extra", "package one", "file one/one.pkg", "project", "workspace"]
+    checkAll
+        "forgotten"
+        [ ("the first session keeps every task and the files of its inputs: " ++ show (Set.toList keys1), (gone <> rest) `Set.isSubsetOf` keys1)
+        , ("only the project and the workspace are computed again: " ++ show (Set.toList computed2), computed2 == names ["project", "workspace"])
+        , ("the package that left is gone, with its file: " ++ show (Set.toList keys2), Set.null (gone `Set.intersection` keys2))
+        , ("its file's name is nowhere in what is written", not (B8.pack "two.pkg" `B8.isInfixOf` LBS.toStrict (serialise db2)) && B8.pack "one.pkg" `B8.isInfixOf` LBS.toStrict (serialise db2))
+        , ("what the session did not reach stays: " ++ show (Set.toList keys2), rest `Set.isSubsetOf` keys2)
+        , ("and the session after computes nothing: " ++ show (Set.toList computed3), Set.null computed3)
+        , ("a session that changes nothing keeps the database it had", db3 == db2)
+        , ("a name the key space does not read is dropped: " ++ show (Set.toList (taskDatabaseKeys db4)), KeyName "present" `Set.notMember` taskDatabaseKeys db4 && KeyName "report" `Set.member` taskDatabaseKeys db4)
         ]
 
 -- | The database as a file.

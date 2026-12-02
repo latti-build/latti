@@ -26,6 +26,7 @@ module Latti.Engine.Digest (
     FileDigests,
     newFileDigests,
     snapshotFileDigests,
+    watchingFileDigests,
     fileDigest,
     fileDigestAfterWrite,
 ) where
@@ -33,6 +34,7 @@ module Latti.Engine.Digest (
 import Codec.Serialise (Serialise)
 import Control.Concurrent.STM
 import Control.Exception (IOException, try)
+import Data.Foldable (for_)
 import qualified Crypto.Hash.SHA256 as SHA256
 import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
@@ -41,6 +43,8 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Short as SBS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
 import System.Directory.OsPath (getFileSize, getModificationTime)
@@ -107,14 +111,27 @@ data FileStamp = FileStamp
 -- | The cache as a value, for the database.
 type FileCache = Map Path (FileStamp, Digest)
 
--- | The cache in use by a build.
-newtype FileDigests = FileDigests (TVar FileCache)
+-- | The cache in use by a build, and, for a reader that is watched
+-- ('watchingFileDigests'), the files it asked for.
+data FileDigests = FileDigests (TVar FileCache) (Maybe (TVar (Set Path)))
 
 newFileDigests :: FileCache -> IO FileDigests
-newFileDigests cache = FileDigests <$> newTVarIO cache
+newFileDigests cache = (`FileDigests` Nothing) <$> newTVarIO cache
 
 snapshotFileDigests :: FileDigests -> IO FileCache
-snapshotFileDigests (FileDigests var) = readTVarIO var
+snapshotFileDigests (FileDigests var _) = readTVarIO var
+
+-- | The same cache for one reader, and the files that reader has asked
+-- the digest of so far, there or not: what says whose a cached digest
+-- is, for whoever decides which to keep.
+watchingFileDigests :: FileDigests -> IO (FileDigests, IO (Set Path))
+watchingFileDigests (FileDigests var _) = do
+    asked <- newTVarIO Set.empty
+    return (FileDigests var (Just asked), readTVarIO asked)
+
+-- | Note that a watched reader asked for a file.
+asking :: FileDigests -> Path -> IO ()
+asking (FileDigests _ watch) p = for_ watch $ \asked -> atomically (modifyTVar' asked (Set.insert p))
 
 stamp :: OsPath -> IO (Maybe FileStamp)
 stamp path = do
@@ -127,7 +144,8 @@ stamp path = do
 -- | The digest of a file, from the cache when its stamp has not changed,
 -- or 'Nothing' when there is no such file.
 fileDigest :: FileDigests -> Path -> IO (Maybe Digest)
-fileDigest files@(FileDigests var) p = do
+fileDigest files@(FileDigests var _) p = do
+    asking files p
     mstamp <- stamp (toOsPath p)
     case mstamp of
         Nothing -> return Nothing
@@ -141,6 +159,7 @@ fileDigest files@(FileDigests var) p = do
 -- the stamp alone cannot tell a write within the clock's resolution.
 fileDigestAfterWrite :: FileDigests -> Path -> IO (Maybe Digest)
 fileDigestAfterWrite files p = do
+    asking files p
     mstamp <- stamp (toOsPath p)
     case mstamp of
         Nothing -> return Nothing
@@ -151,7 +170,7 @@ fileDigestAfterWrite files p = do
 -- cached one, and the next lookup hashes it again; a stamp taken after the
 -- hash would pair the new stamp with the old bytes' digest.
 hashAndRecord :: FileDigests -> Path -> FileStamp -> IO (Maybe Digest)
-hashAndRecord (FileDigests var) p st = do
+hashAndRecord (FileDigests var _) p st = do
     r <- try (hashFile (toOsPath p))
     case r of
         Left (_ :: IOException) -> return Nothing

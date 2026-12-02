@@ -82,6 +82,7 @@ module Latti.Engine.Task (
     -- * Kept values
     Codec (..),
     TaskDatabase,
+    taskDatabaseKeys,
     emptyTaskDatabase,
     loadTaskDatabase,
     saveTaskDatabase,
@@ -114,6 +115,7 @@ import Data.Functor.Const (Const (..))
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Typeable (Typeable)
@@ -124,7 +126,7 @@ import qualified System.File.OsPath as File
 import System.OsPath (OsPath, unsafeEncodeUtf, (<.>))
 
 import Latti.Engine.Digest
-import Latti.Engine.Path (fromOsPath)
+import Latti.Engine.Path (Path, fromOsPath)
 
 -------------------------------------------------------------------------------
 -- Needs
@@ -315,25 +317,32 @@ inputsDigest :: [[(KeyName, Digest)]] -> Digest
 inputsDigest rounds = hashDigests [hashDigests (hashString name : [d]) | (KeyName name, d) <- concat rounds]
 
 -- | What planning keeps between sessions: the trace of every kept task,
--- its value by the digest of what it fetched, and the cache of file
--- digests. One trace and one value a key: a task whose needs go back to
--- an earlier combination is computed again. Two databases are equal when
--- a session started from either would do the same, so a session that
--- left its database as it found it has nothing to write.
+-- its value by the digest of what it fetched, the cache of file digests,
+-- and the files each input's digest asked that cache for. One trace and
+-- one value a key: a task whose needs go back to an earlier combination
+-- is computed again. Two databases are equal when a session started from
+-- either would do the same, so a session that left its database as it
+-- found it has nothing to write.
 data TaskDatabase = TaskDatabase
     { taskTraces :: Map KeyName TaskTrace
     , taskValues :: Map KeyName (Digest, BS.ByteString)
     , taskFiles :: FileCache
+    , taskInputFiles :: Map KeyName (Set Path)
     }
     deriving (Eq, Generic, Serialise)
 
 emptyTaskDatabase :: TaskDatabase
-emptyTaskDatabase = TaskDatabase Map.empty Map.empty Map.empty
+emptyTaskDatabase = TaskDatabase Map.empty Map.empty Map.empty Map.empty
+
+-- | The names a database holds anything under: the kept tasks, and the
+-- inputs whose files it has digests of.
+taskDatabaseKeys :: TaskDatabase -> Set KeyName
+taskDatabaseKeys db = Set.unions [Map.keysSet (taskTraces db), Map.keysSet (taskValues db), Map.keysSet (taskInputFiles db)]
 
 -- | Bumped when the encoding changes; a database of another format is
 -- dropped, which costs one planning from nothing.
 taskDatabaseFormat :: Word32
-taskDatabaseFormat = 1
+taskDatabaseFormat = 2
 
 -- | Read the database. A missing file is an empty database; a file that
 -- does not decode, or decodes to another format, is 'Left', and the caller
@@ -402,6 +411,8 @@ data Session k = Session
     , sessionTraces :: TVar (Map KeyName TaskTrace)
     , sessionValues :: TVar (Map KeyName (Digest, BS.ByteString))
     , sessionFiles :: FileDigests
+    , sessionInputFiles :: TVar (Map KeyName (Set Path))
+    -- ^ The files the digest of each input brought up to date asked for.
     , sessionComputed :: TVar (Set KeyName)
     , sessionRestored :: TVar (Set KeyName)
     }
@@ -420,14 +431,60 @@ resumeSession tasks before =
         <*> newTVarIO (taskTraces before)
         <*> newTVarIO (taskValues before)
         <*> newFileDigests (taskFiles before)
+        <*> newTVarIO Map.empty
         <*> newTVarIO Set.empty
         <*> newTVarIO Set.empty
 
 -- | What the session keeps for the next: what it started from, with the
--- traces and the values of the tasks it computed in place of theirs.
+-- traces and the values of the tasks it computed in place of theirs, and
+-- without what nothing needs any more.
+--
+-- A kept task stays when the session brought it up to date; when no
+-- trace needed it before, so that it is one the caller fetches, which a
+-- session that stopped short of it leaves alone; or when the trace of a
+-- task that stays needs it. So a task is dropped once every task that
+-- needed it has been computed again without it, and what only it needed
+-- goes with it. A task both fetched by the caller and needed by another
+-- task is in the last case: it is dropped when that trace goes and the
+-- session did not fetch it. A name the key space does not read is
+-- dropped: no session of these tasks can ask for it.
+--
+-- A file's digest stays while an input that stays asked for it: an
+-- input the session brought up to date, or one that the trace of a task
+-- that stays needs.
 sessionDatabase :: Session k -> IO TaskDatabase
-sessionDatabase Session{sessionTraces, sessionValues, sessionFiles} =
-    TaskDatabase <$> readTVarIO sessionTraces <*> readTVarIO sessionValues <*> snapshotFileDigests sessionFiles
+sessionDatabase Session{sessionTasks, sessionSlots, sessionBefore, sessionTraces, sessionValues, sessionFiles, sessionInputFiles} = do
+    reached <- Map.keysSet <$> readTVarIO sessionSlots
+    traces <- readTVarIO sessionTraces
+    values <- readTVarIO sessionValues
+    files <- snapshotFileDigests sessionFiles
+    asked <- readTVarIO sessionInputFiles
+    let needs trace = Set.fromList (map fst (concat (traceRounds trace)))
+        neededBefore = foldMap needs (taskTraces sessionBefore)
+        known name = isJust (keyNamed sessionTasks name)
+        -- The tasks that stay: from the ones reached and the ones the
+        -- caller fetched, through the traces.
+        staying = closure Set.empty [name | name <- Map.keys traces, known name, name `Set.member` reached || name `Set.notMember` neededBefore]
+        closure seen [] = seen
+        closure seen (name : rest)
+            | name `Set.member` seen = closure seen rest
+            | otherwise =
+                closure
+                    (Set.insert name seen)
+                    ([need' | Just trace <- [Map.lookup name traces], need' <- Set.toList (needs trace), known need', need' `Map.member` traces] ++ rest)
+        stayingTraces = Map.restrictKeys traces staying
+        -- An input reached has the files it asked for now, which may be
+        -- none; one not reached, those it asked for when it last was.
+        inputFiles =
+            Map.filter (not . Set.null) $
+                Map.union asked (Map.restrictKeys (taskInputFiles sessionBefore) (foldMap needs stayingTraces `Set.difference` reached))
+    return
+        TaskDatabase
+            { taskTraces = stayingTraces
+            , taskValues = Map.restrictKeys values staying
+            , taskFiles = Map.restrictKeys files (Set.unions (Map.elems inputFiles))
+            , taskInputFiles = inputFiles
+            }
 
 -- | The value of a key, brought up to date at most once in the session.
 -- What an input or a task throws is thrown here, and to every other
@@ -492,11 +549,16 @@ interrupt e = case fromException e of
 -- each claimed a key the other needs wait on each other and are not
 -- detected, as in the scheduler.
 bring :: forall k a. Session k -> [KeyName] -> k a -> IO Result
-bring session@Session{sessionTasks, sessionSlots, sessionFetched, sessionBefore, sessionTraces, sessionValues, sessionFiles, sessionComputed, sessionRestored} stack k
+bring session@Session{sessionTasks, sessionSlots, sessionFetched, sessionBefore, sessionTraces, sessionValues, sessionFiles, sessionInputFiles, sessionComputed, sessionRestored} stack k
     | name `elem` stack = throwIO (TaskCycle (name : reverse (takeWhile (/= name) stack) ++ [name]))
     | otherwise = claim $ case keyDefinition sessionTasks k of
         Input (Source src) -> do
-            (d, value) <- src sessionFiles
+            -- The files its digest asks the cache for are the input's,
+            -- for what the session keeps ('sessionDatabase').
+            (files, asked) <- watchingFileDigests sessionFiles
+            (d, value) <- src files
+            paths <- asked
+            atomically (modifyTVar' sessionInputFiles (Map.insert name paths))
             Result (Just d) <$> once (toDyn <$> (value >>= evaluate))
         Computed task -> do
             (a, _) <- run task

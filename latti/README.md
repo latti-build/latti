@@ -776,8 +776,12 @@ cabal-install.
   which every build of a development version shares; the executable is
   not read, so a copy of it is another `latti`. The session's database
   is a file of its own, where §11 has one database for planning's traces
-  and the actions' (`TASK-16`), and it never forgets a task
-  that nothing asks for any more (`TASK-153`). Of the second stage,
+  and the actions' (`TASK-16`). A session writes back what it brought up
+  to date, what the traces it keeps need, and the tasks the command
+  fetches that it did not reach, so that a run that stops short costs
+  the rest nothing; a task that every task which needed it has been
+  computed again without is dropped, with the file digests of its
+  inputs, and so is a package that leaves the project. Of the second stage,
   resolution with a lock is a planning task in the same session
   (`Latti.Resolution`): whether the lock fits, with the lock's
   resolution as its value when it does. Its inputs are the lock, the

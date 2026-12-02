@@ -97,6 +97,11 @@ and no input read over an unchanged world, an edit's reach, early cutoff,
 a file and a directory that appear where they were looked for, a kept
 value read back only for a task that computes and for the caller, a task
 without a codec, and a file digested from its stamp without being read.
+What a session no longer keeps: a task that every task which needed it
+was computed again without is gone from the database, with what only it
+needed and its inputs' file digests; a task the session did not reach
+stays, and the session after computes nothing; a name the key space no
+longer reads is dropped.
 And the database as a file: what is written is read back, no file is an
 empty database, and a file that is no database, or one of another
 format, is refused.
@@ -107,7 +112,9 @@ file written, created or deleted, a directory made or removed), of
 demands, and of demands interrupted while an input is read. Every session
 starts from the database of the one before, and after every demand the
 same key is asked of a session that starts from nothing: the two give the
-same value or the same failure. Its toy tasks are the shapes that go
+same value or the same failure. Where every demand of a session gave a
+value, the same demands are asked again at once of a session started
+from what it kept, and compute no task it had not. Its toy tasks are the shapes that go
 wrong in sequences: a second round named by a value of the first, a value
 that survives an edit to its inputs, an input and a task that fail in
 some states of the world, and a kept task over one without a codec. The
@@ -115,5 +122,5 @@ suite fails too when the cases never reach a failure, a value after a
 failure, an interrupt, a demand that computes nothing or an early cutoff.
 A case that fails is shrunk and printed with its seed;
 `LATTI_TASK_SEED` and `LATTI_TASK_CASES` set the seed and the number of
-cases. It checks values, not how little is computed, which the chosen
-cases pin.
+cases. Past the demand asked again, it checks values, not how little is
+computed, which the chosen cases pin.

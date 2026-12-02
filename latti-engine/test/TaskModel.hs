@@ -42,6 +42,9 @@
 -- The property is of values. A session that computes more than it has
 -- to agrees with an evaluation from nothing all the same: what is
 -- computed and what is read is pinned by the chosen cases of the suite.
+-- One check is of what a session keeps: the demands of a session that
+-- all gave values, asked again at once of a session started from its
+-- database, compute no task the first had not.
 module TaskModel (modelBased) where
 
 import Codec.Serialise (deserialise, serialise)
@@ -58,6 +61,7 @@ import Data.List (intercalate)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Word (Word64)
 import Latti.Engine.Digest (hashString)
 import Latti.Engine.Task
@@ -346,7 +350,20 @@ runCase steps = do
                 session <- resume db
                 r <- foldM (\acc want -> either (return . Left) (\st -> compared session at st want) acc) (Right (failed, coverage)) wants
                 db' <- sessionDatabase session
-                return (fmap (\(failed', coverage') -> (db', failed', coverage')) r)
+                -- What the session keeps is enough for the same demands:
+                -- asked again at once, they compute no task the session
+                -- did not. Only where every demand gave a value: one that
+                -- fails cancels the needs beside the failing one, and
+                -- which of them had finished is a matter of timing.
+                first <- computed session
+                again <- resume db'
+                mapM_ (outcome . ask again) wants
+                second <- computed again
+                let gaveValues = either (const False) (\(failed', _) -> not (any (`elem` failed') wants)) r
+                return $
+                    if not gaveValues || second `Set.isSubsetOf` first
+                        then fmap (\(failed', coverage') -> (db', failed', coverage')) r
+                        else Left ("step " ++ show at ++ ": asked again at once, " ++ show wants ++ " computed " ++ show (Set.toList (second `Set.difference` first)) ++ ", which the session before had not")
             Interrupt want n again -> do
                 session <- resume db
                 writeIORef (toyGate toy) (Just n)

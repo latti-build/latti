@@ -17,14 +17,15 @@
 -- computed; an edit to one @.cabal@ file computes that package and the
 -- workspace, and no other package; an edit to the project file computes
 -- the project and the workspace; a project copied with what it kept
--- reads its own project file; and another @latti@ computes every task.
+-- reads its own project file; another @latti@ computes every task; and
+-- a package that leaves the project leaves no key in the database.
 module Main (main) where
 
 import Control.Exception (try)
 import Control.Monad (unless)
 import Data.Either (isLeft)
 import Data.Foldable (for_)
-import Data.List (sort)
+import Data.List (isPrefixOf, sort)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -280,6 +281,15 @@ kept top = do
     write root [("b/second.cabal", package "second")]
     (two, computed8, _) <- session "two" root
 
+    -- A package leaves the project: planned once without it, the
+    -- database holds nothing under a key of that package, and still
+    -- holds the others'.
+    keysBefore <- taskDatabaseKeys . either error id <$> loadTaskDatabase database
+    write root [("cabal.project", "packages: a c/c.cabal\n")]
+    (without, _, _) <- session "two" root
+    keysAfter <- taskDatabaseKeys . either error id <$> loadTaskDatabase database
+    let ofB keys = [name | KeyName name <- Set.toList keys, let subject = last (words name), subject == "b" || "b/" `isPrefixOf` subject]
+
     checkAll
         "kept"
         [ ("from nothing, every task is computed: " ++ show computed1, computed1 == names every && Set.null restored1)
@@ -300,4 +310,8 @@ kept top = do
         , ("to the same workspace", other == configured)
         , ("a second package file is seen: " ++ show computed8, computed8 == names ["location b", "workspace"])
         , ("and said", two == Left ["The package directory 'b' contains more than one .cabal file."])
+        , ("the database has a key of a package of the project: " ++ show (ofB keysBefore), "location b" `elem` ofB keysBefore)
+        , ("without it, the workspace is the others'", fmap (map (\(dir, _, _) -> dir) . snd) without == Right ["a", "c"])
+        , ("and the database has none of its keys: " ++ show (ofB keysAfter), null (ofB keysAfter))
+        , ("and has the others': " ++ show (Set.toList keysAfter), all (`Set.member` keysAfter) (map KeyName ["location a", "package-file a/a.cabal", "package-file c/c.cabal", "project", "workspace"]))
         ]
