@@ -4,10 +4,10 @@ title: A version that cannot build on a declared platform is rejected at lock ti
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:03Z'
-updated_date: '2026-12-02T03:59:12Z'
+updated_date: '2026-12-02T06:05:03Z'
 labels:
   - solver
-milestone: m-10
+milestone: m-12
 dependencies:
   - TASK-29
 type: feature

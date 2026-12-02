@@ -4,10 +4,10 @@ title: One `latti.lock` covers every declared platform
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-12-02T04:02:11Z'
+updated_date: '2026-12-02T06:05:03Z'
 labels:
   - solver
-milestone: m-10
+milestone: m-12
 dependencies:
   - TASK-155
   - TASK-95

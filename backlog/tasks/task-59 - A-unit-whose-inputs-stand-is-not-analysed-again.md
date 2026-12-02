@@ -4,13 +4,12 @@ title: A unit whose inputs stand is not analysed again
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-02T04:00:11Z'
+updated_date: '2026-12-02T06:05:01Z'
 labels:
   - planning
 milestone: m-7
 dependencies:
   - TASK-58
-  - TASK-170
 priority: medium
 type: enhancement
 ordinal: 127000
@@ -21,7 +20,7 @@ ordinal: 127000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 A unit's analysis (`DESIGN.md` §8: its provider and its actions) is made by `Latti.Export` and `Latti.Analysis` in IO, for every unit on every run: making the action graph is three-fifths of the allocation of a no-op `latti build` (`latti/README.md`, "Planning runs whole on every invocation"). An edit to one package analyses every unit again.
 
-As one planning task per configured unit, an analysis is computed again only when the unit or something it read changed. For that every read of an analysis is an input: the listings of the unit's source directories, which the inventory reads; an `.hsc` source's text, for `#def`; whether the package has a `Setup.hs` or a `Setup.lhs`; and a search of `PATH` for a `build-tools` program the plan does not build (`unitProgramDb`). What `pkg-config` says is read as a key (TASK-170).
+As one planning task per configured unit, an analysis is computed again only when the unit or something it read changed. For that every read of an analysis is an input: the listings of the unit's source directories, which the inventory reads; an `.hsc` source's text, for `#def`; whether the package has a `Setup.hs` or a `Setup.lhs`; and a search of `PATH` for a `build-tools` program the plan does not build (`unitProgramDb`). What `pkg-config` says of the libraries a unit names is an input too, asked on every run as it is today (`queryPkgConfig`), so that it is never stale; a plan with no `pkgconfig-depends`, this repository's among them, asks nothing. Keeping the answers between runs is TASK-170.
 
 The task's function takes a unit, its providers and its programs to the unit's setting (`Latti.Analysis.Setting`) and, per component in build order, the component as the unit holds it and as it is linked, its inventory and its actions. `Latti.Export.inLibraryGraph` makes that list inline today, and the editor's session reads the same list.
 
@@ -32,14 +31,13 @@ A Configure unit's script runs while the graph is made, when the unit's build di
 Analysing the units that do not depend on each other at the same time is TASK-172.
 
 Depends on TASK-58: an analysis reads its configured unit as a key.
-Depends on TASK-170: an analysis reads what `pkg-config` says, which is no task's value until then.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 An analysis is one planning task per configured unit, its value the unit's provider and actions, and a no-op run computes none
 - [ ] #2 After an edit to one workspace package's `.cabal` file, that package's units are analysed again; a unit whose own configured unit and whose dependencies' providers stand is not
-- [ ] #3 The other reads of an analysis are inputs: an `.hsc` source's text for `#def`, `Setup.hs` or `Setup.lhs`, and a search of `PATH` for a `build-tools` program the plan does not build
+- [ ] #3 The other reads of an analysis are inputs: an `.hsc` source's text for `#def`, `Setup.hs` or `Setup.lhs`, and a search of `PATH` for a `build-tools` program the plan does not build; what `pkg-config` says of a unit's `pkgconfig-depends` is an input asked on every run
 - [ ] #4 A Configure unit's analysis is a task too, with the `.buildinfo` its script wrote as an input: a no-op run of the `configure` fixture neither runs the script nor analyses the unit, and after the unit's build directory is deleted the script runs again while the graph is made
 - [ ] #5 `latti/README.md` says that a Configure unit's script still runs outside the planning tasks, and why
 - [ ] #6 The oracle in `latti-projects` adds a source file where a module is looked for, and the plan brought up to date equals the plan made with no traces

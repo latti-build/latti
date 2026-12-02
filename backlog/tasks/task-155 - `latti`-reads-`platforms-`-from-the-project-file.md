@@ -4,11 +4,11 @@ title: '`latti` reads `platforms:` from the project file'
 status: To Do
 assignee: []
 created_date: '2026-11-30T14:11:53Z'
-updated_date: '2026-12-02T03:59:13Z'
+updated_date: '2026-12-02T06:05:04Z'
 labels:
   - project
   - solver
-milestone: m-10
+milestone: m-12
 dependencies: []
 type: feature
 ordinal: 77700

@@ -1,6 +1,6 @@
 ---
 id: m-10
-title: "One lock for every declared platform"
+title: "One lock for every declared platform (to replace)"
 ---
 
 ## Description
