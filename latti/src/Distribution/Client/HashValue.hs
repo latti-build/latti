@@ -11,6 +11,7 @@ module Distribution.Client.HashValue (
     hashFromTUF,
 ) where
 
+import qualified Data.Binary as Binary
 import Control.Monad ((<=<))
 
 import qualified Hackage.Security.Client as Sec
@@ -77,3 +78,7 @@ hashFromTUF (Sec.Hash hashstr) =
 -- as 16 hex chars, which unit ids use ("Latti.UnitId").
 truncateHash :: Int -> HashValue -> HashValue
 truncateHash n (HashValue h) = HashValue (BS.take n h)
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary HashValue

@@ -72,7 +72,7 @@ import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (projectConfigWithSolverRepoContext)
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..), ProjectConfig (..))
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
-import Latti.Unit (Unit (..))
+import Latti.Unit (UnitOf (..), unitCabalFile)
 import qualified Latti.Unit as Unit
 import Distribution.Client.Types.PackageLocation (FetchedSource (..))
 import Distribution.Package (PackageId, UnitId, installedUnitId, packageId, packageName)

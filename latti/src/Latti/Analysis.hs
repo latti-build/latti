@@ -54,7 +54,7 @@ import Distribution.Utils.Path (CWD, Dist, FileOrDir (..), Pkg, SymbolicPath, ma
 import Distribution.Version (Version)
 import Latti.ConcretePlan
 import Latti.Provider (unitDistDirectory)
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..))
 import qualified Latti.Unit as Unit
 
 import qualified Data.Map.Strict as Map

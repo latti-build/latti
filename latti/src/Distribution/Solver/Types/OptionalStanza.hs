@@ -23,6 +23,7 @@ module Distribution.Solver.Types.OptionalStanza (
     optStanzaKeysFilteredByValue,
 ) where
 
+import qualified Data.Binary as Binary
 import GHC.Generics (Generic)
 
 import Data.Bits                                 (testBit, (.|.), (.&.))
@@ -123,3 +124,11 @@ optStanzaKeysFilteredByValue :: (a -> Bool) -> OptionalStanzaMap a -> OptionalSt
 optStanzaKeysFilteredByValue p (OptionalStanzaMap x y)
     | p x       = if p y then OptionalStanzaSet 3 else OptionalStanzaSet 1
     | otherwise = if p y then OptionalStanzaSet 2 else OptionalStanzaSet 0
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary OptionalStanza
+instance Binary.Binary OptionalStanzaSet where
+  put (OptionalStanzaSet stanzas) = Binary.put stanzas
+  get = OptionalStanzaSet <$> Binary.get
+instance Binary.Binary a => Binary.Binary (OptionalStanzaMap a)

@@ -76,7 +76,7 @@ import Distribution.Types.UnqualComponentName (unUnqualComponentName)
 import Distribution.Utils.Graph (IsNode (..))
 import qualified Distribution.Utils.Graph as Graph
 import Latti.Logger (Logger, quieter)
-import Latti.Unit (Unit (..), UnitPlan)
+import Latti.Unit (Unit, UnitOf (..), UnitPlan)
 import qualified Latti.Unit as Unit
 import Distribution.Version (Version, mkVersion, orLaterVersion)
 

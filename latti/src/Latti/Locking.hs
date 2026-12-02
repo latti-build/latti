@@ -77,7 +77,7 @@ import Distribution.Client.Types.RepoName (RepoName (..))
 import Latti.Lock
 import qualified Latti.Package as Model
 import Latti.PackageDescription (ConfiguredPackage (..))
-import Latti.Unit (Unit (..), UnitPlan)
+import Latti.Unit (Unit, UnitOf (..), unitCabalFile, unitModel, UnitPlan)
 import Latti.Package.Solver (cabalFlagName)
 import Latti.Namespace (Namespace (..), Namespaces, renderNamespace)
 

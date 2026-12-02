@@ -4,6 +4,7 @@ module Distribution.Client.Types.RepoName (
     RepoName (..),
 ) where
 
+import qualified Data.Binary as Binary
 import Distribution.Pretty (Pretty (..))
 
 import GHC.Generics (Generic)
@@ -22,3 +23,6 @@ newtype RepoName = RepoName {unRepoName :: String}
 instance Pretty RepoName where
     pretty = Disp.text . unRepoName
 
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary RepoName

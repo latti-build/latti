@@ -5,6 +5,7 @@ module Distribution.Client.Types.PackageLocation (
     FetchedSource (..),
 ) where
 
+import qualified Data.Binary as Binary
 import Distribution.Types.PackageId (PackageId)
 
 import Distribution.Client.Types.Repo
@@ -36,3 +37,7 @@ data FetchedSource
     = SourceDirectory FilePath
     | SourceTarball FilePath
     deriving (Eq, Show)
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary PackageLocation

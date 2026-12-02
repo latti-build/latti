@@ -84,6 +84,7 @@ module Distribution.Simple.Compiler
   , showProfDetailLevel
   ) where
 
+import qualified Data.Binary as Binary
 import Data.Binary (Binary)
 import Data.Map (Map)
 import Data.Maybe (isNothing, listToMaybe)
@@ -537,3 +538,9 @@ showProfDetailLevel dl = case dl of
   ProfDetailAllFunctions -> "all-functions"
   ProfDetailTopLate -> "late-toplevel"
   ProfDetailOther other -> other
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary ProfDetailLevel
+instance Binary.Binary OptimisationLevel
+instance Binary.Binary DebugInfoLevel

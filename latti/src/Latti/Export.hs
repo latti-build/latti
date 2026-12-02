@@ -65,7 +65,7 @@ import Distribution.Client.ProjectBuilding.SetupFlags (setupHsRegisterFlags)
 import Distribution.Client.ProjectBuilding.UnpackedPackage
 import Distribution.Client.ProjectConfig.Types (BuildTimeSettings (..))
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
-import Latti.Unit (Unit (unitCabalFile, unitRevision))
+import Latti.Unit (UnitOf (unitRevision), unitCabalFile)
 import Distribution.Client.SetupCompat (filterBuildFlags, filterConfigureFlags, filterRegisterFlags, filterTestFlags)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.Repo (RemoteRepo (..), Repo (..))

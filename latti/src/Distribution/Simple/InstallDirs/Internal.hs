@@ -5,6 +5,7 @@ module Distribution.Simple.InstallDirs.Internal
   , PathTemplateVariable (..)
   ) where
 
+import qualified Data.Binary as Binary
 import Data.List (isPrefixOf)
 import GHC.Generics (Generic)
 
@@ -157,3 +158,8 @@ instance Read PathComponent where
     | (component, s') <- reads s
     , (components, s'') <- readList s'
     ]
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary PathComponent
+instance Binary.Binary PathTemplateVariable

@@ -6,7 +6,8 @@
 -- solving, and a second run being "Up to date" shows the plan from the lock
 -- has the solver's unit ids. A module added to @with-split@'s library
 -- must reach its registration record, though the unit id does not hash
--- the modules. Planning keeps its session between runs, and its oracle is
+-- the modules. Planning keeps its session between runs: a run after one
+-- that planned the same project computes no planning task. Its oracle is
 -- a plan made from nothing (DESIGN.md §8): after an edit to
 -- @with-split@'s @.cabal@ file, after one to its project file, and after
 -- one to its lock, which then does not fit, @latti plan@ brought up to
@@ -17,7 +18,8 @@
 -- Then the project file gains a constraint the lock does not meet, on a
 -- version and on a flag, with the same two checks, and one on a manual
 -- flag, which the lock does not record: the plan has the flag from the
--- lock as it is, and from no lock. Last, a constraint that a package
+-- lock as it is, brought up to date as it is made from nothing, and from
+-- no lock. Last, a constraint that a package
 -- installed with the compiler does not meet, which has no lock entry:
 -- the same two checks again. @relax@ is never built:
 -- each of its bounds has no solution until @allow-newer:@ or
@@ -56,6 +58,12 @@ data Step
       Latti [String]
     | -- | Run @latti@ with these arguments; its last line must be @Up to date@.
       UpToDate [String]
+    | -- | Planning is kept whole (DESIGN.md §11, "Planning tasks"): run
+      -- @latti@ with these arguments after a run that planned the same
+      -- project. It must say, with @--verbose@, that it computed no
+      -- planning task: the workspace, the resolution and the configured
+      -- target graph are the ones it kept.
+      PlanningStands [String]
     | -- | Run the executable of this name that the build produced under
       -- @.latti@; its output must be this.
       RunsAndPrints String String
@@ -140,6 +148,7 @@ projects =
         "with-split"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
+        , PlanningStands ["build", "--locked"]
         , RunsAndPrints "with-split" "a b\n"
         , PlanJson ["\"edges\"", "\"rule\":\"ghc\"", "\"fetch\":\"http"]
         , PlanStable
@@ -223,6 +232,10 @@ projects =
           -- without solving: the flag, and the option it gives the
           -- compiler.
           Succeeds ["plan", "--locked"] ["\"optimised-mixer\":false"] ["Resolving dependencies"]
+        , -- The lock fits before and after, so the resolution stands and
+          -- only the configured target graph moves: brought up to date,
+          -- it is the one made from nothing.
+          PlanAfterEdit "cabal.project" "async +bench\n" "async +bench, splitmix +optimised-mixer\n"
         , Edit "cabal.project" "async +bench\n" "async +bench, splitmix +optimised-mixer\n"
         , Succeeds
             ["plan", "--locked"]
@@ -265,6 +278,7 @@ projects =
         , BuildReadOnly
         , Export [("backpack", "instantiated\n")]
         , UpToDate ["build", "--locked"]
+        , PlanningStands ["build", "--locked"]
         , ColdLock
         , -- A signature no package fills: the executable no longer
           -- depends on the library that implements Str, so mix-in linking
@@ -296,6 +310,7 @@ projects =
         , BuildReadOnly
         , Export [("configured", "library configured\nexecutable configured\n")]
         , UpToDate ["build", "--locked"]
+        , PlanningStands ["build", "--locked"]
         , -- A source change rebuilds without configuring again: the
           -- .buildinfo of the first run must still be merged.
           Edit "app/Main.hs" "putStrLn library" "putStrLn (library ++ \"!\")"
@@ -352,6 +367,7 @@ projects =
         "custom"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
+        , PlanningStands ["build", "--locked"]
         , Export []
         , ColdLock
         ]
@@ -359,6 +375,7 @@ projects =
         "hooks"
         [ Latti ["build"]
         , UpToDate ["build", "--locked"]
+        , PlanningStands ["build", "--locked"]
         , Export []
         , ColdLock
         ]
@@ -490,6 +507,12 @@ runStep latti cache dir step = case step of
         let lastLine = listToMaybe (reverse (filter (not . null) (lines out)))
             ok = code == ExitSuccess && lastLine == Just "Up to date"
         report ("latti " ++ unwords args ++ " (up to date)") ok out
+    PlanningStands args -> do
+        (code, out) <- runLatti (args ++ ["--verbose"])
+        report
+            ("latti " ++ unwords args ++ " (no planning task computed)")
+            (code == ExitSuccess && "Planning stands: no planning task computed." `elem` lines out)
+            (unlines (filter ("Planning" `isPrefixOf`) (lines out)))
     RunsAndPrints exe expected -> do
         found <- findBuilt dir exe
         case found of

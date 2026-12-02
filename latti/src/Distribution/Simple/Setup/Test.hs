@@ -33,6 +33,7 @@ module Distribution.Simple.Setup.Test
   , testOptions'
   ) where
 
+import qualified Data.Binary as Binary
 import Distribution.Verbosity (VerbosityLevel (..))
 import Data.Char (isAlpha)
 import GHC.Generics (Generic)
@@ -262,4 +263,6 @@ testOptions' showOrParseArgs =
         )
     ]
 
-
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary TestShowDetails

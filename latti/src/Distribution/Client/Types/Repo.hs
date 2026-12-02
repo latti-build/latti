@@ -19,7 +19,8 @@ module Distribution.Client.Types.Repo (
 ) where
 
 
-import Network.URI (URI (..), nullURI)
+import qualified Data.Binary as Binary
+import Network.URI (URI (..), nullURI, parseURIReference, uriToString)
 
 import Distribution.Simple.Utils (toUTF8BS)
 
@@ -127,4 +128,16 @@ repoName (RepoSecure r _) = remoteRepoName r
 
 -------------------------------------------------------------------------------
 
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary Repo
+instance Binary.Binary LocalRepo
 
+-- The URI as text: @network-uri@ gives it no serialised form.
+instance Binary.Binary RemoteRepo where
+    put (RemoteRepo name uri keys threshold) = Binary.put (name, uriToString id uri "", keys, threshold)
+    get = do
+        (name, uri, keys, threshold) <- Binary.get
+        case parseURIReference uri of
+            Just parsed -> return (RemoteRepo name parsed keys threshold)
+            Nothing -> fail ("not a URI: " ++ uri)

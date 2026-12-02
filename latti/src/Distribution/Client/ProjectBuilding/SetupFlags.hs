@@ -31,7 +31,7 @@ import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Latti.ConcretePlan
-import Latti.Unit (Profile (..), TestSettings (..), Unit (..))
+import Latti.Unit (Profile (..), TestSettings (..), Unit, UnitOf (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.Package

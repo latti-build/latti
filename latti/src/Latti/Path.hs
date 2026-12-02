@@ -39,6 +39,7 @@ module Latti.Path (
 ) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Binary (Binary (..))
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Char8 as BC
@@ -58,6 +59,12 @@ import qualified System.OsString.Internal.Types as Representation
 -- | A path below some directory: no segment is empty, @.@ or @..@.
 newtype RelPath = RelPath [OsString]
     deriving (Eq, Ord, Show)
+
+-- | Each part in the platform's representation of a name, which is what
+-- it is here: a path kept on one machine is read on that machine.
+instance Binary RelPath where
+    put (RelPath parts) = put (coerce parts :: [SBS.ShortByteString])
+    get = (\parts -> RelPath (coerce (parts :: [SBS.ShortByteString]))) <$> get
 
 -- | Paths join: the second below the first.
 instance Semigroup RelPath where
@@ -156,6 +163,10 @@ data Rooted root = Rooted
     , rootedPath :: RelPath
     }
     deriving (Eq, Ord, Show)
+
+instance Binary root => Binary (Rooted root) where
+    put (Rooted root path) = put root >> put path
+    get = Rooted <$> get <*> get
 
 -- | A path further below.
 (/>) :: Rooted root -> RelPath -> Rooted root

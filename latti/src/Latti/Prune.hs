@@ -53,7 +53,7 @@ import Distribution.Types.LibraryName (LibraryName (..))
 import Distribution.Types.UnqualComponentName (packageNameToUnqualComponentName)
 import qualified Distribution.Utils.Graph as Graph
 
-import Latti.Unit (Backpack (..), Parts (..), Scope (..), Targets (..), Unit (..), UnitPlan, partOrder, setParts, setTargets)
+import Latti.Unit (Backpack (..), Parts (..), Scope (..), Targets (..), Unit, UnitOf (..), UnitPlan, partOrder, setParts, setTargets)
 
 -- | What the targets of an invocation ask of the components they name.
 data TargetAction

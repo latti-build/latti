@@ -47,14 +47,14 @@ import Text.PrettyPrint (
     ($+$),
  )
 
-import Latti.Lock (Lock (..))
 import Latti.LockedPlan (LockProblem (..), checkPin, planFromResolution)
 import Latti.Namespace (Namespaces)
-import Latti.Resolved (ResolvedPackage (..), ResolvedPlan (..), planNamespaces)
+import Latti.Resolved (ResolvedPackage (..), ResolvedPlan (..))
 import Latti.DerivedIndex (storedLookup)
 import Latti.IndexByVersion (indexFilesStamp, openPinnedReader)
-import Latti.Planning (Planning (..), keepPlanning, setRegisters, setToolchainSettings)
-import Latti.Resolution (Configuration (..), Key (Pinned, Probe, Resolved), Pins (..), Registers (..))
+import Latti.Planning (Planning (..), keepPlanning, setPackageOptions, setRegisters, setToolchainSettings)
+import Latti.Resolution (Configuration (..), Key (Probe, Resolved), Pins (..), Registers (..))
+import Latti.TargetGraph (GraphError (..), Key (Earlier, Graph), Options (..), configuredGraph)
 import Latti.Engine.Task (fetch)
 import Latti.Solve (World (..), resolveAroundLock)
 import Distribution.Client.Types.AllowNewer (AllowNewer (..), AllowOlder (..))
@@ -68,8 +68,9 @@ import Distribution.Client.HashValue
 import Distribution.Client.ProjectConfig
 import Latti.ConcretePlan (BuildEnvironment, buildEnvironment, queryPkgConfig)
 import Latti.Toolchain (Toolchain (..), toolchainSettings)
-import Latti.Unit (Unit (unitDescription), UnitPlan)
-import Latti.Unit.Make (makeUnits, renderUnitPlan)
+import Latti.Unit (UnitPlan, unitDescription)
+import Latti.Unit.Kept (KeptGraph (..), keptPlan)
+import Latti.Unit.Make (renderUnitPlan)
 import System.Directory (makeAbsolute)
 import Distribution.Client.ProjectPlanning.SetupPolicy (checkCustomSetup)
 import Distribution.Client.ProjectPlanning.SolverParams (solverParams)
@@ -88,7 +89,6 @@ import Distribution.Simple.Setup
 import qualified Distribution.Client.IndexUtils as IndexUtils
 import qualified Distribution.Client.InstallPlan as InstallPlan
 
-import Distribution.Utils.LogProgress
 
 import qualified Hackage.Security.Client as Sec
 
@@ -102,22 +102,21 @@ import Distribution.Simple.Compiler
 
 
 import Distribution.Simple.Utils
-import Latti.Logger (Logger, logDebug, logInfo)
+import Latti.Logger (Logger, logDebug, logInfo, logWarn)
 
 
 
 import Control.Exception (onException)
 import Data.Either (partitionEithers)
-import Data.Foldable (Foldable (..))
+import Data.Foldable (Foldable (..), for_)
 import Data.Function (on)
 import Data.List (sortBy)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (catMaybes, isJust)
+import Data.Maybe (isJust)
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
-import Data.Traversable (for)
 import Distribution.Client.Errors
 import qualified Text.PrettyPrint as Disp
 
@@ -190,22 +189,43 @@ rebuildInstallPlan ::
         , IndexUtils.TotalIndexState
         )
 rebuildInstallPlan logger distDirLayout projectConfig localPackages planning lockUse = do
-    -- The toolchain, found by running programs, and resolution are
-    -- planning tasks ("Latti.Toolchain", "Latti.Resolution"); what
-    -- follows them is computed every run. Planning is kept when the
-    -- solver fails too, so that the next run does not probe again.
+    -- The toolchain, found by running programs, resolution and the
+    -- configured target graph are planning tasks ("Latti.Toolchain",
+    -- "Latti.Resolution", "Latti.TargetGraph"); what follows them is
+    -- computed every run. Planning is kept when the solver fails too, so
+    -- that the next run does not probe again.
     setToolchainSettings planning =<< toolchainSettings projectConfig
-    toolchain <- fetch (planningSession planning) Probe
-    (resolved, totalIndexState) <-
-        phaseRunSolver toolchain `onException` keepPlanning logger distDirLayout planning
+    setPackageOptions planning packageOptions
+    toolchain <- fetch session (Earlier Probe)
+    (graph, totalIndexState) <-
+        phaseConfiguredGraph toolchain `onException` keepPlanning logger distDirLayout planning
     keepPlanning logger distDirLayout planning
-    (units, elaboratedShared) <-
-        phaseElaboratePlan toolchain resolved (usedLock lockUse)
+    -- What making the units warned of is said on every run, made in it
+    -- or not.
+    for_ (keptWarnings graph) (logWarn logger)
+    -- The units as they are kept, with what each has of its package's
+    -- file made when it is asked for ("Latti.Unit.Kept").
+    let platform = toolchainPlatform toolchain
+        compiler = toolchainCompiler toolchain
+        units = keptPlan platform (compilerId compiler) graph
+        elaboratedShared = ElaboratedSharedConfig{pkgConfigPlatform = platform, pkgConfigCompiler = compiler}
+    logDebug logger (renderUnitPlan units)
     -- The build environment is where this plan is executed, not part of
     -- it.
     env <- phaseBuildEnvironment toolchain elaboratedShared units
-    return (units, planNamespaces resolved, elaboratedShared, env, totalIndexState)
+    return (units, keptNamespaces graph, elaboratedShared, env, totalIndexState)
       where
+        session = planningSession planning
+
+        -- What making the units reads of the project's configuration.
+        packageOptions =
+            Options
+                { optionsPerComponent = fromFlagOrDefault True (projectConfigPerComponent (projectConfigShared projectConfig))
+                , optionsEveryPackage = projectConfigAllPackages projectConfig
+                , optionsWorkspace = projectConfigLocalPackages projectConfig
+                , optionsNamed = getMapMappend (projectConfigSpecificPackage projectConfig)
+                }
+
         -- The build environment: the configured programs, the package
         -- dbs and their installed packages, the scratch directory and
         -- what pkg-config says about the plan's pkgconfig-depends, for
@@ -239,26 +259,28 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                     pkgConfigBuildInfo
                     (toolchainInstalled toolchain)
 
-        -- Get the resolved plan: from the lock when there is one, without
-        -- solving, or else by running the solver.
+        -- Get the configured target graph: of the lock's resolution when
+        -- there is a lock that fits, without solving, or else of the
+        -- solver's.
         --
         -- With a lock, whether it fits is planning's resolution task
-        -- ("Latti.Resolution"), kept between runs: over a lock, a
-        -- workspace, a toolchain and a configuration that stand, it is not
-        -- computed. The source packages are read at the lock's index
+        -- ("Latti.Resolution"), and the graph of its resolution is the
+        -- task after it ("Latti.TargetGraph"), both kept between runs:
+        -- over a lock, a workspace, a toolchain and a configuration that
+        -- stand, neither is computed, and no release is read. When they
+        -- are computed, the source packages are read at the lock's index
         -- state, and only the versions it pins (DESIGN.md §5): the index
         -- by version ("Latti.IndexByVersion") finds them without reading
-        -- the rest of the index. The plan is built from the task's
-        -- resolution and the source index the solver would have been
-        -- given ('solverParams'), so that it holds the same package
-        -- models (relaxed bounds). The whole index is read only to solve:
-        -- with no lock, or around a lock that does not fit.
+        -- the rest of the index. The whole index is read only to solve:
+        -- with no lock, or around a lock that does not fit. The graph of
+        -- the solver's resolution is made here, by the function the task
+        -- makes its own with, and is not kept.
         --
-        phaseRunSolver ::
+        phaseConfiguredGraph ::
             Toolchain ->
-            IO (ResolvedPlan, IndexUtils.TotalIndexState)
-        phaseRunSolver
-            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
+            IO (KeptGraph, IndexUtils.TotalIndexState)
+        phaseConfiguredGraph
+            toolchain@Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
                 do
                         let readIndex =
                                 getSourcePackages
@@ -354,9 +376,9 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                                 (params, world) <- worldOf sourcePkgDb
                                 Latti.Solve.solve logger world >>= \case
                                     Left msg -> dieWithException (PhaseRunSolverErr msg)
-                                    Right resolution -> (,tis) <$> planResolution params (const (Right ())) resolution
-                            -- The resolution is the task's; the plan is
-                            -- made from it, with the releases it read.
+                                    Right resolution -> (,tis) <$> (planResolution params (const (Right ())) resolution >>= graphOf)
+                            -- The resolution is a task's, and the graph
+                            -- of it the next one's.
                             fromLock lock onMisfit = do
                                 (pins, tis) <- openPins lock
                                 setRegisters
@@ -370,18 +392,8 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                                                 }
                                         , registerPins = pins
                                         }
-                                fetch session Resolved >>= \case
-                                    Right resolution -> do
-                                        pinned <- for (Map.keys (lockPackages lock)) (fetch session . Pinned)
-                                        let params =
-                                                paramsOf
-                                                    SourcePackageDb
-                                                        { packageIndex = PackageIndex.fromList (catMaybes pinned)
-                                                        , packagePreferences = mempty
-                                                        , packageBlocks = mempty
-                                                        }
-                                        -- The task checked the pins.
-                                        (,tis) <$> planResolution params (const (Right ())) resolution
+                                fetch session (Earlier Resolved) >>= \case
+                                    Right _ -> (,tis) <$> (fetch session Graph >>= made)
                                     Left problems
                                         | mismatches@(_ : _) <- [m | PinMismatch m <- problems] ->
                                             dieWithException . PhaseRunSolverErr . unlines $
@@ -409,16 +421,44 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                                     (params, world) <- worldOf sourcePkgDb
                                     resolveAroundLock logger world lock >>= \case
                                         Left msg -> dieWithException $ PhaseRunSolverErr msg
-                                        Right (resolution, _released) -> (,tis) <$> planResolution params (checkPin lock) resolution
-                        -- Solved or read from the lock, the plan may not
-                        -- use a Custom or Hooks package that does not say
-                        -- what its Setup is compiled against.
-                        case checkCustomSetup plan of
-                            [] -> return ()
-                            problems -> dieWithException . PhaseRunSolverErr $ unlines problems
+                                        Right (resolution, _released) -> (,tis) <$> (planResolution params (checkPin lock) resolution >>= graphOf)
                         return (plan, tis)
               where
-                session = planningSession planning
+                -- The graph of a plan the solver's resolution gave. The
+                -- plan may not use a Custom or Hooks package that does
+                -- not say what its Setup is compiled against, which is
+                -- said before any hash is looked up.
+                graphOf :: ResolvedPlan -> IO KeptGraph
+                graphOf resolved = do
+                    case checkCustomSetup resolved of
+                        [] -> return ()
+                        problems -> dieWithException . PhaseRunSolverErr $ unlines problems
+                    logDebug logger "Making the configured units..."
+                    -- A lock carries the tarball hashes of the packages it
+                    -- pins, read from the index once when the lock was
+                    -- made. Only the others are looked up: all of them
+                    -- without a lock, the ones the solver added when it
+                    -- solved around one.
+                    let pinnedHashes = maybe Map.empty lockSourceHashes (usedLock lockUse)
+                        unpinned =
+                            [ loc
+                            | loc@(pkgid, RepoTarballPackage{}) <- packageLocations resolved
+                            , not (Map.member pkgid pinnedHashes)
+                            ]
+                    lookedUpHashes <-
+                        if null unpinned
+                            then return Map.empty
+                            else getPackageSourceHashes logger withRepoCtx unpinned
+                    made (configuredGraph toolchain packageOptions localPackages (Map.union pinnedHashes lookedUpHashes) resolved)
+
+                -- The graph, or the end of planning with what is wrong,
+                -- as resolving and as making the units report it.
+                made :: Either GraphError KeptGraph -> IO KeptGraph
+                made = \case
+                    Right graph -> return graph
+                    Left (Unplannable message) -> dieWithException (PhaseRunSolverErr message)
+                    Left (Unconfigurable warnings message) -> for_ warnings (logWarn logger) >> die' message
+                    Left Unresolved -> die' ("internal error: " ++ lockFileName ++ " fits and has no configured target graph")
 
                 withRepoCtx :: (RepoContext -> IO a) -> IO a
                 withRepoCtx =
@@ -460,60 +500,6 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                                                ]
                                 | otherwise = Map.fromList [(TestStanzas, False), (BenchStanzas, False)]
                         ]
-
-        -- The configured units of the resolved plan ("Latti.Unit.Make").
-        phaseElaboratePlan ::
-            Toolchain ->
-            ResolvedPlan ->
-            Maybe Lock ->
-            IO
-                ( UnitPlan
-                , ElaboratedSharedConfig
-                )
-        phaseElaboratePlan
-            Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainPrograms = configuredCompilerProgDb}
-            resolved
-            mbLock = do
-                logDebug logger "Making the configured units..."
-
-                -- A lock carries the tarball hashes of the packages it pins,
-                -- read from the index once when the lock was made. Only the
-                -- others are looked up: all of them without a lock, the ones
-                -- the solver added when it solved around one.
-                let pinnedHashes = maybe Map.empty lockSourceHashes mbLock
-                    unpinned =
-                        [ loc
-                        | loc@(pkgid, RepoTarballPackage{}) <- packageLocations resolved
-                        , not (Map.member pkgid pinnedHashes)
-                        ]
-                lookedUpHashes <-
-                    if null unpinned
-                        then return Map.empty
-                        else getPackageSourceHashes logger withRepoCtx unpinned
-                let sourcePackageHashes = Map.union pinnedHashes lookedUpHashes
-
-                units <-
-                    runLogProgress logger $
-                        makeUnits
-                            platform
-                            compiler
-                            configuredCompilerProgDb
-                            resolved
-                            localPackages
-                            sourcePackageHashes
-                            (projectConfigShared projectConfig)
-                            (projectConfigAllPackages projectConfig)
-                            (projectConfigLocalPackages projectConfig)
-                            (getMapMappend (projectConfigSpecificPackage projectConfig))
-                logDebug logger (renderUnitPlan units)
-                return (units, ElaboratedSharedConfig{pkgConfigPlatform = platform, pkgConfigCompiler = compiler})
-              where
-                withRepoCtx :: (RepoContext -> IO a) -> IO a
-                withRepoCtx =
-                    projectConfigWithSolverRepoContext
-                        logger
-                        (projectConfigShared projectConfig)
-                        (projectConfigBuildOnly projectConfig)
 
 getSourcePackages ::
     Logger ->

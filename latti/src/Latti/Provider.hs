@@ -54,7 +54,7 @@ import Distribution.Client.ProjectBuilding.SetupFlags (setupHsCommonFlags, setup
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Latti.ConcretePlan
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..), unitModel, unitDescription)
 import qualified Latti.Unit as Unit
 
 import Latti.ComponentBuildInfo (componentBuildInfos)

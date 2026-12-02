@@ -76,7 +76,7 @@ import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import Distribution.Solver.Types.OptionalStanza (OptionalStanza (..), optStanzaLookup, optStanzaSetMember)
 
 import Latti.Component (renderComponent)
-import Latti.Unit (Scope (..), Unit (..), UnitPlan)
+import Latti.Unit (Scope (..), Unit, UnitOf (..), unitModel, UnitPlan)
 import Latti.Unit.Model (packageComponents)
 
 ------------------------------------------------------------------------------

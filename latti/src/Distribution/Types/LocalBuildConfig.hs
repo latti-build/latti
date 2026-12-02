@@ -17,6 +17,7 @@ module Distribution.Types.LocalBuildConfig
   , buildOptionsConfigFlags
   ) where
 
+import qualified Data.Binary as Binary
 import Data.Map (Map)
 import GHC.Generics (Generic)
 
@@ -220,3 +221,7 @@ buildOptionsConfigFlags (BuildOptions{..}) =
     , configStripLibs = toFlag stripLibs
     , configDebugInfo = toFlag withDebugInfo
     }
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary BuildOptions

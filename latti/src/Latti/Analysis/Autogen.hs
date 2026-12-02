@@ -28,7 +28,7 @@ import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Latti.ConcretePlan
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.Backpack (OpenUnitId (..), abstractUnitId)

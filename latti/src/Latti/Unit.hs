@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE TypeFamilies #-}
 
 -- | The configured unit (DESIGN.md §8): a component of a package, or a
@@ -14,12 +15,23 @@
 -- configured for it, made by "Latti.Unit.Make". Every reader after
 -- planning reads it: the concrete plan, the providers, the analysis, the
 -- exports, the build and @plan.json@.
+--
+-- What a unit has of its package's @.cabal@ file is one field of it
+-- ('CabalFile'), and the unit's type is a function of that field's
+-- ('UnitOf'): planning keeps a unit without it ("Latti.Unit.Kept"), and
+-- everything else of a unit has a serialised form, each type's generic
+-- one, so that no field can be left out of it.
 module Latti.Unit (
     -- * The configured target graph
     UnitPlan,
 
     -- * The unit
-    Unit (..),
+    Unit,
+    UnitOf (..),
+    CabalFile (..),
+    unitCabalFile,
+    unitModel,
+    unitDescription,
     Scope (..),
     Parts (..),
     Backpack (..),
@@ -51,6 +63,7 @@ module Latti.Unit (
     showTarget,
 ) where
 
+import Data.Binary (Binary)
 import Data.Foldable (fold)
 import Data.Map.Strict (Map)
 
@@ -81,6 +94,7 @@ import Distribution.Types.LibraryName (LibraryName (..))
 import qualified Distribution.Types.LocalBuildConfig as LBC
 import Distribution.Utils.Graph (IsNode (..))
 import Distribution.Version (Version)
+import GHC.Generics (Generic)
 import Language.Haskell.Extension (Extension, Language)
 
 import Distribution.Client.HashValue (HashValue)
@@ -101,7 +115,10 @@ import Latti.Root (Root)
 type UnitPlan = GenericInstallPlan InstalledPackageInfo Unit
 
 -- | A configured unit.
-data Unit = Unit
+type Unit = UnitOf CabalFile
+
+-- | A configured unit, with this of its package's @.cabal@ file.
+data UnitOf file = Unit
     { unitId :: UnitId
     -- ^ What names it in the plan, on a command line and in a package db.
     , unitComponentId :: ComponentId
@@ -123,13 +140,8 @@ data Unit = Unit
     -- tarball.
     , unitSourceHash :: Maybe HashValue
     -- ^ The SHA-256 the plan pins for a tarball.
-    , unitCabalFile :: Maybe LBS.ByteString
-    -- ^ The @.cabal@ file of the revision the plan chose, which
-    -- replaces the tarball's own.
-    , unitModel :: ConfiguredPackage
-    -- ^ The package model (DESIGN.md §2) configured for the unit's
-    -- flags, the platform and the compiler: every component of the
-    -- package.
+    , unitCabal :: file
+    -- ^ What it has of its package's @.cabal@ file.
     , unitComponents :: [Component]
     -- ^ The components it builds, as 'unitModel' has them, with what the
     -- profile adds: one, or every component of a package built whole,
@@ -160,11 +172,6 @@ data Unit = Unit
     -- other packages by their executables' names, and what a legacy
     -- @build-tools@ names that is no executable. They are looked for on
     -- the search path when the unit's programs are made.
-    , unitDescription :: PD.PackageDescription
-    -- ^ 'unitModel' as Cabal's description, for the inherited code that
-    -- reads one: the @LocalBuildInfo@ of "Latti.Provider" and a Setup
-    -- executable's flags. Rendered once per package and shared by its
-    -- units.
     , unitAvailable :: ComponentRequestedSpec
     -- ^ The components the package is configured with: its optional
     -- stanzas as the configuration enables them.
@@ -204,6 +211,35 @@ data Unit = Unit
     -- ^ It has a library that this invocation builds, and so a record
     -- to register: a function of the targets and the scope.
     }
+    deriving (Generic)
+
+instance Binary file => Binary (UnitOf file)
+
+-- | What a unit has of its package's @.cabal@ file, which the units of
+-- a package share. The model and the description are functions of the
+-- file and of what the unit is configured for.
+data CabalFile = CabalFile
+    { cabalRevision :: Maybe LBS.ByteString
+    -- ^ The @.cabal@ file of the revision the plan chose, which
+    -- replaces the tarball's own.
+    , cabalModel :: ConfiguredPackage
+    -- ^ The package model (DESIGN.md §2) configured for the unit's
+    -- flags, the platform and the compiler: every component of the
+    -- package.
+    , cabalDescription :: PD.PackageDescription
+    -- ^ 'cabalModel' as Cabal's description, for the inherited code that
+    -- reads one: the @LocalBuildInfo@ of "Latti.Provider" and a Setup
+    -- executable's flags.
+    }
+
+unitCabalFile :: Unit -> Maybe LBS.ByteString
+unitCabalFile = cabalRevision . unitCabal
+
+unitModel :: Unit -> ConfiguredPackage
+unitModel = cabalModel . unitCabal
+
+unitDescription :: Unit -> PD.PackageDescription
+unitDescription = cabalDescription . unitCabal
 
 -- | What of its package a unit builds.
 data Scope
@@ -212,6 +248,9 @@ data Scope
     | -- | The package whole, every component in one unit: a package its
       -- Setup builds, or one older than @cabal-version: 1.8@.
       WholePackage Parts
+    deriving (Generic)
+
+instance Binary Scope
 
 -- | A whole-package unit's dependencies component by component, and
 -- the optional stanzas it is configured with.
@@ -226,6 +265,9 @@ data Parts = Parts
     -- ^ The components that depend, directly or not, on a library of
     -- the package itself: building one registers the package.
     }
+    deriving (Generic)
+
+instance Binary Parts
 
 -- | What mix-in linking left of a unit: nothing, for a unit without
 -- signatures that depends on none.
@@ -245,6 +287,9 @@ data Backpack = Backpack
     -- ^ The modules it provides and its requirements, as linking left
     -- them, before any instantiation: what a dependent links against.
     }
+    deriving (Generic)
+
+instance Binary Backpack
 
 -- | It has holes, filled or not.
 backpackOpen :: Backpack -> Bool
@@ -275,6 +320,9 @@ data Profile = Profile
     , profileProgSuffix :: Maybe PathTemplate
     , profileTests :: TestSettings
     }
+    deriving (Generic)
+
+instance Binary Profile
 
 -- | How a unit's test suites are run.
 data TestSettings = TestSettings
@@ -286,6 +334,9 @@ data TestSettings = TestSettings
     , testsFailWhenNone :: Bool
     , testsOptions :: [PathTemplate]
     }
+    deriving (Generic)
+
+instance Binary TestSettings
 
 -- | What one invocation asks of a unit: the components to build, the
 -- test suites to run and the benchmarks to run. Not part of what the
@@ -295,6 +346,9 @@ data Targets = Targets
     , testTargets :: [ComponentName]
     , benchTargets :: [ComponentName]
     }
+    deriving (Generic)
+
+instance Binary Targets
 
 -- | A component of a unit: what it is made of and how it is built, as
 -- data (DESIGN.md §8). It is the package model's component configured,
@@ -311,7 +365,9 @@ data Component = Component
     , componentKind :: Kind
     , componentBuild :: Build
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
+
+instance Binary Component
 
 data Kind
     = -- | A library: its modules beside the other ones.
@@ -334,7 +390,9 @@ data Kind
       UnsupportedTestSuite TestType
     | -- | A benchmark of a kind Lattice does not build.
       UnsupportedBenchmark BenchmarkType
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
+
+instance Binary Kind
 
 -- | How a component is built: its modules that no kind names, where its
 -- sources are, the language, and the options of each tool. A list the
@@ -376,19 +434,21 @@ data Build = Build
     -- ^ The executables it names in @build-tool-depends@, then the
     -- programs a legacy @build-tools@ names.
     }
-    deriving (Eq, Show)
+    deriving (Eq, Show, Generic)
 
-instance Package Unit where
+instance Binary Build
+
+instance Package (UnitOf file) where
     packageId = unitPackageId
 
-instance HasUnitId Unit where
+instance HasUnitId (UnitOf file) where
     installedUnitId = unitId
 
-instance HasConfiguredId Unit where
+instance HasConfiguredId (UnitOf file) where
     configuredId unit = ConfiguredId (unitPackageId unit) (Just (unitMainComponent unit)) (unitComponentId unit)
 
-instance IsNode Unit where
-    type Key Unit = UnitId
+instance IsNode (UnitOf file) where
+    type Key (UnitOf file) = UnitId
     nodeKey = unitId
     nodeNeighbors = unitNeighbours
 
@@ -397,20 +457,20 @@ instance IsNode Unit where
 
 -- | The unit with what this invocation asks of it, and what follows from
 -- that: whether it registers a library.
-setTargets :: Targets -> Unit -> Unit
+setTargets :: Targets -> UnitOf file -> UnitOf file
 setTargets targets unit = settle unit{unitTargets = targets}
 
 -- | A whole-package unit with these parts, and what follows from them:
 -- its dependencies and its edges. A unit that is a component is left as
 -- it is.
-setParts :: Parts -> Unit -> Unit
+setParts :: Parts -> UnitOf file -> UnitOf file
 setParts parts unit = case unitScope unit of
     WholePackage _ -> settle unit{unitScope = WholePackage parts}
     OneComponent _ -> unit
 
 -- | The fields that follow from the scope and the targets, made again
 -- from them. A component's dependencies are its own, and stay.
-settle :: Unit -> Unit
+settle :: UnitOf file -> UnitOf file
 settle unit = case unitScope unit of
     OneComponent cname ->
         unit{unitRegisters = isLibrary cname && buildsLibrary}
@@ -450,20 +510,20 @@ partOrder parts =
         <> fmap (map (newSimpleUnitId . confInstId)) (partTools parts)
 
 -- | The component a unit is, when it is one.
-unitComponent :: Unit -> Maybe ComponentName
+unitComponent :: UnitOf file -> Maybe ComponentName
 unitComponent unit = case unitScope unit of
     OneComponent cname -> Just cname
     WholePackage _ -> Nothing
 
 -- | The component a dependent names the unit by: its own, or the main
 -- library for a package built whole, which may have more.
-unitMainComponent :: Unit -> ComponentName
+unitMainComponent :: UnitOf file -> ComponentName
 unitMainComponent unit = case unitScope unit of
     OneComponent cname -> cname
     WholePackage _ -> CLibName LMainLibName
 
 -- | The unit's component of this name.
-unitComponentNamed :: Unit -> ComponentName -> Maybe Component
+unitComponentNamed :: UnitOf file -> ComponentName -> Maybe Component
 unitComponentNamed unit cname =
     case [c | c <- unitComponents unit, componentName c == cname] of
         c : _ -> Just c
@@ -471,13 +531,13 @@ unitComponentNamed unit cname =
 
 -- | The optional stanzas a whole-package unit is configured with. A
 -- unit that is a component has none: its stanza is its component.
-unitStanzas :: Unit -> OptionalStanzaSet
+unitStanzas :: UnitOf file -> OptionalStanzaSet
 unitStanzas unit = case unitScope unit of
     OneComponent _ -> mempty
     WholePackage parts -> partStanzas parts
 
 -- | Nothing is asked of the unit: no build, no test run, no benchmark.
-unitHasNoTargets :: Unit -> Bool
+unitHasNoTargets :: UnitOf file -> Bool
 unitHasNoTargets unit = null (buildTargets t) && null (testTargets t) && null (benchTargets t)
   where
     t = unitTargets unit
@@ -488,7 +548,7 @@ unitHasNoTargets unit = null (buildTargets t) && null (testTargets t) && null (b
 -- | A unit to a person: its unit id when asked, else its package with
 -- its component in front, the main library and a package built whole
 -- excepted: @exe:demo from demo-0.1@.
-unitDisplayName :: Bool -> Unit -> String
+unitDisplayName :: Bool -> UnitOf file -> String
 unitDisplayName withUnitId unit
     | withUnitId = prettyShow (unitId unit)
     | otherwise = component ++ prettyShow (unitPackageId unit)
@@ -500,7 +560,7 @@ unitDisplayName withUnitId unit
 
 -- | The unit's component as the plan's report shows it, 'Nothing' for a
 -- package built whole.
-unitComponentLabel :: Unit -> Maybe String
+unitComponentLabel :: UnitOf file -> Maybe String
 unitComponentLabel = fmap prettyShow . unitComponent
 
 -- | A target as a Setup executable's command line names it.

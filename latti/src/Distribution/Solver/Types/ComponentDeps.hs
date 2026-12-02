@@ -31,6 +31,7 @@ module Distribution.Solver.Types.ComponentDeps (
   , components
   ) where
 
+import qualified Data.Binary as Binary
 import Distribution.Types.UnqualComponentName
 import Prelude hiding (zip)
 import Data.Map (Map)
@@ -154,3 +155,8 @@ setupDeps = select (== ComponentSetup)
 -- | Select dependencies satisfying a given predicate.
 select :: Monoid a => (Component -> Bool) -> ComponentDeps a -> a
 select p = foldMap snd . filter (p . fst) . toList
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary Component
+instance Binary.Binary a => Binary.Binary (ComponentDeps a)

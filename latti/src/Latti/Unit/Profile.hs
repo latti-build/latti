@@ -74,7 +74,7 @@ import Distribution.Utils.LogProgress (LogProgress, warnProgress)
 import Distribution.Utils.NubList (NubList, fromNubList)
 import Distribution.Version (Version)
 
-import Distribution.Client.ProjectConfig (MapLast (..), MapMappend (..), PackageConfig (..))
+import Distribution.Client.ProjectConfig.Types (MapLast (..), MapMappend (..), PackageConfig (..))
 
 import qualified Latti.Package as Model
 import Latti.Unit (Profile (..), TestSettings (..))

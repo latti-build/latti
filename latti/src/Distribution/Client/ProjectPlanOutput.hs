@@ -16,7 +16,7 @@ module Distribution.Client.ProjectPlanOutput (
 import Distribution.Client.HashValue (hashValue, showHashValue)
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..), unitCabalFile)
 import qualified Latti.Unit as Unit
 import Distribution.Client.Types.ConfiguredId (confInstId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))

@@ -122,6 +122,7 @@ import Latti.Engine.Task (fetch)
 import Latti.Locking
 import Latti.Planning (Planning (..))
 import Latti.Resolution (Key (LockFile))
+import Latti.TargetGraph (Key (Earlier))
 import Latti.Prune (TargetAction (..), pruneToTargets)
 import Latti.Targets
 import Latti.Unit (Unit, UnitPlan)
@@ -237,7 +238,7 @@ planProject logger BaseContext{..} Options{optDryRun, optLocked} = do
     -- --locked, nothing else may. It is an input of planning, read through
     -- its session, so that resolution reads the bytes read here.
     let root = distProjectRootDirectory ctxDistDirLayout
-    oldLock <- either die' pure . readLockBytes root =<< fetch (planningSession ctxPlanning) LockFile
+    oldLock <- either die' pure . readLockBytes root =<< fetch (planningSession ctxPlanning) (Earlier LockFile)
     lockUse <- case oldLock of
         Nothing
             | optLocked -> die' (lockFileName ++ " is missing, and --locked does not allow creating it.")

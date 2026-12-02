@@ -7,6 +7,7 @@ module Distribution.Client.Types.ConfiguredId (
     HasConfiguredId (..),
 ) where
 
+import qualified Data.Binary as Binary
 import Distribution.InstalledPackageInfo (InstalledPackageInfo, installedComponentId, sourceComponentName)
 import Distribution.Package (Package (..))
 import Distribution.Types.AnnotatedId (AnnotatedId (..))
@@ -78,3 +79,7 @@ instance HasConfiguredId InstalledPackageInfo where
             (packageId ipkg)
             (Just (sourceComponentName ipkg))
             (installedComponentId ipkg)
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary ConfiguredId

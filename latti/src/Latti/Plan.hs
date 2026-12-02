@@ -26,7 +26,7 @@ import Latti.Logger (Logger, logInfo)
 import Latti.Orchestration
 import Latti.Prune (TargetAction (..), pruneToTargets)
 import Latti.Targets
-import Latti.Unit (Targets (..), Unit (..), UnitPlan, setTargets)
+import Latti.Unit (Targets (..), UnitOf (..), UnitPlan, setTargets)
 
 import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan

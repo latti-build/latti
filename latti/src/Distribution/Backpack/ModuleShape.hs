@@ -8,6 +8,7 @@ module Distribution.Backpack.ModuleShape
   , shapeInstalledPackage
   ) where
 
+import qualified Data.Binary as Binary
 import Prelude hiding (mod)
 import Data.Set (Set)
 import GHC.Generics (Generic)
@@ -76,3 +77,7 @@ shapeInstalledPackage ipi = ModuleShape (Map.fromList provs) reqs
       (mod_name, OpenModule uid mod_name)
     shapeExposedModule (IPI.ExposedModule mod_name (Just mod)) =
       (mod_name, mod)
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary ModuleShape

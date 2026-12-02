@@ -40,7 +40,7 @@ import Latti.Analysis.Preprocess (Preprocessor (..), suffixPreprocessors)
 import Latti.Analysis.Setting
 import Latti.Logger (Logger, logWarn)
 import Latti.Path (fromFilePath, pathText)
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.CabalSpecVersion (CabalSpecVersion (..))

@@ -8,9 +8,9 @@
 -- the toolchain is probed from ("Latti.Toolchain").
 --
 -- Planning is one session ('Planning') over the keys of its stages
--- ("Latti.Resolution"), opened where the workspace is read and kept once
--- resolution is done, so that what both stages computed is written
--- once.
+-- ("Latti.TargetGraph"), opened where the workspace is read and kept once
+-- the configured target graph is made, so that what the stages computed
+-- is written once.
 --
 -- The database is one file of the project's cache directory, beside the
 -- actions' traces ("Latti.Build") and until the store of DESIGN.md §9
@@ -20,6 +20,7 @@ module Latti.Planning (
     Planning (..),
     openPlanning,
     setRegisters,
+    setPackageOptions,
     setToolchainSettings,
     keepPlanning,
 
@@ -47,7 +48,8 @@ import Distribution.Client.DistDirLayout (DistDirLayout (..))
 import Latti.Engine.Digest (hashDigests, hashString)
 import Latti.Engine.Task (Session, Source, TaskDatabase, computed, emptyTaskDatabase, loadTaskDatabase, resumeSession, saveTaskDatabase, sessionDatabase, valueSource)
 import Latti.Logger (Logger, logDebug, logWarn)
-import Latti.Resolution (Key, Registers, planningTasks)
+import Latti.Resolution (Registers)
+import Latti.TargetGraph (Key, Options, planningTasks)
 import Latti.Path (fromFilePath)
 import Latti.Toolchain (ToolchainSettings, installation)
 import Latti.Version (versionLine)
@@ -59,6 +61,7 @@ data Planning = Planning
     { planningSession :: Session Key
     , planningKept :: TaskDatabase
     , planningRegisters :: IORef (Maybe Registers)
+    , planningPackageOptions :: IORef (Maybe Options)
     , planningToolchainSettings :: IORef (Maybe ToolchainSettings)
     }
 
@@ -67,6 +70,7 @@ openPlanning :: Logger -> DistDirLayout -> IO Planning
 openPlanning logger layout@DistDirLayout{distProjectRootDirectory, distProjectFile} = do
     kept <- loadPlanning logger layout
     registers <- newIORef Nothing
+    options <- newIORef Nothing
     settings <- newIORef Nothing
     let known what ref = readIORef ref >>= maybe (throwIO (userError (what ++ " was read before it was known"))) return
         tasks =
@@ -76,12 +80,25 @@ openPlanning logger layout@DistDirLayout{distProjectRootDirectory, distProjectFi
                 distProjectRootDirectory
                 (distProjectFile "")
                 (known "a planning register" registers)
+                (known "the package options" options)
     session <- resumeSession tasks kept
-    return Planning{planningSession = session, planningKept = kept, planningRegisters = registers, planningToolchainSettings = settings}
+    return
+        Planning
+            { planningSession = session
+            , planningKept = kept
+            , planningRegisters = registers
+            , planningPackageOptions = options
+            , planningToolchainSettings = settings
+            }
 
 -- | Give planning the registers, once the first stage says what they are.
 setRegisters :: Planning -> Registers -> IO ()
 setRegisters Planning{planningRegisters} = writeIORef planningRegisters . Just
+
+-- | Give planning the package options, once the project's configuration
+-- is known.
+setPackageOptions :: Planning -> Options -> IO ()
+setPackageOptions Planning{planningPackageOptions} = writeIORef planningPackageOptions . Just
 
 -- | Give planning the settings that choose the toolchain's programs, once
 -- the project's configuration is known.

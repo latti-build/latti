@@ -53,6 +53,7 @@ import Latti.Engine.Task (fetch)
 import Latti.Package.Read (PackageFileError (..), warnUnknownFields)
 import Latti.Planning (Planning (..))
 import Latti.Resolution (Key (FirstStage), workspaceRoots)
+import Latti.TargetGraph (Key (Earlier))
 import Latti.Workspace (Member (..), Workspace (..), WorkspaceError (..))
 import qualified Latti.Workspace as Workspace
 
@@ -485,7 +486,7 @@ readWorkspace ::
 readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectFile, distDirectory, distProjectCacheDirectory} Planning{planningSession = session} = do
     let projectFile = distProjectFile ""
         badProjectFile errs = die' $ unlines (map (renderProjectFileError projectFile) errs)
-    file <- either badProjectFile return =<< fetch session (FirstStage Workspace.Project)
+    file <- either badProjectFile return =<< fetch session (Earlier (FirstStage Workspace.Project))
     config <- case file of
         Nothing ->
             return
@@ -497,7 +498,7 @@ readWorkspace logger DistDirLayout{distProjectRootDirectory = root, distProjectF
             Left errs -> die' $ unlines (map ((projectFile ++ ": ") ++) errs)
             Right config -> return config
     workspace <-
-        fetch session (FirstStage Workspace.Packages) >>= \case
+        fetch session (Earlier (FirstStage Workspace.Packages)) >>= \case
             Left (BadProjectFile errs) -> badProjectFile errs
             Left (BadLocations problems) -> throwIO (BadPackageLocations (projectConfigProvenance config) problems)
             Right workspace -> return workspace

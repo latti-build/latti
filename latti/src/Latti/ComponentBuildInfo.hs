@@ -76,7 +76,7 @@ import Latti.ComponentIncludes (Available, Included (..), extendAvailable, inclu
 import Latti.Instantiation (Instance (..), Unfilled (..), instances, substModule, substUnitId)
 import Latti.MixinLinking (LinkedComponent (..), LinkedMap, extendLinkedMap, linkComponent, linkedComponentId, linkedInstantiation, linkedUnit, renderLinkError)
 import qualified Latti.Package.Configure as Model (Validation (..))
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..), unitModel)
 import qualified Latti.Unit as Unit
 
 -- | A component's id in a unit: the unit's, for a unit of one component;

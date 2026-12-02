@@ -37,7 +37,7 @@ import qualified Latti.Package as Model
 import Latti.Path (Rooted (..), pathText, segments)
 import Latti.Provider (unitBuildOptions, unitDistDirectory)
 import Latti.Root (Root (..))
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..), unitModel)
 import qualified Latti.Unit as Unit
 import Latti.Unit.Model (componentsWith, searchDirs)
 

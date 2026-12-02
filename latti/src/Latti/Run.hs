@@ -90,7 +90,7 @@ import Latti.Orchestration
 import Latti.Process (inherit, runProcess)
 import Latti.Prune (TargetAction (..))
 import Latti.Targets
-import Latti.Unit (Unit (..), UnitPlan)
+import Latti.Unit (Unit, UnitOf (..), UnitPlan)
 import qualified Latti.Unit as Unit
 
 -- | What the command line asks to run.

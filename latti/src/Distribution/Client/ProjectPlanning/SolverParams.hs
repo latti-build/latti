@@ -29,7 +29,7 @@ import Distribution.Solver.Types.SourcePackage (SourcePackage)
 -- | Everything the solver is given: the source and installed package
 -- indexes and the constraints. Separate from solving so
 -- that a plan built from a lock sees the same source packages the solver
--- would ('phaseRunSolver').
+-- would ("Latti.Resolution", "Latti.TargetGraph").
 solverParams ::
     SolverSettings ->
     InstalledPackageIndex ->

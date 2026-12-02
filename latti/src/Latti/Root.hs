@@ -1,9 +1,12 @@
+{-# LANGUAGE DeriveGeneric #-}
 -- | The roots of a rooted path ("Latti.Path"; DESIGN.md §8): the
 -- directories a plan names, whose place the layout decides.
 module Latti.Root (
     Root (..),
 ) where
 
+import GHC.Generics (Generic)
+import qualified Data.Binary as Binary
 import Distribution.Package (PackageId, UnitId)
 
 -- | Where a path of a plan is rooted (DESIGN.md §8, rooted paths): the
@@ -28,4 +31,8 @@ data Root
     | UnitDir UnitId
     | Sources PackageId
     | Unrooted FilePath
-    deriving (Eq, Ord, Show)
+    deriving (Eq, Ord, Show, Generic)
+
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary Root

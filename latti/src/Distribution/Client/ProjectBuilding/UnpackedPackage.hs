@@ -34,7 +34,7 @@ module Distribution.Client.ProjectBuilding.UnpackedPackage (
 import Latti.Logger (Logger)
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..))
 import Latti.ConcretePlan
-import Latti.Unit (Unit (..))
+import Latti.Unit (Unit, UnitOf (..))
 import qualified Latti.Unit as Unit
 
 import Distribution.Package

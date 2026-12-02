@@ -84,7 +84,7 @@ import Distribution.Version (Version)
 import Distribution.Client.HashValue (HashValue)
 import Distribution.Client.InstallPlan (GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.ProjectConfig (PackageConfig, ProjectConfigShared (..))
+import Distribution.Client.ProjectConfig.Types (PackageConfig)
 import Distribution.Client.ProjectPlanning.SetupPolicy (
     packageSetupScriptSpecVersion,
     packageSetupScriptStyle,
@@ -93,7 +93,6 @@ import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..), S
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..), HasConfiguredId (..), annotatedIdToConfiguredId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
-import Distribution.Simple.Setup (fromFlagOrDefault)
 
 import Latti.ComponentGraph (ComponentGraph, graphComponents, needingLibrary, packageComponentGraph, renderComponentCycle, renderComponentGraph)
 import Latti.ComponentIncludes (Available, Included (..), extendAvailable, renderIncludeError, renderIncluded, resolveIncludes)
@@ -105,7 +104,7 @@ import Latti.Package.Solver (cabalFlagName)
 import Latti.PackageDescription (Configured (configuredComponent), ConfiguredPackage (..), cabalSpecVersion, configuredPkgconfigDepends, environmentFor, renderConfigureError, renderPackagePath, requiredPrograms, toPackageDescription)
 import qualified Latti.PackageDescription as Model (configurePackage)
 import Latti.Resolved (InstalledPackage (..), Ref (..), ResolvedPackage (..), ResolvedPlan (..), dependencyOrder, libraryClosure, refPackageId)
-import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), Targets (..), Unit (..), UnitPlan, setTargets)
+import Latti.Unit (Backpack (..), CabalFile (..), Parts (..), Profile (..), Scope (..), Targets (..), Unit, UnitOf (..), UnitPlan, setTargets, unitDescription)
 import Latti.Unit.Model (componentsWith, packagePath)
 import qualified Latti.Unit.Model as Model (text)
 import Latti.Unit.Profile (Layers (..), PackageProfile (..), Ways, isWorkspacePackage, libraryWays, packageProfile, stanzasRequested)
@@ -126,18 +125,19 @@ makeUnits ::
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     -- | The hash of each repository tarball.
     Map PackageId HashValue ->
-    ProjectConfigShared ->
+    -- | Packages are built component by component, where they can be.
+    Bool ->
     -- | The package options for every package, for the workspace
     -- packages, and per package.
     PackageConfig ->
     PackageConfig ->
     Map PackageName PackageConfig ->
     LogProgress UnitPlan
-makeUnits platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named = do
+makeUnits platform compiler programs resolved workspace hashes perComponent everyPackage workspaceLayer named = do
     made <- foldM step Map.empty (dependencyOrder resolved)
     either (dieProgress . text) return (instantiate (InstallPlan.new (Graph.fromDistinctList (concat (Map.elems made)))))
   where
-    ctx = context platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named
+    ctx = context platform compiler programs resolved workspace hashes perComponent everyPackage workspaceLayer named
 
     -- Each package's nodes, made once every package it depends on has
     -- its own.
@@ -155,8 +155,7 @@ data Context = Context
     , ctxPrograms :: ProgramDb
     , ctxSourceHashes :: Map PackageId HashValue
     , ctxPerComponent :: Bool
-    -- ^ Packages may be built component by component; nothing in latti
-    -- turns it off.
+    -- ^ Packages may be built component by component.
     , ctxLayers :: Layers
     , ctxWays :: Ways
     , ctxResolved :: ResolvedPlan
@@ -172,17 +171,17 @@ context ::
     ResolvedPlan ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId HashValue ->
-    ProjectConfigShared ->
+    Bool ->
     PackageConfig ->
     PackageConfig ->
     Map PackageName PackageConfig ->
     Context
-context platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named =
+context platform compiler programs resolved workspace hashes perComponent everyPackage workspaceLayer named =
     Context
         { ctxShared = ElaboratedSharedConfig{pkgConfigPlatform = platform, pkgConfigCompiler = compiler}
         , ctxPrograms = programs
         , ctxSourceHashes = hashes
-        , ctxPerComponent = fromFlagOrDefault True (projectConfigPerComponent shared)
+        , ctxPerComponent = perComponent
         , ctxLayers = layers
         , ctxWays = libraryWays compiler layers closed
         , ctxResolved = resolved
@@ -615,8 +614,12 @@ packageUnit layer uid cid scope backpack =
         , unitWorkspace = layerWorkspace layer
         , unitLocation = srcpkgSource src
         , unitSourceHash = layerSourceHash layer
-        , unitCabalFile = srcpkgDescrOverride src
-        , unitModel = configured
+        , unitCabal =
+            CabalFile
+                { cabalRevision = srcpkgDescrOverride src
+                , cabalModel = configured
+                , cabalDescription = layerDescription layer
+                }
         , unitComponents = componentsWith (\_ fields -> fields) pkgid prof scope configured
         , unitBuildType = case Model.packageBuildType model of
             Model.Simple -> PD.Simple
@@ -637,7 +640,6 @@ packageUnit layer uid cid scope backpack =
         , unitCopyright = Model.text (Model.packageCopyright model)
         , unitHomepage = Model.text (Model.packageHomepage model)
         , unitRequiredPrograms = requiredPrograms available configured
-        , unitDescription = layerDescription layer
         , unitAvailable = available
         , unitStanzasRequested = layerStanzasRequested layer
         , unitStanzasAvailable = resolvedStanzas spkg

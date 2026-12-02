@@ -44,6 +44,7 @@ module Distribution.Simple.InstallDirs
   , abiTemplateEnv
   ) where
 
+import qualified Data.Binary as Binary
 import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 import GHC.Generics (Generic, Generically (..))
@@ -374,4 +375,6 @@ abiTemplateEnv compiler (Platform arch os) =
 instance Show PathTemplate where
   show (PathTemplate template) = show (show template)
 
-
+-- The serialised form planning keeps a configured unit in ("Latti.Unit.Kept"):
+-- the generic one.
+instance Binary.Binary PathTemplate

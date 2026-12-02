@@ -92,10 +92,12 @@ library
         Latti.Run
         Latti.Solve
         Latti.Tarball
+        Latti.TargetGraph
         Latti.Targets
         Latti.Toolchain
         Latti.Unit
         Latti.UnitId
+        Latti.Unit.Kept
         Latti.Unit.Make
         Latti.Unit.Model
         Latti.Unit.Profile
