@@ -225,6 +225,7 @@ LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- update   # latti's own index
 LATTI_CACHE_DIR=/tmp/latti-cache cabal run latti -- build --dry-run
 cabal run latti-projects         # end-to-end: builds latti/test/projects from an empty .latti
 sh bootstrap/export-diff.sh OLD NEW   # two latti executables write the same exports (about a minute)
+sh bootstrap/noop-bench.sh [LATTI [LATTI2]]   # a no-op build of this repository, measured; two executables side by side
 
 # the package model at the solver's boundary (DESIGN.md §2), from the repository root
 cabal run solver-differential -- --tar ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar

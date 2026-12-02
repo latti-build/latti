@@ -805,11 +805,12 @@ cabal-install.
   `Latti.Unit.Make` and `Latti.Analysis`, in IO: no key, no trace, and
   reads the engine does not see. So a no-op build takes most of a second,
   most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
-  packages, index state 2026-11-09T09:46:15Z), a no-op build of one
-  executable, `latti build latti:exe:latti`, takes about 0.7 s and
-  allocates 1.3 GB; of one package, `latti build latti`, 0.8 s and
-  1.6 GB; and of every workspace component, `latti build`, 1.4 s and
-  2.6 GB. A third of the time is in the garbage collector, and a
+  packages, index state 2026-11-09T09:46:15Z), `mise run noop-bench`
+  (`bootstrap/noop-bench.sh`) measures a no-op build of one executable,
+  `latti build latti:exe:latti`, at about 0.8 s, 4.8 billion
+  instructions and 1.4 GB allocated, and one of every workspace
+  component, `latti build`, at 1.5 s, 9.7 billion instructions and
+  2.8 GB. A third of the time is in the garbage collector, and a
   larger allocation area makes it slower. By allocation, for every
   workspace component, three-fifths is making the action graph, a tenth
   resolving and making the units (a fortieth reading the pinned

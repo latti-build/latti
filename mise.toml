@@ -35,6 +35,11 @@ description = "Check that two latti executables export the same plans: mise run 
 dir = "{{config_root}}"
 run = "sh bootstrap/export-diff.sh"
 
+[tasks.noop-bench]
+description = "Measure a no-op latti build of this repository: mise run noop-bench -- [LATTI [LATTI2]]"
+dir = "{{config_root}}"
+run = "sh bootstrap/noop-bench.sh"
+
 # With the system cabal, for a machine without an export.
 [tasks.bootstrap-cabal]
 description = "Build latti with the system cabal and install it into .local/bin"
