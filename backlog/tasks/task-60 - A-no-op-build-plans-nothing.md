@@ -4,7 +4,7 @@ title: A no-op build plans nothing
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-02T05:46:48Z'
+updated_date: '2026-12-02T09:11:32Z'
 labels:
   - planning
   - engine
@@ -20,7 +20,7 @@ ordinal: 128000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-With every stage a planning task, a no-op run still has to hand the engine its action graph, and the graph is the larger part of a no-op `latti build` (`latti/README.md`, "Planning runs whole on every invocation": three-fifths of the allocation making it, a quarter the dry run, the engine's graph and its traces). `DESIGN.md` §8 has the last stage's value be the graph as the engine holds it, so that a no-op run checks planning's inputs, reads that one value and runs the engine's own check; its target for this repository is a few hundred milliseconds. This task takes planning out of a no-op run; what is left after it is the engine's own check of the graph and the reading of the traces, a quarter of the allocation today, which TASK-70 and TASK-73 are about, so the target is met by those together with this.
+With every stage a planning task, a no-op run still has to hand the engine its action graph, and the graph is the larger part of a no-op `latti build` (`latti/README.md`, "Planning runs whole on every invocation": seven-tenths of the allocation making it, a seventh the dry run, the engine's graph and its traces). `DESIGN.md` §8 has the last stage's value be the graph as the engine holds it, so that a no-op run checks planning's inputs, reads that one value and runs the engine's own check; its target for this repository is a few hundred milliseconds. This task takes planning out of a no-op run; what is left after it is the engine's own check of the graph and the reading of the traces, a quarter of the allocation today, which TASK-70 and TASK-73 are about, so the target is met by those together with this.
 
 The form matters. A graph kept with `String` paths is not it: decoding one costs a fifth to a third of planning it. The kept graph is in the engine's `Path` form with the command digests, so that reading it converts nothing and digests nothing; on a no-op run that also takes away the rendering of each command to digest it and the conversion of the analysis's graph for the engine.
 

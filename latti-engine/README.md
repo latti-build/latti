@@ -76,6 +76,12 @@ and comes with per-module compilation.
   modification times and Shake's `ChangeModtimeAndDigest`. An action's
   outputs are hashed afresh after it runs; checking an earlier trace's
   outputs goes through the stamp cache like any other file.
+- A file is stamped once a run, with one reading of its metadata, and
+  again when an action of the run writes it. A file that something else
+  changes while the run goes on is the file the run first saw until the
+  next run, whose stamp of it differs. The metadata call is
+  `System.Directory.Internal`'s, since `directory`'s stable modules read
+  the modification time and the size with a call each.
 - The database is one file, loaded whole and written whole. The trace
   format is open until measured (TASK-16).
 
@@ -85,7 +91,8 @@ and comes with per-module compilation.
 text files, exercising the first and second build with the database
 reloaded from disk, an edit's reach, early cutoff, a discovered input, an
 edge file adding and dropping inputs, a failure and what it skips, a deleted
-output, a missing source, the dry run's answers, and the graph's refusals.
+output, a missing source, the dry run's answers, the graph's refusals,
+and a file stamped once a run and again after an action writes it.
 `test/Task.hs` runs a toy planning in the shape of the real one, a project
 file naming package directories and a listing naming a package file: the
 values, the needs known without running, the rounds recorded, an input read

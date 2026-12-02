@@ -835,17 +835,20 @@ cabal-install.
   of a second, most of it planning. In this repository (93 packages pinned from Hackage and 6 workspace
   packages, index state 2026-11-09T09:46:15Z), `mise run noop-bench`
   (`bootstrap/noop-bench.sh`) measures a no-op build of one executable,
-  `latti build latti:exe:latti`, at about 0.7 s, 4.4 billion
+  `latti build latti:exe:latti`, at about 0.7 s, 4.5 billion
   instructions and 1.3 GB allocated, and one of every workspace
-  component, `latti build`, at 1.5 s, 9.3 billion instructions and
-  2.7 GB, with a planning database of 2.5 MB. A third of the time is in
+  component, `latti build`, at 1.5 s, 8.2 billion instructions and
+  2.4 GB, with a planning database of 2.5 MB. A third of the time is in
   the garbage collector, and a
   larger allocation area makes it slower. By allocation, for every
-  workspace component, three-fifths is making the action graph, a
+  workspace component, seven-tenths is making the action graph, a
   twentieth reading the configured units back and making their
   packages' descriptions, where making the units from the resolution
-  is a tenth, and a quarter the dry run,
-  the engine's graph and its traces. No part of the action graph
+  is a tenth, and a seventh the dry run,
+  the engine's graph and its traces. The engine stamps a file once a
+  run: a no-op build of the executable makes 6,037 `stat` calls over
+  5,951 paths, the rest being planning's own looks at the toolchain's
+  programs, the index and the project's files. No part of the action graph
   stands out: the generated files, the inventory of the sources,
   Cabal's `LocalBuildInfo` for each unit and resolving rooted paths to
   `String`s are each a twelfth to a fifteenth of the run. Replaced

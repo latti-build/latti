@@ -4,6 +4,7 @@ title: Units that do not depend on each other are analysed concurrently
 status: To Do
 assignee: []
 created_date: '2026-12-02T04:00:09Z'
+updated_date: '2026-12-02T09:11:32Z'
 labels:
   - planning
   - engine
@@ -16,7 +17,7 @@ ordinal: 128600
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-With a unit's analysis a planning task (TASK-59), a run that has analyses to make still makes them one after another: the first plan of a project, or the plan after an edit to a `.cabal` file that many units depend on. Making the action graph is three-fifths of the allocation of a no-op `latti build` while every run makes it (`latti/README.md`, "Planning runs whole on every invocation"), and a first run goes on paying all of it.
+With a unit's analysis a planning task (TASK-59), a run that has analyses to make still makes them one after another: the first plan of a project, or the plan after an edit to a `.cabal` file that many units depend on. Making the action graph is seven-tenths of the allocation of a no-op `latti build` while every run makes it (`latti/README.md`, "Planning runs whole on every invocation"), and a first run goes on paying all of it.
 
 The analyses of units that do not depend on each other can be made at the same time once nothing they share stops them: the logger, the reads of the file system, and whatever state the inherited code under `Latti.Provider` holds.
 

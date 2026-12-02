@@ -233,7 +233,7 @@ main = do
     let r = rules runs
     g <- either (\e -> fail ("graph: " ++ show e)) return (graph r (toys dir))
     let world = World dir r g runs events
-    results <- sequence (map ($ world) cases ++ [graphRefusals, pathsRoundTrip])
+    results <- sequence (map ($ world) cases ++ [graphRefusals, pathsRoundTrip, stampedOnce (dir </> name "stamped.txt")])
     removeDirectoryRecursive dir
     let failures = length (filter not results)
     unless (failures == 0) $ do
@@ -515,6 +515,42 @@ graphRefusals = do
         [ ("two writers", case twoWriters of Left (DuplicateProducer p "x" "y") | p == fromOsPath (name "out") -> True; _ -> False)
         , ("a cycle, closed", maybe False (\ks -> length ks == 4 && take 1 ks == drop 3 ks) cycleKeys)
         , ("a duplicate key", case viaOrderOnly of Left (DuplicateKey "x") -> True; _ -> False)
+        ]
+
+-- | A file is stamped once a run: the run has it as it was when it first
+-- looked, also where there was none, until an action of the run writes
+-- it, which stamps it again. The next run sees it as it is.
+stampedOnce :: OsPath -> IO Bool
+stampedOnce file = do
+    let path = fromOsPath file
+    writeText file "before"
+    run <- newFileDigests Map.empty
+    first <- fileDigest run path
+    -- Written behind the run's back, with another size.
+    writeText file "after, and longer"
+    behind <- fileDigest run path
+    written <- fileDigestAfterWrite run path
+    after <- fileDigest run path
+    next <- newFileDigests =<< snapshotFileDigests run
+    fresh <- fileDigest next path
+    removeFile file
+    other <- newFileDigests Map.empty
+    missing <- fileDigest other path
+    writeText file "made"
+    still <- fileDigest other path
+    made <- fileDigestAfterWrite other path
+    there <- fileDigest other path
+    removeFile file
+    checkAll
+        "stamps"
+        [ ("a file has a digest", isJust first)
+        , ("a file changed behind the run is the file the run first saw", behind == first)
+        , ("a file an action wrote is stamped again", isJust written && written /= first)
+        , ("and is that file from then on", after == written)
+        , ("the next run sees the file as it is", fresh == written)
+        , ("no file is no digest", missing == Nothing)
+        , ("a file that appears behind the run is not there for it", still == Nothing)
+        , ("one an action made is", isJust made && there == made)
         ]
 
 -- | A path comes back from a 'Path' normalised, whether the engine

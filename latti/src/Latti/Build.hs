@@ -355,14 +355,20 @@ localSourceInputs g = do
     -- files, its own outputs among them, and call them sources.
     dist <- makeAbsolute (graphDistDirectory g)
     let written = Set.fromList (map fromOsPath (concat [edgeOutputs e ++ edgeImplicitOutputs e | u <- graphUnits g, e <- unitGraphEdges u]))
-    fmap (Map.fromList . concat) . sequence $
-        [ do
-            source <- makeAbsolute (getSymbolicPath unitWorkDir)
-            files <- filter (`Set.notMember` written) <$> (enginePaths =<< sourceTree dist source)
-            return [(edgeKey e, files) | e <- unitGraphEdges u, edgeReadsSourceTree e]
-        | u <- graphUnits g
-        , UnitBuild{unitSource = LocalSource, unitWorkDir} <- [unitGraphBuild u]
-        ]
+        -- The units with such an edge, by source directory: the units of
+        -- one package share theirs, and its tree is walked once.
+        reading =
+            [ (getSymbolicPath unitWorkDir, keys)
+            | u <- graphUnits g
+            , UnitBuild{unitSource = LocalSource, unitWorkDir} <- [unitGraphBuild u]
+            , let keys = [edgeKey e | e <- unitGraphEdges u, edgeReadsSourceTree e]
+            , not (null keys)
+            ]
+    trees <-
+        Map.traverseWithKey
+            (\directory () -> fmap (filter (`Set.notMember` written)) . enginePaths =<< sourceTree dist =<< makeAbsolute directory)
+            (Map.fromList [(directory, ()) | (directory, _) <- reading])
+    return (Map.fromList [(key, Map.findWithDefault [] directory trees) | (directory, keys) <- reading, key <- keys])
 
 -- | Every file under a directory, both absolute, except under the
 -- project's build directory and under directories whose name starts

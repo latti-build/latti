@@ -47,7 +47,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
-import System.Directory.OsPath (getFileSize, getModificationTime)
+import System.Directory.Internal (fileSizeFromMetadata, getFileMetadata, modificationTimeFromMetadata)
 import System.File.OsPath (withBinaryFile)
 import System.IO (IOMode (..))
 import System.OsPath (OsPath)
@@ -111,42 +111,67 @@ data FileStamp = FileStamp
 -- | The cache as a value, for the database.
 type FileCache = Map Path (FileStamp, Digest)
 
--- | The cache in use by a build, and, for a reader that is watched
+-- | The cache in use by a run: the digests, the stamp of each file as the
+-- run first saw it, and, for a reader that is watched
 -- ('watchingFileDigests'), the files it asked for.
-data FileDigests = FileDigests (TVar FileCache) (Maybe (TVar (Set Path)))
+--
+-- A file is stamped once a run, however many of the run's actions read
+-- it: the run sees each file as it was when it first looked, or as an
+-- action of the run left it ('fileDigestAfterWrite'). A file that
+-- something else changes while the run goes on is seen by the next run,
+-- whose stamp differs from the one this run kept its digest under.
+data FileDigests = FileDigests (TVar FileCache) (TVar (Map Path (Maybe FileStamp))) (Maybe (TVar (Set Path)))
 
 newFileDigests :: FileCache -> IO FileDigests
-newFileDigests cache = (`FileDigests` Nothing) <$> newTVarIO cache
+newFileDigests cache = (\digests stamps -> FileDigests digests stamps Nothing) <$> newTVarIO cache <*> newTVarIO Map.empty
 
 snapshotFileDigests :: FileDigests -> IO FileCache
-snapshotFileDigests (FileDigests var _) = readTVarIO var
+snapshotFileDigests (FileDigests var _ _) = readTVarIO var
 
 -- | The same cache for one reader, and the files that reader has asked
 -- the digest of so far, there or not: what says whose a cached digest
 -- is, for whoever decides which to keep.
 watchingFileDigests :: FileDigests -> IO (FileDigests, IO (Set Path))
-watchingFileDigests (FileDigests var _) = do
+watchingFileDigests (FileDigests var stamps _) = do
     asked <- newTVarIO Set.empty
-    return (FileDigests var (Just asked), readTVarIO asked)
+    return (FileDigests var stamps (Just asked), readTVarIO asked)
 
 -- | Note that a watched reader asked for a file.
 asking :: FileDigests -> Path -> IO ()
-asking (FileDigests _ watch) p = for_ watch $ \asked -> atomically (modifyTVar' asked (Set.insert p))
+asking (FileDigests _ _ watch) p = for_ watch $ \asked -> atomically (modifyTVar' asked (Set.insert p))
 
+-- | A file's stamp, or 'Nothing' when there is no such file: its
+-- modification time and its size, from one reading of its metadata.
+-- @directory@ has no function for both in its stable modules, where each
+-- is a call of its own.
 stamp :: OsPath -> IO (Maybe FileStamp)
 stamp path = do
     r <- try $ do
-        modified <- getModificationTime path
-        size <- getFileSize path
-        return (FileStamp (floor (utcTimeToPOSIXSeconds modified * 1000000000)) size)
+        metadata <- getFileMetadata path
+        return
+            ( FileStamp
+                (floor (utcTimeToPOSIXSeconds (modificationTimeFromMetadata metadata) * 1000000000))
+                (fileSizeFromMetadata metadata)
+            )
     return (either (\(_ :: IOException) -> Nothing) Just r)
+
+-- | A file's stamp as the run has it: taken the first time the run asks.
+stampOnce :: FileDigests -> Path -> IO (Maybe FileStamp)
+stampOnce (FileDigests _ stamps _) p = do
+    seen <- Map.lookup p <$> readTVarIO stamps
+    case seen of
+        Just st -> return st
+        Nothing -> do
+            st <- stamp (toOsPath p)
+            atomically (modifyTVar' stamps (Map.insert p st))
+            return st
 
 -- | The digest of a file, from the cache when its stamp has not changed,
 -- or 'Nothing' when there is no such file.
 fileDigest :: FileDigests -> Path -> IO (Maybe Digest)
-fileDigest files@(FileDigests var _) p = do
+fileDigest files@(FileDigests var _ _) p = do
     asking files p
-    mstamp <- stamp (toOsPath p)
+    mstamp <- stampOnce files p
     case mstamp of
         Nothing -> return Nothing
         Just st -> do
@@ -155,12 +180,15 @@ fileDigest files@(FileDigests var _) p = do
                 Just (st', d) | st' == st -> return (Just d)
                 _ -> hashAndRecord files p st
 
--- | The digest of a file an action has just written: hashed afresh, since
--- the stamp alone cannot tell a write within the clock's resolution.
+-- | The digest of a file an action has just written: stamped again, and
+-- hashed afresh, since the stamp alone cannot tell a write within the
+-- clock's resolution. The run has the file as the action left it from
+-- here on.
 fileDigestAfterWrite :: FileDigests -> Path -> IO (Maybe Digest)
-fileDigestAfterWrite files p = do
+fileDigestAfterWrite files@(FileDigests _ stamps _) p = do
     asking files p
     mstamp <- stamp (toOsPath p)
+    atomically (modifyTVar' stamps (Map.insert p mstamp))
     case mstamp of
         Nothing -> return Nothing
         Just st -> hashAndRecord files p st
@@ -170,7 +198,7 @@ fileDigestAfterWrite files p = do
 -- cached one, and the next lookup hashes it again; a stamp taken after the
 -- hash would pair the new stamp with the old bytes' digest.
 hashAndRecord :: FileDigests -> Path -> FileStamp -> IO (Maybe Digest)
-hashAndRecord (FileDigests var _) p st = do
+hashAndRecord (FileDigests var _ _) p st = do
     r <- try (hashFile (toOsPath p))
     case r of
         Left (_ :: IOException) -> return Nothing
