@@ -4,13 +4,13 @@ title: One command measures a no-op `latti build` of this repository
 status: To Do
 assignee: []
 created_date: '2026-12-01T14:34:02Z'
-updated_date: '2026-12-02T03:59:22Z'
+updated_date: '2026-12-02T05:46:48Z'
 labels:
   - no-op
   - repo-ci
 milestone: m-7
 dependencies: []
-priority: medium
+priority: high
 type: chore
 ordinal: 125600
 ---
@@ -32,6 +32,7 @@ Only the no-op is measured. An edit to one `.cabal` file, to the project file or
 - [ ] #3 Given two `latti` executables, it measures both in one run and prints them side by side
 - [ ] #4 Without `perf`, it says so and reports the rest
 - [ ] #5 `latti/README.md` names the command beside the no-op numbers it gives
+- [ ] #6 The no-op numbers in `latti/README.md` are retaken with it, as the baseline that TASK-58, TASK-59 and TASK-60 are measured against
 <!-- AC:END -->
 
 ## Definition of Done

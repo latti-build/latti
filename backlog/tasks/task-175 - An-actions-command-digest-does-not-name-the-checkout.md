@@ -4,6 +4,7 @@ title: An action's command digest does not name the checkout
 status: To Do
 assignee: []
 created_date: '2026-12-02T04:01:28Z'
+updated_date: '2026-12-02T05:46:46Z'
 labels:
   - graph-constructor
   - engine
@@ -20,7 +21,7 @@ ordinal: 117100
 <!-- SECTION:DESCRIPTION:BEGIN -->
 A trace holds the digest of its action's command, and the digest names the checkout: `latti`'s `edgeCommandDigest` (`latti/src/Latti/Build.hs`) digests the text of each path as the edge holds it, absolute. With rooted keys alone (TASK-49) every action of a second clone still has another digest, and nothing the first clone built is found (TASK-12).
 
-The digest is to be the action's logical identity, computed from its arguments with their paths as typed rooted paths, never by normalising the text of a command line rendered for a process: a rendering is for the process and may change (a response file, a path made relative to a working directory) without the action changing. The opposite failure is worse than a rebuild: two actions that are not the same sharing one digest share a trace and, through the store, an output.
+The digest is to be the action's logical identity, computed from its arguments with their paths as typed rooted paths, never by normalising the text of a command line rendered for a process: a rendering is for the process and may change (a response file, a path made relative to a working directory) without the action changing. A hit has to mean that the stored output is right for the action that asks, so the digest goes on covering everything that decides the result, as `edgeCommandDigest` does: each command's working directory and environment, the bytes of a file an edge writes (a response file), its outputs and its discovery files. Where one of these cannot be made independent of the checkout, the checkout stays in the digest. The opposite failure is worse than a rebuild: two actions that are not the same sharing one digest share a trace and, through the store, an output.
 
 Two things go with it. A stamp is a file an action writes and others read, and it holds the absolute path of each of its inputs (`Latti.Build`), so its bytes, and the input digest of every action that reads it, differ between two checkouts; a stamp over rooted paths is the same in both. And an action that is told absolute paths by contract, a Setup phase or a configure script, whose arguments are text (`DESIGN.md` §8, *commands are values*), makes outputs that hold them: its digest keeps the place of its checkout, so that it is never shared between two.
 
@@ -36,6 +37,7 @@ Depends on TASK-45: a preprocessor's arguments are text with absolute paths in t
 - [ ] #4 A stamp names its inputs by rooted path: the stamps of a fixture copied to two paths are byte-identical
 - [ ] #5 An edge that is told absolute paths by contract, a Setup phase or a configure script, has the place of its checkout in its digest: the same edge at two paths has two digests
 - [ ] #6 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
+- [ ] #7 A change to a command's working directory, to a variable of its environment or to the bytes of a response file changes the edge's digest, and a test pins each; a path among them is digested rooted, or the checkout is in the digest
 <!-- AC:END -->
 
 ## Definition of Done

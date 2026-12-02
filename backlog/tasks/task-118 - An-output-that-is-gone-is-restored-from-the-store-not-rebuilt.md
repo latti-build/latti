@@ -4,7 +4,7 @@ title: An output that is gone is restored from the store, not rebuilt
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:01Z'
-updated_date: '2026-12-02T04:01:32Z'
+updated_date: '2026-12-02T05:46:47Z'
 labels:
   - engine
 milestone: m-9
@@ -32,6 +32,7 @@ A Setup-mode unit is outside this. Its phases declare what Lattice reads of them
 - [ ] #3 After the outputs under `.latti/build` are deleted, `latti build` of a project whose units all build in-library, this repository among them, runs no action and the outputs are back
 - [ ] #4 Materialising uses no symbolic link and no Unix-only feature (`DESIGN.md` §14), and the suite passes on Windows
 - [ ] #5 A Setup-mode unit is not restored: when its outputs are gone its phases run again, and a `latti-projects` case deletes the build directory of the `custom` fixture and builds it again
+- [ ] #6 An output is in the store whole or not at all: a build killed while it stores one leaves nothing that a later build restores, and a test covers it
 <!-- AC:END -->
 
 ## Definition of Done

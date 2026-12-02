@@ -4,13 +4,14 @@ title: A no-op build plans nothing
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-02T04:00:12Z'
+updated_date: '2026-12-02T05:46:48Z'
 labels:
   - planning
   - engine
 milestone: m-7
 dependencies:
   - TASK-59
+  - TASK-166
 priority: medium
 type: enhancement
 ordinal: 128000
@@ -28,6 +29,7 @@ The kept graph's keys follow the engine's `Path` as it is. If the engine's keys 
 The measurement is taken with the command TASK-166 adds, where it exists.
 
 Depends on TASK-59: the kept graph stands while the inputs the analyses name stand.
+Depends on TASK-166: the measurement before and after is taken with the command it adds, and the baseline it records.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
