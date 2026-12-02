@@ -25,17 +25,8 @@ module Distribution.Client.Dependency (
     removeLowerBounds,
     removeUpperBounds,
     relaxesPackage,
-
-    -- * Checking a plan
-    validateSolverResult,
-    Progress (..),
-    foldProgress,
 ) where
 
-import Distribution.Pretty (prettyShow)
-
-import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
-import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
 import Distribution.Client.Types.AllowNewer (
     AllowNewer (..),
     AllowOlder (..),
@@ -56,64 +47,26 @@ import Distribution.Client.Types.PackageSpecifier (
 import Distribution.Client.Types.SourcePackageDb (
     SourcePackageDb (SourcePackageDb),
  )
-import Distribution.Client.Utils (
-    MergeResult (..),
-    duplicatesBy,
-    mergeBy,
- )
-import qualified Distribution.Utils.Graph as Graph
 import qualified Latti.Package as Model
-import Latti.Package.Solver (cabalFlagName, cabalPackageName)
-import Latti.PackageDescription (configuredDescription)
+import Latti.Package.Solver (cabalPackageName)
 import qualified Latti.Relax as Relax
 
-import Distribution.Compiler (
-    CompilerInfo (..),
- )
 import Distribution.Package (
     Package (..),
     PackageId,
-    PackageIdentifier (PackageIdentifier),
     PackageName,
     packageName,
  )
-import qualified Distribution.PackageDescription as PD
 import Distribution.Simple.PackageIndex (InstalledPackageIndex)
 import qualified Distribution.Simple.PackageIndex as InstalledPackageIndex
-import Distribution.System (
-    Platform,
- )
-import Distribution.Types.Dependency
-import Distribution.Version
 
-import Distribution.Solver.Types.ComponentDeps (ComponentDeps)
-import qualified Distribution.Solver.Types.ComponentDeps as CD
 import Distribution.Solver.Types.LabeledPackageConstraint
-import Distribution.Solver.Types.OptionalStanza
 import Distribution.Solver.Types.PackageConstraint
 import qualified Distribution.Solver.Types.PackageIndex as PackageIndex
-import Distribution.Solver.Types.Progress
-import Distribution.Solver.Types.ResolverPackage
-import Distribution.Solver.Types.SolverId
-import Distribution.Solver.Types.SolverPackage (
-    SolverPackage (SolverPackage),
- )
 import Distribution.Solver.Types.SourcePackage
 
-import Control.Exception (
-    assert,
- )
-import Data.Foldable (Foldable (..), fold)
-import Data.Function (on)
-import Data.List (
-    intercalate,
-    nubBy,
-    sort,
-    sortBy,
- )
 import qualified Data.Map as Map
 import Data.Maybe (mapMaybe)
-import Data.Ord (comparing)
 
 -- ------------------------------------------------------------
 
@@ -291,206 +244,3 @@ basicInstallPolicy
             $ basicDepResolverParams
                 installedPkgIndex
                 sourcePkgIndex
-
--- ------------------------------------------------------------
-
--- * Checking the result of the solver
-
--- ------------------------------------------------------------
-
--- | Make an install plan from the output of the dep resolver.
--- It checks that the plan is valid, or it's an error in the dep resolver.
-validateSolverResult ::
-    Platform ->
-    CompilerInfo ->
-    [ResolverPackage PackageLocation] ->
-    Progress String String SolverInstallPlan
-validateSolverResult platform comp pkgs =
-    case planPackagesProblems platform comp pkgs of
-        [] -> case SolverInstallPlan.new graph of
-            Right plan -> return plan
-            Left problems -> fail (formatPlanProblems problems)
-        problems -> fail (formatPkgProblems problems)
-  where
-    graph :: Graph.Graph (ResolverPackage PackageLocation)
-    graph = Graph.fromDistinctList pkgs
-
-    formatPkgProblems :: [PlanPackageProblem] -> String
-    formatPkgProblems = formatProblemMessage . map showPlanPackageProblem
-    formatPlanProblems :: [SolverInstallPlan.SolverPlanProblem] -> String
-    formatPlanProblems = formatProblemMessage . map SolverInstallPlan.showPlanProblem
-
-    formatProblemMessage problems =
-        unlines $
-            "internal error: could not construct a valid install plan."
-                : "The proposed (invalid) plan contained the following problems:"
-                : problems
-                ++ "Proposed plan:"
-                : [SolverInstallPlan.showPlanIndex pkgs]
-
-data PlanPackageProblem
-    = InvalidConfiguredPackage
-        (SolverPackage PackageLocation)
-        [PackageProblem]
-    | DuplicatePackageSolverId SolverId [ResolverPackage PackageLocation]
-
-showPlanPackageProblem :: PlanPackageProblem -> String
-showPlanPackageProblem (InvalidConfiguredPackage pkg packageProblems) =
-    "Package "
-        ++ prettyShow (packageId pkg)
-        ++ " has an invalid configuration, in particular:\n"
-        ++ unlines
-            [ "  " ++ showPackageProblem problem
-            | problem <- packageProblems
-            ]
-showPlanPackageProblem (DuplicatePackageSolverId pid dups) =
-    "Package "
-        ++ prettyShow (packageId pid)
-        ++ " has "
-        ++ show (length dups)
-        ++ " duplicate instances."
-
-planPackagesProblems ::
-    Platform ->
-    CompilerInfo ->
-    [ResolverPackage PackageLocation] ->
-    [PlanPackageProblem]
-planPackagesProblems platform cinfo pkgs =
-    [ InvalidConfiguredPackage pkg packageProblems
-    | Configured pkg <- pkgs
-    , let packageProblems = configuredPackageProblems platform cinfo pkg
-    , not (null packageProblems)
-    ]
-        ++ [ DuplicatePackageSolverId (Graph.nodeKey aDup) dups
-           | dups <- fmap toList $ duplicatesBy (comparing Graph.nodeKey) pkgs
-           , aDup <- case dups of
-                [] -> []
-                (ad : _) -> [ad]
-           ]
-
-data PackageProblem
-    = DuplicateFlag PD.FlagName
-    | MissingFlag PD.FlagName
-    | ExtraFlag PD.FlagName
-    | DuplicateDeps [PackageId]
-    | MissingDep Dependency
-    | ExtraDep PackageId
-    | InvalidDep Dependency PackageId
-
-showPackageProblem :: PackageProblem -> String
-showPackageProblem (DuplicateFlag flag) =
-    "duplicate flag in the flag assignment: " ++ PD.unFlagName flag
-showPackageProblem (MissingFlag flag) =
-    "missing an assignment for the flag: " ++ PD.unFlagName flag
-showPackageProblem (ExtraFlag flag) =
-    "extra flag given that is not used by the package: " ++ PD.unFlagName flag
-showPackageProblem (DuplicateDeps pkgids) =
-    "duplicate packages specified as selected dependencies: "
-        ++ intercalate ", " (map prettyShow pkgids)
-showPackageProblem (MissingDep dep) =
-    "the package has a dependency "
-        ++ prettyShow dep
-        ++ " but no package has been selected to satisfy it."
-showPackageProblem (ExtraDep pkgid) =
-    "the package configuration specifies "
-        ++ prettyShow pkgid
-        ++ " but (with the given flag assignment) the package does not actually"
-        ++ " depend on any version of that package."
-showPackageProblem (InvalidDep dep pkgid) =
-    "the package depends on "
-        ++ prettyShow dep
-        ++ " but the configuration specifies "
-        ++ prettyShow pkgid
-        ++ " which does not satisfy the dependency."
-
--- | A solver package is valid if the flag assignment is total and if
--- in the configuration given by the flag assignment, all the package
--- dependencies are satisfied by the specified packages.
-configuredPackageProblems ::
-    Platform ->
-    CompilerInfo ->
-    SolverPackage PackageLocation ->
-    [PackageProblem]
-configuredPackageProblems
-    platform
-    cinfo
-    (SolverPackage pkg specifiedFlags stanzas specifiedDeps0 _specifiedExeDeps') =
-        [ DuplicateFlag flag
-        | flag <- PD.findDuplicateFlagAssignments specifiedFlags
-        ]
-            ++ [MissingFlag flag | OnlyInLeft flag <- mergedFlags]
-            ++ [ExtraFlag flag | OnlyInRight flag <- mergedFlags]
-            ++ [ DuplicateDeps pkgs
-               | pkgs <-
-                    CD.nonSetupDeps
-                        ( fmap
-                            (fmap toList . duplicatesBy (comparing packageName))
-                            specifiedDeps1
-                        )
-               ]
-            ++ [MissingDep dep | OnlyInLeft dep <- mergedDeps]
-            ++ [ExtraDep pkgid | OnlyInRight pkgid <- mergedDeps]
-            ++ [ InvalidDep dep pkgid | InBoth dep pkgid <- mergedDeps, not (packageSatisfiesDependency pkgid dep)
-               ]
-      where
-        -- TODO: sanity tests on executable deps
-
-        thisPkgName :: PackageName
-        thisPkgName = cabalPackageName (Model.packageName (srcpkgModel pkg))
-
-        specifiedDeps1 :: ComponentDeps [PackageId]
-        specifiedDeps1 = fmap (map solverSrcId) specifiedDeps0
-
-        mergedFlags :: [MergeResult PD.FlagName PD.FlagName]
-        mergedFlags =
-            mergeBy
-                compare
-                (sort $ map (cabalFlagName . Model.flagName) (Model.packageFlags (srcpkgModel pkg)))
-                (sort $ map fst (PD.unFlagAssignment specifiedFlags)) -- TODO
-        packageSatisfiesDependency :: PackageIdentifier -> Dependency -> Bool
-        packageSatisfiesDependency
-            (PackageIdentifier name version)
-            (Dependency name' versionRange _) =
-                assert (name == name') $
-                    version `withinRange` versionRange
-
-        dependencyName (Dependency name _ _) = name
-
-        mergedDeps :: [MergeResult Dependency PackageId]
-        mergedDeps = mergeDeps requiredDeps (fold specifiedDeps1)
-
-        mergeDeps ::
-            [Dependency] ->
-            [PackageId] ->
-            [MergeResult Dependency PackageId]
-        mergeDeps required specified =
-            let sortNubOn f = nubBy ((==) `on` f) . sortBy (compare `on` f)
-             in mergeBy
-                    (\dep pkgid -> dependencyName dep `compare` packageName pkgid)
-                    (sortNubOn dependencyName required)
-                    (sortNubOn packageName specified)
-
-        compSpec = enableStanzas stanzas
-        -- TODO: It would be nicer to use ComponentDeps here so we can be more
-        -- precise in our checks. In fact, this no longer relies on buildDepends and
-        -- thus should be easier to fix. As long as we _do_ use a flat list here, we
-        -- have to allow for duplicates when we fold specifiedDeps; once we have
-        -- proper ComponentDeps here we should get rid of the `nubOn` in
-        -- `mergeDeps`.
-        requiredDeps :: [Dependency]
-        requiredDeps =
-            case configuredDescription platform (compilerInfoId cinfo) specifiedFlags (srcpkgModel pkg) of
-                Right resolvedPkg ->
-                    -- we filter self/internal dependencies. They are still there.
-                    -- This is INCORRECT.
-                    --
-                    -- If we had per-component solver, it would make this unnecessary,
-                    -- but no finalizePDs picks components we are not building, eg. exes.
-                    -- See #3775
-                    --
-                    filter
-                        ((/= thisPkgName) . dependencyName)
-                        (PD.enabledBuildDepends resolvedPkg compSpec)
-                        ++ maybe [] PD.setupDepends (PD.setupBuildInfo resolvedPkg)
-                Left e ->
-                    error ("configuredPackageInvalidDeps internal error: " ++ e)

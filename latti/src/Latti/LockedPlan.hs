@@ -2,8 +2,8 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
--- | The solver's plan, built from a resolution: from @latti.lock@, or from
--- what "Latti.Solve" decided.
+-- | The resolved plan ("Latti.Resolved"), built from a resolution: from
+-- @latti.lock@, or from what "Latti.Solve" decided.
 --
 -- The lock is authoritative (@DESIGN.md@ §5): when a project has one, the
 -- planner does not run the solver. It takes the packages the lock names,
@@ -11,8 +11,7 @@
 -- from their @.cabal@ files. The solver's answer is the same kind of thing,
 -- a version and automatic flags per package and the namespaces each is in,
 -- and its plan is built the same way, so the two paths cannot disagree.
--- The result is a 'SolverInstallPlan', which the configured units are
--- made from ("Latti.Unit.Make").
+-- The configured units are made from the plan ("Latti.Unit.Make").
 --
 -- The lock records no edges (@DESIGN.md@ §5); each edge is recovered as
 -- follows:
@@ -48,9 +47,9 @@
 -- disagrees with a pin means the lock or the index is wrong
 -- ('PinMismatch').
 --
--- The finished plan goes through the same check as a solver result
--- ('validateSolverResult'), so a plan built here meets the same
--- invariants as one the solver's resolution gave.
+-- What the edges alone cannot rule out is checked once the plan is
+-- made ('planProblems'): packages that depend on each other, and a
+-- library at two versions where they would be linked together.
 module Latti.LockedPlan (
     LockProblem (..),
     Resolution (..),
@@ -62,14 +61,13 @@ module Latti.LockedPlan (
     unmetByInstalled,
     manualFlags,
     checkPin,
-    canonicalOrder,
 ) where
 
 import Control.Monad (unless)
 import Data.Binary (Binary)
 import GHC.Generics (Generic)
 import Data.Foldable (toList)
-import Data.List (nub, sort, sortBy)
+import Data.List (nub, sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Set (Set)
@@ -104,17 +102,9 @@ import Distribution.Types.SetupBuildInfo (SetupBuildInfo (..))
 import Distribution.Types.Version (Version)
 import Distribution.Types.VersionRange (VersionRange, withinRange)
 
-import Distribution.Client.Dependency (
-    foldProgress,
-    validateSolverResult,
- )
-import Distribution.Client.SolverInstallPlan (SolverInstallPlan (..))
-import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
-import qualified Distribution.Utils.Graph as Graph
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
 import qualified Distribution.Solver.Types.ComponentDeps as CD
-import Distribution.Solver.Types.InstSolverPackage (InstSolverPackage (..))
 import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
 import Distribution.Solver.Types.OptionalStanza (
     OptionalStanza (..),
@@ -123,18 +113,16 @@ import Distribution.Solver.Types.OptionalStanza (
  )
 import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToPackageName)
 import qualified Distribution.Solver.Types.PackageIndex as CI
-import Distribution.Solver.Types.ResolverPackage (ResolverPackage (..))
-import Distribution.Solver.Types.SolverId (SolverId (..))
-import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 
 import Latti.Component (renderComponent)
 import Latti.Lock
 import Latti.Locking (lockFileName)
-import Latti.Namespace (Namespace (..), Namespaces, renderNamespace, setupNamespace, toolsNamespace)
+import Latti.Namespace (Namespace (..), renderNamespace, setupNamespace, toolsNamespace)
 import qualified Latti.Package as Model
 import Latti.Package.Solver (cabalFlagName)
 import Latti.PackageDescription (configuredDescription)
+import Latti.Resolved (InstalledPackage (..), Ref (..), ResolvedPackage (..), ResolvedPlan (..), libraryClosure, planProblems)
 
 -- | Why a resolution does not give a plan.
 data LockProblem
@@ -207,7 +195,7 @@ planFromLock ::
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     [LabeledPackageConstraint] ->
     Lock ->
-    Either [LockProblem] (SolverInstallPlan, Namespaces)
+    Either [LockProblem] ResolvedPlan
 planFromLock platform cinfo installed sources roots constraints lock = do
     unless (compilerInfoId cinfo == lockCompiler lock) . Left . map Misfit $
         [ lockFileName
@@ -230,8 +218,8 @@ planFromLock platform cinfo installed sources roots constraints lock = do
     let unmet = unmetConstraints constraints [packageId p | SpecificSourcePackage p <- roots] lock
     case planFromResolution platform cinfo installed sources roots constraints (checkPin lock) (resolutionFromLock lock) of
         Left problems -> Left (map Misfit unmet ++ problems)
-        Right planned@(plan, reached) -> case unmet ++ unmetByInstalled constraints (installedInMain plan reached) of
-            [] -> Right planned
+        Right plan -> case unmet ++ unmetByInstalled constraints (installedInMain plan) of
+            [] -> Right plan
             lines' -> Left (map Misfit lines')
 
 -- | The constraints of the project that a lock does not meet, one line
@@ -346,24 +334,17 @@ mainHas pid = renderNamespace MainPlan ++ " has " ++ prettyShow pid
 -- name and version, sorted: those a package of the main plan depends on,
 -- and those they depend on in turn. What a package's Setup depends on is
 -- in the Setup's namespace, and a tool is always built.
-installedInMain :: SolverInstallPlan -> Namespaces -> [PackageIdentifier]
-installedInMain plan reached =
-    Set.toList (Set.fromList [IPI.sourcePackageId (instSolverPkgIPI p) | p <- Map.elems (go Map.empty direct)])
+installedInMain :: ResolvedPlan -> [PackageIdentifier]
+installedInMain plan =
+    Set.toList . Set.fromList $
+        [pid | WithCompiler pid _ <- Set.toList (libraryClosure plan direct)]
   where
-    packages = SolverInstallPlan.toList plan
-    units = Map.fromList [(IPI.installedUnitId (instSolverPkgIPI p), p) | PreExisting p <- packages]
     direct =
-        [ uid
-        | Configured p <- packages
-        , MainPlan `Set.member` Map.findWithDefault Set.empty (packageId (solverPkgSource p)) reached
-        , PreExistingId _ uid <- CD.nonSetupDeps (solverPkgLibDeps p)
+        [ ref
+        | p <- Map.elems (planBuilt plan)
+        , MainPlan `Set.member` resolvedNamespaces p
+        , ref@WithCompiler{} <- CD.nonSetupDeps (resolvedLibraries p)
         ]
-    go seen [] = seen
-    go seen (uid : rest) = case Map.lookup uid units of
-        Just p
-            | Map.notMember uid seen ->
-                go (Map.insert uid p seen) ([d | PreExistingId _ d <- concatMap snd (CD.toList (instSolverPkgLibDeps p))] ++ rest)
-        _ -> go seen rest
 
 -- | The manual flags of a package, as the project sets them: each one the
 -- package declares, at the value the constraints give it, or at its
@@ -418,19 +399,14 @@ planFromResolution ::
     [LabeledPackageConstraint] ->
     (SourcePackage PackageLocation -> Either String ()) ->
     Resolution ->
-    Either [LockProblem] (SolverInstallPlan, Namespaces)
+    Either [LockProblem] ResolvedPlan
 planFromResolution platform cinfo installed sources roots constraints pinCheck resolution = do
     rootIds <- either (Left . map Misfit) Right (collect (map root roots))
-    let (planned, reached, errs) = closure rootIds
+    let (plan, errs) = closure rootIds
     unless (null errs) (Left (nub errs))
-    let packages = [Configured p | p <- Map.elems (fst planned)] ++ [PreExisting p | p <- Map.elems (snd planned)]
-    plan <-
-        foldProgress
-            (\_ rest -> rest)
-            (Left . map Misfit . lines)
-            Right
-            (validateSolverResult platform cinfo packages)
-    pure (canonicalOrder plan, reached)
+    case planProblems plan of
+        [] -> Right plan
+        problems -> Left (map Misfit problems)
   where
     -- The workspace packages at a path, by name. Their versions come
     -- from their .cabal files, not from the resolution.
@@ -468,19 +444,18 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
     -- errors found on the way; a package that cannot be planned is
     -- reported and not followed. A package reached in a second namespace
     -- is configured again there, and must come out the same.
-    closure ::
-        [PackageIdentifier] ->
-        ( ( Map.Map PackageIdentifier (SolverPackage PackageLocation)
-          , Map.Map UnitId InstSolverPackage
-          )
-        , Namespaces
-        , [LockProblem]
-        )
-    closure = go (Map.empty, Map.empty) Map.empty [] . map (\pid -> (PlannedId pid, MainPlan))
+    closure :: [PackageIdentifier] -> (ResolvedPlan, [LockProblem])
+    closure = go (Map.empty, Map.empty) Map.empty [] . map (\pid -> (FromSource pid, MainPlan))
       where
-        go st reached errs [] = (st, reached, reverse errs)
-        go st@(planned, inst) reached errs ((sid, ns) : rest) = case sid of
-            PlannedId pid
+        go (planned, inst) reached errs [] =
+            ( ResolvedPlan
+                { planBuilt = Map.mapWithKey (\pid p -> p{resolvedNamespaces = Map.findWithDefault Set.empty pid reached}) planned
+                , planInstalled = inst
+                }
+            , reverse errs
+            )
+        go st@(planned, inst) reached errs ((ref, ns) : rest) = case ref of
+            FromSource pid
                 | Set.member ns (Map.findWithDefault Set.empty pid reached) -> go st reached errs rest
                 | otherwise -> case configure pid ns of
                     Left err -> go st reached (err : errs) rest
@@ -494,18 +469,13 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
                                 (Map.insertWith Set.union pid (Set.singleton ns) reached)
                                 (reverse (map Misfit depErrs) ++ errs)
                                 (deps ++ rest)
-            PreExistingId _ uid
+            WithCompiler _ uid
                 | Map.member uid inst -> go st reached errs rest
                 | otherwise -> case SI.lookupUnitId installed uid of
                     Nothing -> go st reached (Misfit ("the installed unit " ++ prettyShow uid ++ " is missing") : errs) rest
                     Just ipi ->
-                        let deps = mapMaybe installedId (IPI.depends ipi)
-                            ipkg =
-                                InstSolverPackage
-                                    { instSolverPkgIPI = ipi
-                                    , instSolverPkgLibDeps = CD.fromList [(CD.ComponentLib, deps) | not (null deps)]
-                                    , instSolverPkgExeDeps = mempty
-                                    }
+                        let deps = mapMaybe installedRef (IPI.depends ipi)
+                            ipkg = InstalledPackage{installedInfo = ipi, installedDepends = Set.toList (Set.fromList deps)}
                          in go (planned, Map.insert uid ipkg inst) reached errs ([(d, ns) | d <- deps] ++ rest)
 
         twice pid ns =
@@ -514,8 +484,8 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
                 ++ renderNamespace ns
                 ++ " than elsewhere in the plan, and one package can be configured only once"
 
-    installedId :: UnitId -> Maybe SolverId
-    installedId uid = (\ipi -> PreExistingId (packageId ipi) uid) <$> SI.lookupUnitId installed uid
+    installedRef :: UnitId -> Maybe Ref
+    installedRef uid = (\ipi -> WithCompiler (packageId ipi) uid) <$> SI.lookupUnitId installed uid
 
     -- One planned package, reached in a namespace: its source, flags,
     -- stanzas, and its edges with the namespace each leads into. Errors in
@@ -524,7 +494,7 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
     configure ::
         PackageIdentifier ->
         Namespace ->
-        Either LockProblem (SolverPackage PackageLocation, [(SolverId, Namespace)], [String])
+        Either LockProblem (ResolvedPackage, [(Ref, Namespace)], [String])
     configure pid ns = do
         let local = Map.lookup (pkgName pid) locals
         -- Local packages too are taken from the source index, not from the
@@ -545,7 +515,7 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
         Model.Package ->
         Maybe (SourcePackage PackageLocation) ->
         Maybe Choice ->
-        Either String (SolverPackage PackageLocation, [(SolverId, Namespace)], [String])
+        Either String (ResolvedPackage, [(Ref, Namespace)], [String])
     configureWith pid ns srcpkg model local choice = do
         flags <- flagAssignment pid model choice
         let stanzas = case local of
@@ -588,13 +558,16 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
             depErrs = [e | (_, Left e) <- libEdges ++ exeEdges]
             libDeps = componentDeps [(comp, map fst ids) | (comp, Right ids) <- libEdges]
             exeDeps = componentDeps [(comp, map fst ids) | (comp, Right ids) <- exeEdges]
+            -- The namespaces it is reached in are known once the walk is
+            -- done ('closure').
             spkg =
-                SolverPackage
-                    { solverPkgSource = srcpkg
-                    , solverPkgFlags = flags
-                    , solverPkgStanzas = stanzas
-                    , solverPkgLibDeps = libDeps
-                    , solverPkgExeDeps = exeDeps
+                ResolvedPackage
+                    { resolvedSource = srcpkg
+                    , resolvedFlags = flags
+                    , resolvedStanzas = stanzas
+                    , resolvedLibraries = libDeps
+                    , resolvedTools = exeDeps
+                    , resolvedNamespaces = Set.empty
                     }
         pure (spkg, nub (concat [ids | (_, Right ids) <- libEdges ++ exeEdges]), depErrs)
       where
@@ -608,9 +581,13 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
             Just _ -> renderComponent (pkgName pid) (componentName c)
             Nothing -> prettyShow pid
 
-    componentDeps :: [(CD.Component, [SolverId])] -> CD.ComponentDeps [SolverId]
+    -- Each component's edges, in the order of 'Ref' and without
+    -- repeats: not in the order the @.cabal@ file lists them, which the
+    -- configure arguments of a package built through @Setup@ would
+    -- follow.
+    componentDeps :: [(CD.Component, [Ref])] -> CD.ComponentDeps [Ref]
     componentDeps edges =
-        CD.fromList [(comp, nub ids) | (comp, ids) <- Map.toList (Map.fromListWith (flip (++)) edges), not (null ids)]
+        CD.fromList [(comp, Set.toList (Set.fromList ids)) | (comp, ids) <- Map.toList (Map.fromListWith (flip (++)) edges), not (null ids)]
 
     -- Every flag the package declares: automatic flags from the
     -- resolution, manual flags from the project's constraints when the
@@ -640,12 +617,12 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
     -- A library dependency, in the namespace of its depender: the version
     -- the namespace has; failing that, a package installed with the
     -- compiler.
-    libraryDep :: Namespace -> String -> Dependency -> Either String [SolverId]
+    libraryDep :: Namespace -> String -> Dependency -> Either String [Ref]
     libraryDep ns from dep@(Dependency name range libs) =
         case versionsIn ns name of
             Nothing -> installedDep from dep name range (toList libs)
             Just vs -> case filter (`withinRange` range) vs of
-                [v] -> Right [PlannedId (PackageIdentifier name v)]
+                [v] -> Right [FromSource (PackageIdentifier name v)]
                 [] -> Left (from ++ " needs " ++ prettyShow dep ++ ", and " ++ renderNamespace ns ++ " has " ++ unwords [prettyShow (PackageIdentifier name v) | v <- vs])
                 _ -> Left (from ++ " needs " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
 
@@ -653,16 +630,16 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
     -- dependencies. When the compiler's installed packages satisfy every
     -- one of them, that namespace is not solved and has no packages, and
     -- each goes to an installed package.
-    setupDep :: Namespace -> String -> Dependency -> Either String [SolverId]
+    setupDep :: Namespace -> String -> Dependency -> Either String [Ref]
     setupDep = libraryDep
 
-    installedDep :: String -> Dependency -> PackageName -> VersionRange -> [LibraryName] -> Either String [SolverId]
+    installedDep :: String -> Dependency -> PackageName -> VersionRange -> [LibraryName] -> Either String [Ref]
     installedDep from dep name range libs =
         case sortBy (\a b -> compare (fst b) (fst a)) [(v, ipis) | (v, ipis) <- SI.lookupPackageName installed name, v `withinRange` range] of
             (_, ipis) : _ ->
                 traverse
                     ( \lib -> case [ipi | ipi <- ipis, IPI.sourceLibName ipi == lib] of
-                        ipi : _ -> Right (PreExistingId (packageId ipi) (IPI.installedUnitId ipi))
+                        ipi : _ -> Right (WithCompiler (packageId ipi) (IPI.installedUnitId ipi))
                         [] -> Left (from ++ " needs " ++ prettyShow dep ++ ", and the installed " ++ prettyShow name ++ " lacks that library")
                     )
                     libs
@@ -670,10 +647,10 @@ planFromResolution platform cinfo installed sources roots constraints pinCheck r
 
     -- An executable dependency, in the namespace of the package's tools:
     -- tools are always built, so only the resolution can provide one.
-    exeDep :: Namespace -> String -> ExeDependency -> Either String [SolverId]
+    exeDep :: Namespace -> String -> ExeDependency -> Either String [Ref]
     exeDep ns from dep@(ExeDependency name _ range) =
         case filter (`withinRange` range) (fromMaybe [] (versionsIn ns name)) of
-            [v] -> Right [PlannedId (PackageIdentifier name v)]
+            [v] -> Right [FromSource (PackageIdentifier name v)]
             [] -> Left (from ++ " needs the tool " ++ prettyShow dep ++ ", which the resolution does not provide in " ++ renderNamespace ns)
             vs -> Left (from ++ " needs the tool " ++ prettyShow dep ++ ", which several versions in " ++ renderNamespace ns ++ " satisfy: " ++ unwords (map prettyShow vs))
 
@@ -707,26 +684,3 @@ checkPin lock srcpkg = case (srcpkgSource srcpkg, lpSource <$> Map.lookup (packa
     (RepoTarballPackage{}, Just _) ->
         Left (prettyShow (packageId srcpkg) ++ " comes from Hackage, and " ++ lockFileName ++ " says otherwise")
     _ -> Right ()
-
--- | Sort every dependency list of a plan. The solver lists a package's
--- dependencies in an order that comes from its search, which a plan built
--- from a lock cannot reproduce; the order matters, because the configure
--- arguments of a package built through @Setup@ follow it, and a different
--- order reads as a changed configuration. Both paths are put in this order,
--- so the same lock gives the same plan whether it was just solved or read.
-canonicalOrder :: SolverInstallPlan -> SolverInstallPlan
-canonicalOrder plan =
-    plan{planIndex = Graph.fromDistinctList (map canonical (SolverInstallPlan.toList plan))}
-  where
-    canonical (Configured spkg) =
-        Configured
-            spkg
-                { solverPkgLibDeps = fmap sort (solverPkgLibDeps spkg)
-                , solverPkgExeDeps = fmap sort (solverPkgExeDeps spkg)
-                }
-    canonical (PreExisting ipkg) =
-        PreExisting
-            ipkg
-                { instSolverPkgLibDeps = fmap sort (instSolverPkgLibDeps ipkg)
-                , instSolverPkgExeDeps = fmap sort (instSolverPkgExeDeps ipkg)
-                }

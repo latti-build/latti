@@ -41,7 +41,6 @@ module Distribution.Client.InstallPlan (
     new,
     toList,
     depends,
-    fromSolverInstallPlanWithProgress,
     lookup,
     directDeps,
     revDirectDeps,
@@ -74,8 +73,6 @@ import Distribution.Client.Types.ConfiguredId (HasConfiguredId(..))
 import Distribution.Client.Types.ReadyPackage
     ( GenericReadyPackage(..) )
 
-import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
-import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
 import Distribution.Package (
     HasUnitId (..),
     Package (..),
@@ -83,15 +80,9 @@ import Distribution.Package (
  )
 import Text.PrettyPrint
 
-import Distribution.Solver.Types.SolverId
-
-import Distribution.Utils.LogProgress
-
 import Control.Exception (assert)
-import Control.Monad (foldM)
 import qualified Data.Foldable as Foldable (all, toList)
 import Data.List (intercalate)
-import qualified Data.Map as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -367,63 +358,6 @@ reverseDependencyClosure ::
 reverseDependencyClosure plan =
     fromMaybe []
         . Graph.revClosure (planGraph plan)
-
--- Alert alert!   Why does SolverId map to a LIST of plan packages?
--- The sordid story has to do with 'build-depends' on a package
--- with libraries and executables.  In an ideal world, we would
--- ONLY depend on the library in this situation.  But c.f. #3661
--- some people rely on the build-depends to ALSO implicitly
--- depend on an executable.
---
--- I don't want to commit to a strategy yet, so the only possible
--- thing you can do in this case is return EVERYTHING and let
--- the client filter out what they want (executables? libraries?
--- etc).  This similarly implies we can't return a 'ConfiguredId'
--- because that's not enough information.
-
-
--- This shouldn't happen, since mapDep should only be called
--- on neighbor SolverId, which must have all been done already
--- by the reverse top-sort (we assume the graph is not broken).
-
-fromSolverInstallPlanWithProgress ::
-    (IsUnit ipkg, IsUnit srcpkg) =>
-    ( (SolverId -> [GenericPlanPackage ipkg srcpkg]) ->
-      SolverInstallPlan.SolverPlanPackage ->
-      LogProgress [GenericPlanPackage ipkg srcpkg]
-    ) ->
-    SolverInstallPlan ->
-    LogProgress (GenericInstallPlan ipkg srcpkg)
-fromSolverInstallPlanWithProgress f plan = do
-    (_, _, pkgs'') <-
-        foldM
-            f'
-            (Map.empty, Map.empty, [])
-            (SolverInstallPlan.reverseTopologicalOrder plan)
-    return $
-        mkInstallPlan
-            "fromSolverInstallPlanWithProgress"
-            (Graph.fromDistinctList pkgs'')
-  where
-    f' (pidMap, ipiMap, pkgs) pkg = do
-        pkgs' <- f (mapDep pidMap ipiMap) pkg
-        let (pidMap', ipiMap') =
-                case nodeKey pkg of
-                    PreExistingId _ uid -> (pidMap, Map.insert uid pkgs' ipiMap)
-                    PlannedId pid -> (Map.insert pid pkgs' pidMap, ipiMap)
-        return (pidMap', ipiMap', pkgs' ++ pkgs)
-
-    mapDep _ ipiMap (PreExistingId _pid uid)
-        | Just pkgs <- Map.lookup uid ipiMap = pkgs
-        | otherwise = error ("fromSolverInstallPlan: PreExistingId " ++ prettyShow uid)
-    mapDep pidMap _ (PlannedId pid)
-        | Just pkgs <- Map.lookup pid pidMap = pkgs
-        | otherwise = error ("fromSolverInstallPlan: PlannedId " ++ prettyShow pid)
-
--- This shouldn't happen, since mapDep should only be called
--- on neighbor SolverId, which must have all been done already
--- by the reverse top-sort (we assume the graph is not broken).
-
 
 -- ------------------------------------------------------------
 

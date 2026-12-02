@@ -9,9 +9,11 @@
 -- Then the constraints of a project that a lock does not meet, one case
 -- per kind of constraint and per reason one is not checked, and the same
 -- for the packages a plan made from a lock takes installed with the
--- compiler, which have no lock entry. Last, a manual flag set through a
+-- compiler, which have no lock entry. Then a manual flag set through a
 -- constraint, over a toy index: what the solver resolves ("Latti.Solve")
--- and the plan made of it and of a lock.
+-- and the plan made of it and of a lock. Last, the plans a resolution
+-- gives whose edges each fit and which are refused all the same
+-- ("Latti.Resolved").
 module Main (main) where
 
 import Control.Monad (unless)
@@ -21,7 +23,6 @@ import Data.List (intercalate, sort)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Distribution.Client.IndexUtils.Timestamp (Timestamp (NoTimestamp))
-import Distribution.Client.SolverInstallPlan qualified as SolverInstallPlan
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
 import Distribution.Client.Types.Repo (Repo (..), emptyRemoteRepo)
@@ -37,9 +38,6 @@ import Distribution.Solver.Types.ConstraintSource (ConstraintSource (..))
 import Distribution.Solver.Types.LabeledPackageConstraint (LabeledPackageConstraint (..))
 import Distribution.Solver.Types.PackageConstraint (PackageConstraint (..), PackageProperty (..), scopeToplevel)
 import Distribution.Solver.Types.PackageIndex qualified as CI
-import Distribution.Solver.Types.ResolverPackage (ResolverPackage (..))
-import Distribution.Solver.Types.SolverId (SolverId (..))
-import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.System (Platform)
 import Distribution.Types.Flag (FlagAssignment, showFlagAssignment)
@@ -52,12 +50,13 @@ import Latti.Locking (lockChanges)
 import Latti.Logger (nullLogger)
 import Latti.Namespace (Namespace (..), parseNamespace, renderNamespace)
 import Latti.Package.Read (indexPackage, placeholder)
+import Latti.Resolved (Ref (..), ResolvedPackage (..), ResolvedPlan (..))
 import Latti.Solve (World (..), solve)
 import System.Exit (exitFailure)
 
 main :: IO ()
 main = do
-    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases ++ installedCases ++ manualFlagCases)
+    results <- sequence (golden : roundTrips ++ map runCase errorCases ++ changeCases ++ pinCases ++ constraintCases ++ installedCases ++ manualFlagCases ++ planProblemCases)
     let failures = length (filter not results)
     unless (failures == 0) $ do
         putStrLn (show failures ++ " of " ++ show (length results) ++ " cases failed")
@@ -646,6 +645,75 @@ manualFlagCases =
     manualFlag = ["flag fast", "  manual: True", "  default: False"]
     release pid = toyPackage (RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") (parse pid)) pid
 
+-------------------------------------------------------------------------------
+-- Plans refused
+-------------------------------------------------------------------------------
+
+-- | What the edges alone do not rule out ('planProblems'), over a toy
+-- index: packages that depend on each other, and a library at two
+-- versions where they would be linked together, which is allowed only
+-- when one of the two depends on the other.
+planProblemCases :: [IO Bool]
+planProblemCases =
+    [ check
+        "plan: a workspace package's test suite needs a package that needs it"
+        (Left ["these packages depend on each other: app-0.1 dep-1.0"])
+        ( plan
+            (workspace ["library", "test-suite t", "  type: exitcode-stdio-1.0", "  main-is: T.hs", "  build-depends: dep"])
+            [release "dep-1.0" ["library", "  build-depends: app"]]
+            []
+        )
+    , check
+        "plan: an installed package needs another version of a package built from source"
+        (Left ["deep is needed at more than one version where they would be linked together: inst-2.0 needs deep-1.0, app-0.1 needs deep-2.0"])
+        ( plan
+            (workspace ["library", "  build-depends: inst, deep"])
+            [release "deep-2.0" ["library"]]
+            [unit "inst-2.0" ["deep-1.0"], unit "deep-1.0" []]
+        )
+    , check
+        "plan: two installed versions, one needing the other"
+        (Right ["app-0.1 -> deep-2.0 (installed) inst-2.0 (installed)"])
+        ( plan
+            (workspace ["library", "  build-depends: inst, deep"])
+            []
+            [unit "inst-2.0" ["deep-1.0"], unit "deep-2.0" ["deep-1.0"], unit "deep-1.0" []]
+        )
+    , check
+        "plan: two installed versions, neither needing the other"
+        (Left ["deep is needed at more than one version where they would be linked together: inst-2.0 needs deep-1.0, app-0.1 needs deep-2.0"])
+        ( plan
+            (workspace ["library", "  build-depends: inst, deep"])
+            []
+            [unit "inst-2.0" ["deep-1.0"], unit "deep-2.0" [], unit "deep-1.0" []]
+        )
+    ]
+  where
+    -- The plan of a resolution that has the releases given in the main
+    -- plan, with these packages installed.
+    plan app releases installed =
+        shape $
+            planFromResolution
+                toyPlatform
+                toyCompiler
+                (SI.fromList installed)
+                (CI.fromList (app : releases))
+                [SpecificSourcePackage app]
+                []
+                (const (Right ()))
+                Resolution
+                    { resPackages = Map.fromList [(packageId r, Choice mempty (Set.singleton MainPlan)) | r <- releases]
+                    , resLocals = Map.singleton (parse "app") (Choice mempty (Set.singleton MainPlan))
+                    }
+    workspace = toyPackage (LocalUnpackedPackage ".") "app-0.1"
+    release pid = toyPackage (RepoTarballPackage (RepoSecure (emptyRemoteRepo (RepoName "hackage.haskell.org")) "") (parse pid)) pid
+    unit pid deps =
+        IPI.emptyInstalledPackageInfo
+            { IPI.sourcePackageId = parse pid
+            , IPI.installedUnitId = mkUnitId (pid ++ "-unit")
+            , IPI.depends = [mkUnitId (dep ++ "-unit") | dep <- deps]
+            }
+
 -- | A package of the toy index, from the lines of its @.cabal@ file after
 -- the name and the version.
 toyPackage :: PackageLocation -> String -> [String] -> SourcePackage PackageLocation
@@ -682,18 +750,18 @@ resolved resolution =
 -- | A plan, a line for each package built: its id, its flags, and what it
 -- depends on, which is built too or is installed with the compiler. Or
 -- each line that says why there is none.
-shape :: Either [LockProblem] (SolverInstallPlan.SolverInstallPlan, a) -> Either [String] [String]
+shape :: Either [LockProblem] ResolvedPlan -> Either [String] [String]
 shape (Left problems) = Left [m | Misfit m <- problems]
-shape (Right (plan, _)) =
+shape (Right plan) =
     Right . sort $
-        [ unwords (filter (not . null) [prettyShow (packageId p), showFlagAssignment (solverPkgFlags p), deps])
-        | Configured p <- SolverInstallPlan.toList plan
-        , let ids = sort (concatMap snd (CD.toList (solverPkgLibDeps p) ++ CD.toList (solverPkgExeDeps p)))
+        [ unwords (filter (not . null) [prettyShow (packageId p), showFlagAssignment (resolvedFlags p), deps])
+        | p <- Map.elems (planBuilt plan)
+        , let ids = sort (concatMap snd (CD.toList (resolvedLibraries p) ++ CD.toList (resolvedTools p)))
               deps = if null ids then "" else "-> " ++ unwords (map dependency ids)
         ]
   where
-    dependency (PlannedId pid) = prettyShow pid
-    dependency (PreExistingId pid _) = prettyShow pid ++ " (installed)"
+    dependency (FromSource pid) = prettyShow pid
+    dependency (WithCompiler pid _) = prettyShow pid ++ " (installed)"
 
 check :: (Eq a, Show a) => String -> a -> a -> IO Bool
 check label expected actual

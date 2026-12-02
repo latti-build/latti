@@ -29,7 +29,7 @@ module Latti.Unit.Make (
     renderUnitPlan,
 ) where
 
-import Control.Monad (when)
+import Control.Monad (foldM, when)
 import Data.Foldable (toList)
 import qualified Data.List.NonEmpty as NE
 import Data.Map.Strict (Map)
@@ -67,10 +67,7 @@ import qualified Distribution.Simple.LocalBuildInfo as Cabal
 import Distribution.Simple.Program (ProgramDb)
 import Distribution.Simple.Utils (ordNub, ordNubBy)
 import qualified Distribution.Solver.Types.ComponentDeps as CD
-import Distribution.Solver.Types.InstSolverPackage (InstSolverPackage (..))
 import Distribution.Solver.Types.OptionalStanza (OptionalStanzaMap, enableStanzas, optStanzaKeysFilteredByValue)
-import Distribution.Solver.Types.SolverId (SolverId)
-import Distribution.Solver.Types.SolverPackage (SolverPackage (..))
 import Distribution.Solver.Types.SourcePackage (SourcePackage (..))
 import Distribution.System (Platform)
 import Distribution.Types.AnnotatedId (AnnotatedId (..))
@@ -89,13 +86,10 @@ import Distribution.Client.InstallPlan (GenericPlanPackage (..))
 import qualified Distribution.Client.InstallPlan as InstallPlan
 import Distribution.Client.ProjectConfig (PackageConfig, ProjectConfigShared (..))
 import Distribution.Client.ProjectPlanning.SetupPolicy (
-    NonSetupLibDepSolverPlanPackage (..),
     packageSetupScriptSpecVersion,
     packageSetupScriptStyle,
  )
 import Distribution.Client.ProjectPlanning.Types (ElaboratedSharedConfig (..), SetupScriptStyle (..))
-import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
-import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
 import Distribution.Client.Types.ConfiguredId (ConfiguredId (..), HasConfiguredId (..), annotatedIdToConfiguredId)
 import Distribution.Client.Types.PackageLocation (PackageLocation (..))
 import Distribution.Client.Types.PackageSpecifier (PackageSpecifier (..))
@@ -110,6 +104,7 @@ import qualified Latti.Package.Configure as Model (Validation (..))
 import Latti.Package.Solver (cabalFlagName)
 import Latti.PackageDescription (Configured (configuredComponent), ConfiguredPackage (..), cabalSpecVersion, configuredPkgconfigDepends, environmentFor, renderConfigureError, renderPackagePath, requiredPrograms, toPackageDescription)
 import qualified Latti.PackageDescription as Model (configurePackage)
+import Latti.Resolved (InstalledPackage (..), Ref (..), ResolvedPackage (..), ResolvedPlan (..), dependencyOrder, libraryClosure, refPackageId)
 import Latti.Unit (Backpack (..), Parts (..), Profile (..), Scope (..), Targets (..), Unit (..), UnitPlan, setTargets)
 import Latti.Unit.Model (componentsWith, packagePath)
 import qualified Latti.Unit.Model as Model (text)
@@ -126,7 +121,7 @@ makeUnits ::
     Compiler ->
     -- | The compiler's programs, configured.
     ProgramDb ->
-    SolverInstallPlan ->
+    ResolvedPlan ->
     -- | The workspace packages.
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     -- | The hash of each repository tarball.
@@ -138,11 +133,17 @@ makeUnits ::
     PackageConfig ->
     Map PackageName PackageConfig ->
     LogProgress UnitPlan
-makeUnits platform compiler programs solverPlan workspace hashes shared everyPackage workspaceLayer named = do
-    plan <- InstallPlan.fromSolverInstallPlanWithProgress (packageUnits ctx) solverPlan
-    either (dieProgress . text) return (instantiate plan)
+makeUnits platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named = do
+    made <- foldM step Map.empty (dependencyOrder resolved)
+    either (dieProgress . text) return (instantiate (InstallPlan.new (Graph.fromDistinctList (concat (Map.elems made)))))
   where
-    ctx = context platform compiler programs solverPlan workspace hashes shared everyPackage workspaceLayer named
+    ctx = context platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named
+
+    -- Each package's nodes, made once every package it depends on has
+    -- its own.
+    step made ref = do
+        nodes <- packageNodes ctx (\dep -> Map.findWithDefault (error ("Latti.Unit.Make: " ++ show dep ++ " is made after its dependents")) dep made) ref
+        return (Map.insert ref nodes made)
 
 --------------------------------------------------------------------------------
 -- What every package shares
@@ -158,9 +159,7 @@ data Context = Context
     -- turns it off.
     , ctxLayers :: Layers
     , ctxWays :: Ways
-    , ctxLibraryGraph :: Graph.Graph NonSetupLibDepSolverPlanPackage
-    -- ^ The plan over library dependencies, for the Cabal a Setup
-    -- executable is compiled against.
+    , ctxResolved :: ResolvedPlan
     , ctxInstalled :: Map UnitId FullUnitId
     -- ^ The definite units installed with the compiler, which linking
     -- may meet in a dependency's instantiation.
@@ -170,7 +169,7 @@ context ::
     Platform ->
     Compiler ->
     ProgramDb ->
-    SolverInstallPlan ->
+    ResolvedPlan ->
     [PackageSpecifier (SourcePackage PackageLocation)] ->
     Map PackageId HashValue ->
     ProjectConfigShared ->
@@ -178,7 +177,7 @@ context ::
     PackageConfig ->
     Map PackageName PackageConfig ->
     Context
-context platform compiler programs solverPlan workspace hashes shared everyPackage workspaceLayer named =
+context platform compiler programs resolved workspace hashes shared everyPackage workspaceLayer named =
     Context
         { ctxShared = ElaboratedSharedConfig{pkgConfigPlatform = platform, pkgConfigCompiler = compiler}
         , ctxPrograms = programs
@@ -186,18 +185,15 @@ context platform compiler programs solverPlan workspace hashes shared everyPacka
         , ctxPerComponent = fromFlagOrDefault True (projectConfigPerComponent shared)
         , ctxLayers = layers
         , ctxWays = libraryWays compiler layers closed
-        , ctxLibraryGraph = libraryGraph
+        , ctxResolved = resolved
         , ctxInstalled =
             Map.fromList
                 [ (IPI.installedUnitId ipi, FullUnitId (IPI.installedComponentId ipi) (Map.fromList (IPI.instantiatedWith ipi)))
-                | SolverInstallPlan.PreExisting inst <- packages
-                , let ipi = instSolverPkgIPI inst
+                | ipi <- map installedInfo (Map.elems (planInstalled resolved))
                 , not (IPI.indefinite ipi)
                 ]
         }
   where
-    packages = SolverInstallPlan.toList solverPlan
-
     layers =
         Layers
             { allPackagesOptions = everyPackage
@@ -206,11 +202,14 @@ context platform compiler programs solverPlan workspace hashes shared everyPacka
             , workspacePackages = Set.fromList [packageId p | SpecificSourcePackage p <- workspace, LocalUnpackedPackage _ <- [srcpkgSource p]]
             }
 
-    libraryGraph = Graph.fromDistinctList (map NonSetupLibDepSolverPlanPackage packages)
-
+    -- The packages built from source that have the property, and those
+    -- they are linked with. An installed package is never built in a
+    -- way it was not.
     closed property =
-        Set.fromList . maybe [] (map packageId) $
-            Graph.closure libraryGraph [Graph.nodeKey p | p <- packages, property (packageId p)]
+        Set.fromList
+            [ pid
+            | FromSource pid <- Set.toList (libraryClosure resolved [FromSource pid | pid <- Map.keys (planBuilt resolved), property pid])
+            ]
 
 --------------------------------------------------------------------------------
 -- A package
@@ -218,7 +217,7 @@ context platform compiler programs solverPlan workspace hashes shared everyPacka
 -- | What the units of one package share: what the resolution decided
 -- for it, its model configured, and its profile.
 data PackageLayer = PackageLayer
-    { layerSolved :: SolverPackage PackageLocation
+    { layerSolved :: ResolvedPackage
     , layerModel :: Model.Package
     , layerConfigured :: ConfiguredPackage
     , layerDescription :: PD.PackageDescription
@@ -234,24 +233,25 @@ data PackageLayer = PackageLayer
     }
 
 layerPackageId :: PackageLayer -> PackageId
-layerPackageId = packageId . solverPkgSource . layerSolved
+layerPackageId = packageId . layerSolved
 
 -- | The nodes of one package of the resolved plan. The packages are
 -- taken in dependency order, so the nodes of each of its dependencies
 -- are known.
-packageUnits :: Context -> (SolverId -> [Node]) -> SolverInstallPlan.SolverPlanPackage -> LogProgress [Node]
-packageUnits _ _ (SolverInstallPlan.PreExisting inst) = return [PreExisting (instSolverPkgIPI inst)]
-packageUnits ctx nodesOf (SolverInstallPlan.Configured spkg) =
-    addProgressCtx (text "In the package" <+> quotes (pretty (packageId spkg))) $
-        map Configured <$> sourceUnits ctx nodesOf spkg
+packageNodes :: Context -> (Ref -> [Node]) -> Ref -> LogProgress [Node]
+packageNodes ctx nodesOf ref = case ref of
+    WithCompiler _ uid -> return [PreExisting (installedInfo (planInstalled (ctxResolved ctx) Map.! uid))]
+    FromSource pid ->
+        addProgressCtx (text "In the package" <+> quotes (pretty pid)) $
+            map Configured <$> sourceUnits ctx nodesOf (planBuilt (ctxResolved ctx) Map.! pid)
 
 -- | A package's units: one per component, or the package whole.
-sourceUnits :: Context -> (SolverId -> [Node]) -> SolverPackage PackageLocation -> LogProgress [Unit]
+sourceUnits :: Context -> (Ref -> [Node]) -> ResolvedPackage -> LogProgress [Unit]
 sourceUnits ctx nodesOf spkg = do
     configured <- configureModel ctx spkg
     let layer = packageLayer ctx spkg configured
         pkgid = layerPackageId layer
-    case packageComponentGraph (enableStanzas (solverPkgStanzas spkg)) configured of
+    case packageComponentGraph (enableStanzas (resolvedStanzas spkg)) configured of
         Left cyclic -> dieProgress (text (T.unpack (renderComponentCycle pkgid cyclic)))
         Right g -> do
             infoProgress $
@@ -283,9 +283,9 @@ sourceUnits ctx nodesOf spkg = do
 -- | The package's model configured for the flags the resolution gave
 -- it, the plan's platform and its compiler (DESIGN.md §2): every
 -- component, buildable or not.
-configureModel :: Context -> SolverPackage PackageLocation -> LogProgress ConfiguredPackage
+configureModel :: Context -> ResolvedPackage -> LogProgress ConfiguredPackage
 configureModel ctx spkg =
-    case Model.configurePackage env (srcpkgModel (solverPkgSource spkg)) of
+    case Model.configurePackage env (srcpkgModel (resolvedSource spkg)) of
         Model.Success configured -> return configured
         Model.Failure errs ->
             dieProgress $
@@ -298,19 +298,19 @@ configureModel ctx spkg =
         environmentFor
             (pkgConfigPlatform (ctxShared ctx))
             (compilerId (pkgConfigCompiler (ctxShared ctx)))
-            (solverPkgFlags spkg)
-            (srcpkgModel (solverPkgSource spkg))
+            (resolvedFlags spkg)
+            (srcpkgModel (resolvedSource spkg))
 
-packageLayer :: Context -> SolverPackage PackageLocation -> ConfiguredPackage -> PackageLayer
+packageLayer :: Context -> ResolvedPackage -> ConfiguredPackage -> PackageLayer
 packageLayer ctx spkg configured =
     PackageLayer
         { layerSolved = spkg
-        , layerModel = srcpkgModel (solverPkgSource spkg)
+        , layerModel = srcpkgModel (resolvedSource spkg)
         , layerConfigured = configured
         , layerDescription = description
         , layerWorkspace = isWorkspacePackage (ctxLayers ctx) pkgid
         , layerSourceHash = Map.lookup pkgid (ctxSourceHashes ctx)
-        , layerStanzasRequested = stanzasRequested (ctxLayers ctx) pkgid (srcpkgModel (solverPkgSource spkg))
+        , layerStanzasRequested = stanzasRequested (ctxLayers ctx) pkgid (srcpkgModel (resolvedSource spkg))
         , layerProfile =
             packageProfile
                 (pkgConfigCompiler (ctxShared ctx))
@@ -320,7 +320,7 @@ packageLayer ctx spkg configured =
                 pkgid
                 description
         , layerSetupStyle = style
-        , layerCabalVersion = packageSetupScriptSpecVersion style description (ctxLibraryGraph ctx) (solverPkgLibDeps spkg)
+        , layerCabalVersion = packageSetupScriptSpecVersion style description (ctxResolved ctx) (resolvedLibraries spkg)
         }
   where
     pkgid = packageId spkg
@@ -345,7 +345,7 @@ data Made = Made
 -- before it, as they are available to it and as they are linked.
 componentUnit ::
     Context ->
-    (SolverId -> [Node]) ->
+    (Ref -> [Node]) ->
     PackageLayer ->
     (Available, LinkedMap) ->
     Component ->
@@ -414,17 +414,17 @@ componentUnit ctx nodesOf layer (available, linkedSoFar) comp =
   where
     pkgid = layerPackageId layer
     cname = componentName comp
-    solverName = CD.componentNameToComponent cname
-    SolverPackage{solverPkgLibDeps, solverPkgExeDeps} = layerSolved layer
+    componentKey = CD.componentNameToComponent cname
+    ResolvedPackage{resolvedLibraries, resolvedTools} = layerSolved layer
 
-    libraryIds = CD.select (== solverName) solverPkgLibDeps
-    toolIds = CD.select (== solverName) solverPkgExeDeps
+    libraryIds = CD.select (== componentKey) resolvedLibraries
+    toolIds = CD.select (== componentKey) resolvedTools
 
     libraryNodes = concatMap nodesOf libraryIds
     -- A package's library dependencies are tools too, as cabal-install
     -- has them (its issue #5412), at the version the tools name when
     -- they name one.
-    toolNodes = concatMap nodesOf (ordNubBy (pkgName . packageId) (toolIds ++ libraryIds))
+    toolNodes = concatMap nodesOf (ordNubBy (pkgName . refPackageId) (toolIds ++ libraryIds))
     linkedNodes = libraryNodes ++ concatMap nodesOf toolIds
 
     pkgconfig = configuredPkgconfigDepends (layerConfigured layer) cname
@@ -480,7 +480,7 @@ notPerComponentReasons ctx model g =
 -- | The unit of a package built whole, from the units its components
 -- would have been: their dependencies, but those on the package itself,
 -- and its Setup executable's. Its id is a hash of these.
-wholePackageUnit :: Context -> (SolverId -> [Node]) -> PackageLayer -> ComponentGraph -> [Made] -> Unit
+wholePackageUnit :: Context -> (Ref -> [Node]) -> PackageLayer -> ComponentGraph -> [Made] -> Unit
 wholePackageUnit ctx nodesOf layer g comps =
     settled (packageUnit layer (newSimpleUnitId cid) cid (WholePackage parts) backpack)
   where
@@ -492,7 +492,7 @@ wholePackageUnit ctx nodesOf layer g comps =
         | Model.packageBuildType (layerModel layer) `elem` [Model.Custom, Model.Hooks] =
             Just
                 [ configuredId node
-                | sid <- CD.setupDeps (solverPkgLibDeps (layerSolved layer))
+                | sid <- CD.setupDeps (resolvedLibraries (layerSolved layer))
                 , node <- nodesOf sid
                 , mainLibrary node
                 ]
@@ -607,7 +607,7 @@ packageUnit layer uid cid scope backpack =
         , unitComponentId = cid
         , unitPackageId = pkgid
         , unitScope = scope
-        , unitFlags = solverPkgFlags spkg
+        , unitFlags = resolvedFlags spkg
         , unitFlagDefaults =
             PD.mkFlagAssignment
                 [(cabalFlagName (Model.flagName flag), Model.flagDefault flag) | flag <- Model.packageFlags model]
@@ -640,7 +640,7 @@ packageUnit layer uid cid scope backpack =
         , unitDescription = layerDescription layer
         , unitAvailable = available
         , unitStanzasRequested = layerStanzasRequested layer
-        , unitStanzasAvailable = solverPkgStanzas spkg
+        , unitStanzasAvailable = resolvedStanzas spkg
         , unitCanonical = True
         , unitThroughSetup = layerSetupStyle layer == SetupCustomExplicitDeps
         , unitCabalVersion = layerCabalVersion layer
@@ -656,12 +656,12 @@ packageUnit layer uid cid scope backpack =
         }
   where
     spkg = layerSolved layer
-    src = solverPkgSource spkg
+    src = resolvedSource spkg
     pkgid = packageId src
     model = layerModel layer
     configured = layerConfigured layer
     prof = profile (layerProfile layer)
-    available = enableStanzas (solverPkgStanzas spkg)
+    available = enableStanzas (resolvedStanzas spkg)
 
 -- | A component's unit with the libraries it is built after, and so its
 -- edges: those and its tools.
@@ -694,7 +694,7 @@ unitIdInputs ctx layer cname pkgconfig dependencies =
         , inputsCompiler = compilerId compiler
         , inputsAbi = compilerAbiTag compiler
         , inputsPlatform = pkgConfigPlatform (ctxShared ctx)
-        , inputsFlags = solverPkgFlags (layerSolved layer)
+        , inputsFlags = resolvedFlags (layerSolved layer)
         , inputsConfigureArgs = profileConfigureArgs prof
         , inputsBuildOptions = profileBuildOptions prof
         , inputsProgramArgs = profileProgramArgsNormalised (layerProfile layer)

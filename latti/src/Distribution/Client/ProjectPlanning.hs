@@ -50,6 +50,7 @@ import Text.PrettyPrint (
 import Latti.Lock (Lock (..))
 import Latti.LockedPlan (LockProblem (..), checkPin, planFromResolution)
 import Latti.Namespace (Namespaces)
+import Latti.Resolved (ResolvedPackage (..), ResolvedPlan (..), planNamespaces)
 import Latti.DerivedIndex (storedLookup)
 import Latti.IndexByVersion (indexFilesStamp, openPinnedReader)
 import Latti.Planning (Planning (..), keepPlanning, setRegisters, setToolchainSettings)
@@ -86,15 +87,12 @@ import Distribution.Simple.Setup
 
 import qualified Distribution.Client.IndexUtils as IndexUtils
 import qualified Distribution.Client.InstallPlan as InstallPlan
-import Distribution.Client.SolverInstallPlan (SolverInstallPlan)
-import qualified Distribution.Client.SolverInstallPlan as SolverInstallPlan
 
 import Distribution.Utils.LogProgress
 
 import qualified Hackage.Security.Client as Sec
 
 import Distribution.Solver.Types.OptionalStanza
-import Distribution.Solver.Types.SolverPackage
 import Distribution.Solver.Types.SourcePackage
 
 import Distribution.Package
@@ -198,15 +196,15 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
     -- solver fails too, so that the next run does not probe again.
     setToolchainSettings planning =<< toolchainSettings projectConfig
     toolchain <- fetch (planningSession planning) Probe
-    (solverPlan, namespaces, totalIndexState) <-
+    (resolved, totalIndexState) <-
         phaseRunSolver toolchain `onException` keepPlanning logger distDirLayout planning
     keepPlanning logger distDirLayout planning
     (units, elaboratedShared) <-
-        phaseElaboratePlan toolchain solverPlan (usedLock lockUse)
+        phaseElaboratePlan toolchain resolved (usedLock lockUse)
     -- The build environment is where this plan is executed, not part of
     -- it.
     env <- phaseBuildEnvironment toolchain elaboratedShared units
-    return (units, namespaces, elaboratedShared, env, totalIndexState)
+    return (units, planNamespaces resolved, elaboratedShared, env, totalIndexState)
       where
         -- The build environment: the configured programs, the package
         -- dbs and their installed packages, the scratch directory and
@@ -241,8 +239,8 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                     pkgConfigBuildInfo
                     (toolchainInstalled toolchain)
 
-        -- Get the solver's install plan: from the lock when there is one,
-        -- without solving, or else by running the solver.
+        -- Get the resolved plan: from the lock when there is one, without
+        -- solving, or else by running the solver.
         --
         -- With a lock, whether it fits is planning's resolution task
         -- ("Latti.Resolution"), kept between runs: over a lock, a
@@ -258,7 +256,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
         --
         phaseRunSolver ::
             Toolchain ->
-            IO (SolverInstallPlan, Namespaces, IndexUtils.TotalIndexState)
+            IO (ResolvedPlan, IndexUtils.TotalIndexState)
         phaseRunSolver
             Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainInstalled = installedPkgIndex, toolchainPkgConfig = pkgConfigDB} =
                 do
@@ -393,7 +391,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                             doesNotFit misfits =
                                 (lockFileName ++ " does not fit the project:") : map ("  " ++) misfits
 
-                        ((plan, namespaces), tis) <- case lockUse of
+                        (plan, tis) <- case lockUse of
                             NoLock -> do
                                 logInfo logger "Resolving dependencies..."
                                 solve
@@ -418,7 +416,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                         case checkCustomSetup plan of
                             [] -> return ()
                             problems -> dieWithException . PhaseRunSolverErr $ unlines problems
-                        return (plan, namespaces, tis)
+                        return (plan, tis)
               where
                 session = planningSession planning
 
@@ -466,7 +464,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
         -- The configured units of the resolved plan ("Latti.Unit.Make").
         phaseElaboratePlan ::
             Toolchain ->
-            SolverInstallPlan ->
+            ResolvedPlan ->
             Maybe Lock ->
             IO
                 ( UnitPlan
@@ -474,7 +472,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                 )
         phaseElaboratePlan
             Toolchain{toolchainCompiler = compiler, toolchainPlatform = platform, toolchainPrograms = configuredCompilerProgDb}
-            solverPlan
+            resolved
             mbLock = do
                 logDebug logger "Making the configured units..."
 
@@ -485,7 +483,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                 let pinnedHashes = maybe Map.empty lockSourceHashes mbLock
                     unpinned =
                         [ loc
-                        | loc@(pkgid, RepoTarballPackage{}) <- packageLocationsSignature solverPlan
+                        | loc@(pkgid, RepoTarballPackage{}) <- packageLocations resolved
                         , not (Map.member pkgid pinnedHashes)
                         ]
                 lookedUpHashes <-
@@ -500,7 +498,7 @@ rebuildInstallPlan logger distDirLayout projectConfig localPackages planning loc
                             platform
                             compiler
                             configuredCompilerProgDb
-                            solverPlan
+                            resolved
                             localPackages
                             sourcePackageHashes
                             (projectConfigShared projectConfig)
@@ -526,16 +524,11 @@ getSourcePackages logger withRepoCtx idxState =
     withRepoCtx $ \repoctx ->
         IndexUtils.getSourcePackagesAtIndexState logger repoctx idxState
 
--- | The location of each package the solver plan configures, for looking up
--- its source hash.
-packageLocationsSignature ::
-    SolverInstallPlan ->
-    [(PackageId, PackageLocation)]
-packageLocationsSignature solverPlan =
-    [ (packageId pkg, srcpkgSource pkg)
-    | SolverInstallPlan.Configured (SolverPackage{solverPkgSource = pkg}) <-
-        SolverInstallPlan.toList solverPlan
-    ]
+-- | The location of each package the resolved plan builds from source,
+-- for looking up its source hash.
+packageLocations :: ResolvedPlan -> [(PackageId, PackageLocation)]
+packageLocations resolved =
+    [(pid, srcpkgSource (resolvedSource p)) | (pid, p) <- Map.toList (planBuilt resolved)]
 
 -- | Get the 'HashValue' for all the source packages where we use hashes,
 -- and download any packages required to do so.

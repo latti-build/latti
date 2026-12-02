@@ -85,6 +85,7 @@ library
         Latti.Provider
         Latti.Prune
         Latti.Relax
+        Latti.Resolved
         Latti.Resolution
         Latti.ResponseFile
         Latti.Root
@@ -126,7 +127,6 @@ library
         Distribution.Client.Security.DNS
         Distribution.Client.Security.HTTP
         Distribution.Client.SetupCompat
-        Distribution.Client.SolverInstallPlan
         Distribution.Client.Types.AllowNewer
         Distribution.Client.Types.ConfiguredId
         Distribution.Client.Types.PackageLocation
@@ -141,7 +141,6 @@ library
 
         Distribution.Solver.Types.ComponentDeps
         Distribution.Solver.Types.ConstraintSource
-        Distribution.Solver.Types.InstSolverPackage
         Distribution.Solver.Types.LabeledPackageConstraint
         Distribution.Solver.Types.OptionalStanza
         Distribution.Solver.Types.PackageConstraint
@@ -150,9 +149,6 @@ library
         Distribution.Solver.Types.PkgConfigDb
         Distribution.Solver.Types.Progress
         Distribution.Solver.Types.ProjectConfigPath
-        Distribution.Solver.Types.ResolverPackage
-        Distribution.Solver.Types.SolverId
-        Distribution.Solver.Types.SolverPackage
         Distribution.Solver.Types.SourcePackage
 
         Distribution.Backpack.FullUnitId

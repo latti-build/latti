@@ -477,9 +477,9 @@ cabal-install.
   [The configured units](#the-configured-units)), and target selection,
   the pruning to targets (`Latti.Prune`), the lock, the concrete plan,
   the providers, the analysis, the exports, the build and `plan.json`
-  read them. The resolved plan they are made from is cabal-install's
-  `SolverInstallPlan`, built from the resolution (`Latti.LockedPlan`)
-  until it is Lattice's own (`TASK-168`). A component's
+  read them. The resolved plan they are made from is Lattice's own
+  too (`Latti.Resolved`), built from the resolution by
+  `Latti.LockedPlan`. A component's
   modules, sources and options are data in the unit, from the package
   model, and the analysis reads them: the inventory of its sources, its
   generated files, its preprocessors' invocations and its GHC commands
@@ -853,14 +853,14 @@ cabal-install.
 ## What was taken from cabal-install, and what changed
 
 The import closure of `ProjectPlanning` and `ProjectBuilding` in
-cabal-install is 90 modules and about 45,000 lines. latti keeps 35 of them
+cabal-install is 90 modules and about 45,000 lines. latti keeps 34 of them
 under their cabal-install module names, plus one split out of
-`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 36 modules, about 9,000
+`ProjectPlanning` (`ProjectBuilding.SetupFlags`): 35 modules, about 8,200
 lines. They are not kept diffable against upstream ("Is it the design?"): the
 planner's node type and its elaboration are replaced by Lattice's
 configured units, and the plan is split from the build environment, see
 [The configured units](#the-configured-units). latti adds about 28,000
-lines of its own: the 67 `Latti.*` modules of the library, about 21,900
+lines of its own: the 68 `Latti.*` modules of the library, about 22,000
 lines, `latti:cabal-reduce`, `app/` and `test/`.
 
 **Removed:**
@@ -896,6 +896,13 @@ lines, `latti:cabal-reduce`, `app/` and `test/`.
 - independent goals, which latti never enables: the `IndependentGoals`
   setting the plans carried, always off, and the per-root consistency
   check it would have chosen;
+- the solver's plan, `SolverInstallPlan`, its check,
+  `validateSolverResult`, and `InstallPlan.fromSolverInstallPlanWithProgress`:
+  the resolved plan is `Latti.Resolved`'s, `Latti.Unit.Make` folds it in
+  dependency order itself, and of the check only what the construction
+  of the edges does not rule out is made (`planProblems`: packages that
+  depend on each other, a library at two versions where they would be
+  linked together);
 - what nothing in latti reaches: `Types.ConfiguredPackage`,
   `Types.BuildResults`, `Utils.Assertion` (its assertions only ran in the
   `debug-expensive-assertions` build mode), the `GlobalFlags` record, the
@@ -933,7 +940,7 @@ lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `ProjectConfig` | the project file and the workspace packages are read by planning tasks in the engine (`Latti.Workspace`; `DESIGN.md` §8), in planning's session, which starts from what the last run kept (`Latti.Planning`), and `readWorkspace` turns what they found into configuration and source packages, in place of `readProjectConfig`, `findProjectPackages` and `fetchAndReadSourcePackages`; local and by-name packages only; `defaultProjectConfig` replaces the global config file. A workspace package's `.cabal` file is read into the package model (`Latti.Package.Read`), whose errors are the error and whose unknown-field warning is the only warning; no `GenericPackageDescription` is made of it |
 | `ProjectConfig.Types` | fields for removed features dropped |
 | `ProjectPlanning`, `ProjectPlanning.Types` | what remains of cabal-install's planner: `rebuildProjectConfig`, which reads the project file directly (no conditionals, no compiler needed), and `rebuildInstallPlan`, which probes the toolchain, resolves, has `Latti.Unit.Make` make the configured units and builds the environment. The elaboration (`elaborateInstallPlan`, `ElaboratedConfiguredPackage`, `ElaboratedInstallPlan`) is gone, replaced by `Latti.Unit.Make` and `Latti.Unit.Profile`; `ProjectPlanning.Types` keeps `ElaboratedSharedConfig`, the compiler and platform only, and the Setup policy's `SetupScriptStyle`. The Setup flag builders are in `ProjectBuilding.SetupFlags`; planning-failure reports, `repl`, the haddock and configure target actions removed. `rebuildInstallPlan` takes the lock and how to use it (`LockUse`): the solver phase asks planning's resolution task whether the lock fits (`Latti.Resolution`) and builds the plan from its resolution (`Latti.LockedPlan`), with the versions the lock pins alone (`Latti.IndexByVersion`), solves around the lock when it does not fit, or solves when there is none, reading the whole index only to solve; the source hashes come from the lock, and only the rest are looked up; `solverParams` (`ProjectPlanning.SolverParams`), in place of `planPackages`, is the solver's inputs without the solving, so both paths see the same source packages |
-| `Dependency`, `HashValue` | the solver's inputs and the check of a plan, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `validateSolverResult`, for the plan built from a lock or a resolution, which reads each package's model configured for its flags (`Latti.PackageDescription`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
+| `Dependency`, `HashValue` | the solver's inputs, with the solver gone: `DepResolverParams` is the constraints and the installed and source packages that `Latti.Solve` reads, made by `basicInstallPolicy`, `addConstraints` and the `allow-newer` and `allow-older` rewrites, which rewrite the package model (`Latti.Relax`); `hashValueFromBytes`; `relaxesPackage`, which releases `allow-newer` and `allow-older` may rewrite |
 | `RebuildMonad`, `FileMonitor`, `Glob` | **removed**: the engine's traces are the build's rebuilder (`Latti.Build`), and planning keeps between runs, as planning tasks with traces, the project file and the workspace `.cabal` files as read, and the toolchain's probe (`Latti.Planning`, `Latti.Toolchain`); the index (with a lock, the pinned versions) and the plan are read and computed every run, until the rest of planning is tasks ("Is it the design?") |
 | `ProjectBuilding`, `UnpackedPackage`, `PackageFileMonitor`, `ProjectPlanOutput`, `SourceFiles` | the engine runs the export's edges (`Latti.Build`). `ProjectBuilding`, `PackageFileMonitor` and `SourceFiles` are **removed**, and with them `Client.SrcDist` and `Simple.SrcDist`, the repl phase and the running installed package index that `ProjectBuilding` keeps in a `TVar` (one `ghc-pkg dump` at startup, an insert after each registration); the unpacking is `Latti.Build.unpackSources`, the build's outcomes (`ProjectBuilding.Types`, `Types.BuildResults`) are `Latti.Build`'s, and a tarball whose SHA-256 is not the plan's (with a lock, the lock's) is refused before unpacking. `ProjectPlanOutput` keeps `plan.json` only; `UnpackedPackage` keeps `unitProgramDb` (the environment's programs with the unit's build tools at the paths the plan gives them; nothing searched but a `build-tools` entry the plan does not build) and the Setup executable's options (`SetupScriptOptions`, its compile options, command line and environment), which the export reads, and runs nothing. Both run on the concrete plan (`Latti.ConcretePlan`) and take the build environment, instead of the shared configuration and the two layouts; neither imports `DistDirLayout`: a unit's build and source directories are fields of the concrete unit, and `plan.json`'s path is passed in |
 | `InLibrary` | `configureAction` and `componentTargets`, for the export. `configureAction` is the configure action of a Configure unit: Cabal's `runConfigureScript`, then the `.buildinfo`, read by `Latti.PackageDescription`, merged into the main library and the executables, as Cabal's `autoconfSetupHooks` do. No configure step, no hooks, and no build phase: `Latti.Analysis.Component` lists a component's actions, and Cabal's `build_setupHooks` and `buildComponent` are not kept. Nothing is carried between components: Cabal registers each library of a per-package build into an internal package db and puts the package's own build tools on the path, which no in-library unit needs (a unit is one component, or a pre-1.8 package) |
@@ -953,7 +960,8 @@ lines, `latti:cabal-reduce`, `app/` and `test/`.
 | `Latti.ProjectFile` | the project-file reader (field layer only, no Cabal dependency) |
 | `Latti.Lock` | `latti.lock`: types, canonical rendering and a strict reader (`DESIGN.md` §5) |
 | `Latti.Locking` | the lock and the planner: the lock made from a plan, its index state and source hashes, the changes between two locks. A package's revision and automatic flags are read from the package model the unit carries |
-| `Latti.LockedPlan` | the solver's plan built from a resolution, a lock's or `Latti.Solve`'s, without solving, with edges recovered from the package model of each pinned release, configured for its flags (`Latti.PackageDescription`), and a pin checked against the model's revision: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so a Custom package's Setup gets the compiler's Cabal, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs) |
+| `Latti.LockedPlan` | the resolved plan (`Latti.Resolved`) built from a resolution, a lock's or `Latti.Solve`'s, without solving, with edges recovered from the package model of each pinned release, configured for its flags (`Latti.PackageDescription`), and a pin checked against the model's revision: a library dependency goes to the locked version, failing that to an installed package; a setup dependency, as the solver resolves it in the Setup's own namespace, to the installed package when one satisfies it, unless another setup dependency's locked closure brings a version of that name in (so a Custom package's Setup gets the compiler's Cabal, while a Hooks package's Setup gets the Cabal its `Cabal-hooks` needs) |
+| `Latti.Resolved` | the resolved plan: each package built from source, with its source, its flags, its enabled stanzas, the packages each component and its Setup depend on, and the namespaces it was reached in, and each installed with the compiler, with the installed packages it depends on; its dependency order, its library closures, and what the edges alone cannot rule out (`planProblems`): packages that depend on each other, and a library at two versions where they would be linked together |
 | `Latti.Solve` | resolution with PubGrub (`pubgrub-cabal`, `DESIGN.md` §5), for the host platform: one solve for the main plan and one per namespace that needs it, each release read as the derived index stores it or else as its package model converts (`Latti.Package.Solver`), and a package's namespaces from its model configured (`Latti.PackageDescription`), the answer a resolution that `Latti.LockedPlan` turns into the plan; `resolveAroundLock`, for a lock that does not fit, holds every locked package and releases only those in the solver's conflict sets |
 | `Latti.Package.Read` | where a source package gets its package model (`DESIGN.md` §2): a release of an index from its entry's bytes, parsed when read (a pinned one when `Latti.IndexByVersion` reads it), and a placeholder with no component, as cabal makes of a file of a newer `cabal-version`, for a file the model cannot read; a workspace package from its file, every error the model finds thrown as one error naming the file, and a field that is no field of cabal's warned about |
 | `Latti.Relax` | `allow-newer:` and `allow-older:` over the package model, as cabal-install's `relaxPackageDeps` relaxes the description: without `^`, the range's last interval loses its upper bound or its first its lower one, in cabal's intervals; with `^`, each `^>=` becomes `>=` or `<` its major bound, the rest as written. Its suite, `relax`, compares it with cabal's relaxation, as cabal's intervals, for every bound and form over every range of a set of shapes (every comparison and constant, and every union and intersection of two of them, over nine versions; every range of three over three versions, nested either way) and every `build-depends` and `setup-depends` range of the packages `latti.lock` pins (`test/relax-ranges.txt`): 106,467 ranges, no disagreement |
@@ -1019,7 +1027,7 @@ modules, about 53,000 lines, plus all 51 modules of cabal-install-solver
 3.18.1.0, about 8,000 lines: the solver links Cabal too, so it comes along
 for its types to agree with the builder's. latti has 68 modules under
 Cabal's module names, about 15,400 lines, in their original formatting,
-and 15 modules of `cabal-install-solver`, about 1,200 lines: the
+and 11 modules of `cabal-install-solver`, about 1,100 lines: the
 types the plan is made of, since PubGrub resolves in place of the modular
 solver. The `Cabal` and `cabal-install-solver` packages are not in the build
 plan.
@@ -1197,7 +1205,9 @@ the types only it reads (`DependencyResolver`, `SummarizedMessage`, `Flag`,
 `PackageFixedDeps`, and of `PackagePath` all but `Qualifier`); with it go the solver half of
 `Distribution.Client.Dependency` and the solver settings of the project
 configuration, which latti's project file never sets. `Latti.Solve`
-resolves with PubGrub (`DESIGN.md` §5). The
+resolves with PubGrub (`DESIGN.md` §5). The types of the plan the
+solver gave, `SolverPackage`, `InstSolverPackage`, `ResolverPackage`
+and `SolverId`, are gone too: the resolved plan is `Latti.Resolved`'s. The
 `debug-tracetree` and `debug-expensive-assertions` build modes and the
 `edit-distance` dependency are gone too.
 
@@ -1320,7 +1330,7 @@ once from the ones before it and never changed afterwards:
 
 | layer | holds | computed by |
 |---|---|---|
-| the resolution's | the package's source and its hash, its model, its flags, its available stanzas and what each component depends on | `Latti.LockedPlan`, as cabal-install's `SolverPackage` (`TASK-168`) |
+| the resolution's | the package's source and its hash, its model, its flags, its available stanzas and what each component depends on | `Latti.LockedPlan`, as a package of the resolved plan (`Latti.Resolved`) |
 | the model configured | the package model configured for its flags, platform and compiler, and the description `finalizePD` would make, rendered from it once | `configureModel` |
 | the profile | the project configuration applied to the package: build options, programs and their arguments, test settings | `Latti.Unit.Profile` |
 | a component's unit | what it includes, its id, its mix-in linking | `componentUnit`, with `Latti.ComponentIncludes`, `Latti.UnitId` and `Latti.MixinLinking` |
