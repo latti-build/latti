@@ -1,10 +1,10 @@
 ---
 id: TASK-59
 title: A unit whose inputs stand is not analysed again
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-02T06:05:01Z'
+updated_date: '2026-12-02T08:39:03Z'
 labels:
   - planning
 milestone: m-7
@@ -51,3 +51,39 @@ Depends on TASK-58: an analysis reads its configured unit as a key.
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+AWAITING REVIEW: the plan has architecture decisions (D1 to D5 below); nothing is implemented.
+
+What the code does today (read 2026-12-02):
+- `Latti.Export.unitGraph` makes one unit's `(UnitGraph FilePath, Provided)` in IO, folded over the pruned plan's units in dependency order (`unitsGraph`); a dependency reaches its dependents as records, through the lazy `Providers` map, and as files, through the `Done` accumulator of each unit's `Provided`.
+- Reads of the file system while the graph is made, beyond the ones the criteria name: the search for each `install-includes` header (`findFirstFile`), the `data-files` globs (`matchDirFileGlob`, recursive), whether a tarball ships `dist/build` (`doesDirectoryExist`), whether each build target of a whole-package unit is a file (`checkTargetExistsAsFile`, relative to the process's directory), and for a Configure unit whether `configure` exists, the configuring of `gcc`, `g++` and `sh`, the environment, and the listing and read of the `.buildinfo`.
+- `Edge`, `Command`, `Run`, `Program`, `Arg`, `Piece` and `Discovered` are plain data with no instances. `UnitBuild` holds Cabal's flag records, which have no `Binary`; `ConcreteUnit` holds the unit.
+
+Decisions, each with the recommendation:
+D1. What is kept of an analysis: the unit's edges, its outputs, its test stamps, what it provides (`Provided`) and its provider's records, each with a generic `Binary`. Not the `ConcreteUnit` nor the `UnitBuild`: both are functions of the configured unit, the layout and the build-time settings, made again each run, so Cabal's flag records need no codec. The edges hold absolute paths, so the project root and the layout are registers the task needs.
+D2. How the reads become inputs: the inventory is written over a small type of reads (a directory's listing, a file's bytes, whether a path is a directory) and has no IO of its own; the task answers each batch of reads with a round of needs over `Listing` and `FileContents` keys (`listingSource`, `fileSource`). The rounds are as deep as the paths, since a listing names the directory below it (`DESIGN.md` §8: 'where a directory names a file in it'). The alternative, declaring every directory from the unit before any is read, cannot cover the `data-files` globs or the search for a name that differs in case.
+D3. The inherited helpers that read (`findFirstFile`, `matchDirFileGlob`, `checkTargetExistsAsFile`) are replaced by Lattice's own over listings, with Cabal's glob rules; the oracle is the exports not moving, and a test over the fixtures' `data-files`.
+D4. A unit's programs: the search of `PATH` for the programs it requires and the plan does not build is an input like the toolchain's installation, digested by where the search finds each, with the configured programs as its value.
+D5. Keys: `Unit uid`, a computed key that reads one unit out of `Graph` (TASK-58), so that an analysis stands when its own unit does; `Analysis uid`, kept, needing its unit, the analyses of its dependencies, the registers (layout, build-time settings, the toolchain's probe, what pkg-config says) and its reads. The command fetches `Analysis` for each unit of the pruned plan and assembles the `Graph`.
+
+Slices, each committed with the exports unmoved (`sh bootstrap/export-diff.sh OLD NEW`):
+1. Instances and the kept form (D1), with a round trip checked in a test.
+2. The inventory over reads (D2, D3), still run in IO by one interpreter; no behaviour change.
+3. `unitGraph` as a function of its unit, its dependencies' analyses and its reads, with no `Done` fold and no shared `Listings`.
+4. The keys (D4, D5) in `Latti.TargetGraph`'s key space, the command fetching them; Setup units (`Setup.hs`, `Setup.lhs` as inputs) and Configure units (the `.buildinfo` as an input, the script run where it is).
+5. `latti-projects`: the oracle for a source file added where a module is looked for; a no-op run of `configure` neither runs the script nor analyses the unit; `PlanningStands` then covers the analyses.
+6. `latti/README.md`, the measurement (`sh bootstrap/noop-bench.sh OLD NEW`), the Definition of Done.
+
+Size: this is more than one session of work (the inventory and `Latti.Export`'s per-unit code are about 2,500 lines). It does not cut into outcomes that merge alone by kind of unit, since a dependent's task needs its dependencies' analyses as keys; the slices above are steps of one outcome.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+From TASK-58: the graph is one kept value (`Graph` in `Latti.TargetGraph`); the pkg-config query reads every unit's description on every run, which costs nothing while the analysis reads them too and is worth removing once analyses are kept (record the names in the kept graph).
+
+From TASK-153: the planning database drops a kept key once no kept trace needs it, and keeps a key that no trace ever needed, since the command fetches it. An analysis the command fetches for each unit of the pruned plan is such a key: the analysis of a unit id that has left the plan would stay for good. It is dropped only if a kept task needs the analyses (the build graph of TASK-60), or if the key space says which unit ids exist.
+<!-- SECTION:NOTES:END -->
