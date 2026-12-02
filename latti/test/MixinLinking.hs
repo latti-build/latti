@@ -4,10 +4,11 @@
 -- The properties: a signature library is filled by a library that
 -- provides its module; a requirement renamed is a hole under its new
 -- name; a unit unified with a definite unit reads back as the definite
--- one; and the errors, in the words the test pins: a requirement filled
--- by a module of the component itself, two different modules provided
--- under one requirement's name, requirements left in an executable, and
--- two indefinite libraries that fill each other.
+-- one; a module hidden is not in scope to fill a requirement; and the
+-- errors, in the words the test pins: requirements hidden, a requirement
+-- filled by a module of the component itself, two different modules
+-- provided under one requirement's name, requirements left in an
+-- executable, and two indefinite libraries that fill each other.
 --
 -- That the units and shapes are the ones Cabal's linker gave was checked
 -- against it over every component of up to three includes these
@@ -152,6 +153,30 @@ cases =
                 [ ("the module unified reads back as the definite unit's", Map.lookup (mn "RB") (modShapeProvides (linkedShape l)) == Just (OpenModule (definite "inst") (mn "B")))
                 , ("the library's hole is filled", units l == ["indef[A=impl:A]", "inst"])
                 ]
+    , -- A is required, and provided by impl and by other: hiding impl's
+      -- leaves other's alone to fill it, where both in scope are ambiguous
+      -- (below).
+      case link (library ["M"] ["A"] [ModuleReexport Nothing (mn "A") (mn "RA")]) [mixin "impl" (IncludeRenaming (HidingRenaming [mn "A"]) DefaultRenaming), dependsOn "other"] of
+        Failure es -> check "a provided module hidden" [("links: " ++ show (map renderLinkError (toList es)), False)]
+        Success l ->
+            check
+                "a provided module hidden"
+                [ ("the requirement is filled by the library that still provides it", Map.lookup (mn "RA") (modShapeProvides (linkedShape l)) == Just (OpenModule (definite "other") (mn "A")))
+                , ("no requirement is left", Set.null (modShapeRequires (linkedShape l)))
+                ]
+    , check
+        "requirements hidden"
+        [
+            ( "the message"
+            , errors (link (library ["M"] [] []) [mixin "sig" (IncludeRenaming DefaultRenaming (HidingRenaming [mn "A"]))])
+                == Just
+                    [ unlines'
+                        [ "Unsupported syntax 'requires hiding (...)'"
+                        , "In mixins: sig requires hiding (A)"
+                        ]
+                    ]
+            )
+        ]
     , check
         "a requirement filled by the component's own module"
         [
