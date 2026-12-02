@@ -1910,7 +1910,9 @@ and has a graph constructor of its own shape, below.
   outputs, whatever root it was named under; and a discovery edge's file
   may name only declared artifacts and sources, so that a dynamic output
   adding edges and never nodes is checked when the file is read rather
-  than assumed. The wiring remains paths: an artifact *is* the path,
+  than assumed. A foreign export's stub header, which the module graph
+  reports and no analysis declares, is the case this leaves undecided
+  (TASK-180). The wiring remains paths: an artifact *is* the path,
   minted by its producer instead of recomputed by its consumer. An
   analysis is one unit's, and an artifact is good in the analysis that
   made it: what a unit hands its dependents is the paths of artifacts
@@ -1987,7 +1989,8 @@ dependencies of C sources use Ninja's other mechanism, a dependency file
 the C compiler writes. A stub header from a foreign export is an implicit
 output of the module's compile edge, reported by the module graph, which
 replaces Cabal's rule that every C file is compiled after every Haskell
-module. The references: cabal has no such value (`build-info.json` is
+module. How the graph learns which modules write one is undecided
+(TASK-180). The references: cabal has no such value (`build-info.json` is
 a dump after the fact); cargo's jobs are closures, with a serialised
 `--build-plan` on the side; Buck2's analysis registers first-order
 actions with declared inputs and outputs, `aquery` prints them, and

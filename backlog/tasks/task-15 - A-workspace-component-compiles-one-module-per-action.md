@@ -4,7 +4,7 @@ title: A workspace component compiles one module per action
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-12-02T04:00:42Z'
+updated_date: '2026-12-02T04:50:59Z'
 labels:
   - module-graph
   - toolchain
@@ -21,7 +21,7 @@ ordinal: 64000
 
 `DESIGN.md` §10 has the build node of a workspace package's component be a module, and §8 the shape: the module list is static, so every module has a compile node before the build starts, and the unit's module graph is a discovery edge whose file adds to each compile the interfaces of the home modules it imports. The dependency plugin already runs as that discovery edge and writes its JSON beside the makefile; nothing reads the JSON. A dependency keeps its `--make` node. A compile is a one-shot `ghc -c`.
 
-What a compile per module brings with it (§10), and what of it is here. A module that runs splices reads the objects of the home modules its splices load (those its imports reach, transitively, since one-shot GHC links them): that is here, since a build without it is wrong. A foreign export's stub header has to be there before a C source that includes it is compiled: that is here too, with the header not a declared output, as today (`Latti.Action`), which `latti/README.md` says. A `.hs-boot` file is a node of its own: that is TASK-173, and until then a component that has one keeps its `--make` node.
+What a compile per module brings with it (§10), and what of it is here. A module that runs splices reads the objects of the home modules its splices load (those its imports reach, transitively, since one-shot GHC links them): that is here, since a build without it is wrong. A foreign export's stub header has to be there before a C source that includes it is compiled: that is here too, with the header not a declared output, as today (`Latti.Action`), which `latti/README.md` says; how the graph learns which modules write one is undecided (TASK-180). A `.hs-boot` file is a node of its own: that is TASK-173, and until then a component that has one keeps its `--make` node.
 
 With a compiler the plugin does not run on, the discovery edge is `ghc -M` (§10). Whether the split can be made from it is part of TASK-63; until its answer is built, a component on such a compiler keeps its `--make` node.
 

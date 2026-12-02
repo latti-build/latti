@@ -4,7 +4,7 @@ title: Discovery files checked
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-02T04:02:14Z'
+updated_date: '2026-12-02T04:50:58Z'
 labels:
   - graph-constructor
   - engine
@@ -21,6 +21,8 @@ The executor takes a path in a discovery edge's file that is neither a declared 
 The engine knows the producer of every output (`Latti.Engine.Rules.producer`) and nothing of which directories hold outputs, so its rules have to tell it what a source is.
 
 A Setup-mode unit is the exception while its phases do not declare what they write: a file under its directory is what the constructor calls undeclared (`Latti.Analysis.Graph`), read with nothing checked of it, and a discovery file may name one, a header that a Custom dependency installed, say.
+
+A foreign export's stub header is a second exception: no action declares one, a C source's dependency file names it, and how the graph learns of one is undecided (TASK-180).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -29,6 +31,7 @@ A Setup-mode unit is the exception while its phases do not declare what they wri
 - [ ] #2 A case in `latti-engine`'s suite over a toy graph shows the error
 - [ ] #3 The exports are unaffected
 - [ ] #4 A path under a Setup-mode unit's directory is not refused: the rules tell the executor that it is undeclared, and the code says why
+- [ ] #5 A stub header in a C source's dependency file is not refused while no action declares one (TASK-180), and a test covers it
 <!-- AC:END -->
 
 ## Definition of Done
