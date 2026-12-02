@@ -100,3 +100,20 @@ without a codec, and a file digested from its stamp without being read.
 And the database as a file: what is written is read back, no file is an
 empty database, and a file that is no database, or one of another
 format, is refused.
+
+Those are chosen cases. `test/TaskModel.hs`, in the same suite, searches
+the sequences: 400 random cases of edits to a world held in memory (a
+file written, created or deleted, a directory made or removed), of
+demands, and of demands interrupted while an input is read. Every session
+starts from the database of the one before, and after every demand the
+same key is asked of a session that starts from nothing: the two give the
+same value or the same failure. Its toy tasks are the shapes that go
+wrong in sequences: a second round named by a value of the first, a value
+that survives an edit to its inputs, an input and a task that fail in
+some states of the world, and a kept task over one without a codec. The
+suite fails too when the cases never reach a failure, a value after a
+failure, an interrupt, a demand that computes nothing or an early cutoff.
+A case that fails is shrunk and printed with its seed;
+`LATTI_TASK_SEED` and `LATTI_TASK_CASES` set the seed and the number of
+cases. It checks values, not how little is computed, which the chosen
+cases pin.

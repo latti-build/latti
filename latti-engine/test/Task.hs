@@ -30,6 +30,10 @@
 -- And the database as a file ('onDisk'): what is written is read back,
 -- a file that is not there is an empty database, and a file that is no
 -- database, or is one of another format, is refused.
+--
+-- These are chosen cases. "TaskModel" searches the sequences: random
+-- edits, demands and interrupted demands over a toy of its own, each
+-- kept session against an evaluation from nothing.
 module Main (main) where
 
 import Codec.Serialise (deserialise, serialise)
@@ -55,6 +59,7 @@ import System.Exit (exitFailure)
 import System.File.OsPath qualified as File
 import System.OsPath (OsPath, decodeUtf, unsafeEncodeUtf, (</>))
 import System.Timeout (timeout)
+import TaskModel (modelBased)
 
 -------------------------------------------------------------------------------
 -- The toy
@@ -197,7 +202,7 @@ main = do
     file "two/b.pkg" "b"
     file "note" "four"
     file "extra" "x"
-    results <- sequence [values root, shared root, failures root, cancelled, kept root, onDisk root]
+    results <- sequence [values root, shared root, failures root, cancelled, kept root, onDisk root, modelBased]
     removeDirectoryRecursive root
     let failed = length (filter not results)
     unless (failed == 0) $ do
