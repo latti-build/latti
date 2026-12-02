@@ -4,11 +4,11 @@ title: A constraint that names a flag the package does not declare is reported
 status: To Do
 assignee: []
 created_date: '2026-11-30T10:24:00Z'
+updated_date: '2026-12-02T03:59:16Z'
 labels:
   - solver
   - project
   - cli
-milestone: m-6
 dependencies: []
 type: feature
 ordinal: 189400

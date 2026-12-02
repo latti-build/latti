@@ -4,11 +4,10 @@ title: What does `latti upgrade [PKG]` move, and with which flags and exit codes
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:04Z'
-updated_date: '2026-11-30T09:19:10Z'
+updated_date: '2026-12-02T03:59:16Z'
 labels:
   - cli
   - solver
-milestone: m-6
 dependencies: []
 type: spike
 ordinal: 186500

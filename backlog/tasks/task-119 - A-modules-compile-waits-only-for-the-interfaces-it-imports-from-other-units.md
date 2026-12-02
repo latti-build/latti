@@ -4,10 +4,9 @@ title: A module's compile waits only for the interfaces it imports from other un
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:01Z'
-updated_date: '2026-11-30T09:19:07Z'
+updated_date: '2026-12-02T03:59:18Z'
 labels:
   - module-graph
-milestone: m-5
 dependencies:
   - TASK-15
   - TASK-62

@@ -4,12 +4,13 @@ title: One `latti.lock` covers every declared platform
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-12-01T14:33:22Z'
+updated_date: '2026-12-02T04:02:11Z'
 labels:
   - solver
-milestone: m-6
+milestone: m-10
 dependencies:
   - TASK-155
+  - TASK-95
 type: feature
 ordinal: 78000
 ---
@@ -23,13 +24,14 @@ The design: within a namespace, one version per package, one assignment of autom
 
 The declared platforms (`DESIGN.md` §5, "Declared platforms") are the project file's `platforms:` or, with no field, the default six: `aarch64-linux`, `aarch64-osx`, `aarch64-windows`, `x86_64-linux`, `x86_64-osx`, `x86_64-windows`. The default does not depend on the machine, so a project file gives the same lock whoever writes it. The header of the lock is the declared set, sorted by spelling (it is "in the order given" in `Latti.Lock` today), and a lock whose header is another set does not fit the project: it is solved around like any other mismatch, and `--locked` fails. That rule takes the place of the test that the header holds the platform `latti` runs on; whether that platform is declared at all is another check, before planning (TASK-156).
 
-Open, and not a dependency: resolving for Windows on a Linux machine needs to know which packages GHC ships on Windows (`Win32`, and no `unix`). The solver prefers the packages installed with the compiler, it sees the global package db of the machine it runs on only, and an installed choice is not a lock entry (`DESIGN.md` §5, "Installed packages"). Whether installed choices are recorded, or which installed packages resolution sees, is TASK-95; this task has to answer at least what the resolution for another platform takes as installed.
+Resolving for Windows on a Linux machine needs to know which packages GHC ships on Windows (`Win32`, and no `unix`). The solver prefers the packages installed with the compiler, it sees the global package db of the machine it runs on only, and an installed choice is not a lock entry (`DESIGN.md` §5, "Installed packages"). Whether installed choices are recorded, or which installed packages resolution sees, is TASK-95, and what the resolution for another platform takes as installed follows from its answer.
 
 Not here: rejecting a version that cannot build on a declared platform, and the error for platforms that ask for incompatible versions (TASK-123). Without them a lock can hold a version that fails to build on one platform, as it can today on every platform but the one that wrote it.
 
 CI's Windows job builds `latti` with cabal and runs `latti --version`, and nothing else of it (`.github/workflows/ci.yml`, the `test` job). Planning from the lock is what this task's check on Windows needs; a build by `latti` on Windows is not needed for it.
 
 Depends on TASK-155: the declared platforms are those of the project file's `platforms:` when it has the field, so the header and the resolution follow it; without the field read, only the default set can be shown.
+Depends on TASK-95: what a resolution for a platform other than the machine's takes as installed, and whether the lock records an installed choice, is that spike's answer, and the lock's format follows it.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

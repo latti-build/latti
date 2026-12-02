@@ -4,7 +4,7 @@ title: Each component of a Custom package is a unit of its own
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:15:06Z'
+updated_date: '2026-12-02T04:02:15Z'
 labels:
   - setup
 dependencies: []
@@ -17,7 +17,7 @@ ordinal: 85000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `DESIGN.md` §3 ("Custom: Setup mode under the Setup contract") makes each component of a Custom package a unit of its own, configured, built, copied and registered by its own Setup invocations, when the Cabal in its setup closure is 2.0 or newer, the first with component targets and `--cid`; with an older Cabal the whole package is one unit. The actions stay opaque, but store keys (§9), providers (§8) and target patterns (§13) then see components, as they do for every other build type, and a Custom package's test suite is an action of its own. haskell.nix has built Custom packages per component for years.
 
-`latti` builds a Custom package as one per-package unit, as cabal-install does (`latti/README.md`, "Where it departs"; the planner's `ElabPackage` nodes, read in `latti/src/Latti/Unit/Planned.hs`). So building one executable of a Custom package builds all of its components, a change to one component runs the whole Setup build again, and a dependent of its library waits for its executables and test suites.
+`latti` builds a Custom package as one per-package unit, as cabal-install does (`latti/README.md`, "Where it departs"; a unit whose scope is `WholePackage`, `latti/src/Latti/Unit.hs`). So building one executable of a Custom package builds all of its components, a change to one component runs the whole Setup build again, and a dependent of its library waits for its executables and test suites.
 
 What is already Lattice's own: the Setup executable is compiled by an action of the graph, against the `Cabal` of its setup closure (the "ghc setup" edge in `latti/src/Latti/Export.hs`), its phases are edges, and its record is the one `register --inplace --gen-pkg-config` writes. One reading does not follow the Setup contract: an executable that a Setup-mode unit installs is read undeclared, since no action of the unit says it writes it (`latti/README.md`, "Where it departs").
 

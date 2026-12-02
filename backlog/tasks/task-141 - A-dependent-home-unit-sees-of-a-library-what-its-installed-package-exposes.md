@@ -4,9 +4,10 @@ title: A dependent home unit sees of a library what its installed package expose
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:09Z'
-updated_date: '2026-11-30T09:11:50Z'
+updated_date: '2026-12-02T03:59:21Z'
 labels:
   - session
+milestone: m-11
 dependencies:
   - TASK-81
 type: enhancement

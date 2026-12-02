@@ -4,10 +4,11 @@ title: Which on-disk format holds the traces and the kept values of planning tas
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-12-01T14:34:13Z'
+updated_date: '2026-12-02T04:00:43Z'
 labels:
   - engine
-dependencies: []
+dependencies:
+  - TASK-15
 type: spike
 ordinal: 65000
 ---
@@ -22,6 +23,8 @@ What is blocked: a trace database that the builds of several projects write at t
 Two-way: the database is a cache, and its format can change with a version bump.
 
 The measurement is taken with the command TASK-166 adds, where it exists.
+
+Depends on TASK-15: the traces the database is measured on are those of a build that compiles one module per action; a measurement before it undercounts them.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

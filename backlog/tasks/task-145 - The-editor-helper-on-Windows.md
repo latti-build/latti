@@ -4,10 +4,11 @@ title: The editor helper on Windows
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:10Z'
-updated_date: '2026-11-30T09:12:05Z'
+updated_date: '2026-12-02T03:59:22Z'
 labels:
   - session
   - windows
+milestone: m-11
 dependencies:
   - TASK-81
 type: chore

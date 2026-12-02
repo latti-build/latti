@@ -4,7 +4,7 @@ title: '`latti repl` loads its targets'' components from source in ghci'
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:11:38Z'
+updated_date: '2026-12-02T04:02:16Z'
 labels:
   - session
   - cli
@@ -25,7 +25,7 @@ What GHC does (GHC 9.12.2; `DESIGN.md` §13):
 - A session with a unit that instantiates an indefinite one typechecks with `-fno-code` and fails with object code or bytecode (`unknown unit`). That is why the repl refuses such a session while the editor helper need not.
 - Every unit of a session must be compiled the same way: a unit given `-prof` or `-dynamic` makes the other units fail, reading `base`'s interfaces of the wrong way. A plan has one profile, so the session checks this rather than arranging it.
 
-The interpreter loads the code of the units that are not home in the way GHC itself is linked. On a dynamic GHC the inherited planner builds shared libraries by default (`needsSharedLib` in `Distribution.Client.ProjectPlanning`), each library compiled `-static -dynamic-too`. That ghci loads them as built is not measured; the `with-split` fixture shows it, since its library calls `split`'s `splitOn`.
+The interpreter loads the code of the units that are not home in the way GHC itself is linked. On a dynamic GHC the planner builds shared libraries by default (`needsSharedLib` in `Latti.Unit.Profile`), each library compiled `-static -dynamic-too`. That ghci loads them as built is not measured; the `with-split` fixture shows it, since its library calls `split`'s `splitOn`.
 
 What exists. `Latti.Run.runRun` resolves `latti run`'s program, builds with `Latti.Orchestration.buildSelected`, and spawns inline with `delegate_ctlc`, exiting with the child's status, or 128+N when signal N killed it. `Latti.Targets` parses targets as `build` takes them.
 

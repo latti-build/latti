@@ -4,10 +4,10 @@ title: The lock reader refuses a platform it does not know
 status: To Do
 assignee: []
 created_date: '2026-11-30T13:08:30Z'
-updated_date: '2026-11-30T14:12:10Z'
+updated_date: '2026-12-02T03:59:13Z'
 labels:
   - solver
-milestone: m-6
+milestone: m-10
 dependencies: []
 type: enhancement
 ordinal: 189500

@@ -4,10 +4,9 @@ title: Preferred versions first in resolution, a deprecated one as a last resort
 status: To Do
 assignee: []
 created_date: '2026-11-24T08:54:50Z'
-updated_date: '2026-11-30T09:19:08Z'
+updated_date: '2026-12-02T03:59:15Z'
 labels:
   - solver
-milestone: m-6
 dependencies: []
 type: feature
 ordinal: 186000

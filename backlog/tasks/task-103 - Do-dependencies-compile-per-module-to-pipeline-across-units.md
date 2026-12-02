@@ -4,12 +4,14 @@ title: Do dependencies compile per module, to pipeline across units?
 status: To Do
 assignee: []
 created_date: '2026-11-24T07:59:33Z'
-updated_date: '2026-11-30T09:13:08Z'
+updated_date: '2026-12-02T04:02:14Z'
 labels:
   - module-graph
   - worker
 dependencies:
   - TASK-15
+  - TASK-35
+priority: low
 type: spike
 ordinal: 175000
 ---
@@ -28,6 +30,7 @@ Two-way: only the granularity of a dependency's store entries changes, not the l
 The measurement also needs the worker pool, which is not a task yet: without it the per-module side pays a GHC start per module, and the comparison says nothing about the design it is meant to decide.
 
 Depends on TASK-15: the per-module machinery that the measurement runs a dependency through.
+Depends on TASK-35: the worker that the per-module side is measured through is designed by that spike, and built by the tasks it creates.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

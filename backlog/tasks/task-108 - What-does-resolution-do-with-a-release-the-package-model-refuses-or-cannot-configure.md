@@ -6,10 +6,9 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-24T08:12:38Z'
-updated_date: '2026-11-30T09:19:08Z'
+updated_date: '2026-12-02T03:59:15Z'
 labels:
   - solver
-milestone: m-6
 dependencies: []
 type: spike
 ordinal: 180000

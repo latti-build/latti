@@ -4,13 +4,15 @@ title: One command measures a no-op `latti build` of this repository
 status: To Do
 assignee: []
 created_date: '2026-12-01T14:34:02Z'
+updated_date: '2026-12-02T03:59:22Z'
 labels:
   - no-op
   - repo-ci
+milestone: m-7
 dependencies: []
 priority: medium
 type: chore
-ordinal: 194500
+ordinal: 125600
 ---
 
 ## Description

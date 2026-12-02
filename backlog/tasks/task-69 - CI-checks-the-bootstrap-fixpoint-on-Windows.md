@@ -4,12 +4,12 @@ title: CI checks the bootstrap fixpoint on Windows
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-01T14:32:15Z'
+updated_date: '2026-12-02T03:59:11Z'
 labels:
   - windows-export
   - windows
   - repo-ci
-milestone: m-6
+milestone: m-10
 dependencies:
   - TASK-29
 type: chore

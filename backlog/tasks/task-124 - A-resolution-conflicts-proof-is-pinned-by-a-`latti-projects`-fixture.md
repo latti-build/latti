@@ -4,11 +4,10 @@ title: A resolution conflict's proof is pinned by a `latti-projects` fixture
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:03Z'
-updated_date: '2026-11-30T09:19:09Z'
+updated_date: '2026-12-02T03:59:13Z'
 labels:
   - solver
   - repo-ci
-milestone: m-6
 dependencies: []
 type: chore
 ordinal: 77000

@@ -4,11 +4,10 @@ title: '`allow-newer:` and `allow-older:` relax a workspace package''s own bound
 status: Done
 assignee: []
 created_date: '2026-11-24T09:08:18Z'
-updated_date: '2026-11-30T10:09:39Z'
+updated_date: '2026-12-02T03:59:17Z'
 labels:
   - solver
   - project
-milestone: m-6
 dependencies: []
 type: bug
 ordinal: 189000

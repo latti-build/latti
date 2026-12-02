@@ -4,10 +4,9 @@ title: A dependency on a public sublibrary resolves to a release that has it
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:13:45Z'
+updated_date: '2026-12-02T03:59:14Z'
 labels:
   - solver
-milestone: m-6
 dependencies: []
 type: feature
 ordinal: 79000

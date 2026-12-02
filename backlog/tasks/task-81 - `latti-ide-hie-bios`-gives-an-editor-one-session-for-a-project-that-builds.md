@@ -4,10 +4,11 @@ title: '`latti ide hie-bios` gives an editor one session for a project that buil
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:11:28Z'
+updated_date: '2026-12-02T03:59:21Z'
 labels:
   - session
   - cli
+milestone: m-11
 dependencies: []
 type: feature
 ordinal: 149000

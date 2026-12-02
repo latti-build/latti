@@ -7,11 +7,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-30T10:24:00Z'
-updated_date: '2026-11-30T13:23:39Z'
+updated_date: '2026-12-02T03:59:17Z'
 labels:
   - solver
   - project
-milestone: m-6
 dependencies: []
 type: bug
 ordinal: 189200

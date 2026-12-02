@@ -4,10 +4,11 @@ title: The build and the Ninja export take the analysis's graph as it is
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:05Z'
-updated_date: '2026-12-01T14:34:12Z'
+updated_date: '2026-12-02T03:59:20Z'
 labels:
   - graph-constructor
   - no-op
+milestone: m-9
 dependencies:
   - TASK-48
 type: enhancement

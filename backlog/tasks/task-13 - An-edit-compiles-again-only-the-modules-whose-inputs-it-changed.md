@@ -4,10 +4,10 @@ title: An edit compiles again only the modules whose inputs it changed
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-12-01T14:34:25Z'
+updated_date: '2026-12-02T03:59:09Z'
 labels:
   - engine
-milestone: m-5
+milestone: m-8
 dependencies:
   - TASK-15
 type: enhancement

@@ -4,7 +4,7 @@ title: The configured target graph is a planning task
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-12-01T14:32:13Z'
+updated_date: '2026-12-02T04:00:11Z'
 labels:
   - planning
   - project
@@ -21,21 +21,23 @@ ordinal: 126000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The configured target graph (`DESIGN.md` §8: the configured units and their edges) is made in IO on every run, by the inherited `ProjectPlanning` and then converted to Lattice's configured units (`Latti.Unit`). Resolving and elaborating is a tenth of the allocation of a no-op `latti build`, and Cabal's `LocalBuildInfo` for each unit a twelfth (`latti/README.md`, "Planning runs whole on every invocation"); and no later stage can be a task while the units it reads are not a task's value.
+The configured target graph (`DESIGN.md` §8: the configured units and their edges) is made on every run, by `Latti.Unit.Make` from the resolution, in IO, with no key and no trace. Resolving and making the units is a tenth of the allocation of a no-op `latti build` (`latti/README.md`, "Planning runs whole on every invocation"); and no later stage can be a task while the units it reads are not a task's value.
 
-As tasks the stage reads the resolution, the toolchain (the probe, `Latti.Resolution`'s `Probe`), the configuration register and the models of the pinned revisions, and each package's units are the value of a task of their own, so that a change to one package configures that package and its dependents and no other. A pinned revision's model is a function of its hash; reading the pinned `.cabal` files is a fortieth of the run, and whether the derived index stores the model is undecided (TASK-104), which changes where that input is read from and nothing else here.
+As a task the stage reads the resolution, the toolchain (the probe, `Latti.Resolution`'s `Probe`), the configuration register and the models of the pinned revisions, and its value is the configured units. A pinned revision's model is a function of its hash; reading the pinned `.cabal` files is a fortieth of the run, and whether the derived index stores the model is undecided (TASK-104), which changes where that input is read from and nothing else here.
 
-The inherited elaboration makes every package's units in one pass, over a context that reads the whole solver plan, and its node is cabal-install's, about ninety fields: kept tasks per package around it would serialise that node and split a context that TASK-162 removes. So the tasks are per package over Lattice's own construction of the units, and their values are Lattice's units.
+A kept value needs a codec (`Latti.Engine.Task`'s `Codec`; the stages kept so far use `Data.Binary`), and the configured unit (`Latti.Unit`) has none. It holds a rendered `PackageDescription` and about a dozen types carried over from cabal-install that have no `Binary` instance, `PackageLocation`, `ConfiguredId`, `ComponentDeps`, `OptionalStanzaMap`, `OptionalStanzaSet`, `ModuleShape`, `BuildOptions` and `PathTemplate` among them. The codec is the larger part of this task.
+
+Here the stage is one task, whose value is every unit: a change to any of its inputs makes all of them again. A task per package, so that a change to one package configures that package and its dependents alone, is TASK-171.
 
 Depends on TASK-57: the stage reads the resolution as a key.
 Depends on TASK-158: the stage's value is the configured units, and nothing past planning may still need the inherited plan.
-Depends on TASK-162: the units of one package are made by Lattice's own code, from that package's resolution, its configuration, its model and its dependencies' units, which is what a task per package computes.
+Depends on TASK-162: the units are made by Lattice's own code and are Lattice's values, which is what a kept value serialises.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The configured units and their edges are a kept planning task's value, computed from the resolution, the toolchain, the configuration register and the models of the pinned revisions, and a no-op run computes no task of the stage
-- [ ] #2 A change to one package's flags configures that package's units and their dependents again, and no other
+- [ ] #2 The units a second run reads from the planning database give the plan that a run with no traces gives, on this repository and on every `latti-projects` fixture, a Backpack unit, a Configure unit and a Custom unit among them
 - [ ] #3 The oracle in `latti-projects` changes a flag in the project file's `constraints:`, and the plan brought up to date equals the plan made with no traces
 - [ ] #4 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
 <!-- AC:END -->

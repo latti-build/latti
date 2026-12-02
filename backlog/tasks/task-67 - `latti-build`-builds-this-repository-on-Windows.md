@@ -4,12 +4,12 @@ title: '`latti build` builds this repository on Windows'
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:19:06Z'
+updated_date: '2026-12-02T03:59:10Z'
 labels:
   - windows-export
   - windows
   - engine
-milestone: m-5
+milestone: m-8
 dependencies: []
 type: feature
 ordinal: 135000

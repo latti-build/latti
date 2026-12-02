@@ -4,9 +4,10 @@ title: The analysis names rooted paths
 status: To Do
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:12:05Z'
+updated_date: '2026-12-02T04:01:32Z'
 labels:
   - graph-constructor
+milestone: m-9
 dependencies: []
 type: enhancement
 ordinal: 116000
@@ -20,11 +21,13 @@ In `Latti.*` a path is a `Latti.Path.Rooted` (`CLAUDE.md`, "Paths carry their ro
 A path worked out a second time by its consumer is the mistake the constructor exists to prevent (§8, *the analysis declares artifacts*), and the per-module split (TASK-15) multiplies the places where it can be made. Every reader of the steps and of the inventory is Lattice's own code (`Latti.Export`, `Latti.Build`, `Latti.Analysis.*`), so nothing needs the spelled form: the analysis makes each path rooted where it makes it, a source under its package's sources, an output under its unit's directory, and a `SymbolicPath` of the unit converted where it enters, with its package's root.
 
 The graph the analysis yields is still spelled for the build and rooted again for the Ninja export; that is TASK-130.
+
+A preprocessor's invocation holds its arguments as text of its own until it is a command (TASK-45). Taken before that, this task leaves them as they are: an order, not a dependency.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The modules under `Latti.Analysis.` (`Autogen`, `Compile`, `Component`, `ExtraSources`, `Ghc`, `GhcStep`, `Link`, `Preprocess`, `Setting`, `Sources`) and `Latti.Action` hold rooted paths: `FilePath` or `SymbolicPath` appears in them only where one calls `Cabal-syntax` or inherited code that takes or gives one, and is converted there
+- [ ] #1 The modules under `Latti.Analysis.` (`Autogen`, `Compile`, `Component`, `ExtraSources`, `Ghc`, `GhcStep`, `Link`, `Preprocess`, `Setting`, `Sources`) and `Latti.Action` hold rooted paths: `FilePath` or `SymbolicPath` appears in them only where one calls `Cabal-syntax` or inherited code that takes or gives one, and is converted there; a preprocessor's invocation keeps its arguments as text until it is a command (TASK-45)
 - [ ] #2 `rootStepPath` and `stepFilePath` are gone from `Latti.Export`: `componentNodes` roots no step's path
 - [ ] #3 The exports are byte-identical (`mise run export-diff -- OLD NEW`)
 <!-- AC:END -->

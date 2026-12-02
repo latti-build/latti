@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:24:45Z'
+updated_date: '2026-12-02T04:02:13Z'
 labels:
   - environment
   - project
@@ -20,22 +20,19 @@ ordinal: 107000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 A project needs packages that no workspace package depends on: a library to try in `latti run ghci`, a tool to run, a fork that replaces a package for the whole project. `DESIGN.md` §4 gives the project file a `dependencies:` field for them, with the entry syntax of `packages:`, and §13 puts its entries in the environment that `latti run` exposes. The one field covers cargo's `[patch]` and uv's project dependencies.
 
-`latti` does not read the field. `Latti.ProjectFile` reads `packages:`, `with-compiler:`, `constraints:`, `allow-newer:` and `allow-older:` and rejects every other field (`latti/src/Latti/ProjectFile.hs`), and `Latti.Run` says in its header that there is no `dependencies:` (`latti/src/Latti/Run.hs`). The kinds of entry are the ones `packages:` reads, a path and `hackage:NAME[@VERSION]`.
+`latti` does not read the field. `Latti.ProjectFile` reads `packages:`, `with-compiler:`, `constraints:`, `allow-newer:` and `allow-older:` and rejects every other field (`latti/src/Latti/ProjectFile.hs`), and `Latti.Run` says in its header that there is no `dependencies:` (`latti/src/Latti/Run.hs`). The field takes the entries `packages:` reads, a path and `hackage:NAME[@VERSION]`. This task reads the entries by name; a path entry, which shadows the index for every package of the plan, is TASK-177, and is refused until then.
 
 The field does not wait for the store. `latti run` already writes a GHC environment file, under `.latti/cache/environments/` and named by the digest of its contents (`latti/README.md`, "Where it departs"), and the entries join that file.
-
-Shadowing is the part that reaches resolution. The entries sit above the index in the source order (`DESIGN.md` §5, "Package sources"), so a path entry named `text` replaces the index's `text` for every package of the plan. A workspace package at a path already shadows the index (`latti/src/Latti/Solve.hs`, where `releases` is built); an entry of `dependencies:` is the second source that does, and the first that is not a target. The order is one for the project, so an entry shadows in every namespace: a Setup or a build tool that depends on the name gets the entry too (`DESIGN.md` §5, "Package sources").
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 In a project whose project file has no `packages:` and has `dependencies: hackage:NAME`, `latti run ghci` can import a module of NAME
 - [ ] #2 An executable of an entry is found by `latti run`, after the executables of workspace packages and before the PATH
-- [ ] #3 A path entry shadows the package of the same name in the index: every package of the plan that depends on that name is built against the entry
-- [ ] #4 The entries are in `latti.lock`, and `latti run --locked` builds them from it without solving
-- [ ] #5 An entry matches no target pattern, and its test suites and benchmarks are not built
-- [ ] #6 `latti-projects` has a fixture with an entry by name and a path entry that shadows the index
-- [ ] #7 A path entry also shadows for a Setup's and a build tool's dependencies: a Setup or a tool that depends on that name is built against the entry
+- [ ] #3 The entries are in `latti.lock`, and `latti run --locked` builds them from it without solving
+- [ ] #4 An entry matches no target pattern, and its test suites and benchmarks are not built
+- [ ] #5 `latti-projects` has a fixture with an entry by name
+- [ ] #6 A path entry is an error that names the entry and says the field does not read path entries
 <!-- AC:END -->
 
 ## Definition of Done

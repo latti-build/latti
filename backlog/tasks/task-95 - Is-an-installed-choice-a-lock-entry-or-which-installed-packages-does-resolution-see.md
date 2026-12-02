@@ -6,11 +6,12 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-24T07:59:30Z'
-updated_date: '2026-11-30T09:19:07Z'
+updated_date: '2026-12-02T04:02:12Z'
 labels:
   - solver
-milestone: m-6
+milestone: m-10
 dependencies: []
+priority: high
 type: spike
 ordinal: 167000
 ---
@@ -20,7 +21,7 @@ ordinal: 167000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 `DESIGN.md` §5 makes the compiler's whole global package db visible to resolution and records no installed choice in the lock, on the assumption that the compiler id in the lock's header implies the global db's contents. A global db with packages installed by hand, or a distribution's GHC, resolves differently from the same lock. That breaks the promise that `--locked` is reproducible and that a locked project builds identically on a second machine, which is what a team committing `latti.lock` relies on.
 
-No task is blocked on it. The answer changes what the lock's reader and writer hold (`Latti.Lock`, `Latti.LockedPlan`) and which installed packages `Latti.Solve` is given.
+Blocked on it: one lock for every declared platform (TASK-29), which resolves for platforms other than the machine's and has to know what each takes as installed. The answer changes what the lock's reader and writer hold (`Latti.Lock`, `Latti.LockedPlan`) and which installed packages `Latti.Solve` is given.
 
 Options: record installed choices (name, version, ABI hash) as entries with an `installed` source; or restrict "installed" to the packages the compiler ships, and treat anything else in the global db as invisible.
 

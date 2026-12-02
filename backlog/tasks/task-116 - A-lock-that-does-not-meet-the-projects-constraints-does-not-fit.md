@@ -4,11 +4,10 @@ title: A lock that does not meet the project's constraints does not fit
 status: Done
 assignee: []
 created_date: '2026-11-24T09:08:17Z'
-updated_date: '2026-11-30T10:09:39Z'
+updated_date: '2026-12-02T03:59:16Z'
 labels:
   - solver
   - project
-milestone: m-6
 dependencies: []
 type: bug
 ordinal: 188000
