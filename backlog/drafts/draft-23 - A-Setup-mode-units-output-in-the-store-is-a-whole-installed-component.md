@@ -4,10 +4,12 @@ title: A Setup-mode unit's output in the store is a whole installed component
 status: Draft
 assignee: []
 created_date: '2026-12-02T04:01:33Z'
+updated_date: '2026-12-02T04:48:56Z'
 labels:
   - setup
   - engine
 dependencies: []
+type: feature
 ---
 
 ## Description

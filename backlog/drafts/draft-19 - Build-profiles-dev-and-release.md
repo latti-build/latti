@@ -4,7 +4,7 @@ title: 'Build profiles: dev and release'
 status: Draft
 assignee: []
 created_date: '2026-11-24T08:12:39Z'
-updated_date: '2026-11-30T09:24:45Z'
+updated_date: '2026-12-02T04:48:56Z'
 labels:
   - cli
   - toolchain
@@ -20,7 +20,7 @@ ordinal: 182000
 
 It waits for one spike: how a profile and its attributes are chosen on the command line (TASK-127), since §12 names no flag. What the profiles give a unit is decided: the dev profile builds workspace packages at `-O0`, the release profile at `-O1`, and both build dependencies at `-O1` (`DESIGN.md` §12).
 
-It is too large for one task. When both spikes close it is promoted as four, each an outcome of its own:
+It is too large for one task. When the spike closes it is promoted as four, each an outcome of its own:
 
 - A plan has one profile, dev or release, chosen on every planning command: switching profiles rebuilds no dependency, and the closing line of a build names the profile.
 - Profiling as a profile attribute: a profiled build of an executable writes a `.prof` when run with `+RTS -p`.

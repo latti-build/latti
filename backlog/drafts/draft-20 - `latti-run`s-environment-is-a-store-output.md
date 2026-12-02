@@ -1,10 +1,10 @@
 ---
 id: DRAFT-20
 title: '`latti run`''s environment is a store output'
-status: To Do
+status: Draft
 assignee: []
 created_date: '2026-11-18T08:47:00Z'
-updated_date: '2026-11-30T09:12:52Z'
+updated_date: '2026-12-02T04:48:56Z'
 labels:
   - environment
 dependencies:
@@ -23,6 +23,8 @@ ordinal: 71000
 Who benefits: anyone running a program against the project (`latti run ghci`, an editor's GHC), who gets an environment that holds its closure and nothing else.
 
 Packages added with `--with`, and the lease that keeps a running program's environment from collection, are not part of this.
+
+Held because a package database whose entries point into the store needs a unit's outputs to be kept there, and a store shared by clones (TASK-12) still materialises them in each clone's build directory. It waits for a project to have no build directory of its own (`DESIGN.md` §9), which waits for where a project's own files live (TASK-98). It is written as a task when a unit's outputs are kept in the store.
 
 Depends on TASK-12: an environment named by the digests of its contents, and shared between clones, needs the store that clones share.
 <!-- SECTION:DESCRIPTION:END -->

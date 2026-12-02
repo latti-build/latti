@@ -6,7 +6,7 @@ title: >-
 status: Draft
 assignee: []
 created_date: '2026-11-30T09:05:19Z'
-updated_date: '2026-11-30T09:14:18Z'
+updated_date: '2026-12-02T04:48:55Z'
 labels:
   - graph-constructor
   - setup
@@ -17,7 +17,7 @@ type: enhancement
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-`DESIGN.md` §3 and §8: the provider of a Configure unit carries the `.buildinfo` as an artifact, and its register node reads it, so that what the script adds to `extra-libraries` and `ld-options` reaches the registration record through the file, and the dependents through the record. `latti` runs the script while the graph is made, renders the record then, from the `.buildinfo` that run wrote, and its dependents see the file only through the registered record (`latti/README.md`, "Is it the design?"). The script running while the graph is made is what keeps a Configure unit outside the planning tasks (TASK-59).
+`DESIGN.md` §3 and §8: the provider of a Configure unit carries the `.buildinfo` as an artifact, and its register node reads it, so that what the script adds to `extra-libraries` and `ld-options` reaches the registration record through the file, and the dependents through the record. `latti` runs the script while the graph is made, renders the record then, from the `.buildinfo` that run wrote, and its dependents see the file only through the registered record (`latti/README.md`, "Is it the design?"). Until then the script's run stays outside the planning tasks: a Configure unit's analysis is a task with the `.buildinfo` an input of it (TASK-59), and the script runs while the graph is made, when the unit's build directory is gone.
 
 Waits for TASK-136: how the compile and link nodes take what the `.buildinfo` adds once the script runs only as an action. Written as a task when that is answered.
 <!-- SECTION:DESCRIPTION:END -->

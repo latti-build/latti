@@ -6,7 +6,7 @@ title: >-
 status: Draft
 assignee: []
 created_date: '2026-11-18T09:40:00Z'
-updated_date: '2026-11-30T09:12:26Z'
+updated_date: '2026-12-02T04:48:56Z'
 labels:
   - planning
   - cli
@@ -22,7 +22,7 @@ An export follows its project only by the fixpoint check of `mise run bootstrap-
 
 It is a draft because the design does not have it, and speaks against it as it stands. `DESIGN.md` §13 has no generator rule, and says that no `latti` helper, meaning the `latti` executable, appears in any command of an export. And the committed export under `bootstrap/` is built where there is no `latti` yet (`bootstrap/bootstrap.sh` runs `ninja` on it): with a generator rule, `ninja` would run `latti` before building it whenever a `.cabal` file is newer than `build.ninja`, which a fresh checkout does not rule out.
 
-It is promoted as a spike with that question: whether an export regenerates itself, how the bootstrap export opts out, and where the list of planning's inputs comes from (planning's tasks name the workspace's already, and the later stages' once those are tasks).
+It is promoted as a spike once a unit's analysis is a planning task (TASK-59), when planning names every file it read, with that question: whether an export regenerates itself, how the bootstrap export opts out, and where the list of planning's inputs comes from (planning's tasks name the workspace's already, and the later stages' once those are tasks).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
