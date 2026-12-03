@@ -1,0 +1,5 @@
+# Every file checks out with the bytes it was committed with, on every
+# platform: no line-ending conversion. Tests read fixtures, and the
+# bootstrap check compares exports, byte for byte, and Git on Windows
+# would otherwise check text out with CRLF.
+* -text

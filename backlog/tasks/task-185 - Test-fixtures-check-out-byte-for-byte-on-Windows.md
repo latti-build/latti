@@ -1,10 +1,10 @@
 ---
 id: TASK-185
 title: Test fixtures check out byte for byte on Windows
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-03T09:38:44Z'
-updated_date: '2026-12-03T09:38:57Z'
+updated_date: '2026-12-03T09:53:18Z'
 labels:
   - repo-ci
   - windows
@@ -34,3 +34,9 @@ On Windows CI the `relax` test suite fails: `FAIL test/relax-ranges.txt: ((>=0.3
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Added .gitattributes with `* -text`: no tracked text file has a CR (only binaries under www/ do), so no file needs conversion. Checked in a scratch Git repository cloned with core.autocrlf=true: without the attribute latti/test/relax-ranges.txt checked out with 616 CRs; with it, byte-identical to the committed file. The Windows CI run is still to confirm.
+<!-- SECTION:NOTES:END -->
