@@ -87,3 +87,4 @@ test-suite task
         , filepath
         , latti-engine
         , serialise
+        , time
