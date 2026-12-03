@@ -50,11 +50,12 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Traversable (for)
 import Data.Word (Word32)
 import Latti.Engine.Digest (Digest, hashString)
 import Latti.Engine.Task
-import System.Directory.OsPath (createDirectory, getModificationTime, getTemporaryDirectory, removeDirectoryRecursive, setModificationTime)
+import System.Directory.OsPath (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, setModificationTime)
 import Text.Read (readMaybe)
 import System.Exit (exitFailure)
 import System.File.OsPath qualified as File
@@ -372,6 +373,8 @@ kept :: OsPath -> IO Bool
 kept root = do
     let file path = File.writeFile' (root </> unsafeEncodeUtf path) . B8.pack
         names = Set.fromList . map KeyName
+        -- Long past, and even, for a file system that keeps two seconds.
+        wholeSecond = posixSecondsToUTCTime 1700000000
         -- A session over the database of the one before: what it
         -- computed, what it read back, and which inputs it read.
         session :: TaskDatabase -> (Session Key -> IO r) -> IO (r, Set.Set KeyName, Set.Set KeyName, Map String Int, TaskDatabase)
@@ -399,8 +402,11 @@ kept root = do
     ((workspace3, _, _), computed3, restored3, _, db3) <- session db2b roots
 
     -- The note with other bytes and the same parity: the parity is
-    -- computed, has the value it had, and its dependents stand.
+    -- computed, has the value it had, and its dependents stand. The
+    -- note is given a modification time of a whole second, to be given
+    -- again before the last session.
     file "note" "FOUR"
+    setModificationTime (root </> unsafeEncodeUtf "note") wholeSecond
     ((_, report4, _), computed4, _, _, db4) <- session db3 roots
 
     -- A file and a directory that were looked for and not found.
@@ -413,9 +419,13 @@ kept root = do
     -- modification time. A session that read the file to digest it would
     -- compute the parity again, as the one before last did; one that
     -- digests it from its stamp computes nothing.
-    stamp <- getModificationTime (root </> unsafeEncodeUtf "note")
+    --
+    -- The time put back is one the test chose, not one it read: a
+    -- modification time read with nanoseconds does not survive being set
+    -- again where @directory@ sets it with @utimes@, which keeps
+    -- microseconds. A whole second survives every way of setting it.
     file "note" "five"
-    setModificationTime (root </> unsafeEncodeUtf "note") stamp
+    setModificationTime (root </> unsafeEncodeUtf "note") wholeSecond
     ((_, report6, _), computed6, _, reads6, _) <- session db5 roots
 
     checkAll
