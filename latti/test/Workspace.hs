@@ -93,7 +93,7 @@ implicit top = do
     empty <- project (top </> "implicit-empty") [] >>= \s -> fetch s Packages
     checkAll
         "no project file"
-        [ ("the package in the root", shape w == Right [(".", "." </> "only.cabal")])
+        [ ("the package in the root", shape w == Right [(".", "./only.cabal")])
         , ("no project file in the value", either (const False) (\x -> null (workspaceProject x)) w)
         , ("a root with no package", shape empty == Left ["The package directory '.' does not contain a .cabal file."])
         ]
@@ -113,7 +113,7 @@ explicit top = do
     let names = map KeyName
     checkAll
         "a project file"
-        [ ("a directory and a file, in order", shape w == Right [("b", "b" </> "b.cabal"), ("a", "a" </> "a.cabal")])
+        [ ("a directory and a file, in order", shape w == Right [("b", "b/b.cabal"), ("a", "a/a.cabal")])
         , ("the project file in the value", either (const False) (\x -> (pfWithCompiler <$> workspaceProject x) == Just (Just "ghc-9.12")) w)
         ,
             ( "the workspace's rounds"
@@ -121,7 +121,7 @@ explicit top = do
                 == Just
                     [ names ["latti", "project"]
                     , names ["location b", "location a/a.cabal"]
-                    , names ["package-file " ++ "b" </> "b.cabal", "package-file a/a.cabal"]
+                    , names ["package-file b/b.cabal", "package-file a/a.cabal"]
                     ]
             )
         , ("a directory's location needs its .cabal files", Map.lookup (KeyName "location b") rounds == Just [names ["latti", "cabal-files b"]])
@@ -133,7 +133,7 @@ explicit top = do
         ,
             ( "nothing else was fetched"
             , sort (Map.keys rounds)
-                == sort (names ["workspace", "project", "location b", "location a/a.cabal", "package-file " ++ "b" </> "b.cabal", "package-file a/a.cabal"])
+                == sort (names ["workspace", "project", "location b", "location a/a.cabal", "package-file b/b.cabal", "package-file a/a.cabal"])
             )
         ]
 
@@ -293,7 +293,7 @@ kept top = do
     checkAll
         "kept"
         [ ("from nothing, every task is computed: " ++ show computed1, computed1 == names every && Set.null restored1)
-        , ("the workspace", fmap (map (\(dir, file, _) -> (dir, file)) . snd) first == Right [("a", "a" </> "a.cabal"), ("b", "b" </> "b.cabal"), ("c", "c" </> "c.cabal")])
+        , ("the workspace", fmap (map (\(dir, file, _) -> (dir, file)) . snd) first == Right [("a", "a/a.cabal"), ("b", "b/b.cabal"), ("c", "c/c.cabal")])
         , ("unchanged, no task is computed: " ++ show computed2, Set.null computed2)
         , ("unchanged, the workspace is read back: " ++ show restored2, restored2 == names ["workspace"])
         , ("unchanged, the workspace read back is the one computed", again == first)

@@ -1,10 +1,10 @@
 ---
 id: TASK-184
 title: A workspace member's .cabal path is written with / on every platform
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-03T09:38:43Z'
-updated_date: '2026-12-03T09:38:57Z'
+updated_date: '2026-12-03T09:53:24Z'
 labels:
   - windows
   - planning
@@ -35,3 +35,9 @@ On Windows CI the `workspace` test suite fails (runs since 24 Nov, e.g. GitHub A
 - [ ] #3 `mise run bootstrap-check` passes; a change to the plan, the lock or the exporter rewrites the committed export in the same commit
 - [ ] #4 `DESIGN.md` is changed only where the design changed; `latti/README.md` says what `latti` does differently from it
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Latti.Workspace joins a directory entry and its .cabal file with System.FilePath.Posix's </>, as an entry naming the file is written; the workspace test states every expected member path and key with /. The path reaches only error messages after the workspace (ProjectConfig), not an export or a hash. cabal test all passes on Linux; the Windows CI run is still to confirm. A planning database kept on Windows before this has the old key names, so the first run after recomputes those tasks.
+<!-- SECTION:NOTES:END -->

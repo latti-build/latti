@@ -52,6 +52,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Traversable (for)
 import GHC.Generics (Generic)
 import System.FilePath (takeDirectory, takeExtension, (</>))
+import qualified System.FilePath.Posix as Posix
 import System.OsPath (OsPath)
 
 import Latti.Engine.Digest (hashDigests, hashString)
@@ -190,10 +191,14 @@ workspaceTasks latti root projectFile = Tasks{keyName = KeyName . name, keyNamed
     -- An entry that is a directory is never read as a file. One that is
     -- not is read whole to learn whether it exists, which costs nothing
     -- for a @.cabal@ file, whose contents 'PackageFile' needs anyway.
+    --
+    -- A directory's @.cabal@ file is joined to it with @/@ on every
+    -- platform, as an entry that names the file is written: the path
+    -- names a 'PackageFile' key, and one file has one key.
     location :: FilePath -> Task Key (Either String (FilePath, FilePath))
     location entry =
         needing (first (need (CabalFiles entry))) $ \case
-            Just files -> done $ case map (entry </>) files of
+            Just files -> done $ case map (entry Posix.</>) files of
                 [cabalFile] -> Right (entry, cabalFile)
                 [] -> Left ("The package directory '" ++ entry ++ "' does not contain a .cabal file.")
                 _ -> Left ("The package directory '" ++ entry ++ "' contains more than one .cabal file.")
