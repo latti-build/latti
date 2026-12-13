@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:05:07Z'
-updated_date: '2026-11-30T14:19:40Z'
+updated_date: '2026-12-13T09:43:16Z'
 labels:
   - graph-constructor
   - setup
@@ -37,3 +37,9 @@ What settles it: which fields the `.buildinfo` templates of the index's Configur
 - [ ] #2 `DESIGN.md` §3 and §8 say how a Configure unit's compile, link and register nodes take what the `.buildinfo` adds, and what happens to a field that would add a node
 - [ ] #3 Tasks that build the answer are created in the backlog, and the line of `DESIGN.md` that names this spike is removed
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+A worked form of the response-file option, from how cargo-dyndrv passes a build script's output on (it splits what the script prints into flags for the crate itself and flags for every crate that links it). Not decided; the count this spike asks for still settles whether it is enough. A *buildinfo* action after the configure action reads the `.buildinfo` and writes one response-file fragment per consumer: the fields of the unit's own compiles (`ghc-options`, `cpp-options`, `cc-options`, `include-dirs`), the fields of its own links (`extra-libraries`, `extra-lib-dirs`, `ld-options`, `frameworks`), and the fields the registration record takes. A compile or link command names its fragment as an `@file` input piece (`DESIGN.md` §8, *Commands are values*), so the command is fixed when the graph is made and only the fragment's content waits for the script. The register action merges the record's fragment into the record it writes from the provider, and dependents see what the script added through the record. `latti build` would do the conversion in-process, and the Ninja export would run a generated `sh` script, as it does for the module graph. It answers nothing for a field that would add a node (`c-sources`, `other-modules`, `install-includes`).
+<!-- SECTION:NOTES:END -->

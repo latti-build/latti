@@ -1657,7 +1657,12 @@ and a dependent's node reads the ones it uses.
   §11). It starts when they are written, while the units they belong to
   are still compiling and linking. An edge to those interfaces is
   enough for order: an interface exists only after those of its own
-  imports, the orphan modules it lists among them.
+  imports, the orphan modules it lists among them. GHC loads more than
+  the interfaces a module imports: that of a module further down when
+  an imported declaration mentions it, and those of the orphan and
+  family-instance modules below its imports. So the compile has to find
+  every interface below its imports (§10), and only those of its
+  imports are its inputs (§11).
 - **A splice needs code.** A module with `TemplateHaskell` or
   `QuasiQuotes` on, which the module graph reports, also reads the
   stamps, next, of its unit's closure, since a splice may run code of
@@ -2302,12 +2307,27 @@ system cannot see, cache or schedule it, and cannot say in advance which
 files it will read (§11). Every compile of such a component's modules
 is a single-module request, to the worker or to one-shot `ghc -c`.
 Consequences: interface directories of dependencies are passed
-explicitly; `.hs-boot` files are compiled as their own nodes (the
+explicitly; the interfaces of the home modules below a module's imports
+have to be where its compile looks (below); `.hs-boot` files are
+compiled as their own nodes (the
 module graph reports boot dependencies); Template Haskell in one-shot
 mode needs object code or bytecode of imported home modules, which the
 worker keeps loaded. `latti repl` is exempt, since an interactive
 session is not a build. Haddock driving GHC internally is not the build
 either.
+
+*Checked on GHC 9.12.2*, on a module `C` that imports `B`, whose
+`mk :: Int -> T` names the `T` of a module `A` that `C` does not import:
+`ghc -c` on `C` fails to load the interface of `A` when it can find
+`B.hi` alone, and compiles when it can find both. With each interface in
+a directory of its own, an `-i` entry per directory finds them when the
+compile names its own outputs with `-o` and `-ohi`; given `-hidir`, GHC
+looks for a home interface in that one directory and nowhere on the `-i`
+path, and does not find `B`. So interfaces kept in separate directories
+need no directory that gathers them. *Rejected:* a directory of links to
+the interfaces below a module, made for each compile, as sandstone makes
+one with `lndir`. It needs symbolic links, which Lattice uses nowhere
+(§9), or a copy of those interfaces per compile.
 
 **Pipelining across units by compiling dependencies per module** is
 undecided (TASK-103): whether a dependency compiles per module too, once
@@ -2460,8 +2480,10 @@ Lattice is **cloud Shake**:
   early cutoff (a comment change alters the source hash but not the
   interface hash); constructive traces add the content-addressed cache of
   outputs keyed by input hashes, which is the store of §9. Deep
-  constructive traces (Buck, Nix) are rejected because they trade early
-  cutoff away.
+  constructive traces (Buck, Nix's input-addressed derivations) are
+  rejected because they trade early cutoff away. Nix's content-addressed
+  derivations do cut off, by the bytes of an output, which for an
+  interface is one step late (below).
 - **Scheduler: suspending**, over the whole action graph;
   there is no topological pass over units. Monadic tasks rule out
   topological; suspending fits an in-process build with a thread per task
@@ -2477,8 +2499,26 @@ Lattice is **cloud Shake**:
   toolchain fingerprint is an input of every action digest (§9) and a
   register of planning (§8).
 - Values hash. Interfaces hash by GHC's own ABI hash stored in the `.hi`
-  file, so early cutoff agrees with GHC's recompilation logic. Objects
-  hash by content.
+  file, so early cutoff agrees with GHC's recompilation logic. The ABI
+  hash of an interface covers what its declarations mention of the
+  modules below it, and their orphan instances, so a compile's trace
+  holds the interfaces of the modules it imports and not those GHC loads
+  below them (§8, "What a dependent reads of a unit"). Hashing an
+  interface by its bytes would cut off one step late: the `.hi` file
+  records the hash of its source, so an edit to a comment changes its
+  bytes and not its ABI hash, and every module that imports it would
+  compile again, to write the bytes it wrote before. That is what a
+  build of one content-addressed derivation per module, such as
+  sandstone's, keys on. Objects hash by content.
+
+  *Checked on GHC 9.12.2, at `-O0` and `-O1`*, on a module `B` that
+  imports `A` and whose `mk :: Int -> T` names `A`'s `T`: a comment
+  added to `A` changes the bytes of `A.hi` and leaves its ABI hash, and
+  `B.hi` compiled against it is byte for byte what it was; a change to
+  the type of a binding of `A` that `B` does not use changes the ABI
+  hash of `A` and not that of `B`; a constructor added to `T` changes
+  both; and an orphan instance added to a module that `B` imports, and
+  takes nothing from, changes the ABI hash of `B`.
 - Multi-output tasks: one GHC invocation writes `.hi`,
   `.o` and their dynamic twins. The engine keys the action, not the
   file, and maps each output to its one producer, which is the paper's
@@ -3606,6 +3646,9 @@ execution; the items in §5's "reopen when" table.
 - Buck2 documentation on target graph, analysis, action graph, providers
   and dynamic outputs.
 - MercuryTechnologies/ghc-persistent-worker.
+- obsidiansystems/sandstone and obsidiansystems/cargo-dyndrv: builds
+  whose actions are Nix derivations written by a dynamic derivation, one
+  per Haskell module and one per unit of cargo's build graph (§10, §11).
 - GHC MR !11994 (module dependency graph as JSON) as an out-of-tree
   frontend plugin. Sibling checkout `../ghc-make-deps`; experiments in
   `../ghc-deps`.
